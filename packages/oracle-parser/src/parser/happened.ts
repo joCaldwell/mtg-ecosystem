@@ -379,6 +379,8 @@ function parsePlacement(c: Cursor, clause: Clause, by: Pick<Happened, "who">, pu
   if (!put || c.word("on") === null) return null;
   const what = clause.g.parseObjectRef(c);
   const thing = what && what.ref !== "them" && !("plural" in what && what.plural) ? thingOf(what) : null;
+  // "A permanent under your control" is one you control (CR 108.4).
+  if (thing?.match === "filter" && !thing.filter.control && c.words("under", "your", "control")) thing.filter.control = "you";
   return thing && { act: "put-counters", ...by, ...put, other: { role: "holder", thing } };
 }
 
@@ -1035,10 +1037,15 @@ export function parseDamageTotal(c: Cursor, g: Pick<HappenedGrammar, "parsePlaye
   return c.attempt((c): Amount | null => {
     const start = c.pos;
     const damage = c.word("combat", "noncombat") as "combat" | "noncombat" | null;
-    if (!c.words("damage", "dealt", "to")) return null;
+    if (c.word("damage") === null) return null;
+    c.word("already");
+    if (!c.words("dealt", "to")) return null;
     const at = c.pos;
     const who: PlayerRef | null = c.words("your", "opponents") ? c.mark({ player: "each-opponent" }, at)
-      : c.attempt(c => c.word("you") !== null ? { player: "you" } : null);
+      : c.attempt(c => {
+        const who = g.parsePlayerRef(c);
+        return who && ["you", "that-player", "target-player", "target-opponent"].includes(who.player) ? who : null;
+      });
     const what = who ? null : parseHistoricalObject(c, g);
     if (!who && (!what || what.ref === "them" || "plural" in what && what.plural)) return null;
     const during = parsePeriod(c, TURNS);

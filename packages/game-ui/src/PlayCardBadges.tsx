@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { usePlay } from './play-context.ts';
 import type { PlayCandidate } from './play-adapter.ts';
-import { amountIsZero, spokenMana, type PlayAttack, type PlayAttackCount, type PlayBadge, type PlayCard, type PlayCovered, type PlayDoor } from './play-model.ts';
+import { amountIsZero, linkLabel, spokenMana, type PlayAttack, type PlayAttackCount, type PlayBadge, type PlayCard, type PlayCovered, type PlayDoor } from './play-model.ts';
 import { limitedLine, usedMarks } from './play-badges.ts';
 import { PlayEffectMarks } from './PlayEffects.tsx';
 import { PlayArrow, PlayArrowText } from './PlayArrow.tsx';
@@ -115,6 +115,7 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
     ...(card.limited ?? []).map(limitedLine),
     ...lockedDoors(card).map((door) => `${door.name} locked`),
     card.manualStats ? `set to ${card.manualStats}` : null,
+    linkLabel(card),
     // A preview fact can also be a mark, such as Ring-bearer. Speak it once.
     ...(card.facts ?? []).filter((fact) => !card.marks?.some((m) => m.value === undefined && m.label === fact)),
   ].filter(Boolean).join(', ');

@@ -2,21 +2,38 @@
 // state have different lifetimes (CR614.12,707.2,707.5,707.9a–g).
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Color, CopyCharacteristicChange, EntryCopy, GainedAbility, ObjectRef, StaticEffect, SubtypeFamily, TypeChange } from '../ast.ts';
-import { CARD_TYPES, COLORS, SUPERTYPES, canonicalSubtypeName } from '../vocab.ts';
+import { CARD_TYPES, COLORS, SUPERTYPES, canonicalSubtypeName, singularize } from '../vocab.ts';
 import type { Cursor } from './cursor.ts';
 import { parseCount, parseCounterSpec, parseDuration, parseFilter, parseObjectRef } from './refs.ts';
 import { characteristicSubtypeFamily } from './characteristics.ts';
 import { hasFreshProtectionChoice } from './protection.ts';
+import { parsePrintedName } from './token-names.ts';
 
 type Abilities = (c: Cursor) => GainedAbility[] | null;
-type Exception = { changes?: CopyCharacteristicChange[]; entryExceptions?: EntryCopy['entryExceptions'] };
+type EntryExceptions = NonNullable<EntryCopy['entryExceptions']>;
+export type CopyExceptions = { changes: CopyCharacteristicChange[]; entryExceptions: EntryExceptions };
 
 function self(ref: ObjectRef | null): boolean { return ref?.ref === 'self' || ref?.ref === 'this'; }
 
-function parseCharacteristics(c: Cursor, stack = false): CopyCharacteristicChange[] | null {
+/** What an exception says something of: the copy, by a pronoun or a noun.
+ * Every form names the same object, so none is carried. */
+function parseSubject(c: Cursor, verb: 'be' | 'have' | 'enter' | 'lose'): boolean {
+  const [one, many] = { be: ['is', 'are'], have: ['has', 'have'], enter: ['enters', 'enter'], lose: ['loses', 'lose'] }[verb];
+  if (verb === 'be' && (c.word("it's", "he's", "she's", "they're") !== null)) return true;
   return c.attempt(c => {
-    // On a spell the subject is always stated as "the copy"; a bare "it" would not say which spell.
-    if (stack ? !c.words('the', 'copy', 'is') : !c.words("it's") && !c.words('it', 'is') && c.word('is') === null) return null;
+    const several = c.word('it', 'he', 'she') !== null || c.selfref() || c.words('the', 'token') || c.words('the', 'copy') ? false
+      : c.word('they') !== null || c.words('the', 'tokens') || c.words('the', 'copies') ? true : null;
+    return several !== null && c.word(several ? many : one) !== null ? true : null;
+  }) === true;
+}
+
+const parsePossessive = (c: Cursor): boolean => c.word('its', 'his', 'her', 'their') !== null || c.selfrefPossessive();
+
+/** A definition of the copy, "it's a 1/1 green Frog", or with no subject
+ * in a list after one that has it. */
+function parseCharacteristics(c: Cursor, abilities: Abilities, continued: boolean): CopyCharacteristicChange[] | null {
+  return c.attempt(c => {
+    if (!parseSubject(c, 'be') && !(continued && c.word('is', 'are') !== null)) return null;
     c.word('a', 'an');
     const changes: CopyCharacteristicChange[] = [];
     const stats = c.attempt(c => {
@@ -26,7 +43,6 @@ function parseCharacteristics(c: Cursor, stack = false): CopyCharacteristicChang
       return toughness === null ? null : { change: 'power-toughness' as const,
         power: { amount: 'fixed' as const, value: power }, toughness: { amount: 'fixed' as const, value: toughness } };
     });
-    if (stats) changes.push(stats);
     const cardTypes: string[] = [], supertypes: string[] = [], colors: Color[] = [];
     const subtypes = new Map<SubtypeFamily, string[]>();
     let colorless = false;
@@ -39,7 +55,7 @@ function parseCharacteristics(c: Cursor, stack = false): CopyCharacteristicChang
       } else if (t.value === 'colorless') {
         if (colorless || colors.length) return null;
         c.next(); colorless = true;
-      } else if (CARD_TYPES.has(t.value)) { c.next(); cardTypes.push(t.value); }
+      } else if (CARD_TYPES.has(singularize(t.value))) { c.next(); cardTypes.push(singularize(t.value)); }
       else if (SUPERTYPES.has(t.value)) { c.next(); supertypes.push(t.value); }
       else {
         const name = c.words('time', 'lord') ? 'Time Lord' : canonicalSubtypeName(t.raw);
@@ -53,11 +69,18 @@ function parseCharacteristics(c: Cursor, stack = false): CopyCharacteristicChang
       if (c.word('and') !== null) {
         const next = c.peek();
         if (next?.kind !== 'word' || next.possessive || !(COLORS.has(next.value)
-          || SUPERTYPES.has(next.value) || CARD_TYPES.has(next.value) || canonicalSubtypeName(next.raw))) c.pos = separator;
+          || SUPERTYPES.has(next.value) || CARD_TYPES.has(singularize(next.value)) || canonicalSubtypeName(next.raw))) c.pos = separator;
       }
     }
+    // "a 4/4 Dragon creature with flying in addition to its other types"
+    const gained = c.attempt(c => {
+      if (c.word('with') === null) return null;
+      const parsed = abilities(c);
+      return parsed && !hasFreshProtectionChoice(parsed) ? { change: 'abilities' as const, abilities: parsed } : null;
+    });
     let addTypes = false, addColors = false;
-    if (c.words('in', 'addition', 'to', 'its', 'other')) {
+    if (c.words('in', 'addition', 'to')) {
+      if (!parsePossessive(c) || c.word('other') === null) return null;
       if (c.word('colors') !== null) {
         addColors = true;
         if (c.word('and') !== null) {
@@ -81,100 +104,109 @@ function parseCharacteristics(c: Cursor, stack = false): CopyCharacteristicChang
       operation: addTypes || artifactCreature && family !== 'creature' ? 'add' : 'set', types: names }));
     if (Object.keys(types).length) changes.push({ change: 'types', types });
     if (colors.length || colorless) changes.push({ change: 'colors', operation: addColors ? 'add' : 'set', colors });
+    if (stats) changes.push(stats);
+    if (gained) changes.push(gained);
+    // "and it loses all other card types" says what setting them does.
+    if (types.cardTypes?.operation === 'set') c.attempt(c => {
+      c.punct(',');
+      return c.word('and') !== null && (parseSubject(c, 'lose') || c.word('loses', 'lose') !== null)
+        && c.words('all', 'other', 'card', 'types') ? true : null;
+    });
     return changes.length ? changes : null;
   });
 }
 
-function parseException(c: Cursor, abilities: Abilities, stack = false): Exception | null {
-  return c.attempt(c => {
-    if (stack ? c.words('the', 'copy', "isn't", 'legendary') : c.words('it', "isn't", 'legendary') || c.words("it's", 'not', 'legendary'))
-      return { changes: [{ change: 'types', types: { supertypes: { operation: 'remove', types: ['legendary'] } } }] };
-    if (stack) {
-      const characteristics = parseCharacteristics(c, true);
-      return characteristics ? { changes: characteristics } : null;
-    }
-    // After normalization the printed name of this ability's card is "~".
-    if (c.attempt(c => (c.word('its') !== null || c.selfrefPossessive()) && c.words('name', 'is') && c.selfref() ? true : null))
-      return { changes: [{ change: 'name', name: 'source-printed-name' }] };
-    const gained = c.attempt(c => {
-      if (!c.words('it', 'has') && c.word('has') === null) return null;
-      if (c.words('this', 'ability')) return [{ gained: 'this-ability' as const }];
-      const parsed = abilities(c);
-      return parsed && !hasFreshProtectionChoice(parsed) ? parsed : null;
-    });
-    if (gained) return { changes: [{ change: 'abilities', abilities: gained }] };
-    const counters = c.attempt(c => {
-      if (!c.words('it', 'enters', 'with')) return null;
-      const count = parseCount(c);
-      if (!count) return null;
-      const additional = c.word('additional') !== null;
-      const counter = parseCounterSpec(c);
-      if (!counter || c.word('counter', 'counters') === null || !c.words('on', 'it')) return null;
-      let entrantType: NonNullable<EntryCopy['entryExceptions']>[number]['entrantType'];
-      if (c.word('if') !== null) {
-        if (!c.word("it's") && !c.words('it', 'is')) return null;
-        if (c.word('a') === null) return null;
-        if (c.word('creature') !== null) entrantType = 'creature';
-        else if (c.word('planeswalker') !== null) entrantType = 'planeswalker';
-        else return null;
+/** One exception (CR 707.9a–f): a change of the copied values, or something
+ * else the object does as it enters. `continued`: an earlier one named the
+ * subject. */
+function parseException(c: Cursor, abilities: Abilities, continued: boolean, into: CopyExceptions): boolean {
+  const changes = c.attempt((c): CopyCharacteristicChange[] | null => {
+    const negated = c.attempt(c => {
+      if (c.words("it's", 'not') || c.words("they're", 'not')) return true;
+      if (!continued || !c.isWord("isn't", "aren't")) {
+        if (!c.words('the', 'token') && !c.words('the', 'tokens') && !c.words('the', 'copy') && !c.words('the', 'copies')
+          && c.word('it', 'they') === null) return null;
       }
-      return { exception: 'counters' as const, count, counter, ...(additional ? { additional: true as const } : {}),
-        ...(entrantType ? { entrantType } : {}) };
+      return c.word("isn't", "aren't") !== null ? true : null;
     });
-    if (counters) return { entryExceptions: [counters] };
-    const changes = parseCharacteristics(c, stack);
-    return changes ? { changes } : null;
-  });
-}
-
-/** ", except <exception> [[,] and <exception>]…" after a resolving "becomes a
- * copy of" clause (CR 707.9a–d). Entry-only exceptions (counters the object
- * enters with) do not apply to an object already on the battlefield. */
-export function parseBecomeCopyExceptions(c: Cursor, abilities: Abilities): CopyCharacteristicChange[] | null {
-  return c.attempt(c => {
-    if (!c.punct(',') || c.word('except') === null) return null;
-    const changes: CopyCharacteristicChange[] = [];
-    for (;;) {
-      const exception = parseException(c, abilities);
-      if (!exception?.changes || exception.entryExceptions) return null;
-      changes.push(...exception.changes);
-      const connector = c.pos;
-      if (c.punct(',')) c.word('and');
-      else if (c.word('and') === null) break;
-      // Another exception continues the clause; anything else ends it.
-      if (!c.isWord('it', "it's", 'has', 'is')) { c.pos = connector; break; }
-    }
-    return changes;
-  });
-}
-
-/** ", except the copy isn't legendary" after "copy it" (CR 707.9a–d, 707.10):
- * the same characteristic exceptions as a copy effect's "it", worded about "the
- * copy". An ability the copy gains is not accepted, and the clause must end
- * the sentence. */
-export function parseStackCopyExceptions(c: Cursor, hasSpellTarget: boolean): CopyCharacteristicChange[] | null {
-  return c.attempt(c => {
-    if (!c.punct(',') || c.word('except') === null) return null;
-    const guardedRemoval = hasSpellTarget && c.attempt(c => {
-      if (!c.words('it', "isn't", 'legendary', 'if', 'the', 'spell', 'is', 'legendary')) return null;
-      return c.done() || c.isPunct('.') ? true : null;
-    });
-    if (guardedRemoval) {
-      // CR 707.2, 707.9: this sole exception removes a copied supertype
-      // only when present. The two forms produce the same characteristics.
+    if (negated) {
+      if (c.word('legendary') === null) return null;
+      // Removing a supertype the spell doesn't have changes nothing.
+      c.words('if', 'the', 'spell', 'is', 'legendary');
       return [{ change: 'types', types: { supertypes: { operation: 'remove', types: ['legendary'] } } }];
     }
-    const changes: CopyCharacteristicChange[] = [];
-    for (;;) {
-      const exception = parseException(c, () => null, true);
-      if (!exception?.changes) return null;
-      changes.push(...exception.changes);
-      const connector = c.pos;
-      if (c.punct(',')) c.word('and');
-      else if (c.word('and') === null) break;
-      if (!c.isWord('the')) { c.pos = connector; break; }
+    const name = c.attempt((c): string | null => {
+      if (!parsePossessive(c) || !c.words('name', 'is')) return null;
+      // After normalization the printed name of this ability's card is "~".
+      return c.selfref() ? '~' : parsePrintedName(c, true);
+    });
+    if (name) return [{ change: 'name', name }];
+    const gained = c.attempt((c): GainedAbility[] | null => {
+      if (!parseSubject(c, 'have') && !(continued && c.word('has', 'have') !== null)) return null;
+      const own = (): GainedAbility[] | null => c.words('this', 'ability') ? [{ gained: 'this-ability' as const }] : null;
+      const only = own();
+      if (only) {
+        const joined = c.attempt(c => c.word('and') === null ? null : abilities(c));
+        return joined && !hasFreshProtectionChoice(joined) ? [...only, ...joined] : only;
+      }
+      const parsed = abilities(c);
+      if (!parsed || hasFreshProtectionChoice(parsed)) return null;
+      return [...parsed, ...(c.attempt(c => { c.punct(','); return c.word('and') === null ? null : own(); }) ?? [])];
+    });
+    if (gained) return [{ change: 'abilities', abilities: gained }];
+    return parseCharacteristics(c, abilities, continued);
+  });
+  if (changes) { into.changes.push(...changes); return true; }
+  const counters = c.attempt((c): EntryExceptions[number] | null => {
+    if (!parseSubject(c, 'enter') || c.word('with') === null) return null;
+    // "with X additional" and "with an additional" are one count either way.
+    const count = parseCount(c);
+    if (!count) return null;
+    const additional = c.word('additional') !== null;
+    const counter = parseCounterSpec(c);
+    if (!counter || c.word('counter', 'counters') === null || !c.words('on', 'it')) return null;
+    let entrantType: EntryExceptions[number]['entrantType'];
+    if (c.word('if') !== null) {
+      if (!c.word("it's") && !c.words('it', 'is')) return null;
+      if (c.word('a') === null) return null;
+      if (c.word('creature') !== null) entrantType = 'creature';
+      else if (c.word('planeswalker') !== null) entrantType = 'planeswalker';
+      else return null;
     }
-    return c.done() || c.isPunct('.') ? changes : null;
+    return { exception: 'counters', count, counter, ...(additional ? { additional: true as const } : {}),
+      ...(entrantType ? { entrantType } : {}) };
+  });
+  if (!counters) return false;
+  into.entryExceptions.push(counters);
+  return true;
+}
+
+export const startsExceptions = (c: Cursor): boolean => {
+  const next = c.peek(c.isPunct(',') ? 1 : 0);
+  return next?.kind === 'word' && next.value === 'except';
+};
+
+/** ", except <exception> [[,] and <exception>]…", the one list every kind of
+ * copy has: a permanent that enters as one or becomes one, a token and a copy
+ * on the stack (CR 707.9a–f). `null` without a complete list: words that
+ * still describe the copy are never left to an ordinary later effect. */
+export function parseCopyExceptions(c: Cursor, abilities: Abilities): CopyExceptions | null {
+  return c.attempt(c => {
+    c.punct(',');
+    if (c.word('except') === null) return null;
+    const read: CopyExceptions = { changes: [], entryExceptions: [] };
+    for (let continued = false; ; continued = true) {
+      if (!parseException(c, abilities, continued, read)) return null;
+      const connector = c.pos;
+      const comma = c.punct(',');
+      if (c.word('and') === null && !comma) return read;
+      if (!c.isWord('it', "it's", 'he', "he's", 'she', "she's", 'they', "they're", 'its', 'his', 'her', 'their',
+        'is', 'are', "isn't", "aren't", 'has', 'have', 'gains', 'loses')
+        && !c.attempt(c => c.selfref() || c.word('the') !== null && c.word('token', 'tokens', 'copy', 'copies') !== null ? true : null) && !c.selfrefPossessive()) {
+        c.pos = connector;
+        return c.done() ? null : read;
+      }
+    }
   });
 }
 
@@ -214,17 +246,11 @@ export function parseEntryCopy(c: Cursor, abilities: Abilities): StaticEffect | 
       static: 'entry-copy', what, model, ...(optional ? { optional: { who: { player: 'you' as const } } } : {}),
       ...(tapped ? { entry: { tapped: true } } : {}), ...(duration ? { duration } : {}),
     };
-    if (c.punct(',')) {
-      if (c.word('except') === null) return null;
-      for (;;) {
-        const exception = parseException(c, abilities);
-        if (!exception) return null;
-        if (exception.changes) (result.changes ??= []).push(...exception.changes);
-        if (exception.entryExceptions) (result.entryExceptions ??= []).push(...exception.entryExceptions);
-        if (c.punct(',')) { c.word('and'); continue; }
-        if (c.word('and') !== null) continue;
-        break;
-      }
+    if (startsExceptions(c)) {
+      const exceptions = parseCopyExceptions(c, abilities);
+      if (!exceptions) return null;
+      if (exceptions.changes.length) result.changes = exceptions.changes;
+      if (exceptions.entryExceptions.length) result.entryExceptions = exceptions.entryExceptions;
     }
     c.punct('.');
     return c.done() ? result : null;

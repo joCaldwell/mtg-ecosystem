@@ -2,6 +2,7 @@
 // comma that starts the effect text.
 
 import type { Comparison, ObjectFilter, ObjectRef, PhaseName, PlayerRef, Trigger, TriggerLimit, TurnOwner, ZoneRef } from "../ast.ts";
+import type { Token } from "../lexer.ts";
 import { Cursor } from "./cursor.ts";
 import { isPluralPlayerRef, parseAbilityHead, parseAmount, parseCount, parseComparison, parseFilter, parseObjectRef, parsePlayerRef, parsePossessiveObject, parsePossessivePlayer, parseZoneRef } from "./refs.ts";
 import { parseDiceTrigger } from "./dice.ts";
@@ -294,7 +295,7 @@ function isPermanentReference(what: ObjectRef): boolean {
   if (what.ref === "enchanted" && ["plains", "island", "swamp", "mountain", "forest"].includes(what.noun)) return true;
   if (what.ref === "this" || what.ref === "enchanted" || what.ref === "equipped")
     return what.noun !== undefined && ["creature", "artifact", "land", "enchantment", "permanent", "token", "planeswalker", "battle"].includes(what.noun);
-  if (what.ref !== "filter" && what.ref !== "that") return false;
+  if (what.ref !== "filter" && what.ref !== "that" && what.ref !== "target") return false;
   const permanent = (filter: ObjectFilter): boolean => {
     if (filter.zone || filter.cls === "card" || filter.cls === "spell" || filter.cls === "ability") return false;
     if (filter.anyOf?.length) return filter.anyOf.every(permanent);
@@ -330,25 +331,47 @@ function parseSingleTrigger(c: Cursor): Trigger | null {
     const playOutsideHand = parsePlayLandOrCastOutsideHand(c);
     if (playOutsideHand) return playOutsideHand;
     const start = c.pos;
-    const complete = parseSingleEvent(c);
+    let complete = parseSingleEvent(c);
+    // "a player casts a spell or a creature attacks": a reading that took the
+    // next event's subject for its own noun stops before that event's verb.
+    if (complete && c.peek()?.kind === "word" && !c.isWord(...AFTER_AN_EVENT)) {
+      const end = c.pos;
+      c.pos = start;
+      if (parseEventBeforeAlternative(c)) { c.pos = start; complete = null; }
+      else c.pos = end;
+    }
     const first = complete ?? parseEventBeforeAlternative(c);
     if (!first) return null;
     const events = [first];
     const probe = new Cursor(c.tokens.slice(start));
     const introduced = probe.word("when", "whenever") !== null;
     const subject = introduced && parseTriggerPlayer(probe) ? c.tokens.slice(start + 1, start + probe.pos) : null;
+    // "attacks you ..., draws ..., or casts ...": one subject with a list of
+    // things it does, whose last member follows ", or".
+    const firstEnd = c.pos;
+    const listed = subject !== null && c.isPunct(",") && !isAlternativeMarker(c.peek(1)) && !!c.attempt((c): true | null => {
+      while (c.punct(",")) {
+        const last = c.word("or") !== null;
+        const member = new Cursor([c.tokens[start], ...subject, ...c.tokens.slice(c.pos)]);
+        if (!parseSingleEvent(member) || member.pos <= 1 + subject.length) return null;
+        c.pos += member.pos - 1 - subject.length;
+        if (last) return true;
+      }
+      return null;
+    });
+    c.pos = firstEnd;
     while (introduced) {
       const comma = c.isPunct(",");
-      const marker = c.peek(comma ? 1 : 0);
-      if (marker?.kind !== "word" || marker.possessive || marker.value !== "or") break;
-      const separator = comma ? 2 : 1;
+      const marked = isAlternativeMarker(c.peek(comma ? 1 : 0));
+      if (!marked && !(comma && listed)) break;
+      const separator = comma && marked ? 2 : 1;
       const rest = c.tokens.slice(c.pos + separator);
       const firstWord = rest[0];
       // A separately stated event must establish its own participants.
       if (comma && firstWord?.kind === "word" && ["it", "they"].includes(firstWord.value)) return null;
       const next = c.attempt((c): Trigger | null => {
         // Separate comma alternatives must state their own subject (CR 603.2).
-        for (const prefix of subject && !comma ? [subject, []] : [[]]) {
+        for (const prefix of subject && listed ? [subject] : subject && !comma ? [subject, []] : [[]]) {
           const tokens = [c.tokens[start], ...prefix, ...rest];
           const alternative = new Cursor(tokens);
           const event = parseSingleEvent(alternative);
@@ -377,6 +400,14 @@ function parseSingleTrigger(c: Cursor): Trigger | null {
     return { trigger: "any-of", events: events.flatMap(event =>
       event.trigger === "any-of" && Object.keys(event).length === 2 ? event.events : [event]) };
   });
+}
+
+/** Words that go on with a clause after a complete event, so that the event is
+ * not cut short there. */
+const AFTER_AN_EVENT = ["or", "and", "for", "during", "on", "while", "if", "this", "each", "with", "without", "from", "to", "by", "in", "at", "under"];
+
+function isAlternativeMarker(token: Token | undefined): boolean {
+  return token?.kind === "word" && !token.possessive && token.value === "or";
 }
 
 /** A noun phrase directly before the connecting "or" can otherwise absorb
@@ -729,8 +760,23 @@ function parseSubjectEvents(c: Cursor, subject: ObjectRef, subjectStart?: number
     if (!first) return null;
     const firstEnd = c.pos;
     const events = [first];
-    while (c.word("or") !== null) {
-      const next = parseObjectEvent(c, subjectStart === undefined ? subject : c.alias(subject));
+    const again = (c: Cursor): Trigger | null => parseObjectEvent(c, subjectStart === undefined ? subject : c.alias(subject));
+    // "attacks, blocks, or becomes the target of a spell": a list ends at its
+    // ", or"; without one the comma begins the trigger's body.
+    const listed = c.isPunct(",") ? c.attempt((c): Trigger[] | null => {
+      const found: Trigger[] = [];
+      while (c.punct(",")) {
+        const last = c.word("or") !== null;
+        const next = again(c);
+        if (!next) return null;
+        found.push(next);
+        if (last) return found.length > 1 ? found : null;
+      }
+      return null;
+    }) : null;
+    if (listed) events.push(...listed);
+    else while (c.word("or") !== null) {
+      const next = again(c);
       if (!next) return null;
       events.push(next);
     }
@@ -814,7 +860,13 @@ function parseObjectEvent(c: Cursor, subject: ObjectRef): Trigger | null {
         const notFrom = parseZoneRef(c);
         return notFrom && { trigger: "put-into-graveyard", what: subject, from, to, notFrom };
       }
-      return { trigger: "put-into-graveyard", what: subject, from, to };
+      const event: Trigger = { trigger: "put-into-graveyard", what: subject, from, to };
+      // "from your hand or library": either of one player's zones.
+      const other = source === "anywhere" || !source.owner ? null : c.attempt((c): ZoneRef | null => {
+        const zone = c.word("or") !== null ? c.word("hand", "library") : null;
+        return zone === null ? null : { zone: zone as "hand" | "library", owner: source.owner };
+      });
+      return other ? { trigger: "any-of", events: [event, { trigger: "put-into-graveyard", what: c.alias(subject), from: other, to: c.alias(to) }] } : event;
     }
 
     if (c.word("attacks", "attack") !== null) {
@@ -964,9 +1016,10 @@ function parseObjectEvent(c: Cursor, subject: ObjectRef): Trigger | null {
       }
       // "damage to you or a permanent you control": each recipient is its own
       // occurrence (CR 120.3, 603.2c), the same split as the passive wording.
-      if (to && typeof to === "object" && "player" in to && to.player === "you") {
+      if (to && typeof to === "object" && "player" in to && (to.player === "you" || isSingularOtherPlayer(to))) {
+        const mine = to.player === "you";
         const permanent = c.attempt((c): ObjectRef | null => {
-          if (c.word("or") === null || c.word("a", "an") === null) return null;
+          if (c.word("or") === null || c.word("a", "an") === null && mine) return null;
           const filter = parseFilter(c);
           return filter && !filter.orPlayer && !c.isWord("or") ? { ref: "filter", filter, count: { amount: "fixed", value: 1 } } : null;
         });

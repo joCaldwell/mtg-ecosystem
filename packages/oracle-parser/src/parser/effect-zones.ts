@@ -231,6 +231,14 @@ export const parseSacrifice: StepParser = transactionalStep((c, ctx) => {
   // "a creature of their choice with flying": the same description as "a
   // creature with flying of their choice" (CR 701.21a).
   if (chosenBy && what.ref === "filter") what.filter = parseResumedFilterQualifiers(c, what.filter);
+  // "a creature and a planeswalker of their choice": one of each.
+  const both = !chosenBy && what.ref === "filter" ? c.attempt((c): Effect[] | null => {
+    if (c.word("and") === null || !c.isWord("a", "an")) return null;
+    const other = parseObjectRef(c);
+    if (other?.ref !== "filter" || !c.words("of", "their", "choice")) return null;
+    return [what, other].map(what => ({ effect: "sacrifice", who, what, chosenBy: c.alias(who) }));
+  }) : null;
+  if (both) return both;
   return [{ effect: "sacrifice", who, what, ...(chosenBy ? { chosenBy } : {}) }];
 });
 
@@ -309,8 +317,8 @@ export const parsePut: StepParser = transactionalStep((c, ctx) => {
   const moves = first;
   for (;;) {
     const next = c.attempt(c => {
-      c.punct(",");
-      if (c.word("and") === null) return null;
+      const listed = c.punct(",") && c.isWord("one");
+      if (c.word("and") === null && !listed) return null;
       return parsePutGroup(c, moves, who);
     });
     if (!next) break;
@@ -465,7 +473,10 @@ export const parseSearch: StepParser = transactionalStep((c, ctx) => {
   const zones = parseSearchZones(c);
   if (!zones) return null;
   if (c.word("for") === null) return null;
-  const what = parseCardExtraction(c);
+  const start = c.pos;
+  // "any card" is a card with no quality stated.
+  const what = c.words("any", "card") ? c.mark({ ref: "filter" as const, filter: c.mark({ cls: "card" as const }, start), count: { amount: "fixed" as const, value: 1 } }, start)
+    : parseCardExtraction(c);
   if (!what) return null;
   return [{ effect: "search", who, zones, for: what }];
 });

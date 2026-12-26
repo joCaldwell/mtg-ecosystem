@@ -515,7 +515,7 @@ fn dispatch_zones_and_cards(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Inst
             library::shuffle(cx, &e.who, &e.library)
         }
         E::CopyStackObject(e) => {
-            reads_only(s, &["what", "who", "count", "retarget"])?;
+            reads_only(s, &["what", "who", "count", "retarget", "copyExceptions"])?;
             copy_spell::lower(cx, e)
         }
         E::CopyCard(e) => {

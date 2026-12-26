@@ -3,7 +3,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::BoardSubject as At;
 use super::*;
-use crate::engine::tokens::{IdentityForm, TokenIdentity, TokenTemplate, token_copy_definition};
+use crate::engine::tokens::{
+    IdentityForm, TokenIdentity, TokenTemplate, shown_copy_exceptions, token_copy_definition,
+};
 use copiable_identity::ValuesKey;
 use mtg_contracts::kir::Until;
 use mtg_contracts::{PrintedAbilities, RememberedFact};
@@ -892,10 +894,9 @@ impl Export<'_> {
             || made_from.is_some_and(|copy| !copy.gained().is_empty() || merged(copy));
         // A token's own row gives the facts its exceptions changed.
         if matches!(kind, BoardPermanentKind::Copy { .. }) {
-            inexact |= copied.is_some_and(|copy| copy.shown_changes() != given.changes());
-            if let Some((card, token)) = origin {
-                let changes = crate::engine::tokens::token_copy_exceptions(self.txn, card, token)?;
-                inexact |= !changes.is_empty();
+            inexact |= copied.is_some_and(|copy| copy.changes() != given.changes());
+            if let Some((card, _)) = origin {
+                inexact |= !shown_copy_exceptions(self.txn, card, None, None)?.is_empty();
             }
         }
         // CR 707.8a: a board's token copy has every face of the card, which

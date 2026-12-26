@@ -1,6 +1,7 @@
 use super::super::branched::Branch;
 use super::super::resolution_triggers::{Performed, performed_by_you};
 use super::*;
+use crate::rules::card_result::Did;
 
 /// CR 608.2c: a block's closing "[if C,] repeat this process [N times]",
 /// which performs every earlier instruction of the block again.
@@ -453,8 +454,16 @@ fn peel_capped<'e>(
                 .enumerate()
                 .map(|(j, step)| (core_index, j, step)),
         );
-        printed_sentences.push(sentence);
-        let bindings = bindings.clone().filter(|_| !defined);
+        // CR 107.3: an X that one side of an "instead" defines.
+        let inside = defined_inside(sentence_steps, branch)?;
+        if inside.is_some() && bindings.is_some() {
+            return reject("self_replacement_x");
+        }
+        printed_sentences.push(inside.unwrap_or(sentence));
+        let bindings = match inside {
+            Some(side) => side.bindings.clone(),
+            None => bindings.clone().filter(|_| !defined),
+        };
         sentences.push(core_sentence(steps, bindings));
     }
     let mut sentences = crate::references::Copied::new(sentences);
@@ -819,27 +828,25 @@ pub(in crate::compose) fn reflexive_producer(
             let at = before.len().checked_sub(1)?;
             sole_action(before[at], governed).then_some((at, 0))
         }
-        Performed::ThisWay(verb) => action_this_way(before, verb),
+        Performed::ThisWay(did) => action_this_way(before, did),
     }
 }
 
-/// The sentence and step of the one action in `effects` that is `verb`, in
+/// The sentence and step of the one action in `effects` that is `did`, in
 /// a sentence without a condition (CR 608.2c).
-fn action_this_way(
-    effects: &[&ast::Sentence],
-    verb: ast::ObjectRelationEventResultEvent,
-) -> Option<(usize, usize)> {
+fn action_this_way(effects: &[&ast::Sentence], did: Did) -> Option<(usize, usize)> {
     use ast::ObjectRelationEventResultEvent as Event;
     let mut found = effects.iter().enumerate().flat_map(|(at, sentence)| {
         let steps = sentence.steps.iter().enumerate();
         steps.filter_map(move |(step, effect)| {
             let same = match effect {
-                ast::Effect::Discard(_) => Event::Discard,
-                ast::Effect::Exile(_) => Event::Exile,
-                ast::Effect::Mill(_) => Event::Mill,
-                ast::Effect::Sacrifice(_) => Event::Sacrifice,
+                ast::Effect::Discard(_) => Did::Event(Event::Discard),
+                ast::Effect::Exile(_) => Did::Event(Event::Exile),
+                ast::Effect::Mill(_) => Did::Event(Event::Mill),
+                ast::Effect::Sacrifice(_) => Did::Event(Event::Sacrifice),
+                ast::Effect::MoveZone(moved) => Did::Reached(moved.to.zone),
                 _ => return None,
-            } == verb;
+            } == did;
             same.then_some((at, step, sentence.condition.is_none()))
         })
     });
@@ -963,41 +970,48 @@ fn peel_step<'e>(
             }
             wraps[at].end = steps.len();
         }
-        // CR 601.2c: this program has only the side its cost chose.
-        ast::Effect::SelfReplacement(replacement)
-            if by_cost(replacement)
-                && let Some(holds) =
-                    branch.and_then(|branch| branch.decides(&replacement.condition)) =>
-        {
-            let sides = sides(replacement)?;
-            if sides.choice {
-                return reject("cost_program_shape");
-            }
-            for child in if holds {
-                sides.alternatives
-            } else {
-                sides.original
-            } {
-                let path = crate::references::step_path(child)
-                    .ok_or_else(|| unsupported("compose.control", "cost_program_shape"))?;
-                peel_step(child, &path, sentence, steps, wraps, groups, branch)?;
-            }
-        }
-        // CR 614.15: select the event before applying either alternative.
         ast::Effect::SelfReplacement(replacement) => {
             let Instead {
                 original,
-                alternatives,
+                alternative,
                 choice,
-                offered,
-            } = instead(replacement)?;
-            let split = start + original.len();
-            steps.extend(
-                original
-                    .into_iter()
-                    .chain(alternatives)
-                    .map(|step| (step.take_offer().1, step)),
-            );
+            } = sides(replacement, path)?;
+            let mut side = |side: Side<'e>| -> Result<(), Failure> {
+                let from = steps.len();
+                let at = wraps.len();
+                for (path, step) in &side.steps {
+                    peel_step(step, path, sentence, steps, wraps, groups, branch)?;
+                }
+                let end = steps.len();
+                let outer = |depth, kind| Wrap {
+                    sentence,
+                    last: sentence,
+                    start: from,
+                    end,
+                    depth,
+                    kind,
+                };
+                // Pushed before what encloses the same steps, outermost first.
+                let mut around = vec![outer(0, Kind::Branch)];
+                if let Some((path, stated)) = &side.sentence {
+                    around.extend(own_condition(path, stated)?.map(|kind| outer(0, kind)));
+                }
+                wraps.splice(at..at, around);
+                Ok(())
+            };
+            if by_cost(replacement) {
+                // CR 601.2c: this program has only the side its cost chose.
+                let holds = branch.and_then(|branch| branch.decides(&replacement.condition));
+                return match holds {
+                    _ if choice => reject("cost_program_shape"),
+                    Some(true) => side(alternative),
+                    Some(false) => side(original),
+                    None => reject("self_replacement_shape"),
+                };
+            }
+            // CR 614.15: select the event before applying either alternative.
+            side(original)?;
+            side(alternative)?;
             wraps.push(Wrap {
                 sentence,
                 last: sentence,
@@ -1008,22 +1022,8 @@ fn peel_step<'e>(
                     path: format!("{path}/condition"),
                     condition: &replacement.condition,
                     choice,
-                    offered,
                 },
             });
-            // Each printed branch of several steps is one sequence.
-            for (start, end) in [(start, split), (split, steps.len())] {
-                if end - start > 1 {
-                    wraps.push(Wrap {
-                        sentence,
-                        last: sentence,
-                        start,
-                        end,
-                        depth: 3,
-                        kind: Kind::Branch,
-                    });
-                }
-            }
         }
         _ if shown_choice(step, groups) => steps.push((step.clone(), step)),
         _ => {
@@ -1073,6 +1073,44 @@ fn peel_step<'e>(
         }
     }
     Ok(())
+}
+
+/// CR 608.2c: the condition one side of a self-replacement states for
+/// itself, in the sentence at `path`.
+fn own_condition<'e>(path: &str, stated: &'e ast::Sentence) -> Result<Option<Kind<'e>>, Failure> {
+    let Some(condition) = stated.condition.as_deref() else {
+        return Ok(None);
+    };
+    let kind =
+        (stated.condition_kind).ok_or_else(|| unsupported("compose.control", "condition_kind"))?;
+    let unless = kind == ast::SentenceConditionKind::Unless;
+    let path = format!("{path}/condition");
+    Ok(Some(match condition {
+        ast::Condition::Pays(condition) => {
+            if reads_x(&condition.cost) {
+                return reject("self_replacement_x");
+            }
+            Kind::Asks {
+                path,
+                condition,
+                unless,
+                otherwise: false,
+                x: None,
+            }
+        }
+        ast::Condition::HasDamageDealt(condition) => Kind::Accepts {
+            path,
+            condition,
+            unless,
+        },
+        _ if decision_read(condition).is_some() => return reject("self_replacement_shape"),
+        _ => Kind::Condition {
+            path,
+            condition,
+            unless,
+            otherwise: None,
+        },
+    }))
 }
 
 fn target_chooser(player: &ast::PlayerRef) -> bool {

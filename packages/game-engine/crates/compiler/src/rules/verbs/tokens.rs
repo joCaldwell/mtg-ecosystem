@@ -12,31 +12,33 @@ pub(super) fn lower(
     for_each: Option<&ast::ObjectFilter>,
 ) -> Result<Instruction, Failure> {
     let count = amount(cx, count, for_each)?;
-    let create = |cx: &mut StepCx<'_>, token, tapped, attacking| -> Result<Instruction, Failure> {
-        let make = |controller| Verb::CreateTokens {
-            controller,
-            parts: vec![kir::TokenPart { count, token }],
-            tapped,
-            attacking,
-            counters: vec![],
-            attached: None,
+    let create =
+        |cx: &mut StepCx<'_>, token, tapped, attacking, counters| -> Result<Instruction, Failure> {
+            let make = |controller| Verb::CreateTokens {
+                controller,
+                parts: vec![kir::TokenPart { count, token }],
+                tapped,
+                attacking,
+                counters,
+                attached: None,
+            };
+            let node = match who {
+                None => kir::Node::Do(make(PlayerExpr::you(cx.context))),
+                Some(actor) if links::owner_is_read(actor) => links::owner_acts(cx.vars, make),
+                Some(actor) => cx.acting(actor, None, |_, controller| {
+                    Ok(kir::Node::Do(make(controller)))
+                })?,
+            };
+            Ok(cx.act_node(node))
         };
-        let node = match who {
-            None => kir::Node::Do(make(PlayerExpr::you(cx.context))),
-            Some(actor) if links::owner_is_read(actor) => links::owner_acts(cx.vars, make),
-            Some(actor) => cx.acting(actor, None, |_, controller| {
-                Ok(kir::Node::Do(make(controller)))
-            })?,
-        };
-        Ok(cx.act_node(node))
-    };
     let ast::TokenSpec::CopyOf(copy) = token else {
         let (token, tapped, attacking) = recipe(cx, token)?;
-        return create(cx, token, tapped, attacking);
+        return create(cx, token, tapped, attacking, vec![]);
     };
     let ast::TokenSpecCopyOf {
         copy_of,
-        modifications,
+        copy_exceptions,
+        entry_exceptions,
         tapped,
         attacking,
         attacking_defender,
@@ -50,16 +52,12 @@ pub(super) fn lower(
         or_planeswalker_they_control.is_some(),
         blocking.is_some(),
     )?;
-    let exceptions = modifications
-        .iter()
-        .flatten()
-        .map(|change| {
-            token_copy_change(change, &|code| {
-                operand("token", format!("copy_of:except:{code}"))
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?
-        .concat();
+    let exceptions = copy_changes(copy_exceptions.iter().flatten(), &|code| {
+        operand("token", format!("copy_of:except:{code}"))
+    })?;
+    let counters = (entry_exceptions.iter().flatten())
+        .map(|item| copy_entry_counter(item, &mut |count| amount(cx, count, None)))
+        .collect::<Result<_, _>>()?;
     let copy = |cx: &mut StepCx<'_>, original| {
         create(
             cx,
@@ -69,6 +67,7 @@ pub(super) fn lower(
             },
             *tapped == Some(true),
             attacking,
+            counters,
         )
     };
     // CR 607.2a, 607.3: "the exiled card" reads each linked card.

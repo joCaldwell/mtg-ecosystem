@@ -336,6 +336,14 @@ fn resolve_nested_change(
                     .collect(),
             }
         }
+        // CR 608.2h, 702.1c: each variant once.
+        Change::KeywordsAmong { keyword, among } => {
+            let objects = match txn.evaluated_objects(task, among)? {
+                Resolved::Present(objects) => objects,
+                Resolved::Absent(_) => vec![],
+            };
+            continuous::keywords_among(txn, &objects, *keyword)?
+        }
         Change::Protection {
             from: mtg_contracts::kir::ProtectionFrom::Qualities(qualities),
             ..

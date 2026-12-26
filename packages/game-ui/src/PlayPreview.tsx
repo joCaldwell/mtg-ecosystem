@@ -6,11 +6,12 @@ import type { PlayCard } from './play-model.ts';
 import { limitedState, limitedText } from './play-badges.ts';
 import { PlayFaceView, useTextFace } from './PlayCardFace.tsx';
 import { PlayBadgeView, PlayDoors } from './PlayCardBadges.tsx';
+import { PlayLinks } from './PlayLinks.tsx';
 import { PlayEffectLines } from './PlayEffects.tsx';
 import { PlayArrowText } from './PlayArrow.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { FIT } from './play-fit.ts';
-import { boxAt, freeSpot, PREVIEW_W, roomUnder, type PreviewBox, type PreviewStage } from './preview-place.ts';
+import { boxAt, freeSpot, meets, PREVIEW_W, roomUnder, type PreviewBox, type PreviewStage } from './preview-place.ts';
 import { TableSleeve } from './TableLook.tsx';
 import effectStyles from './PlayEffects.module.css';
 import styles from './PlayPreview.module.css';
@@ -114,6 +115,52 @@ function placeBeside(lines: HTMLElement, { left, top, width, most, floor, bounds
   at(first.fits ? narrow : wide);
 }
 
+/** Keep whole rows above the hand and decision bar. A stage also reserves
+ * its choices. If the full list won't fit, try the existing side panel
+ * before counting the remaining cards. */
+function fitLinks(frame: HTMLElement, lines: HTMLElement, dock: PreviewDock) {
+  const list = lines.querySelector<HTMLElement>('[data-links]');
+  if (!list) return false;
+  const { top, floor, bounds, stage, width } = dock;
+  const end = Math.min(floor, bounds.bottom, stage ? roomUnder({ ...stage, words: [...stage.words, stage.group] }, boxAt(dock, width, 0)) : Infinity);
+  const rows = [...list.querySelectorAll<HTMLElement>('[data-link-row]')];
+  const more = list.querySelector<HTMLElement>('[data-link-more]')!;
+  const total = Number(list.dataset.links);
+  const count = () => {
+    more.hidden = rows.length === total;
+    more.textContent = more.hidden ? '' : `+${total - rows.length} more`;
+  };
+  if (stage?.over) { list.hidden = true; return false; }
+  list.hidden = false;
+  delete list.dataset.compact;
+  rows.forEach((row) => { row.hidden = false; });
+  count();
+  const table = frame.closest('[data-play-table]');
+  const avoid = [...table?.querySelectorAll('[data-play-card][data-candidate], [data-play-card][data-linked]') ?? []].map(el => el.getBoundingClientRect());
+  const clear = () => {
+    const box = list.getBoundingClientRect();
+    return !avoid.some(card => meets(box, card));
+  };
+  const fits = () => top + frame.offsetHeight <= end && clear();
+  if (fits()) return true;
+  list.dataset.compact = '';
+  if (fits()) return true;
+  if (!stage && !table?.querySelector('[data-play-prompt]')) {
+    placeBeside(lines, { ...dock, bounds: { ...bounds, bottom: end } });
+    if (!lines.hasAttribute('data-over') && clear()) return true;
+    delete lines.dataset.beside;
+    delete lines.dataset.over;
+    lines.removeAttribute('style');
+  }
+  while (rows.length > 1) {
+    rows.pop()!.hidden = true;
+    count();
+    if (fits()) return true;
+  }
+  list.hidden = true;
+  return false;
+}
+
 /** A large, readable view of the hovered or focused card, placed by PlayTable
  * at its fixed home. Counters and marks sit in a strip under the
  * image, then a block for each card merged under it and the attached cards' names as chips: pointing at either shows
@@ -186,12 +233,13 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, u
       delete under.dataset.beside;
       delete under.dataset.over;
       under.removeAttribute('style');
+      const linked = fitLinks(element, under, dock);
       const height = element.offsetHeight;
       if (focus === null) onMeasure?.(height);
       // Over other choices, the chips leave them the pointer.
       if (stage?.over) under.dataset.over = '';
       const end = stage ? roomUnder(stage, boxAt(dock, width, 0)) : bounds.bottom;
-      if (under.offsetHeight === 0 || (top + height <= end && besideAt.current !== place)) return;
+      if (linked || under.offsetHeight === 0 || (top + height <= end && besideAt.current !== place)) return;
       besideAt.current = place;
       if (!placeClear(under, dock, height - under.offsetHeight)) placeBeside(under, dock);
     };
@@ -235,6 +283,7 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, u
           {facts.length > 0 && <ul className={styles.facts}>
             {facts.map((fact, i) => <li key={i}>{factText(fact)}</li>)}
           </ul>}
+          {!under && current.links?.length ? <PlayLinks links={current.links} room={dock.floor - dock.bounds.top} /> : null}
           {statics.length > 0 && <ul className={effectStyles.statics}>
             {statics.map((effect) => <li key={effect.id}><PlayManaText text={staticLabel(effect.text)} />{' '}
               <span className={effectStyles.holds} data-on={effect.holds || undefined}>{effect.holds ? 'on now' : 'not on now'}</span>

@@ -2,6 +2,7 @@
 
 import type { Amount, CounterSpec, Effect, ObjectFilter, ObjectRef, PlayerRef, ReplacementEvent, ReplacementInstruction, Sentence, TokenSpec } from "../ast.ts";
 import type { Token } from "../lexer.ts";
+import { carryPrintedPlace } from "../printed/capture.ts";
 import { Cursor } from "./cursor.ts";
 import type { EffectContext } from "./effects.ts";
 import { parseAmount, parseCount, parseCounterSpec, parseObjectRef, parsePlayerRef } from "./refs.ts";
@@ -317,8 +318,8 @@ export function bindBody(body: Sentence[], event: ReplacementEvent): Sentence[] 
       return of && { ...ref, of };
     }
     if (ref.player === "that-player" || ref.player === "the-player" || ref.player === "they") {
-      if (isEventPlayer(ref, event)) return eventPlayer("actor");
-      if (event.event === "damage" && event.to?.length === 1 && "player" in event.to[0]) return eventPlayer("recipient");
+      if (isEventPlayer(ref, event)) return carryPrintedPlace(ref, eventPlayer("actor"));
+      if (event.event === "damage" && event.to?.length === 1 && "player" in event.to[0]) return carryPrintedPlace(ref, eventPlayer("recipient"));
       return null;
     }
     return ref;
@@ -348,6 +349,16 @@ export function bindBody(body: Sentence[], event: ReplacementEvent): Sentence[] 
     }
     return amount;
   };
+  // "Sacrifice that many permanents", "exiles that many cards from the top of
+  // their library": only how many, and the acting player's own library, come
+  // from the event.
+  const bindCounted = (ref: ObjectRef): ObjectRef | null => {
+    if (ref.ref !== "filter") return null;
+    const { zone, ...filter } = ref.filter;
+    const own = zone && !Array.isArray(zone) && "owner" in zone && zone.owner === "their" ? { ...zone, owner: undefined } : zone;
+    const count = bindAmount(ref.count);
+    return count && !containsAnaphor(filter) && !containsAnaphor(own) ? { ...ref, count } : null;
+  };
   const output: Sentence[] = [];
   for (const sentence of body) {
     if (sentence.condition || sentence.otherwise || sentence.bindings) return null;
@@ -368,6 +379,11 @@ export function bindBody(body: Sentence[], event: ReplacementEvent): Sentence[] 
           steps.push({ ...step, what }); break;
         }
         case "exile": case "return-to-hand": case "move-zone": case "reveal": {
+          if (event.event === "damage" && step.effect === "exile" && !free) {
+            const what = bindCounted(step.what), who = step.who && bindPlayer(step.who);
+            if (!what || step.who && !who) return null;
+            steps.push({ ...step, what, ...(who && { who }) }); quantityStillUnambiguous = false; break;
+          }
           if (event.event !== "move-zone" && event.event !== "destroy" && event.event !== "discard") { if (!free) return null; steps.push(step); quantityStillUnambiguous = false; break; }
           const what = bindObject(step.what);
           if (!what) return null;
@@ -380,6 +396,12 @@ export function bindBody(body: Sentence[], event: ReplacementEvent): Sentence[] 
           for (const ref of step.what) { const bound = bindObject(ref); if (!bound) return null; what.push(bound); }
           steps.push({ ...step, what }); break;
         }
+        case "sacrifice": {
+          if (free) { steps.push(step); quantityStillUnambiguous = false; break; }
+          const what = bindCounted(step.what), who = bindPlayer(step.who);
+          if (!what || !who) return null;
+          steps.push({ ...step, who, what }); quantityStillUnambiguous = false; break;
+        }
         case "create-token":
           // Replacing a token's characteristics must retain the originating
           // creation modifiers. The dedicated token production owns it.
@@ -391,13 +413,13 @@ export function bindBody(body: Sentence[], event: ReplacementEvent): Sentence[] 
         case "draw": case "gain-life": case "lose-life": case "mill":
           { const amount = bindAmount(step.amount); if (!amount) return null;
             const who = bindPlayer(step.who); if (!who) return null;
-            steps.push({ ...step, who, amount }); quantityStillUnambiguous = false; } break;
+            steps.push({ ...step, who, amount }); quantityStillUnambiguous &&= amount === eventQuantity; } break;
         case "put-counters":
           if (event.event !== "move-zone" && event.event !== "draw" && event.event !== "damage") { if (!free) return null; steps.push(step); quantityStillUnambiguous = false; break; }
           { const on = bindObject(step.on); if (!on) return null;
             const count = bindAmount(step.count); if (!count) return null;
             const who = step.who && bindPlayer(step.who); if (step.who && !who) return null;
-            steps.push({ ...step, on, count, ...(who && { who }) }); quantityStillUnambiguous = false; } break;
+            steps.push({ ...step, on, count, ...(who && { who }) }); quantityStillUnambiguous &&= count === eventQuantity; } break;
         default:
           if (!free) return null;
           steps.push(step); quantityStillUnambiguous = false;

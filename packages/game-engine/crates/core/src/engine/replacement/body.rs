@@ -218,24 +218,25 @@ pub(in crate::engine) fn of_mana_trigger(
     ))
 }
 
-/// One event a prevention's body reads: the simultaneous hits one effect
-/// applied to, or those from one source or to one recipient.
-struct Prevented<'a> {
+/// One event the body of a damage effect reads: the simultaneous hits one
+/// effect applied to, or those from one source or to one recipient, and how
+/// much of them it prevented or replaced.
+struct Averted<'a> {
     effect: EffectKey,
     hits: Vec<(&'a effects::PreparedDamage, DamageRecipient)>,
     amount: Quantity,
 }
 
-/// CR 615.5, 615.13: the bodies of the prevention effects applied to one
-/// damage event, each once for each event it reads, with all the damage
-/// prevented there, in the order the effects were applied (CR 616.1). CR
+/// CR 614.6, 615.5, 615.13: the bodies of the effects that prevented or
+/// replaced damage of one event, each once for each event it reads, with all
+/// the damage it prevented or replaced there, in the order the effects were applied (CR 616.1). CR
 /// 615.12: one that could prevent nothing still does what else it says.
 /// Read before the event uses the effects up.
 pub(in crate::engine) fn damage_bodies(
     txn: &RulesTxn,
     group: &effects::DamageGroup,
 ) -> Result<Vec<StackInstance>, String> {
-    let mut events: Vec<Prevented> = Vec::new();
+    let mut events: Vec<Averted> = Vec::new();
     for (hit, to, a) in group.received() {
         let key = ReplacementKey::Effect { effect: a.effect };
         let Some(applied) = applied_replacement(txn, &key)? else {
@@ -247,7 +248,11 @@ pub(in crate::engine) fn damage_bodies(
         if applied.replacement.then.is_none() {
             continue;
         }
-        let same = |of: &Prevented| {
+        let averted = match applied.replacement.change {
+            EventChange::Nothing => &a.before,
+            _ => &a.prevented,
+        };
+        let same = |of: &Averted| {
             of.effect == a.effect
                 && of.hits.iter().all(|(other, recipient)| {
                     (!event.each_source || other.source.object == hit.source.object)
@@ -257,17 +262,17 @@ pub(in crate::engine) fn damage_bodies(
         match events.iter_mut().find(|of| same(of)) {
             Some(of) => {
                 of.hits.push((hit, to));
-                of.amount.add(&a.prevented);
+                of.amount.add(averted);
             }
-            None => events.push(Prevented {
+            None => events.push(Averted {
                 effect: a.effect,
                 hits: vec![(hit, to)],
-                amount: a.prevented.clone(),
+                amount: averted.clone(),
             }),
         }
     }
     let mut bodies = Vec::new();
-    for Prevented {
+    for Averted {
         effect,
         hits,
         amount,

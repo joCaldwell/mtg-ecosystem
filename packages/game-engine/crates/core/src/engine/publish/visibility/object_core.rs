@@ -408,15 +408,13 @@ fn object_core(
     // what a copy effect it has now reads, or a token or spell copy's saved
     // card.
     let copied_oracle_id = txn.object_copied_oracle_id(object)?;
-    // CR 707.9: a copy effect's exceptions, or a token copy's inherited
-    // and own ones.
-    let copy_exceptions = match txn.effective_copy(object) {
-        Some(copy) => copy.shown_changes(),
-        None => match txn.state.rules.tokens.get(&object.id.card) {
-            Some(token) => tokens::token_copy_exceptions(txn, object.id.card, token)?,
-            None => vec![],
-        },
-    };
+    // CR 707.9: a copy's own exceptions and the ones it inherited.
+    let copy_exceptions = tokens::shown_copy_exceptions(
+        txn,
+        object.id.card,
+        object.face_down,
+        txn.effective_copy(object),
+    )?;
     let token = if let Some(token) = txn
         .state
         .rules
@@ -478,7 +476,18 @@ fn object_core(
     {
         mana_text = None;
     }
-    let copy_exceptions = mtg_view::VisibleCopyExceptions::from_kir(&copy_exceptions);
+    let written = (copy_exceptions.iter())
+        .filter_map(|change| Some(change.ability()?.1.to_owned()))
+        .collect();
+    let mut copy_exceptions = mtg_view::VisibleCopyExceptions::from_kir(&copy_exceptions);
+    if let Some(exceptions) = &mut copy_exceptions {
+        exceptions.added_abilities = written;
+    }
+    if let Some(exceptions) = &mut copy_exceptions
+        && (exceptions.name.as_ref()).is_some_and(|name| *name != definition.name)
+    {
+        exceptions.copied_name = Some(definition.name.clone());
+    }
     // CR 708.2a, 707.9a: both reads use the face-down values or the
     // copied face with its exceptions, even for a viewer who knows the card.
     let (keywords, protection_qualities, keyword_changes) = if object.zone == Zone::Battlefield {

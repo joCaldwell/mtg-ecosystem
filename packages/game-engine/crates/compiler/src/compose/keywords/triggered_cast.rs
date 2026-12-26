@@ -9,6 +9,7 @@ fn cast_copies(copier: PlayerExpr, count: Amount) -> kir::Node {
         copier,
         count,
         may_retarget: true,
+        exceptions: vec![],
     })
 }
 

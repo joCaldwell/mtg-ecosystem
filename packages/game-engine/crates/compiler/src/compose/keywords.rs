@@ -115,7 +115,7 @@ fn source_copy(
     count: Amount,
     tapped: bool,
     attacking: Option<kir::AttackEntry>,
-    exceptions: Vec<kir::CopyException>,
+    exceptions: Vec<kir::CopyChange>,
 ) -> kir::Node {
     kir::Node::Do(Verb::CreateTokens {
         controller: PlayerExpr::you(context),

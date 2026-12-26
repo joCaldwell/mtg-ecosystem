@@ -64,12 +64,7 @@ impl VerbDesc for Tokens {
                                 &[RefKind::Object, RefKind::Pool],
                                 "copy original",
                             )?;
-                            // CR 707.9b: each exception changes a characteristic
-                            // the token keeps; "this ability" (CR 707.9a) is a
-                            // resolving copy's alone.
-                            if !exceptions.iter().all(CopyException::valid_change) {
-                                return Err(KirError::Type("token copy exception".into()));
-                            }
+                            copied(exceptions)?;
                         }
                     }
                 }
@@ -345,8 +340,10 @@ impl Walk<'_, '_> {
                 if self.env.context == Context::Triggered
                     && self.env.source_zone == FunctioningZone::Battlefield
                     && self.env.event.is_some_and(|event| {
+                        // CR 400.7d: or the card it became where it went.
                         event.supplies_battlefield_object(*role)
-                            || role.departed() && event.supplies_object(*role)
+                            || (role.departed() || *role == EventObjectRole::ZoneChangeSuccessor)
+                                && event.supplies_object(*role)
                     }) =>
             {
                 copy_original(OriginalDomain::Reference)
@@ -532,4 +529,12 @@ fn indestructible(recipe: &TokenRecipe) -> Option<Capability> {
         .keywords
         .has(KeywordAbility::Indestructible)
         .then_some(Capability::IndestructibleV1)
+}
+
+/// CR 707.9a-d: the exceptions of a token copy or a copy on the stack. "This
+/// ability" (CR 707.9a) is a permanent's that becomes a copy alone.
+pub(super) fn copied(exceptions: &[CopyChange]) -> Result<(), KirError> {
+    (exceptions.iter())
+        .try_for_each(|change| change.admitted(false))
+        .map_err(|refused| KirError::Type(format!("copy exception: {refused}")))
 }

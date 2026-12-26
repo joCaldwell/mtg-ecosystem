@@ -2,10 +2,11 @@
 // spell/ability. CR 608.2c, 614.15 and 616.1a distinguish these from later
 // ordinary actions and from continuous event replacements.
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-import type { Condition, Effect, Sentence } from "../ast.ts";
+import type { Condition, DamageTarget, Effect, Sentence } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { Cursor } from "./cursor.ts";
 import { parseAmount, parseCondition, parseObjectRef, parsePlayerRef } from "./refs.ts";
+import { parseEntryState } from "./token-spec.ts";
 
 type BodyParser = (c: Cursor) => Sentence[] | null;
 
@@ -42,7 +43,7 @@ const LASTING = new Set<Effect["effect"]>(["pump", "set-pt", "gain-abilities", "
 
 /** Index of this sentence's final period (or end of input); -1 when a
  * quotation is left open. */
-function sentenceEnd(c: Cursor): number {
+export function sentenceEnd(c: Cursor): number {
   let end = c.pos;
   let quoted = false;
   while (end < c.tokens.length) {
@@ -60,7 +61,7 @@ function oneSentence(tokens: Token[], parseBody: BodyParser): boolean {
   return parsed?.length === 1 && body.done();
 }
 
-const isInstead = (token: Token | undefined): boolean => token?.kind === "word" && !token.possessive && token.value === "instead";
+export const isInstead = (token: Token | undefined): boolean => token?.kind === "word" && !token.possessive && token.value === "instead";
 
 /** Abbreviated replacements restate only what changes. The unstated parts
  * are those of the replaced instruction itself, never a new selection:
@@ -85,10 +86,8 @@ function parseAbbreviatedEffect(c: Cursor, original: Effect): Effect | null {
     const amount = parseAmount(c);
     if (!amount || c.word("damage") === null) return null;
     // An explicitly repeated recipient must be the original announced one.
-    if (!c.done() && !(original.to.to === "object" && original.to.ref.ref === "any-target"
-        && !original.to.ref.count && !original.to.ref.other && !original.to.ref.excluding
-        && !original.to.ref.chosenBy && !original.to.ref.random && c.words("to", "that", "permanent", "or", "player") && c.done())) return null;
-    return { effect: "damage", source, amount, to: structuredClone(original.to) };
+    const to = c.done() ? structuredClone(original.to) : parseSameRecipients(c, original.to);
+    return to && c.done() ? { effect: "damage", source, amount, to } : null;
   }
   // "Prevent the next 6 damage this way instead" (Pollen Remedy): the same
   // shield, recipients and division with a different budget.
@@ -106,9 +105,34 @@ function parseAbbreviatedEffect(c: Cursor, original: Effect): Effect | null {
     if (c.word("create") === null) return null;
     const count = parseAmount(c);
     if (!count || !c.words("of", "those", "tokens")) return null;
-    return { ...structuredClone(original), count };
+    const replaced = { ...structuredClone(original), count };
+    // "two of those tokens that are tapped and attacking"
+    if (c.words("that", "are")) {
+      const state = parseEntryState(c, false);
+      if (!state) return null;
+      Object.assign(replaced.token, state);
+    }
+    return replaced;
   }
   return null;
+}
+
+/** The original's announced recipients, named again: "that permanent or
+ * player", "those permanents and/or players". Damage to a group is printed as
+ * dealt to each of it or as divided among it, whichever the original did
+ * (CR 601.2d). */
+function parseSameRecipients(c: Cursor, original: DamageTarget): DamageTarget | null {
+  const group = original.to === "divided" ? original.among : original.to === "object" ? original.ref : null;
+  if (group?.ref !== "any-target") return null;
+  if (original.to === "object" && !group.count) {
+    return !group.other && !group.excluding && !group.chosenBy && !group.random
+      && c.words("to", "that", "permanent", "or", "player") ? structuredClone(original) : null;
+  }
+  const divided = c.words("divided", "as", "you", "choose", "among");
+  if (!divided && !c.words("to", "each", "of")) return null;
+  if (!c.words("those", "permanents", "and") || !c.punct("/") || !c.words("or", "players")) return null;
+  const among = structuredClone(group);
+  return divided ? { to: "divided", among } : { to: "object", ref: among };
 }
 
 const SINGLE_EXCLUDED = ["self-replacement", "simultaneous", "optional-group", "modal", "create-delayed-trigger", "create-replacement"];
@@ -128,9 +152,18 @@ export function withSelfReplacement(previous: Sentence, replacement: Effect): Se
  * while a trailing "X instead" names one action and so only replaces a
  * sentence with a single instruction. An otherwise branch stays unsupported.
  * "X instead if C" states the same replacement with its condition last. */
-export function parseSelfReplacement(c: Cursor, previous: Sentence, parseBody: BodyParser): Effect | null {
+export function parseSelfReplacement(c: Cursor, replaced: Sentence | Sentence[], parseBody: BodyParser): Effect | null {
   return c.attempt(c => {
-    if (previous.otherwise) return null;
+    // A separate paragraph's "If C, instead X" replaces the whole ability
+    // (Infernal Tutor), which then must state nothing but instructions.
+    const all = Array.isArray(replaced) ? replaced : [replaced];
+    if (all.some(sentence => sentence.otherwise)) return null;
+    if (all.length > 1 && all.some(sentence => sentence.condition || sentence.bindings)) return null;
+    // "If you do, X. If C, Y instead." (Emiel the Blessed): without the
+    // action there is no X to replace, so Y stands inside the same "if".
+    const inside = all.length === 1 && all[0].condition?.condition === "you-do" && all[0].conditionKind === "if";
+    const previous: Sentence = inside ? { steps: all[0].steps, ...(all[0].bindings ? { bindings: all[0].bindings } : {}) }
+      : all.length === 1 ? all[0] : { steps: all.flatMap(sentence => sentence.steps) };
     const lone = previous.steps.length === 1 ? previous.steps[0] : undefined;
     // "You may X. If C, instead you may Y." (Court of Bounty): your optional
     // instruction is replaced by your own optional alternative; declining Y
@@ -190,6 +223,8 @@ export function parseSelfReplacement(c: Cursor, previous: Sentence, parseBody: B
       bodyStart = c.pos;
       bodyTokens = c.tokens.slice(c.pos, at);
     }
+    if (inside && !single) return null;
+    if (all.length > 1 && !leadingInstead) return null;
     if (!single && !leadingInstead && (!lone || lone.effect === "simultaneous")) return null;
     // The body keeps the ability's earlier tokens as left context, so "that
     // type" still finds the "Choose a creature type" it names (Haunting Voyage).
@@ -275,7 +310,7 @@ export function parseSelfReplacement(c: Cursor, previous: Sentence, parseBody: B
     // target branch. No supported wording establishes that choice at casting.
     if (replacementChoice && targetPolicy !== "retain-original") return null;
     c.pos = end < c.tokens.length ? end + 1 : end;
-    return { effect: "self-replacement", original: single ?? { sequence: [{ ...previous }] }, condition,
+    return { effect: "self-replacement", original: single ?? { sequence: all.map(sentence => ({ ...sentence })) }, condition,
       instead: wholeInstead ? { sequence: [wholeInstead] } : instead, targetPolicy, ...(replacementChoice ? { replacementChoice } : {}) };
   });
 }

@@ -36,7 +36,7 @@ fn instance(grant: &ast::GainedAbility) -> Result<&ast::KeywordInstance, Failure
     if grant.protection_attachment_exception.is_some() {
         return Err(operand("granted_protection", "attachment-exception"));
     }
-    if grant.cost_definition.is_some() {
+    if grant.cost_definition.is_some() || grant.variants_among.is_some() {
         return Err(step("gain-abilities", "qualified_keyword"));
     }
     Ok(&grant.keyword)
@@ -64,6 +64,7 @@ pub(super) fn lower(
                 keyword: Box::new(keyword.clone()),
                 protection_attachment_exception: None,
                 cost_definition: None,
+                variants_among: None,
             }));
             lower(cx, what, &abilities, duration)
         });
@@ -139,6 +140,25 @@ pub(super) fn lower(
     for ability in abilities {
         if let ast::GainedAbility::Quoted(grant) = ability {
             quoted.extend(quoted_grant(&grant.ability)?);
+        } else if let ast::GainedAbility::Keyword(grant) = ability
+            && let Some(among) = &grant.variants_among
+        {
+            // CR 702.1c: each variant the tested objects have.
+            let keyword = keywords::alone(&grant.keyword)
+                .ok_or_else(|| step("gain-abilities", "parameterized_keyword"))?;
+            let zone = among.zone.as_deref();
+            let zone = match zone.is_some_and(crate::compose::costs::your_graveyard) {
+                true => kir::ZoneExpr::Graveyard {
+                    of: PlayerExpr::you(cx.context),
+                },
+                false if zone.is_none() => kir::ZoneExpr::Battlefield,
+                false => return Err(operand("granted_ability", "variants:zone")),
+            };
+            let filter = cx.zoned(among)?;
+            quoted.push(kir::Change::KeywordsAmong {
+                keyword,
+                among: SetExpr::Matching { zone, filter },
+            });
         } else if let ast::GainedAbility::Keyword(grant) = ability
             && grant.keyword.keyword == "protection"
             && let Some(from) = &grant.keyword.from

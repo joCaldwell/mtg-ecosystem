@@ -82,8 +82,9 @@ impl DamageEvent {
         }
     }
 
-    /// CR 615.5: what else a prevention effect does, read as a trigger on
-    /// the damage it prevented would read it: one source or one recipient
+    /// CR 614.6, 615.5: what else a prevention effect does, or what happens
+    /// instead of the damage, read as a trigger on prevented damage would
+    /// read it: one source or one recipient
     /// only when each damage it reads together has the same.
     pub(in crate::kir) fn prevented(&self) -> EventPattern {
         let facts = |scope: &Scope| match scope {
@@ -225,17 +226,19 @@ pub(super) fn validate_damage_replacement(
                 !matches!(change, crate::QuantityModification::Subtract { .. })
                     && change.validate().is_ok()
             }
+            // CR 614.6: what happens instead, for each recipient.
+            EventChange::Nothing => replacement.then.is_some() && event.each_recipient,
             _ => false,
         }
     {
         return Ok(false);
     }
-    // CR 615.5: only a prevention says what else happens, and only that
-    // reads its damage apart.
+    // CR 614.6, 615.5: only a prevention or what replaces the damage
+    // entirely says what else happens, and only that reads its damage apart.
     if replacement.then.is_none() {
         return Ok(!event.each_source && !event.each_recipient);
     }
-    if !matches!(change, EventChange::Prevent { .. }) {
+    if !matches!(change, EventChange::Prevent { .. } | EventChange::Nothing) {
         return Ok(false);
     }
     super::super::tiers::validate_body(replacement, zone)

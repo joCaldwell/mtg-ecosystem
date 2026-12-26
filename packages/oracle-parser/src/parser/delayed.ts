@@ -10,10 +10,10 @@ import { Cursor } from "./cursor.ts";
 import type { EffectContext } from "./effects.ts";
 import { parseTrigger, parseTriggerLimit } from "./triggers.ts";
 import { parseActivationRules } from "./restrictions.ts";
-import { isPluralPlayerRef, parseComparison, parseCondition, parseCounterSpec, parseFilter, parseObjectRef, parsePlayerRef } from "./refs.ts";
+import { isPluralPlayerRef, parseAmount, parseComparison, parseCondition, parseCounterSpec, parseFilter, parseObjectRef, parsePlayerRef, parseZoneRef } from "./refs.ts";
 import { parseReflexiveOutcome } from "./event-outcomes.ts";
 import { parseTurnLinkedTrigger } from "./temporal.ts";
-import { isCopyRetargetContinuation, prepareStackCopyInput, type StackCopyInputProof } from "./stack-copy.ts";
+import { foldCopyRetarget, isCopyRetargetContinuation, parseChooseNewTargets, prepareStackCopyInput, type StackCopyInputProof } from "./stack-copy.ts";
 
 type BodyParser = (c: Cursor, ctx: EffectContext) => Sentence[] | null;
 
@@ -48,6 +48,11 @@ function hasSupportedContinuations(sentences: Sentence[], reflexive = false): bo
       const what = after.permission.what;
       if (what.ref === "it" || (what.ref === "that" && what.filter.cls === "card")) continue;
     }
+    // "... gain control of that creature until end of turn. Untap it. It gains
+    // haste until end of turn.": what is taken is untapped and hasty then.
+    const taken = sentences.slice(0, i).filter(sentence => sentence.steps[0].effect !== "untap").at(-1);
+    if (taken?.steps[0].effect === "gain-control" && taken.steps[0].duration
+      && (after.effect === "untap" && after.what.ref === "it" || after.effect === "gain-abilities" && "ref" in after.what && after.what.ref === "it" && !hasNode(after, node => node.gained === "quoted"))) continue;
     // "You may cast X. If that spell would be put into a graveyard, exile it
     // instead.": the replacement watches the spell the cast instruction makes.
     if (before.effect === "play-card" && before.instruction.action === "cast" && after.effect === "create-replacement"
@@ -265,11 +270,36 @@ function hasTarget(value: unknown): boolean {
   return Object.values(node).some(hasTarget);
 }
 
+/** CR 603.4, 603.12: the "if" right after "When you do" governs the whole
+ * ability, so what goes on about its target stands under the same test:
+ * Earthbender Ascension, "... put a +1/+1 counter on target creature you
+ * control. It gains trample until end of turn." */
+function underOneCondition(effects: Sentence[]): void {
+  const [first] = effects;
+  if (!first.condition || first.conditionKind !== "if" || first.conditionPosition || first.otherwise) return;
+  const { condition: _condition, conditionKind: _kind, ...plain } = first;
+  while (effects.length > 1 && continuesReflexiveBody({ ...plain, steps: first.steps }, effects[1])) first.steps.push(...effects.splice(1, 1)[0].steps);
+}
+
 function parseBodyBeforeActivationRules(c: Cursor, ctx: EffectContext, parseBody: BodyParser, stackCopyInput?: StackCopyInputProof, reflexive = false): Sentence[] | null {
   // An enclosing proof is never inherited: a delayed header may establish a
   // fresh local occurrence, while a reflexive body has no such event input.
-  const effects = parseBody(c, { modalOptions: ctx.modalOptions, stackCopyInput });
+  const from = c.pos;
+  let effects = parseBody(c, { modalOptions: ctx.modalOptions, stackCopyInput });
   if (!effects) return null;
+  // Time to Feed: a sentence whose subject is a new target is not about what
+  // the delayed ability did, so it is an instruction of its own.
+  const own = reflexive || hasSupportedContinuations(effects) ? -1 : c.tokens.findIndex((token, at) => at > from && token.kind === "word" && !token.possessive
+    && token.value === "target" && c.tokens[at - 1].kind === "punct" && (c.tokens[at - 1] as { value: string }).value === ".");
+  if (own > 0) {
+    const bounded = new Cursor(c.tokens.slice(0, own));
+    bounded.pos = from;
+    effects = parseBody(bounded, { modalOptions: ctx.modalOptions, stackCopyInput });
+    if (!effects || !bounded.done() || !hasSupportedContinuations(effects)) return null;
+    c.pos = own - 1;
+    return effects;
+  }
+  if (reflexive) underOneCondition(effects);
   if (!hasSupportedContinuations(effects, reflexive)) return c.fail("explicit dependency between delayed-body sentences");
   if (c.done()) return effects;
   const tailStart = c.pos;
@@ -301,6 +331,7 @@ function parseDelayedTrigger(c: Cursor): DelayedHeader | null {
       return token?.kind === "word" && !token.possessive && token.value === value;
     };
     let nextIndex = -1;
+    let nextWords = 1;
     if (word(0, "at") && word(1, "the") && word(2, "beginning") && word(3, "of")) {
       if (word(4, "next")) nextIndex = 4;
       // "their next upkeep": that player's (symbolic "they") next one.
@@ -315,6 +346,8 @@ function parseDelayedTrigger(c: Cursor): DelayedHeader | null {
         if (token.kind === "punct" && token.value === ",") break;
         const next = tokens[i + 1];
         if (word(i, "next") && next?.kind === "word" && verbs.has(next.value)) { nextIndex = i; break; }
+        // "when you cast your next instant or sorcery spell this turn".
+        if ((word(i, "cast") || word(i, "activate")) && word(i - 1, "you") && word(i + 1, "your") && word(i + 2, "next")) { nextIndex = i + 1; nextWords = 2; break; }
       }
     }
 
@@ -324,12 +357,15 @@ function parseDelayedTrigger(c: Cursor): DelayedHeader | null {
     let trigger: Trigger | null;
     if (nextIndex < 0) trigger = parseTrigger(c);
     else {
-      const withoutNext = tokens.filter((_, index) => index !== nextIndex);
+      // "... and you skip your next draw step" is another instruction.
+      const joined = tokens.findIndex((_, index) => word(index, "and") && word(index + 1, "you"));
+      const header = joined < 0 ? tokens : tokens.slice(0, joined);
+      const withoutNext = header.filter((_, index) => index < nextIndex || index >= nextIndex + nextWords);
       const eventCursor = new Cursor(withoutNext);
       trigger = parseTrigger(eventCursor);
       if (!trigger || eventCursor.pos <= nextIndex || (word(0, "at") && trigger.trigger !== "phase"))
         return c.fail("explicit next delayed trigger");
-      c.pos = start + eventCursor.pos + 1;
+      c.pos = start + eventCursor.pos + nextWords;
     }
     if (!trigger) return null;
     const duration: Duration | undefined = c.words("this", "turn") ? { duration: "this-turn" }
@@ -346,12 +382,14 @@ function parseFollowingCastEntryReplacement(c: Cursor, header: DelayedHeader): E
   return c.attempt(c => {
     const { trigger } = header;
     if (trigger.trigger !== "cast" || trigger.who.player !== "you" || "ref" in trigger.what ||
-      trigger.what.cls !== "spell" || trigger.what.types?.length !== 1 || trigger.what.types[0] !== "creature" ||
+      trigger.what.cls !== "spell" || !trigger.what.types?.includes("creature") ||
       trigger.what.anyOf || trigger.what.allOf || header.occurrence !== "next" || !header.nextOnly ||
       header.duration?.duration !== "this-turn" ||
-      !c.words("that", "creature", "enters", "with") || !c.word("a", "an") || !c.word("additional")) return null;
+      !(c.words("that", "creature", "enters", "with") || c.words("it", "enters", "with"))) return null;
+    const count = c.word("an") !== null ? { amount: "fixed" as const, value: 1 } : parseAmount(c);
+    if (count?.amount !== "fixed" || c.word("additional") === null) return null;
     const counter = parseCounterSpec(c);
-    if (!counter || !c.words("counter", "on", "it")) return null;
+    if (!counter || c.word("counter", "counters") === null || !c.words("on", "it")) return null;
     c.punct(".");
     if (!c.done()) return null;
     return { effect: "create-delayed-trigger", ...header, targets: "delayed-ability",
@@ -360,10 +398,32 @@ function parseFollowingCastEntryReplacement(c: Cursor, header: DelayedHeader): E
           what: { ref: "trigger-event-object", event: "cast" } },
         occurrence: "next",
         replace: { replacement: "entry-modifiers", modifiers: {
-          counters: [{ count: { amount: "fixed", value: 1 }, counter, additional: true }],
+          counters: [{ count, counter, additional: true }],
         } },
       } }] }],
     };
+  });
+}
+
+/** CR 603.7: "copy the next spell you cast this turn when you cast it" is
+ * "when you next cast a spell this turn, copy that spell". */
+function parseCopyOfNext(c: Cursor): Effect | null {
+  return c.attempt(c => {
+    if (!c.words("copy", "the", "next")) return null;
+    const filter = parseFilter(c);
+    if (!filter) return null;
+    const { cast, ...what } = filter;
+    const verb = cast ? "cast" : c.words("you", "activate") ? "activate" : null;
+    if (cast && (cast.from || cast.by.player !== "you") || what.cls !== (cast ? "spell" : "ability") || !verb
+      || !c.words("this", "turn", "when", "you", verb, "it")) return null;
+    const you = { player: "you" } as const;
+    const copied: Effect = { effect: "copy-stack-object", what: { ref: "that", filter: { cls: what.cls } }, who: you, count: { amount: "fixed", value: 1 } };
+    const retargeted = c.attempt(c => {
+      const after = c.punct(".") ? parseChooseNewTargets(c) : null;
+      return after && foldCopyRetarget(copied, after);
+    });
+    return { effect: "create-delayed-trigger", trigger: { trigger: verb, who: you, what }, occurrence: "next", duration: { duration: "this-turn" },
+      nextOnly: true, effects: [{ steps: [retargeted ?? copied] }], targets: "delayed-ability" };
   });
 }
 
@@ -372,6 +432,8 @@ function parseFollowingCastEntryReplacement(c: Cursor, header: DelayedHeader): E
  * runtime cycle with effects.ts; only the nested body's context is mutable. */
 export function parseDelayedPrefix(c: Cursor, ctx: EffectContext, parseBody: BodyParser): Effect[] | null {
   return c.attempt(c => {
+    const copy = parseCopyOfNext(c);
+    if (copy) return [copy];
     const reflexive = c.words("when", "you", "do") ? true
       : c.words("when", "you", "don't") ? false : null;
     if (reflexive !== null) {
@@ -390,7 +452,7 @@ export function parseDelayedPrefix(c: Cursor, ctx: EffectContext, parseBody: Bod
     }
 
     const outcome = c.attempt(c => c.word("when") !== null
-      ? parseReflexiveOutcome(c, { parseComparison, parseFilter, parseObjectRef, parsePlayerRef }) : null);
+      ? parseReflexiveOutcome(c, { parseComparison, parseFilter, parseObjectRef, parsePlayerRef, parseZoneRef }) : null);
     if (outcome) {
       if (!c.punct(",")) return null;
       const effects = parseBodyBeforeActivationRules(c, ctx, parseBody);
@@ -464,11 +526,22 @@ export function parseDelayedSuffix(c: Cursor, effects: Effect[]): Effect[] | nul
     if (effects.length === 0) return null;
     const header = parseDelayedTrigger(c);
     if (!header) return null;
-    // Qualified trailing conditions and durations must not be partially
-    // accepted as an unconditional next-occurrence trigger.
+    // "Sacrifice it at the beginning of the next end step if it has mana
+    // value 3 or less": the later instruction is tested as it is carried out
+    // (CR 603.7c), not as the trigger is made.
+    const test = c.attempt((c): Pick<Sentence, "condition" | "conditionKind"> | null => {
+      const condition = c.word("if") === null ? null : parseCondition(c);
+      return condition && { condition, conditionKind: "if" };
+    });
+    // Other qualifiers must not be partially accepted as an unconditional
+    // next-occurrence trigger.
     if (c.isWord("if", "unless", "this", "during", "until"))
       return c.fail("unqualified delayed trigger");
-    if (!c.done() && !c.isPunct(".")) return c.fail("end of delayed instruction");
+    // "... at the beginning of the next end step and you skip your next draw
+    // step": a clause with a subject of its own, done now.
+    const next = c.peek(1);
+    const joined = c.isWord("and") && next?.kind === "word" && !next.possessive && next.value === "you";
+    if (!c.done() && !c.isPunct(".") && !joined) return c.fail("end of delayed instruction");
     const following = c.peek(1);
     // "If X would …, … instead." is a replacement effect of its own (CR
     // 614.1a); it cannot be a condition or continuation of this instruction.
@@ -485,10 +558,10 @@ export function parseDelayedSuffix(c: Cursor, effects: Effect[]): Effect[] | nul
     const flipOutcome = effects.at(-1)?.effect === "flip-coin" && (startsWith("you", "win", "the", "flip")
       || startsWith("you", "lose", "the", "flip") || startsWith("it", "comes", "up"));
     if (c.isPunct(".") && following?.kind === "word" && ["if", "when", "then", "otherwise"].includes(following.value) && !prospective
-        && !(following.value === "if" && flipOutcome))
+        && !(following.value === "if" && (flipOutcome || startsWith("this", "spell", "was"))))
       return c.fail("unambiguous delayed instruction scope");
     return [{ effect: "create-delayed-trigger", ...header,
       ...(hasTarget(header.trigger) ? { triggerTargets: "enclosing-ability" as const } : {}),
-      effects: [{ steps: effects }], targets: "enclosing-ability" }];
+      effects: [{ ...test, steps: effects }], targets: "enclosing-ability" }];
   });
 }

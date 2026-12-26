@@ -16,6 +16,7 @@ import { parseChosenNameQualifier, parseThatChoiceQualifier, parseValueOfChoiceQ
 import { parseColorSetPredicate } from "./color-predicates.ts";
 import { parseStepResultQualifier } from "./event-outcomes.ts";
 import { parseCostTapperQualifier } from "./cost-tappers.ts";
+import { parseTapInCost } from "./prohibitions.ts";
 import { parseParityQualifier } from "./parity.ts";
 import { parsePileRef } from "./piles.ts";
 import { parseStickerKind } from "./stickers.ts";
@@ -231,7 +232,8 @@ function parseControlOwnershipAndZoneQualifier(c: Cursor): ObjectFilter | null {
     if (c.words("you", "own", "but", "don't", "control")) return { own: "you", control: "not-you" };
     // "you (both) own and control": both requirements, "both" only stresses it.
     if (c.words("you", "own", "and", "control") || c.words("you", "both", "own", "and", "control")) return { own: "you", control: "you" };
-    if (c.words("you", "control")) return { control: "you" };
+    // "Angel you already control": the ones there before the thing that enters.
+    if (c.words("you", "control") || c.words("you", "already", "control")) return { control: "you" };
     // "creatures you controlled as you cast this spell": the past tense is
     // control at that moment. The enclosing definition must consume and
     // record the moment (Sentence.bindings asOf), or the line fails.
@@ -375,16 +377,22 @@ function parseStatAndRelationQualifier(c: Cursor, head: ObjectFilter): ObjectFil
       return { properties: [property], allOf: [structuredClone(value.among)] };
     }
     if (property) {
-      // CR 202.3: an explicit disjunction of two mana values is a set of
-      // values, not an interval. The remaining qualifier applies to both.
-      const alternative = property.property === "mana-value" && property.comparison.op === "eq" &&
-        property.comparison.value.amount === "fixed" ? c.attempt(c => {
-          if (c.word("or") === null) return null;
-          return c.number();
-        }) : null;
-      if (alternative !== null) return { allOf: [{ anyOf: [
+      // CR 202.3, 208.1: "mana value 4 or 5", "power 4, 5, or 6" is a set of
+      // values, not an interval. The remaining qualifier applies to each.
+      const alternatives = property.comparison.op === "eq" && property.comparison.value.amount === "fixed" ? c.attempt(c => {
+        const values: number[] = [];
+        for (let last = false; !last;) {
+          const comma = c.punct(",");
+          last = c.word("or") !== null;
+          const value = comma || last ? c.number() : null;
+          if (value === null || !last && !comma) return null;
+          values.push(value);
+        }
+        return values;
+      }) : null;
+      if (alternatives) return { allOf: [{ anyOf: [
         { properties: [property] },
-        { properties: [{ property: "mana-value", comparison: { op: "eq", value: { amount: "fixed", value: alternative } } }] },
+        ...alternatives.map(value => ({ properties: [{ property: property.property, comparison: { op: "eq" as const, value: { amount: "fixed" as const, value } } }] })),
       ] }] };
       return { properties: [property] };
     }
@@ -465,6 +473,14 @@ function parseAbilityConstraint(c: Cursor): ObjectFilter | null {
     if (mode === "with" && c.words("no", "abilities")) return { hasAbilities: false };
     // "with a morph ability" / "with morph abilities" name the keyword ability.
     const indefinite = c.word("a", "an") !== null;
+    // CR 605.1a, 602.1: "a mana ability", "an activated ability that isn't one".
+    const kind = c.attempt(c => {
+      if (indefinite === (mode === "without") || !c.isWord("mana", "activated")) return null;
+      const ability = parseFilterExpression(c, { part: "member" });
+      if (ability?.abilityKind === "activated" && parseTapInCost(c)) ability.tapInCost = true;
+      return ability?.cls === "ability" ? ability : null;
+    });
+    if (kind) return { heldAbility: { ability: kind, held: mode === "with" } };
     const first = parseKeywordName(c) ?? parseLandwalkName(c)?.name ?? null;
     if (!first) return null;
     const noun = c.word("ability", "abilities");

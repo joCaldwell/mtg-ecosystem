@@ -8,7 +8,7 @@ import { COLORS, STATUS_WORDS, SUPERTYPES, canonicalSubtypeName, singularize } f
 import { Cursor } from "./cursor.ts";
 import { liftGroup, parseGroupConstraint, validSelectionCount } from "./compared.ts";
 import { parseCardExtraction as parseCardExtractionReference } from "./card-selections.ts";
-import { isPluralObjectRef, parseBareTargets, parseEachOf, parseTheOther } from "./quantified-selections.ts";
+import { anotherTarget, isPluralObjectRef, parseBareTargets, parseEachOf, parseTheOther } from "./quantified-selections.ts";
 import { parseExceptFor } from "./filter-exceptions.ts";
 import { parseVoteLeaders } from "./votes.ts";
 import { deferredHalf } from "./half-amounts.ts";
@@ -255,6 +255,10 @@ function parseTargetAndDemonstrativeRef(c: Cursor, groups: boolean): ObjectRef |
       c.mark(count, countAt);
       const pluralTarget = c.peek();
       if (c.word("targets") !== null) return { ref: "any-target", count, ...targetSelectionProvenance(pluralTarget) };
+      // "any number of them": how many the chooser likes of the group named.
+      const poolAt = c.pos;
+      if (count.amount === "chosen" && !count.minimum && c.word("them") !== null)
+        return { ref: "from-pool", pool: c.mark({ ref: "them" }, poolAt), count };
       const otherAt = c.pos;
       const other = c.word("other") !== null;
       const targetToken = c.peek();
@@ -314,7 +318,8 @@ function parseTargetAndDemonstrativeRef(c: Cursor, groups: boolean): ObjectRef |
 
     const targetRef = c.attempt((c): ObjectRef | null => {
       const anotherAt = c.pos;
-      const another = c.word("another") !== null;
+      const another = anotherTarget(c);
+      const anotherEnd = c.pos;
       const upTo = c.words("up", "to");
       // "Up to that many target ...": the count is the symbolic anaphoric amount
       // (a repeated payment's count, the previous instruction's number).
@@ -330,7 +335,7 @@ function parseTargetAndDemonstrativeRef(c: Cursor, groups: boolean): ObjectRef |
       if (another || other) {
         selected.filter.other = true;
         const exclusionAt = another ? anotherAt : otherAt;
-        c.fold(selected.filter, exclusionAt, exclusionAt + 1);
+        c.fold(selected.filter, exclusionAt, another ? anotherEnd : exclusionAt + 1);
       }
       if (another && (upTo || count.amount !== "fixed" || count.value !== 1)) return null;
       // "up to four target cards from a player's graveyard": one player's

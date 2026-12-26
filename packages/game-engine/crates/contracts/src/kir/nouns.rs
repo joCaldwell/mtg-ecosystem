@@ -682,6 +682,18 @@ impl<'a> Parts<'a> {
             Atom::Power { cmp, value, .. } => with(compared("power", *cmp, value)?),
             Atom::Toughness { cmp, value, .. } => with(compared("toughness", *cmp, value)?),
             Atom::ManaValue { cmp, value } => with(compared("mana value", *cmp, value)?),
+            Atom::Has { ability } => with(
+                match ability {
+                    super::AbilityTest::Mana => "with a mana ability",
+                    super::AbilityTest::Nonmana => {
+                        "with an activated ability that isn't a mana ability"
+                    }
+                    super::AbilityTest::TapCost => {
+                        "that has an activated ability with {T} in its cost"
+                    }
+                }
+                .into(),
+            ),
             Atom::ManaCostX {} => Some((
                 "with {X} in its mana cost".into(),
                 "with {X} in their mana costs".into(),

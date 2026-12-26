@@ -4,7 +4,7 @@
 // effect-actions.ts (draw/life/damage/tokens/choices/mana/dice), effect-zones.ts (zones/counters/library/reveal/look),
 // effect-modifiers.ts (P/T, gained abilities, become, control, fight, cant).
 
-import type { Condition, Effect, ObjectRef, PlayerRef, Sentence } from "../ast.ts";
+import type { Amount, Condition, Effect, ObjectRef, PlayerRef, Sentence } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseDelayedPrefix } from "./delayed.ts";
 import { parsePlayInstruction, parsePermissionSpellAbilities } from "./permissions.ts";
@@ -22,7 +22,8 @@ import { parseObjectActions } from "./object-actions.ts";
 import { foldFaceDownCharacteristics, followsFaceInstruction, matchesDestroyedThisWay, parseStatusAction } from "./status-actions.ts";
 import { parseStickerAction } from "./stickers.ts";
 import { parseOfferedDamageFallback } from "./unless-damage.ts";
-import { parseSelfReplacement, withSelfReplacement } from "./self-replacement.ts";
+import { parseSelfReplacement, sentenceEnd, withSelfReplacement } from "./self-replacement.ts";
+import { replaceSearchQuantity } from "./paragraph-replacement.ts";
 import { foldCounterDestination } from "./counter-destination.ts";
 import { parseModalEffect } from "./modal.ts";
 import { SentenceRecorder, recordWhole } from "./sentence-spans.ts";
@@ -69,7 +70,8 @@ import { type EffectContext, type StepOptions, type StepParser, lineParser, pars
 import { parseBecome, parseCant, parseFight, parseGainControl, parseGainedAbilities, parsePlayerGainAbilities, parsePtModifier, parsePumpOrGain, parseRegenerate, parseSubjectList } from "./effect-modifiers.ts";
 import { parseCounterSpell, parseDestroy, parseDiscard, parseExile, parseLook, parseMill, parsePut, parseRemoveCounters, parseReturn, parseReveal, parseSacrifice, parseSearch, parseShuffle, parseTapUntap, parseTopOfShuffledLibrary } from "./effect-zones.ts";
 import { parseAddMana, parseChoose, parseChooseNewTargetsStep, parseCreateToken, parseDamage, parseDraw, parseGameOutcome, parseGet, parseKeywordAction, parseLifeGainLoss, parsePay, parseRoll, parseScrySurveil, parseStackCopyStep } from "./effect-actions.ts";
-import { conditionalSuffixes, parseSentence, parseSteps, singleEarlierChoice, thenPrefixes } from "./effect-sentences.ts";
+import { parseSteps } from "./effect-sentences.ts";
+import { type PrintedPart, parsePrinted } from "./printed-sentence.ts";
 
 export { type EffectContext, registerLineParser } from "./effect-core.ts";
 export { parseAbilityRemoval, parseBasePt, parseCantAction, parseGainedAbilities, parsePtModifier } from "./effect-modifiers.ts";
@@ -103,6 +105,24 @@ function damageTheChoosers({ condition, steps }: Sentence): void {
       step.to = { to: "player", ref: condition.who };
 }
 
+/** "Count the number of permanents you control. Your life total becomes that
+ * number.": the second sentence's one number is what the first counts. */
+function parseCountedNumber(c: Cursor, ctx: EffectContext): Sentence[] | null {
+  if (!c.isWord("count")) return null;
+  return c.attempt(c => {
+    const start = c.pos;
+    c.next();
+    const amount = parseAmount(c);
+    if (amount?.amount !== "count" || !c.punct(".")) return null;
+    const rest = parseSentences(c, ctx);
+    const step = rest?.length === 1 && rest[0].steps.length === 1 && !rest[0].condition ? rest[0].steps[0] : undefined;
+    if (!step || !("amount" in step) || (step.amount as Amount | undefined)?.amount !== "that-number") return null;
+    (step as { amount: Amount }).amount = amount;
+    c.fold(step, start);
+    return rest;
+  });
+}
+
 export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null {
   const previousSubject = ctx.lastSubject;
   const previousPlayer = ctx.lastPlayer;
@@ -116,6 +136,8 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
     if (exchange) return exchange;
     const topMana = parseLibraryTopMana(c);
     if (topMana) return [{ steps: [topMana] }];
+    const counted = parseCountedNumber(c, ctx);
+    if (counted) return counted;
     const sentences: Sentence[] = [];
     const recorder = new SentenceRecorder(c, sentences, ctx.modalOptions);
     while (!c.done()) {
@@ -137,6 +159,15 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
           sentences[sentences.length - 1] = withSelfReplacement(lastSentence, replacement);
           continue;
         }
+        // "Search your library for two basic land cards instead of one."
+        const end = sentenceEnd(c);
+        const quantity = end < 0 ? null : replaceSearchQuantity(lastSentence, c.tokens.slice(c.pos, end), body => parseSentences(body, { modalOptions: ctx.modalOptions }));
+        if (quantity) {
+          c.pos = Math.min(end + 1, c.tokens.length);
+          c.fold(quantity.steps[0], recorder.lastStart());
+          sentences[sentences.length - 1] = quantity;
+          continue;
+        }
         if (foldCounterDestination(c, lastSentence)) continue;
         if (sentences.length === 1 && foldMillRepetition(c, lastSentence)) continue;
         const continuation = parseExileAndSearchPlacement(c, lastSentence, parseShuffle)
@@ -144,7 +175,6 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
           ?? parseDistinctFights(c, lastSentence) ?? parseRestSacrifice(c, lastSentence) ?? parseRandomReselectionOfSpellAndCopy(c, lastSentence)
           ?? (sentences.length === 1 ? parsePairedPlayerAttackRule(c, lastSentence) : null);
         if (continuation) { sentences.push(continuation); continue; }
-        if (foldCopyAbilityGrant(c, lastSentence)) continue;
         const freeGrant = parseConditionalFreeGrant(c, lastSentence);
         if (freeGrant) { sentences.push(freeGrant); continue; }
         if (foldSuspendCastingCost(c, lastSentence)) continue;
@@ -211,7 +241,7 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
           return c.fail("rider of the preceding permission");
       }
       // "Otherwise, …" attaches to the previous sentence.
-      if (sentences.length > 0 && c.attempt((c) => (c.word("otherwise") !== null ? true : null))) {
+      if (sentences.length > 0 && (c.attempt((c) => (c.word("otherwise") !== null ? true : null)) || parseNegatedTest(c))) {
         const previous = sentences[sentences.length - 1];
         if (!previous.condition || previous.otherwise) return c.fail("one otherwise branch after a condition");
         const neither = neitherChoice(sentences.at(-2), previous);
@@ -232,9 +262,9 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
           sentences.push({ condition: neither, steps });
           continue;
         }
-        const on = otherwiseScope(previous, steps);
-        if (!on) return c.fail("unambiguous otherwise condition or action outcome");
-        previous.otherwise = { on, steps };
+        const otherwise = otherwiseBranch(previous, steps);
+        if (!otherwise) return c.fail("unambiguous otherwise condition or action outcome");
+        previous.otherwise = otherwise;
         continue;
       }
       const previousSentence = sentences[sentences.length - 1];
@@ -265,7 +295,10 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
       const ending = parseEndEffectAction(c, sentences);
       if (ending === false) return c.fail("open-ended continuous effect for 'this effect'");
       if (ending) { sentences.push({ steps: [ending] }); continue; }
-      const offered = parseOfferedDamageFallback(c, c => parseSentence(c, ctx));
+      const offered = parseOfferedDamageFallback(c, c => {
+        const parts = parsePrinted(c, ctx);
+        return parts?.length === 1 ? parts[0].sentence : null;
+      });
       if (offered) { sentences.push(offered); continue; }
       const copyContinuation = parseEachCardCopyCast(c, previousSentence) ?? parseOpponentCopyBonus(c, previousSentence);
       if (copyContinuation) { sentences.push(copyContinuation); continue; }
@@ -293,34 +326,27 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
       const tokenDefinition = containsEffect(sentences, "create-token") && hasTokenDefinitionSubject(c);
       const from = c.pos;
       const beginsThen = c.isWord("then");
-      const s = (roundingFollowsSentence(c) ? parseWithSentenceRounding(c, () => parseSentence(c, ctx)) : parseSentence(c, ctx))
-        ?? (previousSentence && sentences.length === 1 ? parseCopyPairFollowup(c, previousSentence, { parseObjectRef, parsePtModifier }) : null);
-      if (!s) break; // leave the cursor at the failed sentence; caller decides
-      if (!clashOutcomeHasClash(sentences, s, containsEffect)) return c.fail("clash before its result is tested");
-      if (!voteReferencesResolved(sentences, s)) return c.fail("vote offering the choice that its result names");
-      if (!pileReferencesResolved(sentences, s)) return c.fail("separation into piles (and a pile choice) before a pile is used");
-      const suffix = conditionalSuffixes.get(s);
-      if (suffix) {
+      const followup = (): PrintedPart[] | null => {
+        const sentence = previousSentence && sentences.length === 1 ? parseCopyPairFollowup(c, previousSentence, { parseObjectRef, parsePtModifier }) : null;
+        return sentence && [{ sentence, start: from }];
+      };
+      const parts = (roundingFollowsSentence(c) ? parseWithSentenceRounding(c, () => parsePrinted(c, ctx)) : parsePrinted(c, ctx)) ?? followup();
+      if (!parts) break; // leave the cursor at the failed sentence; caller decides
+      // Each part must have what it refers to before it, parts of its own
+      // sentence included.
+      for (const [i, { sentence }] of parts.entries()) {
+        const earlier = [...sentences, ...parts.slice(0, i).map(part => part.sentence)];
+        if (!clashOutcomeHasClash(earlier, sentence, containsEffect)) return c.fail("clash before its result is tested");
+        if (!voteReferencesResolved(earlier, sentence)) return c.fail("vote offering the choice that its result names");
+        if (!pileReferencesResolved(earlier, sentence)) return c.fail("separation into piles (and a pile choice) before a pile is used");
+      }
+      if (parts.length > 1) {
         if (tokenDefinition) return c.fail("complete copiable token definition");
-        sentences.push(s, suffix);
+        recorder.began(parts.map(part => part.start));
+        sentences.push(...parts.map(part => part.sentence));
         continue;
       }
-      const thenPrefix = thenPrefixes.get(s);
-      if (thenPrefix) {
-        if (tokenDefinition) return c.fail("complete copiable token definition");
-        // The prefix is a sentence of its own: it must pass the same
-        // antecedent checks as any other, before the conditional half does.
-        if (!clashOutcomeHasClash(sentences, thenPrefix, containsEffect) || !voteReferencesResolved(sentences, thenPrefix) ||
-          !pileReferencesResolved(sentences, thenPrefix)) return c.fail("resolved references before a conditional final instruction");
-        // "the chosen spell/permanent" needs exactly one earlier choice of one object.
-        if (JSON.stringify(s.steps).includes('"ref":"choice-result"') && !singleEarlierChoice(sentences))
-          return c.fail("one chosen object before a conditional final instruction");
-        const withPrefix = [...sentences, thenPrefix];
-        if (!clashOutcomeHasClash(withPrefix, s, containsEffect) || !voteReferencesResolved(withPrefix, s) ||
-          !pileReferencesResolved(withPrefix, s)) return c.fail("resolved references before a conditional final instruction");
-        sentences.push(thenPrefix, s);
-        continue;
-      }
+      const s = parts[0].sentence;
       if (beginsThen && previousSentence?.condition && containsEffect(previousSentence.steps, "search") &&
           s.steps[0]?.effect === "shuffle" && s.steps[0].who.player === "that-player" && !s.condition) {
         if (!foldConditionalSearchShuffle(previousSentence, s)) return c.fail("represented conditional search/shuffle continuation");
@@ -337,9 +363,13 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
       }
       const regeneration = s.steps[0];
       if (regeneration?.effect === "cant" && regeneration.action === "be-regenerated") {
+        // "Creatures destroyed this way" names its instruction: the one
+        // destruction of that sentence, whatever is done after it.
+        const destroys = regeneration.what.ref === "related" ? previousSentence?.steps.filter(step => step.effect === "destroy") : undefined;
+        const destroyed = destroys?.length === 1 ? destroys[0] : previous;
         if (!regeneration.duration) {
           if (previousSentence?.otherwise || s.steps.length !== 1 || s.condition || s.otherwise || s.bindings ||
-              regeneration.optional || regeneration.forEach || !foldRegenerationRider(c, previous, regeneration.what, from))
+              regeneration.optional || regeneration.forEach || !foldRegenerationRider(c, destroyed, regeneration.what, from))
             return c.fail("unambiguous preceding destruction for regeneration rider");
           continue;
         }
@@ -408,25 +438,6 @@ function markConditionalContinuations(c: Cursor, sentences: Sentence[]): void {
       c.hull(current);
     }
   }
-}
-
-/** CR 400.7a, 608.3f, 707.10f: the ability grant follows the copy, not
- * its model. A conditional grant is distinct from a copiable exception. */
-function foldCopyAbilityGrant(c: Cursor, previous: Sentence): boolean {
-  const copy = previous.steps.length === 1 ? previous.steps[0] : undefined;
-  if (previous.condition || previous.otherwise || previous.bindings || copy?.effect !== "copy-stack-object" ||
-      (copy.what.ref !== "trigger-event-object" || copy.what.event !== "cast") || copy.count.amount !== "fixed" || copy.count.value !== 1 ||
-      copy.optional || copy.forEach || copy.copyExceptions || copy.copyGrant) return false;
-  const abilities = c.attempt(c => {
-    if (c.word("if") === null || !c.word("it's") && !c.words("it", "is")
-      || !c.words("a", "permanent", "spell") || !c.punct(",") || !c.words("the", "copy", "gains")) return null;
-    const grants = parseGainedAbilities(c, { allowFreshProtectionChoices: false });
-    if (!grants || !c.punct(".")) return null;
-    return grants;
-  });
-  if (!abilities) return false;
-  copy.copyGrant = { only: "permanent-spell", abilities };
-  return true;
 }
 
 /** The revealed card will be the second spell only as proposed for casting.
@@ -536,6 +547,21 @@ function matchesCreatedTokens(ref: ObjectRef, create: Extract<Effect, { effect: 
     (!f.subtypes || f.subtypes.every(type => token.subtypes.includes(type)));
 }
 
+/** "Draw a card if that creature has a counter on it. If it doesn't, …": the
+ * bare auxiliary denies the test the sentence before printed last, so this is
+ * its other branch (CR 608.2c). A player who doesn't pay or act is asked about
+ * an action instead. */
+function parseNegatedTest(c: Cursor): boolean {
+  const DENIED: Record<string, string> = { has: "doesn't", is: "isn't", "it's": "isn't", was: "wasn't" };
+  return c.attempt(c => {
+    const words = c.tokens.slice(0, c.pos).map(token => token.kind === "word" && !token.possessive ? token.value : token.kind === "punct" && token.value === "." ? "." : "");
+    const test = words.lastIndexOf("if"), stop = words.lastIndexOf(".", words.length - 2);
+    if (test <= stop || !c.words("if", "it")) return null;
+    const verb = words.slice(test + 1).find(word => word in DENIED);
+    return verb && c.word(DENIED[verb]) !== null && c.isPunct(",") ? true : null;
+  }) === true;
+}
+
 /** Oracle's optional battlefield placement followed by another placement
  * tests whether the first action actually happened, not merely its condition.
  * Matter Reshaper explicitly covers failure for ANY reason; Aid from the
@@ -543,18 +569,21 @@ function matchesCreatedTokens(ref: ObjectRef, create: Extract<Effect, { effect: 
  * https://magic.wizards.com/en/news/feature/oath-gatewatch-release-notes-2016-01-13
  * https://magic.wizards.com/en/news/feature/aether-revolt-release-notes-2017-01-06
  * https://magic.wizards.com/en/news/feature/adventures-forgotten-realms-release-notes-2021-07-09
- * Other optional/grouped actions require a separately established scope. */
-function otherwiseScope(previous: Sentence, fallback: Effect[]): NonNullable<Sentence["otherwise"]>["on"] | null {
-  const hasOptional = previous.steps.some(step => step.optional || step.effect === "optional-group");
-  if (!hasOptional) return previous.conditionKind === "unless" ? "condition-true" : "condition-false";
-  if (previous.conditionKind !== "if" || previous.steps.length !== 1 || fallback.length !== 1) return null;
-  const action = previous.steps[0], alternative = fallback[0];
-  if (action.effect !== "move-zone" || !action.optional || action.forEach || action.to.zone !== "battlefield" ||
-      alternative.effect !== "move-zone" || alternative.forEach) return null;
+ * No rule or ruling says so for a card offered another place, so that fails.
+ * After anything else "otherwise" means only that the test failed. */
+function otherwiseBranch(previous: Sentence, steps: Effect[]): NonNullable<Sentence["otherwise"]> | null {
   const cardAnaphor = (ref: ObjectRef) => ref.ref === "it" ||
     (ref.ref === "that" && !ref.plural && ref.filter.cls === "card" && Object.keys(ref.filter).length === 1);
-  if (!cardAnaphor(action.what) || !cardAnaphor(alternative.what)) return null;
-  return "action-not-performed";
+  const moves = (step: Effect) => (step.effect === "optional-group" ? step.steps : [step])
+    .flatMap(step => step.effect === "move-zone" && cardAnaphor(step.what) ? [step] : []);
+  const offered = previous.steps.filter(step => step.optional || step.effect === "optional-group").flatMap(moves);
+  if (previous.conditionKind === "if" && offered.length > 0 && steps.some(step => moves(step).length > 0)) {
+    const [move] = offered;
+    if (previous.steps.length !== 1 || steps.length !== 1 || !move.optional || move.forEach || move.to.zone !== "battlefield" ||
+        moves(steps[0])[0].forEach) return null;
+    return { on: "action-not-performed", steps };
+  }
+  return { on: previous.conditionKind === "unless" ? "condition-true" : "condition-false", steps };
 }
 
 /** CR 608.2c explicitly names this look-ahead interpretation. The ban applies

@@ -47,20 +47,47 @@ pub(super) fn quoted_ability(
     crate::references::quoted(|| quoted_frame(ability, site))
 }
 
-type ResolvingQuote = (ast::Ability, Result<Vec<GrantedAbility>, Failure>);
-
 thread_local! {
     /// CR 113.10a, 611.2c: the block's resolving quoted grants, lowered at
     /// the block's site ([`ResolvingQuotes::install`]), by their typed
     /// ability. A lowerer may read a registered copy of a step
     /// (`references::Copied`), so a quote is found by value, not address.
+    /// With each goes its printed text, when it is located.
     static RESOLVING: std::cell::RefCell<Vec<ResolvingQuote>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// The printed name of the face whose block lowers (CR 201.5).
+    static NAME: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     /// CR 111.3-111.4: the printed text of each quote of the one token the
     /// block creates ([`clauses::TokenQuotes`]), set and dropped with
     /// `RESOLVING`.
     static TOKEN_QUOTES: std::cell::RefCell<Option<clauses::TokenQuotes>> =
         const { std::cell::RefCell::new(None) };
+}
+
+type ResolvingQuote = (
+    ast::Ability,
+    Result<Vec<GrantedAbility>, Failure>,
+    Option<String>,
+);
+
+/// The printed name of the face whose block lowers.
+pub(crate) fn face_name() -> String {
+    NAME.with(|name| name.borrow().clone())
+}
+
+/// The printed text of a quoted ability [`resolving_quoted`] finds.
+pub(crate) fn quote_text(ability: &ast::Ability) -> Option<String> {
+    RESOLVING.with(|lowered| {
+        let lowered = lowered.borrow();
+        (lowered.iter().find(|(quote, ..)| quote == ability)).and_then(|(.., text)| text.clone())
+    })
+}
+
+/// A keyword as a line of its own prints it.
+pub(crate) fn keyword_line(keyword: &ast::KeywordInstance) -> Option<String> {
+    let phrase = printed_keywords::phrase(keyword)?;
+    let mut letters = phrase.chars();
+    Some((letters.next()?.to_uppercase().chain(letters)).collect())
 }
 
 /// The printed text of one keyword or quote of a token.
@@ -89,12 +116,26 @@ pub(super) fn quoted_abilities(
 
 impl ResolvingQuotes {
     /// Lowers each quoted ability a resolving "gains" or "becomes … with"
-    /// step of the block grants, or a token it creates has (CR 111.3), innermost first, so a
+    /// step of the block grants, a token it creates has (CR 111.3) or a copy
+    /// effect's exceptions add (CR 707.9a), innermost first, so a
     /// quote's own resolving grants are lowered before it. Two equal quotes
     /// in one block are refused by name: a copy could not tell which one it
     /// reads.
-    pub(super) fn install(site: &QuotedSite<'_>) -> Self {
+    pub(super) fn install<'t>(site: &QuotedSite<'t>) -> Self {
         let mut quotes = vec![];
+        let copied = |changes: &'t Option<Vec<ast::CopyCharacteristicChange>>| {
+            (changes.iter().flatten()).flat_map(|change| match change {
+                ast::CopyCharacteristicChange::Abilities(change) => {
+                    quoted_abilities(&change.abilities).collect()
+                }
+                _ => vec![],
+            })
+        };
+        if let ast::Ability::Static(printed) = site.tree
+            && let ast::StaticEffect::EntryCopy(copy) = &*printed.effect
+        {
+            quotes.extend(copied(&copy.changes));
+        }
         site.tree.visit_steps(|_, effect| {
             let grants = match effect {
                 ast::Effect::GainAbilities(e) => &e.abilities,
@@ -113,8 +154,17 @@ impl ResolvingQuotes {
                         Some(abilities) => abilities,
                         None => return,
                     },
+                    ast::TokenSpec::CopyOf(copy) => {
+                        return quotes.extend(copied(&copy.copy_exceptions));
+                    }
                     _ => return,
                 },
+                ast::Effect::Become(e) => {
+                    return quotes.extend(copied(&e.spec.copy_exceptions));
+                }
+                ast::Effect::CopyStackObject(e) => {
+                    return quotes.extend(copied(&e.copy_exceptions));
+                }
                 _ => return,
             };
             quotes.extend(quoted_abilities(grants));
@@ -123,8 +173,8 @@ impl ResolvingQuotes {
         for ability in quotes.into_iter().rev() {
             let repeated = RESOLVING.with(|lowered| {
                 let mut lowered = lowered.borrow_mut();
-                let found = lowered.iter_mut().find(|(quote, _)| quote == ability);
-                found.map(|(_, result)| {
+                let found = lowered.iter_mut().find(|(quote, ..)| quote == ability);
+                found.map(|(_, result, _)| {
                     *result = Err(unsupported(
                         "effects.steps",
                         "verb:gain-abilities:quoted:repeated",
@@ -133,10 +183,12 @@ impl ResolvingQuotes {
             });
             if repeated.is_none() {
                 let quote = resolving_quote(ability, site);
-                RESOLVING.with(|lowered| lowered.borrow_mut().push((ability.clone(), quote)));
+                let row = (ability.clone(), quote, clauses::quote_line(ability, site));
+                RESOLVING.with(|lowered| lowered.borrow_mut().push(row));
             }
         }
         TOKEN_QUOTES.with(|quotes| *quotes.borrow_mut() = clauses::token_quotes(site));
+        NAME.with(|name| site.card.name.clone_into(&mut name.borrow_mut()));
         Self
     }
 }
@@ -215,8 +267,8 @@ pub(crate) fn resolving_quoted(ability: &ast::Ability) -> Result<Vec<GrantedAbil
     RESOLVING
         .with(|lowered| {
             let lowered = lowered.borrow();
-            let found = lowered.iter().find(|(quote, _)| quote == ability);
-            found.map(|(_, result)| result.clone())
+            let found = lowered.iter().find(|(quote, ..)| quote == ability);
+            found.map(|(_, result, _)| result.clone())
         })
         .unwrap_or_else(|| {
             Err(unsupported(

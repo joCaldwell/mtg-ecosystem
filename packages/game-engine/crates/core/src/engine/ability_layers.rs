@@ -273,6 +273,16 @@ impl RulesTxn {
         removals::removals_on(self, alive, object)
     }
 
+    /// CR 605.1, 602.1: whether the object has an ability of this kind.
+    #[inline]
+    pub(in crate::engine) fn has_ability(
+        &self,
+        object: ObjectId,
+        ability: mtg_contracts::kir::AbilityTest,
+    ) -> Result<bool, String> {
+        abilities::has_ability(self, object, ability)
+    }
+
     /// CR 113.10, 305.7, 613.1f: the object no longer has the abilities of
     /// its card (printed keywords, triggered, activated, mana and static
     /// abilities, and characteristic-defining abilities).

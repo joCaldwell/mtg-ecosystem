@@ -12,6 +12,7 @@ pub(super) fn granted_protection(
         keyword: k,
         protection_attachment_exception,
         cost_definition,
+        variants_among,
     } = &**g;
     use ast::ProtectionAttachmentException as Exception;
     let keeps = match protection_attachment_exception.as_deref() {
@@ -22,7 +23,7 @@ pub(super) fn granted_protection(
         Some(Exception::Auras(_)) => kir::Keeps::Auras,
         _ => return Err(gap("modifier:protection:attachment-exception")),
     };
-    if cost_definition.is_some() {
+    if cost_definition.is_some() || variants_among.is_some() {
         return Err(gap("modifier:grant:cost-definition"));
     }
     let k = &**k;

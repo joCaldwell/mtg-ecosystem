@@ -42,7 +42,7 @@ import { isTargetedPlayerRef, parseAmount, parseComparison, parseCondition, pars
 import { parseStaticSubjectList } from "./subject-lists.ts";
 import { parseVariableConstraints } from "./variable-constraints.ts";
 import { isTurnScopedModifier, parseStatic, parseStaticGroup } from "./statics.ts";
-import { parseStaticModifiers, parseStaticSubject } from "./static-modifiers.ts";
+import { parseStaticModifiers, parseStaticSubject, parseTurnState } from "./static-modifiers.ts";
 
 /** "As ~ enters, <instructions>. ~ enters with <counters>": the final
  * sentence states counters for the same entry; it may count what the
@@ -241,8 +241,7 @@ function parseStaticDelegatedBase(c: Cursor): StaticEffect | null {
     const conditioned = c.attempt((c): StaticEffect | null => {
       // "During your turn" / "During turns other than yours" state the same
       // continuously checked condition as "as long as it's [not] your turn".
-      const turn: Condition | null = c.words("during", "your", "turn") ? { condition: "turn", who: { player: "you" } }
-        : c.words("during", "turns", "other", "than", "yours") ? { condition: "not", of: { condition: "turn", who: { player: "you" } } } : null;
+      const turn = parseTurnState(c);
       if (!turn && !c.words("as", "long", "as") && c.word("if") === null) return null;
       const condition = turn ?? parseCondition(c);
       if (!condition || !c.punct(",")) return null;

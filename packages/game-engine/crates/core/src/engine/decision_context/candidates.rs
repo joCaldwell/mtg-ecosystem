@@ -92,17 +92,10 @@ fn activated_ability_label(
         // CR 707.9a: describe gained abilities from their printed face.
         _ => {
             let (face, printed) = txn.activated_origin(id, key).ok()?;
-            if let ActivatedAbilityIdentity::Exception {
-                static_index,
-                exception_index,
-            } = printed
-            {
+            if let ActivatedAbilityIdentity::Exception { at } = printed {
                 let origin = AbilityKey {
                     key: face,
-                    location: GainedAbilityLocation::Exception {
-                        static_index,
-                        exception_index,
-                    },
+                    location: GainedAbilityLocation::Exception { at },
                 };
                 return Some(DecisionSource {
                     kind: DecisionSourceKind::Activated,

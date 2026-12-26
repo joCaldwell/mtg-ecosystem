@@ -146,8 +146,11 @@ pub enum EffectKey {
     IntrinsicProtectionFromEverything {
         source: ObjectId,
     },
+    /// CR 702.16g: each quality is an effect of its own; `quality` is its
+    /// place among those `source` has.
     IntrinsicProtectionFromQuality {
         source: ObjectId,
+        quality: u32,
     },
     IntrinsicProtectionFromColor {
         source: ObjectId,

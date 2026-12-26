@@ -7,16 +7,15 @@ import { isManaSymbol } from "../symbols.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseCostList } from "./costs.ts";
 import { isCostKeyword, parseKeyword, parseKeywordName, parseProtectionScopes } from "./keywords.ts";
-import { parseCounterSpec, parseObjectRef } from "./refs.ts";
+import { parseCounterSpec, parseDuration, parseObjectRef } from "./refs.ts";
 
 type KeywordGrant = Extract<GainedAbility, { gained: "keyword" }>;
 
-/** "your choice of flying, first strike, or haste". The list must close with
- * "or"; the choice belongs to the instruction being applied (CR 608.2d), so
- * continuous static grants never offer it. */
-export function parseKeywordChoiceGrant(c: Cursor): Extract<GainedAbility, { gained: "keyword-choice" }> | null {
+type KeywordChoice = Extract<GainedAbility, { gained: "keyword-choice" }>;
+
+/** "flying, first strike, or haste". The list must close with "or". */
+function parseKeywordOptions(c: Cursor): KeywordChoice | null {
   return c.attempt(c => {
-    if (!c.words("your", "choice", "of")) return null;
     const first = parseKeyword(c);
     if (!first) return null;
     const options = [first];
@@ -32,10 +31,31 @@ export function parseKeywordChoiceGrant(c: Cursor): Extract<GainedAbility, { gai
   });
 }
 
+/** "your choice of flying, first strike, or haste". The choice belongs to
+ * the instruction being applied (CR 608.2d), so continuous static grants
+ * never offer it. */
+export function parseKeywordChoiceGrant(c: Cursor): KeywordChoice | null {
+  return c.attempt(c => c.words("your", "choice", "of") ? parseKeywordOptions(c) : null);
+}
+
+/** "[Choose] hexproof or indestructible. Creatures you control gain that
+ * ability until end of turn": the next sentence is the choice's only reader,
+ * so the two are one grant of the chosen keyword (CR 608.2d). */
+export function parseChosenKeywordGrant(c: Cursor): Effect | null {
+  return c.attempt(c => {
+    const choice = parseKeywordOptions(c);
+    if (!choice || !c.punct(".")) return null;
+    const what = parseObjectRef(c);
+    if (!what || c.word("gain", "gains") === null || !c.words("that", "ability")) return null;
+    const duration = parseDuration(c);
+    return duration && c.isPunct(".") ? { effect: "gain-abilities", what, abilities: [choice], duration } : null;
+  });
+}
+
 /** "protection from colorless or from the color of your choice": one
  * protection ability whose quality the granting player chooses among the
  * printed alternatives while the instruction is applied (CR 702.16a, 608.2d). */
-export function parseProtectionChoiceGrant(c: Cursor): Extract<GainedAbility, { gained: "keyword-choice" }> | null {
+export function parseProtectionChoiceGrant(c: Cursor): KeywordChoice | null {
   return c.attempt(c => {
     if (c.word("protection") === null) return null;
     const options: KeywordInstance[] = [];

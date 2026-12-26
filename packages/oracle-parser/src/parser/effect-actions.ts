@@ -19,8 +19,9 @@ import { withinEmblem } from "./emblem-scope.ts";
 import { deferredHalf, parseHalfOwnLife, parseThirdOwnLife, resolveRoundingHere } from "./half-amounts.ts";
 import { parseAmount, parseAmountAdjustment, parseCount, parseCounterSpec, parseEqualTo, parseFilter, parseObjectRef, parseObjectSelection, parsePlayerRef, isTargetedPlayerRef, isPluralPlayerRef, targetSelectionProvenance } from "./refs.ts";
 import { parsePaidCosts } from "./paid-costs.ts";
-import { type EffectContext, type StepParser, followsEarlierSentence, parseActor, parseAnnouncementTime, parseObjectRefList, transactionalStep } from "./effect-core.ts";
-import { parseGainedAbilities, parseTokenSpecLike } from "./effect-modifiers.ts";
+import { type EffectContext, type StepParser, skipAlso, parseActor, parseAnnouncementTime, parseObjectRefList, beginsNextInstruction, transactionalStep } from "./effect-core.ts";
+import { parseGainedAbilities } from "./effect-modifiers.ts";
+import { parseChosenKeywordGrant } from "./ability-grants.ts";
 
 export const parseDraw: StepParser = transactionalStep((c, ctx) => {
   const who = parseActor(c, ctx, "draw", "draws", true);
@@ -138,6 +139,8 @@ export const parseChoose: StepParser = transactionalStep((c, ctx, options) => {
       ...targetSelectionProvenance(token) } } satisfies Effect;
   });
   if (pair) return options?.optionalConsumed ? null : [pair];
+  const granted = who.player === "you" ? parseChosenKeywordGrant(c) : null;
+  if (granted) return [granted];
   const value = parseValueChoice(c, parseFilter);
   if (value) return [{ effect: "choose-value", who, ...value }];
   const named = parseNamedOptions(c);
@@ -205,6 +208,18 @@ function parsePermanentOrSuspendedTarget(c: Cursor): ObjectRef | null {
   });
 }
 
+/** "… and 3 damage to each player": one more hit by `source`. */
+function parseFurtherHit(c: Cursor, source: ObjectRef): Effect | null {
+  return c.attempt((c): Effect | null => {
+    const amount = parseAmount(c);
+    if (!amount || c.word("damage") === null) return null;
+    if (resolveRoundingHere(c, amount)) c.punct(",");
+    if (c.word("to") === null) return null;
+    const to = parseDamageTarget(c);
+    return to ? { effect: "damage", source, amount, to } : null;
+  });
+}
+
 export const parseDamage: StepParser = transactionalStep((c, ctx) => {
   const distributive = parseDistributiveDamage(c, { parseObjectRef, parseDamageTarget });
   if (distributive) return distributive;
@@ -212,8 +227,9 @@ export const parseDamage: StepParser = transactionalStep((c, ctx) => {
   // coordinated verb keeps the stated subject as its damage source.
   const source = parseObjectRef(c) ?? (c.isWord("deals", "deal") ? ctx.lastSubject ?? null : null);
   if (!source) return null;
+  ctx.lastSubject = source;
   // "~ also deals …": one more instruction in sequence (CR 608.2c), as in parseActor.
-  if (c.isWord("also") && followsEarlierSentence(c)) c.pos++;
+  skipAlso(c);
   if (c.word("deal", "deals") === null) return null;
   let amount = c.attempt(parseAmount);
   if (c.word("damage") === null) return null;
@@ -244,15 +260,9 @@ export const parseDamage: StepParser = transactionalStep((c, ctx) => {
   // One source dealing different quantities to several recipients is one
   // simultaneous damage instruction, distinct from two sequential deals.
   for (;;) {
-    const additional = c.attempt((c): Effect | null => {
-      c.punct(",");
-      if (c.word("and") === null) return null;
-      const amount = parseAmount(c);
-      if (!amount || c.word("damage") === null) return null;
-      if (resolveRoundingHere(c, amount)) c.punct(",");
-      if (c.word("to") === null) return null;
-      const to = parseDamageTarget(c);
-      return to ? { effect: "damage", source, amount, to } : null;
+    const additional = c.attempt(c => {
+      const listed = c.punct(",");
+      return c.word("and") === null && !listed ? null : parseFurtherHit(c, source);
     });
     if (!additional) break;
     effects.push(additional);
@@ -291,7 +301,9 @@ function parseDamageTarget(c: Cursor): DamageTarget | null {
       // An explicitly stated actor starts the following instruction, not
       // another damage recipient: "...to a creature and you gain 2 life."
       if (previous && player && c.isWord("may", "gain", "gains", "lose", "loses", "draw", "draws", "discard", "discards", "sacrifice", "sacrifices", "create", "creates", "put", "puts", "exile", "exiles", "return", "returns", "tap", "taps", "untap", "untaps", "reveal", "reveals", "shuffle", "shuffles", "scry", "scries", "surveil", "surveils")) return null;
-      return player ?? parseObjectRef(c);
+      if (player) return player;
+      const ref = parseObjectRef(c);
+      return previous && ref && beginsNextInstruction(c, ref) ? null : ref;
     });
     if (!list) return null;
     const refs = list.phrases, first = refs[0];
@@ -315,7 +327,7 @@ export const parseCreateToken: StepParser = transactionalStep((c, ctx) => {
   let count: Amount | null = dynamic ? null : parseAmount(c);
   if (!dynamic && !count) return null;
   const tokenName = literal?.kind === "card-name" ? { tokenName: literal.value } : {};
-  const token = parseTokenSpec(c, c => parseGainedAbilities(c, { allowFreshProtectionChoices: false, ...tokenName }), parseTokenSpecLike);
+  const token = parseTokenSpec(c, c => parseGainedAbilities(c, { allowFreshProtectionChoices: false, ...tokenName }));
   if (!token) return null;
   if (literal?.kind === "card-name") {
     if (!("types" in token) || token.name) return null;
@@ -335,7 +347,7 @@ export const parseCreateToken: StepParser = transactionalStep((c, ctx) => {
       const word = c.word("and", "or") as "and" | "or" | null;
       if (!comma && !word) return null;
       const count = parseAmount(c);
-      const token = count && parseTokenSpec(c, c => parseGainedAbilities(c, { allowFreshProtectionChoices: false }), parseTokenSpecLike);
+      const token = count && parseTokenSpec(c, c => parseGainedAbilities(c, { allowFreshProtectionChoices: false }));
       return count && token ? { count, token, word } : null;
     }) : null;
     if (!next) break;

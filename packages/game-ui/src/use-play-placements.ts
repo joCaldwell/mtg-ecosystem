@@ -7,7 +7,7 @@ import { attachmentTree, decodeHandles } from './play-groups.ts';
 import type { PlayCard, PlayTableModel, PlayZone } from './play-model.ts';
 import type { PreviewDock } from './PlayPreview.tsx';
 import type { PlayStage } from './PlayTable.tsx';
-import { placeOnStage, PREVIEW_GAIN, PREVIEW_STRIPS, previewMost, readStage } from './preview-place.ts';
+import { boxAt, meets, placeOnStage, PREVIEW_GAIN, PREVIEW_STRIPS, previewMost, readStage } from './preview-place.ts';
 import type { Hovered } from './use-play-table.ts';
 import styles from './PlayTable.module.css';
 
@@ -18,11 +18,13 @@ const STAGE_CLOSE_MS = 480;
  * size for every card; it moves to the mirrored top left only while the
  * card would sit under it. It follows the live card and goes when the card
  * leaves its element. */
-export function usePreviewDock({ root, layout, stageRef, shown, setShown, setDock, model, adapter, box, cards, alternate, frameHeight, stageBox, givenStage }: {
+export function usePreviewDock({ root, layout, stageRef, shown, choosing, linked, setShown, setDock, model, adapter, box, cards, alternate, frameHeight, stageBox, givenStage }: {
   root: RefObject<HTMLDivElement | null>;
   layout: RefObject<HTMLDivElement | null>;
   stageRef: RefObject<HTMLDivElement | null>;
   shown: Hovered | null;
+  choosing: boolean;
+  linked: ReadonlySet<string> | null;
   setShown: (shown: Hovered | null) => void;
   setDock: (fn: (prev: PreviewDock | null) => PreviewDock | null) => void;
   model: PlayTableModel;
@@ -66,7 +68,7 @@ export function usePreviewDock({ root, layout, stageRef, shown, setShown, setDoc
     // ongoing effects, attachments, merged cards, a face-down card's face the viewer may see, with
     // Shift its other face, or why choosing it is dim, such as too little mana. A reference, or a stack banner, row or order row
     // (its art or a thumb, never the card), shows no card, so always gets one.
-    const adds = Boolean(shown.reference || slot?.dataset.size === 'banner' || slot?.dataset.size === 'row' || shown.element.closest('[data-order-id]') || cut || live.counters?.length || live.marks?.length || live.limited?.length || live.facts?.length
+    const adds = Boolean(shown.reference || slot?.dataset.size === 'banner' || slot?.dataset.size === 'row' || shown.element.closest('[data-order-id]') || cut || live.counters?.length || live.marks?.length || live.limited?.length || live.links?.length || live.facts?.length
       || model.effects?.some((effect) => effect.cards?.includes(live.id)) || attachmentTree(live).length || live.covered?.length
       || (live.faceDown && live.hiddenFace) || (alternate && live.otherFace) || adapter.candidate?.(live.id)?.offers?.some((offer) => offer.quiet));
     const within = (box: { left: number; right: number; top: number; bottom: number }) => ({ left: box.left - outer.left, right: box.right - outer.left, top: box.top - outer.top, bottom: box.bottom - outer.top });
@@ -95,11 +97,16 @@ export function usePreviewDock({ root, layout, stageRef, shown, setShown, setDoc
     const home = end - width;
     // The spell standing open there (PlayAnswer) stays readable, unless the card itself would be covered.
     const open = table.querySelector('[data-play-answer]')?.getBoundingClientRect();
-    const covers = (x: number) => open && open.width > 0 && x < open.right && x + width > open.left && top < open.bottom && top + height > open.top ? 1 : 0;
+    // A pile can point back to the very card under the preview's home.
+    // Prefer a clear side, also keeping a decision's choices in view.
+    const avoid = linked || choosing && live.links?.length
+      ? [...frame.querySelectorAll(choosing ? '[data-play-card][data-candidate]' : '[data-play-card][data-linked]')].map(el => el.getBoundingClientRect()) : [];
+    const covers = (left: number) => Number(!!open?.width && meets(open, boxAt({ left, top }, width, height)))
+      + avoid.filter(b => meets(b, boxAt({ left, top }, width, bottom - top))).length;
     const x = overlap(home) > overlap(start) || overlap(home) === overlap(start) && covers(home) > covers(start) ? start : home;
     // A face grown past the room left above the bar lies over the bar while it shows.
     settle({ left: x - outer.left, top: top - outer.top, width, most, ...(top + height > bottom ? { above: true } : {}), floor: bottom - outer.top, card: within(card), bounds });
-  }, [shown, model, adapter, box, cards, alternate, frameHeight, stageBox, givenStage]);
+  }, [shown, choosing, linked, model, adapter, box, cards, alternate, frameHeight, stageBox, givenStage]);
 }
 
 /** A viewer opens beside its pile, growing to the left and up from its

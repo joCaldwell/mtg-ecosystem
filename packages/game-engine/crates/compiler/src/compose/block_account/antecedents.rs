@@ -423,7 +423,23 @@ pub(super) fn affected_move(
     affected: &ast::ObjectRefReplacementEventObject,
     path: &str,
 ) -> Option<ResolvedRef> {
-    if affected.role != ast::ObjectRefReplacementEventObjectRole::Affected {
+    use ast::ObjectRefReplacementEventObjectRole as Part;
+    // CR 614.6: what the damage that is never dealt would have been dealt to
+    // or by, when the event names only permanents there.
+    if let Some(ast::ReplacementEvent::Damage(event)) = static_body(ability, path) {
+        use mtg_contracts::kir::EventObjectRole as Role;
+        let role = match affected.role {
+            Part::Recipient => Role::Damaged,
+            Part::Source => Role::DealtDamage,
+            Part::Affected => return None,
+        };
+        let permanents = (event.to.as_deref()).is_some_and(|to| {
+            to.iter()
+                .all(|to| matches!(to, ast::ConditionTargetsTarget::ObjectRef(_)))
+        });
+        return (role == Role::DealtDamage || permanents).then(|| event_object(role));
+    }
+    if affected.role != Part::Affected {
         return None;
     }
     // CR 614.1a: "... and it wasn't cast" asks about the same object.
@@ -464,11 +480,19 @@ pub(super) fn affected_player(
     affected: &ast::PlayerRefReplacementEventPlayer,
     path: &str,
 ) -> Option<ResolvedRef> {
+    use ast::PlayerRefReplacementEventPlayerRole as Part;
     use mtg_contracts::kir::EventPlayerRole as Role;
-    if affected.role != ast::PlayerRefReplacementEventPlayerRole::Actor {
-        return None;
-    }
     let role = match replaced_event(paths, ability, path)? {
+        ast::ReplacementEvent::Damage(event)
+            if affected.role == Part::Recipient
+                && (event.to.as_deref()).is_some_and(|to| {
+                    to.iter()
+                        .all(|to| matches!(to, ast::ConditionTargetsTarget::PlayerRef(_)))
+                }) =>
+        {
+            Role::DamagedPlayer
+        }
+        _ if affected.role != Part::Actor => return None,
         ast::ReplacementEvent::Draw(_) => Role::DrawingPlayer,
         ast::ReplacementEvent::Variant4(event)
             if event.event == ast::ReplacementEventVariant4Event::GainLife =>
