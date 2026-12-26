@@ -682,11 +682,8 @@ fn counted_objects(
             reached,
             filter,
         } => return txn.result_cards(task, *id, filter, reached.as_ref()),
-        // CR 608.2h: how many were shown, not how many are still there.
-        set if let Some(shown) = set.shown_cards() => {
-            let shown = txn.shown_before(task, shown)?.into_iter();
-            shown.map(|(id, _)| id).collect()
-        }
+        // CR 608.2h: historical counts use a kept read at reveal time.
+        set if let Some(shown) = set.shown_cards() => txn.revealed_objects(task, shown)?,
         SetExpr::Union { parts } => {
             let mut objects = vec![];
             for part in parts {

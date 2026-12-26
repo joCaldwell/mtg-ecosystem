@@ -39,15 +39,23 @@ impl Walk<'_, '_> {
         if !self.scan {
             if let Some(shown) = from.shown_cards()
                 && !self.dread_actor(chooser)
-                && !match self
-                    .inspected_zone(shown.var)
-                    .and_then(|zone| zone.viewer.as_ref())
-                {
-                    Some(viewer) => viewer == chooser,
-                    None => chooser.is_you() || node.separated().is_some(),
-                }
             {
-                return unaudited("inspected choice by a player who can't see it");
+                // CR 701.20a,e: missing evidence is never a public audience.
+                let public = self.shown_vars.contains(&shown.var);
+                let visible =
+                    self.inspected_zone(shown.var)
+                        .is_some_and(|zone| match &zone.viewer {
+                            Some(viewer) => viewer == chooser,
+                            None => {
+                                public
+                                    && (chooser.is_you()
+                                        || chooser.is_target()
+                                        || node.separated().is_some())
+                            }
+                        });
+                if !visible {
+                    return unaudited("choice audience");
+                }
             }
             if node.separated().is_none() {
                 self.audit_choice(from, minimum, maximum)?;

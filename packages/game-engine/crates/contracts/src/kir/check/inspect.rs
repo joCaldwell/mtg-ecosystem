@@ -36,35 +36,15 @@ impl Walk<'_, '_> {
                 count,
                 until,
             } => {
-                // CR 608.2e: opponents reveal "until" as one action, or you
-                // look at the top of each library; the cards all move at once.
-                let looked =
-                    *player == PlayerExpr::EachPlayer && visibility == InspectVisibility::Private;
-                let group = player.is_opponents_of_you() || looked;
-                if group {
-                    let admitted = if looked {
-                        until.is_none()
-                            && fixed_count(count).is_some()
-                            && library::moves_every_revealed_card(
-                                var,
-                                body,
-                                &Destination::Exile {
-                                    counters: vec![],
-                                    face_down: true,
-                                },
-                            )
-                    } else {
-                        visibility == InspectVisibility::Public
-                            && until.is_some()
-                            && library::moves_every_revealed_card(
-                                var,
-                                body,
-                                &Destination::OwnerGraveyard,
-                            )
-                    };
-                    // A scan reads an inspection before its body is folded.
-                    if !admitted && !self.scan {
-                        return unaudited("inspected library group");
+                // CR 608.2e, 701.20: a group supplies a single plural pool.
+                // Only a public reveal may use a per-library stop.
+                if player.is_group() {
+                    if !(*player == PlayerExpr::EachPlayer || player.is_opponents_of_you())
+                        || !viewer.is_you()
+                        || visibility == InspectVisibility::Private
+                            && (*player != PlayerExpr::EachPlayer || fixed_count(count).is_none())
+                    {
+                        return unaudited("group prefix audience");
                     }
                     self.player(player)?;
                 } else {
@@ -181,7 +161,7 @@ impl Walk<'_, '_> {
             },
         };
         let searched = matches!(source, InspectSource::Search { .. });
-        if let Some((player, hand)) = zone.filter(|(player, _)| searched || !player.is_group()) {
+        if let Some((player, hand)) = zone {
             for var in std::iter::once(var).chain(until.map(|until| until.found)) {
                 self.inspected_zones.push(InspectedZone {
                     var,

@@ -77,7 +77,7 @@ pub(crate) fn revealed_count(
     else {
         return Ok(None);
     };
-    let Some(shown) = references::revealed_this_way() else {
+    let Some(shown) = references::revealed_this_way(filter) else {
         return Ok(None);
     };
     let mut plain = filter.clone();
@@ -190,6 +190,49 @@ pub(in super::super) fn linked_count(
     cx: &mut StepCx<'_>,
     filter: &ast::ObjectFilter,
 ) -> Result<Option<Amount>, Failure> {
+    // CR 701.20a, 400.7: keep the public count while the inspected
+    // incarnations still exist. Reads immediately following the reveal
+    // need no extra name. No later board facts can enter the snapshot.
+    if let Some(amount) = revealed_count(filter, &mut Printed::of(cx.context).lasting_if(false))? {
+        let Amount::Count { set } = &amount else {
+            return Err(operand("reveal", "count"));
+        };
+        let shown = set.shown_cards().ok_or_else(|| operand("reveal", "pool"))?;
+        let at = cx.program.instructions.iter().rposition(
+            |Instruction::Kernel { node, source_block }| {
+                *source_block == cx.source_block
+                    && matches!(node.unnamed(), kir::Node::Inspect {
+                var, visibility: kir::InspectVisibility::Public, ..
+            } if *var == shown.var)
+            },
+        );
+        let Some(at) = at else {
+            return Ok(Some(amount));
+        };
+        if at + 1 == cx.program.instructions.len() {
+            return Ok(Some(amount));
+        }
+        if !crate::operands::present_fields(filter).iter().all(|field| {
+            matches!(
+                *field,
+                "relation" | "cls" | "types" | "nonTypes" | "non_types" | "subtypes" | "colors"
+            )
+        }) {
+            return Err(operand("reveal", "historical_filter"));
+        }
+        let id = cx.free_name();
+        cx.program.instructions.insert(
+            at + 1,
+            Instruction::Kernel {
+                node: kir::Node::Read { amount }.keep(id),
+                source_block: cx.source_block,
+            },
+        );
+        references::shifted(at + 1);
+        return Ok(Some(Amount::Var {
+            of: Ref::kept(id, kir::StepRole::Amount),
+        }));
+    }
     let who = match this_way(filter)?.and_then(|way| way.who) {
         Some(who) => Some(cx.doer(who)?),
         None => None,

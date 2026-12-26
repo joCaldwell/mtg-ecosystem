@@ -162,6 +162,8 @@ struct Table {
     /// The cards each step showed or picked, by where the text names them
     /// (CR 701.20a, 701.20e): a later "it" or "that card" reads them.
     shown: HashMap<String, Shown>,
+    /// CR 701.20a: each description of cards revealed this way and its producer.
+    revealed_by: HashMap<String, String>,
     /// CR 603.12: each "When you do" step (an archive path) that reads the
     /// action of the one-step sentence before it, and that action's step
     /// path ([`performed_reflexive`]).
@@ -384,6 +386,12 @@ pub(crate) fn install<'a>(
         ..Table::default()
     };
     for entry in refs {
+        if let RefEntry::Ref(row) = entry
+            && let Some(filter) = row.path.strip_suffix("/relation")
+            && let ResolvedRef::Past(Past::Step(at)) = &*row.r#ref
+        {
+            table.revealed_by.insert(filter.to_owned(), at.clone());
+        }
         if let RefEntry::Ref(row) = entry
             && let ResolvedRef::BoundVar(definition) = &*row.r#ref
             && definition.id.ends_with("/bindings/0")

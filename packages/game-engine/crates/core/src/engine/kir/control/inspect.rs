@@ -173,8 +173,7 @@ fn inspected_cards(
         } => {
             // CR 608.2e, 701.20a: a group reveals as one action, each member
             // until their own library shows enough cards.
-            let mut players = txn.control_players(task, player)?;
-            players.retain(|&player| txn.is_live(player));
+            let players = txn.live_in_turn_order(task, player)?;
             if players.is_empty() {
                 return Ok(None);
             }
@@ -322,10 +321,14 @@ fn remember_inspection(
             // CR 402.3: a player's own hand is always known to them.
             Shown::Only(viewer) if hand && viewer == owner => {}
             Shown::Only(viewer) if hand => txn.remember_looked_hand_cards(viewer, owner, &cards)?,
-            // CR 701.20e: the viewer knows the order of the prefix of
-            // their own library they looked at.
-            Shown::Only(viewer) if viewer == owner => txn.remember_library_order(owner, &cards)?,
-            Shown::Only(viewer) => txn.remember_looked_library_cards(viewer, &cards),
+            // CR 701.20e: a look need not open a prompt. Retain the visible
+            // positions for the viewer, including their own library.
+            Shown::Only(viewer) => {
+                if viewer == owner {
+                    txn.remember_library_order(owner, &cards)?;
+                }
+                txn.remember_looked_library_cards(viewer, &cards);
+            }
             // CR 402.3: each saw only their own.
             Shown::Own if hand => {}
             Shown::Own | Shown::Nobody => unreachable!("an unshown inspection remembers nothing"),

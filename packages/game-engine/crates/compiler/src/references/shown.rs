@@ -64,7 +64,10 @@ impl Shown {
     }
 
     pub(crate) fn counted(self, count: &Amount) -> Self {
-        let count = count.as_fixed().and_then(mtg_contracts::Quantity::to_u32);
+        let count = count
+            .as_fixed()
+            .filter(|_| !self.owner.is_group())
+            .and_then(mtg_contracts::Quantity::to_u32);
         Self { count, ..self }
     }
 
@@ -152,11 +155,16 @@ pub(crate) fn picked_from(pool: u32) -> Vec<Shown> {
     find(|shown| shown.from == Some(pool))
 }
 
-/// CR 701.20a: the cards of "revealed this way", those the block's one
-/// public reveal shows.
-pub(crate) fn revealed_this_way() -> Option<Shown> {
-    let mut revealed = find(|shown| shown.looker.is_none() && shown.from.is_none());
-    revealed.pop().filter(|_| revealed.is_empty())
+/// CR 701.20a: only the public occurrence proved at this filter can supply it.
+pub(crate) fn revealed_this_way(filter: &ast::ObjectFilter) -> Option<Shown> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let table = block.as_ref()?;
+        let path = &table.held(super::Node::Filter(filter))?.path;
+        let reveal = table.revealed_by.get(path)?;
+        let pool = table.shown.get(reveal)?;
+        pool.looker.is_none().then(|| pool.clone())
+    })
 }
 
 /// The block's last inspection of `player`'s hand.

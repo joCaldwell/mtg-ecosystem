@@ -848,6 +848,18 @@ impl<'a> Walker<'a> {
         }
         let scope = (self.bound_x.clone(), self.payer.clone());
         self.apply_bindings_and_amounts(index, path, field, &mut you)?;
+        if self
+            .paths
+            .filter(path)
+            .is_some_and(super::related::revealed_this_way)
+            && self.reveals_library(path)
+        {
+            let reveal = self.library_reveal(path)?;
+            self.refer(
+                format!("{path}/relation"),
+                ResolvedRef::Past(Past::Step(reveal)),
+            );
+        }
         // CR 400.7: a moved object is a new object; a source a cost moved
         // is known only by its last known information (CR 608.2h).
         if cost.is_some_and(|cost| steps::cost(cost).moves_source()) {

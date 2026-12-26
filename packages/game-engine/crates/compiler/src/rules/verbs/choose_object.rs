@@ -23,15 +23,13 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
         return Err(reject("unlowered"));
     };
     reads_besides_offer(s, &["who", "what"])?;
-    if !matches!(choice.who.as_ref(), ast::PlayerRef::You(_)) {
-        return Err(reject("chooser"));
-    }
+    let yours = matches!(choice.who.as_ref(), ast::PlayerRef::You(_));
     let what = match choice.what.as_ref() {
         ast::ConditionTargetsTarget::ObjectRef(what) => what,
         // "Choose an opponent.": one public choice of a player, read by the
         // following instructions as "that player".
         ast::ConditionTargetsTarget::PlayerRef(who)
-            if matches!(**who, ast::PlayerRef::AnOpponent(_)) =>
+            if yours && matches!(**who, ast::PlayerRef::AnOpponent(_)) =>
         {
             reads_only(s, &["who", "what"])?;
             let path = crate::references::player_path(who).ok_or_else(|| reject("player"))?;
@@ -46,11 +44,18 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
     let Some(selected) = selection::selection(cx, what, optional)? else {
         return Err(reject("pool"));
     };
-    // CR 608.2d: you choose among cards you see.
-    if (selected.pool.looker.as_ref()).is_some_and(|looker| !looker.is_you()) {
+    let chooser = cx.doer(&choice.who)?;
+    if !chooser.names_one()
+        || selected
+            .pool
+            .looker
+            .as_ref()
+            .is_some_and(|viewer| *viewer != chooser)
+        || !yours && (!chooser.is_target() || selected.pool.looker.is_some() || selected.pool.hand)
+    {
         return Err(reject("chooser"));
     }
-    let (node, pick) = selection::choose(cx, what, selected, None)?;
+    let (node, pick) = selection::choose(cx, what, selected, None, Some(chooser))?;
     crate::references::shows(s, "", pick);
     Ok(node)
 }

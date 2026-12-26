@@ -26,61 +26,6 @@ fn reject(detail: &str) -> Failure {
     step("reveal", detail)
 }
 
-/// CR 401.1, 608.2c, 608.2h: the top N or X cards of the library of the
-/// player who reveals them, or of one whose cards you reveal. "Their" library
-/// is resolved through the account even after a shuffle.
-fn library_prefix(
-    cx: &mut StepCx<'_>,
-    reveal: &ast::EffectReveal,
-) -> Result<(PlayerExpr, kir::Amount), Failure> {
-    let ast::ObjectRef::LibraryCards(prefix) = reveal.what.as_ref() else {
-        return Err(reject("library_prefix"));
-    };
-    let ast::ObjectRefLibraryCards {
-        position,
-        count,
-        of,
-    } = prefix.as_ref();
-    if *position != ast::ZoneRefPosition::Top {
-        return Err(reject("library_prefix"));
-    }
-    let ast::ZoneRef {
-        zone: ast::Zone::Library,
-        owner,
-        depth: None,
-        position: None,
-    } = of.as_ref()
-    else {
-        return Err(reject("library_owner"));
-    };
-    let player = match (reveal.who.as_ref(), owner.as_deref()) {
-        (ast::PlayerRef::You(_), Some(Owner::Your)) => PlayerExpr::you(cx.context),
-        (ast::PlayerRef::You(_), Some(Owner::PlayerRef(of))) => cx.doer(of)?,
-        (who, Some(Owner::Their)) => {
-            use crate::resolution::{Past, RefEntry, ResolvedRef};
-            // The possessive names the player evaluated at this reveal's
-            // "who", by its path, or the same player the account resolved.
-            let same = references::library_owner(&reveal.what)
-                .zip(references::player_path(who))
-                .is_some_and(|(owner, path)| {
-                    matches!(owner.entry, RefEntry::Ref(row)
-                    if matches!(row.r#ref.as_ref(), ResolvedRef::Past(Past::Picked(at)) if *at == path))
-                });
-            let player = cx.doer(who)?;
-            if !same && !referent::mover_matches(cx, who, &player, &reveal.what)? {
-                return Err(reject("library_owner"));
-            }
-            player
-        }
-        _ => return Err(reject("library_owner")),
-    };
-    if player.is_group() {
-        return Err(reject("library_owner"));
-    }
-    let count = look::prefix_count(cx, count)?;
-    Ok((player, count))
-}
-
 /// CR 401.1, 406.2, 701.20a: cards from the top of a library are revealed or
 /// exiled one at a time until the printed number of a description are among
 /// them. A library without enough is revealed or exiled whole. Later steps
@@ -153,38 +98,46 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
         return Err(reject("unlowered"));
     };
     reads_only(step, &["who", "what"])?;
-    let (viewer, source, owner) = if let ast::ObjectRef::LibraryCards(_) = revealed.what.as_ref() {
-        // CR 401.2, 701.20a: a library prefix, shown to every
-        // player while they stay on top of it.
-        let (player, count) = library_prefix(cx, revealed)?;
-        let source = kir::InspectSource::LibraryTop {
-            player: player.clone(),
-            count,
-            until: None,
+    let (viewer, source, owner) =
+        if let ast::ObjectRef::LibraryCards(prefix) = revealed.what.as_ref() {
+            // CR 401.2, 701.20a: a library prefix, shown to every
+            // player while they stay on top of it.
+            if prefix.position != ast::ZoneRefPosition::Top {
+                return Err(reject("library_prefix"));
+            }
+            let source = look::top(cx, &prefix.of, &prefix.count, Some(revealed))?;
+            let kir::InspectSource::LibraryTop { player, .. } = &source else {
+                unreachable!()
+            };
+            // One public inspection, even when several libraries supply it.
+            let viewer = match player.is_group() {
+                true => PlayerExpr::you(cx.context),
+                false => player.clone(),
+            };
+            let owner = player.clone();
+            (viewer, source, owner)
+        } else if let Some(shown) = referent::inspection(&revealed.what) {
+            // CR 101.4a: what several players found stays hidden until it moves.
+            let looker = shown.looker.clone();
+            let revealer = cx.doer(&revealed.who)?;
+            if looker.is_some_and(|looker| looker != revealer) || revealer.is_group() {
+                return Err(reject("revealer"));
+            }
+            let set = shown.set();
+            (revealer, kir::InspectSource::Objects { set }, shown.owner)
+        } else if let ast::ObjectRef::Filter(picked) = revealed.what.as_ref()
+            && (picked.filter.zone.as_deref()).is_some_and(|zone| zone.zone == ast::Zone::Hand)
+        {
+            return hand_cards(cx, step, revealed, picked);
+        } else if revealers_hand(&revealed.what) {
+            let player = cx.doer(&revealed.who)?;
+            let source = kir::InspectSource::Hand {
+                player: player.clone(),
+            };
+            (player.clone(), source, player)
+        } else {
+            return Err(reject("unlowered"));
         };
-        (player.clone(), source, player)
-    } else if let Some(shown) = referent::inspection(&revealed.what) {
-        // CR 101.4a: what several players found stays hidden until it moves.
-        let looker = shown.looker.clone();
-        let revealer = cx.doer(&revealed.who)?;
-        if looker.is_some_and(|looker| looker != revealer) || revealer.is_group() {
-            return Err(reject("revealer"));
-        }
-        let set = shown.set();
-        (revealer, kir::InspectSource::Objects { set }, shown.owner)
-    } else if let ast::ObjectRef::Filter(picked) = revealed.what.as_ref()
-        && (picked.filter.zone.as_deref()).is_some_and(|zone| zone.zone == ast::Zone::Hand)
-    {
-        return hand_cards(cx, step, revealed, picked);
-    } else if revealers_hand(&revealed.what) {
-        let player = cx.doer(&revealed.who)?;
-        let source = kir::InspectSource::Hand {
-            player: player.clone(),
-        };
-        (player.clone(), source, player)
-    } else {
-        return Err(reject("unlowered"));
-    };
     let var = cx.vars.bind().hold();
     let mut shown = Shown::new(var, owner).hand(matches!(source, kir::InspectSource::Hand { .. }));
     if let kir::InspectSource::LibraryTop { count, .. } = &source {

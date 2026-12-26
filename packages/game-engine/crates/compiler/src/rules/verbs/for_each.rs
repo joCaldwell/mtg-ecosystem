@@ -237,7 +237,8 @@ pub(super) fn by_member(e: &ast::EffectForEach) -> Option<&ast::ObjectRef> {
     };
     let at_once = matches!(e.effects.as_slice(), [ast::Sentence { condition: None, steps, .. }]
         if matches!(steps.as_slice(),
-            [ast::Effect::CreateToken(_) | ast::Effect::CreateRole(_) | ast::Effect::Draw(_)]));
+            [ast::Effect::CreateToken(_) | ast::Effect::CreateRole(_) | ast::Effect::Draw(_)])
+        || matches!(steps.as_slice(), [one @ (ast::Effect::Pump(_) | ast::Effect::PutCounters(_))] if member_free(one)));
     (matches!(**each, ast::ObjectRef::Each(_)) && !at_once).then_some(each)
 }
 
