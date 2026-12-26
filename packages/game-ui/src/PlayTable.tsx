@@ -298,6 +298,6 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     </div>
     {stack && stackSlot?.(<><PlayStackButton zone={stack} order={stackOrder} arrivals={arrivals} open={Boolean(listed)} list={listId} button={stackButton} action={stackAction}
       onPeek={setPeek} onToggle={(keyboard) => { focusList.current = keyboard && !listed; setListOpen(!listed); }} />
-      {arrivals.flying.map((card) => <StackFlight key={card.id} table={root} button={stackButton} card={card} own={!card.seat || card.seat === viewer} ms={stackFlight} onLand={landed} />)}</>)}
+      {arrivals.flying.map(({ key, card }) => <StackFlight key={key} table={root} button={stackButton} id={key} card={card} own={!card.seat || card.seat === viewer} ms={stackFlight} onLand={landed} />)}</>)}
   </PlayContext.Provider>;
 }

@@ -12,11 +12,12 @@ export const answersViewer = (view: View, at: number) => view.stack.slice(0, at)
 /** The spells and activated abilities other players finished putting on the
  * stack between two views of another player's turn. One taken back never
  * gets here (`cast_complete`), and an answer to the viewer's spell plays on
- * the stack instead. */
-export function newCasts(before: View, view: View): Entry[] {
+ * the stack instead. A replay stops while one is still being cast (`replay`),
+ * so there it counts from then. */
+export function newCasts(before: View, view: View, replay = false): Entry[] {
   if (view.turn_owner === view.viewer) return [];
-  const known = new Set(before.stack.filter((e) => e.cast_complete).map(stackId));
-  return view.stack.filter((e, at) => e.cast_complete && e.controller !== view.viewer && !e.triggered && !e.copy
+  const known = new Set(before.stack.filter((e) => replay || e.cast_complete).map(stackId));
+  return view.stack.filter((e, at) => (replay || e.cast_complete) && e.controller !== view.viewer && !e.triggered && !e.copy
     && !known.has(stackId(e)) && !answersViewer(view, at));
 }
 
@@ -52,7 +53,7 @@ export function observeCasts(feed: CastFeed | null, scope: string | null, trail:
       [casts, end] = [casts.filter(kept), step.cursor];
     }
     if (before && step.events && (replay || !view.players.some((p) => p.player === view.viewer && p.status === 'left'))) {
-      const added = newCasts(before, view);
+      const added = newCasts(before, view, replay);
       if (added.length) casts = [...casts, ...added.map((entry) => ({ id: stackId(entry), step, entry }))];
       for (const e of step.events) {
         if (e.kind !== 'departed' || !casts.some((c) => c.id === e.handle)) continue;

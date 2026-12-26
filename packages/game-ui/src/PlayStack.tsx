@@ -221,7 +221,7 @@ export function useTopArt(top: PlayCard | undefined) {
 
 /** The top object as a banner of its art, else its card, with its facts. */
 export function StackTop({ card: top, zone, art, onBroken }: { card: PlayCard; zone: string; art: string | null; onBroken: (art: string) => void }) {
-  return <div className={styles.top} style={seatStyle(top.onStack?.tone)} data-banner={art ? '' : undefined}>
+  return <div className={styles.top} data-stack-first="" style={seatStyle(top.onStack?.tone)} data-banner={art ? '' : undefined}>
     <span className={styles.topCard}>
       <PlayCardView card={top} zone={zone} size={art ? 'banner' : 'stack'}
         body={art ? <Banner key={art} card={top} art={art} onError={() => onBroken(art)} />

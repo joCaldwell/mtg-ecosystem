@@ -174,7 +174,7 @@ function PreviewRow({ card, count }: { card: PlayCard; count: number }) {
 /** What just went on the stack: the newest object of each player who added some, on its way, and what was on top before. */
 export interface StackArrivals {
   readonly cards: readonly PlayCard[];
-  readonly flying: readonly PlayCard[];
+  readonly flying: readonly { readonly key: string; readonly card: PlayCard }[];
   readonly before: PlayCard | undefined;
 }
 
@@ -183,22 +183,27 @@ export function useStackArrivals(cards: readonly PlayCard[], ms: number) {
   const [state, setState] = useState<StackArrivals>({ cards, flying: [], before: undefined });
   let now = state;
   if (cards.length !== state.cards.length || cards.some((card, i) => card.id !== state.cards[i]!.id)) {
-    const known = new Set(state.cards.map((card) => card.id)), fresh = cards.filter((card) => !known.has(card.id));
+    const known = new Set(state.cards.map((card) => card.id));
+    // A card the viewer just played stands there under its hand's id until the host's own object takes its place: one arrival.
+    const played = state.cards.findIndex((card, i) => !card.onStack && cards[i]?.onStack && !known.has(cards[i].id)), taken = cards[played];
+    const fresh = cards.filter((card) => !known.has(card.id) && card !== taken);
+    const flying = state.flying.map((flight) => taken && flight.card === state.cards[played] ? { ...flight, card: taken } : flight);
     const moves = ms > 0 && typeof matchMedia === 'function' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
-    now = fresh.length ? { cards, flying: moves ? [...new Map(fresh.map((card) => [card.seat, card])).values()] : [], before: state.cards.at(-1) }
-      : { ...state, cards, flying: state.flying.filter(({ id }) => cards.some((card) => card.id === id)) };
+    now = fresh.length ? { cards, flying: moves ? [...new Map(fresh.map((card) => [card.seat, { key: card.id, card }])).values()] : [], before: state.cards.at(-1) }
+      : { ...state, cards, flying: flying.filter((flight) => cards.some(({ id }) => id === flight.card.id)) };
     setState(now);
   }
-  const landed = useCallback((id: string) => setState((was) => ({ ...was, flying: was.flying.filter((card) => card.id !== id) })), []);
+  const landed = useCallback((key: string) => setState((was) => ({ ...was, flying: was.flying.filter((flight) => flight.key !== key) })), []);
   return { arrivals: now, landed };
 }
 
 /** One new object's small picture, from its player's board in Panorama, else
  * their seat (else the board shown), to where the stack shows its top: the
  * drawer, the card to answer or the button. What it lands on shows as it does. */
-export function StackFlight({ table, button, card, own, ms, onLand }: {
+export function StackFlight({ table, button, id, card, own, ms, onLand }: {
   table: RefObject<HTMLElement | null>;
   button: RefObject<HTMLElement | null>;
+  id: string;
   card: PlayCard;
   /** The viewer's own. */
   own: boolean;
@@ -211,17 +216,18 @@ export function StackFlight({ table, button, card, own, ms, onLand }: {
     const seen = (selector: string) => [...table.current?.querySelectorAll<HTMLElement>(selector) ?? []].find((el) => el.getBoundingClientRect().width > 0);
     const middle = (el: HTMLElement) => { const box = el.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; };
     const from = seen(own ? '[data-home]' : `[data-opponent-mat="${seat}"]`) ?? seen(`[data-play-seat="${seat}"]`) ?? seen('[data-play-field]');
-    const place = seen(`[data-play-stack] [data-play-first="${CSS.escape(card.id)}"]`) ?? seen('[data-play-stack] [data-play-slot]') ?? seen('[data-play-answer]');
+    const row = seen(`[data-play-stack] [data-play-first="${CSS.escape(card.id)}"]`);
+    const place = row?.closest<HTMLElement>('[data-stack-first]') ?? row ?? seen('[data-play-stack] [data-play-slot]') ?? seen('[data-play-answer]');
     const to = place ?? button.current;
-    if (!from || !to) { onLand(card.id); return; }
+    if (!from || !to) { onLand(id); return; }
     const start = middle(from), end = middle(to);
     Object.assign(element.style, { left: `${end.x}px`, top: `${end.y}px` });
     const flight = element.animate([{ translate: `${start.x - end.x}px ${start.y - end.y}px` }, { translate: '0px 0px' }], { duration: ms, easing: 'cubic-bezier(.3, .1, .3, 1)', fill: 'forwards' });
     const shows = place?.animate([{ opacity: 0 }, { opacity: 0, offset: .7 }, { opacity: 1 }], { duration: ms });
-    flight.onfinish = () => onLand(card.id);
+    flight.onfinish = () => onLand(id);
     return () => { flight.onfinish = null; flight.cancel(); shows?.cancel(); };
   }, []);
-  return <span ref={root} className={styles.flight} aria-hidden="true" data-stack-flight={card.id}><Tile card={card} /></span>;
+  return <span ref={root} className={styles.flight} aria-hidden="true" data-stack-flight={id}><Tile card={card} /></span>;
 }
 
 /** A host's departure beat for object `id` while the stack is closed: over
