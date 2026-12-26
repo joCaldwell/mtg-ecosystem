@@ -570,6 +570,10 @@ fn validate_activation(
     } {
         return Err("no eligible ability targets".into());
     }
+    let by = targets::Targeting::proposed(player, false, &source, Some(object), None);
+    if !txn.chance_stays_free(&by, object, ability)? {
+        return Err("a random target that may cost mana".into());
+    }
     Ok(())
 }
 fn activate_ability(

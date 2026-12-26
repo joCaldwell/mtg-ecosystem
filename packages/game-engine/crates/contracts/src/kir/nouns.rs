@@ -36,6 +36,13 @@ impl Whose {
         let ending = if self.many { "" } else { "s" };
         format!("{} {verb}{ending}", self.name)
     }
+    fn own(&self, thing: &str) -> String {
+        match (self.name.as_str(), self.many) {
+            ("you", _) => format!("your {thing}"),
+            (name, true) => format!("{name}' {thing}"),
+            (name, false) => format!("{name}'s {thing}"),
+        }
+    }
 }
 
 /// Who a player of a description is to the reader; `None` has no words.
@@ -275,20 +282,19 @@ pub fn cost_noun(filter: &Pred, base: &'static str, item: &str, whose: &str) -> 
     })
 }
 
-/// CR 115.1: a target's full description, each kind it may be, from the
-/// announcing controller's side (`Chooser` has only `Controller`).
-pub fn target_noun(spec: &TargetSpec) -> Option<Noun> {
-    target_words(spec, Detail::Full)
+/// CR 115.1: a target's full description, each kind it may be.
+pub fn target_noun(spec: &TargetSpec, named: Named) -> Option<Noun> {
+    target_words(spec, Detail::Full, named)
 }
 
 /// A menu keeps the words before the noun when those after it do not fit.
-pub fn target_short(spec: &TargetSpec) -> Option<Noun> {
-    target_words(spec, Detail::Before)
+pub fn target_short(spec: &TargetSpec, named: Named) -> Option<Noun> {
+    target_words(spec, Detail::Before, named)
 }
 
 /// A menu can keep the target's types when its qualifiers do not fit.
-pub fn target_type(spec: &TargetSpec) -> Option<Noun> {
-    target_words(spec, Detail::Type)
+pub fn target_type(spec: &TargetSpec, named: Named) -> Option<Noun> {
+    target_words(spec, Detail::Type, named)
 }
 
 /// How much of a target's description its noun says.
@@ -299,21 +305,21 @@ enum Detail {
     Type,
 }
 
-fn target_words(spec: &TargetSpec, detail: Detail) -> Option<Noun> {
+fn target_words(spec: &TargetSpec, detail: Detail, named: Named) -> Option<Noun> {
     // A player slot keeps its noun; only object words would mislead.
     if detail != Detail::Type && !spec.distinct_from.is_empty() && !spec.is_player() {
         return None;
     }
-    kinds_noun(spec, detail)
+    kinds_noun(spec, detail, named)
 }
 
 /// The words for every kind a group may name, whatever other groups name.
-pub fn described(spec: &TargetSpec) -> Option<Noun> {
-    kinds_noun(spec, Detail::Full)
+pub fn described(spec: &TargetSpec, named: Named) -> Option<Noun> {
+    kinds_noun(spec, Detail::Full, named)
 }
 
 /// CR 115.4: "any target" has no noun of its own.
-fn kinds_noun(spec: &TargetSpec, detail: Detail) -> Option<Noun> {
+fn kinds_noun(spec: &TargetSpec, detail: Detail, named: Named) -> Option<Noun> {
     if spec.things == TargetKind::any_target() {
         return None;
     }
@@ -325,8 +331,8 @@ fn kinds_noun(spec: &TargetSpec, detail: Detail) -> Option<Noun> {
     };
     let mut kinds: Vec<&TargetKind> = spec.things.iter().collect();
     kinds.sort_by_key(order);
-    let nouns =
-        (kinds.into_iter().map(|kind| kind_noun(kind, detail))).collect::<Option<Vec<_>>>()?;
+    let nouns = (kinds.into_iter().map(|kind| kind_noun(kind, detail, named)))
+        .collect::<Option<Vec<_>>>()?;
     let words = |of: fn(&Noun) -> &String| {
         alternatives(
             &nouns
@@ -342,18 +348,17 @@ fn kinds_noun(spec: &TargetSpec, detail: Detail) -> Option<Noun> {
     })
 }
 
-fn kind_noun(kind: &TargetKind, detail: Detail) -> Option<Noun> {
+fn kind_noun(kind: &TargetKind, detail: Detail, named: Named) -> Option<Noun> {
     let bare = detail == Detail::Type;
     let mut parts = match &kind.place {
-        Place::Battlefield => Parts::new("permanent", &asked),
-        Place::Cards { zone } => Parts::new("card", &asked).tail(match zone {
-            ZoneExpr::Graveyard { of } if of.is_you() => "in your graveyard",
-            ZoneExpr::Graveyard { of } if of.is_opponents_of_you() => "in an opponent's graveyard",
-            ZoneExpr::Graveyards => "in a graveyard",
+        Place::Battlefield => Parts::new("permanent", named),
+        Place::Cards { zone } => Parts::new("card", named).tail(&match zone {
+            ZoneExpr::Graveyard { of } => format!("in {}", named(of)?.own("graveyard")),
+            ZoneExpr::Graveyards => "in a graveyard".into(),
             _ => return None,
         }),
-        Place::Players { who } if who.is_opponents_of_you() => Parts::new("opponent", &asked),
-        Place::Players { .. } => Parts::new("player", &asked),
+        Place::Players { who } if who.is_opponents_of_you() => Parts::new("opponent", named),
+        Place::Players { .. } => Parts::new("player", named),
         Place::Stack { holds } => {
             if !bare && (!kind.is.is_empty() || holds.chosen.is_some()) {
                 return None;
@@ -364,7 +369,7 @@ fn kind_noun(kind: &TargetKind, detail: Detail) -> Option<Noun> {
                     (true, true) => "spell or ability",
                     _ => "ability",
                 },
-                &asked,
+                named,
             )
         }
     };

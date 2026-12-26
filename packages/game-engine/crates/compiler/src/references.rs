@@ -36,11 +36,11 @@ use crate::resolution::vocabulary::{Past, RefEntry, ResolvedRef};
 
 pub(crate) use copy::{Copied, copied, copied_sentences};
 pub(crate) use queries::{
-    acted_group, amount, announced_x, describes, distinct_target, effects_read_cast_source,
-    event_was_cast, filter_control, library_owner, measures_own_cast, names_attached_host,
-    names_objects_of, names_result, names_source, names_target_of, object, other,
-    other_damage_recipient, paid, paid_as, path, payment_at, player, player_path, possessive,
-    recipient, removed_as_cost, step_result, unread_exclusion, zone_owner,
+    acted_group, amount, announced_x, chosen_this_way, describes, distinct_target,
+    effects_read_cast_source, event_was_cast, filter_control, library_owner, measures_own_cast,
+    names_attached_host, names_objects_of, names_result, names_source, names_target_of, object,
+    other, other_damage_recipient, paid, paid_as, path, payment_at, player, player_path,
+    possessive, recipient, removed_as_cost, step_result, unread_exclusion, zone_owner,
 };
 pub(crate) use shown::{
     Shown, lowered_again, picked_from, picks, rest_of, revealed_this_way, shown, shown_as,
@@ -119,8 +119,9 @@ struct Held {
     distinct_target: Option<i64>,
     /// CR 608.2c: what a filter's printed "other" excludes, at `/other`.
     other: Option<Resolved>,
-    /// A filter's "sacrificed this way" names what the cost took.
-    paid: Option<mtg_contracts::kir::Past>,
+    /// What a filter's "sacrificed this way" or "chosen this way" names, when
+    /// the account resolved it.
+    this_way: Option<Resolved>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -465,10 +466,7 @@ pub(crate) fn install<'a>(
             Node::Object(ast::ObjectRef::LibraryCards(_)) => (child("of/owner"), None),
             _ => (None, None),
         };
-        let paid = (matches!(node, Node::Filter(_))
-            .then(|| child("relation"))
-            .flatten())
-        .and_then(|resolved| table.payment(&resolved));
+        let this_way = (matches!(node, Node::Filter(_)).then(|| child("relation"))).flatten();
         let other_target = match node {
             Node::Object(ast::ObjectRef::Target(target))
                 if target.selection_id.is_some() && target.filter.other == Some(true) =>
@@ -499,7 +497,7 @@ pub(crate) fn install<'a>(
                 zone_owner,
                 distinct_target,
                 other,
-                paid,
+                this_way,
             },
         );
     });
@@ -527,7 +525,7 @@ pub(crate) fn install<'a>(
                 zone_owner: None,
                 distinct_target: None,
                 other: None,
-                paid: None,
+                this_way: None,
             },
         );
     });

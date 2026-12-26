@@ -250,6 +250,10 @@ fn target_plans(
     if program.targets.iter().any(|target| target.route() != route) {
         return Err("candidate adapter does not admit mixed targets".into());
     }
+    // The plan answers only for the caster.
+    if program.targets.iter().any(|target| !target.picker.is_you()) {
+        return Err("candidate adapter does not admit another's targets".into());
+    }
     let view = &observation.view;
     let own = beneficial(program);
     // The permitted view may lack a fact a description needs, so only a

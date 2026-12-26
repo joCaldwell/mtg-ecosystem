@@ -406,7 +406,7 @@ pub(super) fn name(
     if let Some(cards) = links::cards(object) {
         return group(linked(cx, cards)?);
     }
-    if is_set(object) {
+    if is_set(object) && !crate::operands::names_chosen(object) {
         return Ok(card_result::set_this_way(cx, object)?.map(Referent::Group));
     }
     if let Some(shown) = referent::inspection(object) {

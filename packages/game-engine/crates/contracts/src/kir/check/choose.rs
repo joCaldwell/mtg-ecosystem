@@ -69,6 +69,21 @@ impl Walk<'_, '_> {
             return unaudited("a secret choice");
         }
         match node {
+            // CR 608.2d: "choose an opponent at random".
+            Node::Choose {
+                var,
+                chooser: ChoiceBy::Random { player },
+                domain:
+                    ChoiceDomain::Players {
+                        players,
+                        minimum,
+                        maximum,
+                    },
+                body,
+                ..
+            } if player.is_you() && node.chosen_player().is_some() => self.choose_players(
+                node, *var, player, players, minimum, maximum, body, in_control,
+            ),
             // CR 705.1-705.2, 706.1a, 608.2d: a random outcome asks nobody.
             // The controller flips a coin, rolls a die (CAP-10 slices
             // 5.5-5.6), or picks objects at random from a public set. A
@@ -124,7 +139,7 @@ impl Walk<'_, '_> {
                 && minimum.as_fixed() == Some(&Quantity::from(1))
                 && maximum == minimum =>
             {
-                self.choose_each_objects(*var, *member, players, None, domain, true, body)
+                self.choose_each_objects(*var, *member, players, None, domain, body)
             }
             // CR 101.4, 608.2d, 608.2f: "each player may [act]". Each live
             // member says yes or no in APNAP order; the members who said
@@ -199,7 +214,7 @@ impl Walk<'_, '_> {
                         member,
                         players,
                         decider,
-                        start: None,
+                        start,
                         vote: false,
                         ..
                     },
@@ -207,15 +222,18 @@ impl Walk<'_, '_> {
                 body,
                 ..
             } => {
+                if let Some(start) = start {
+                    self.control_player(start, true)?;
+                }
                 let decider = decider.as_ref();
-                self.choose_each_objects(*var, *member, players, decider, domain, false, body)
+                self.choose_each_objects(*var, *member, players, decider, domain, body)
             }
             Node::Choose {
                 domain: ChoiceDomain::PerType { .. },
                 ..
             } => kind("a per-type choice is made for each player"),
             Node::Choose {
-                chooser: ChoiceBy::Each { vote: true, .. } | ChoiceBy::Each { start: Some(_), .. },
+                chooser: ChoiceBy::Each { vote: true, .. },
                 ..
             }
             | Node::Choose {

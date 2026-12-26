@@ -43,7 +43,8 @@ impl Walker<'_> {
                 .id
                 .strip_suffix("/what")
                 .and_then(|step| self.paths.effect(step))
-                .is_some_and(admission::opponent_choice),
+                .and_then(admission::player_choice)
+                .is_some_and(|who| matches!(who, ast::PlayerRef::AnOpponent(_))),
             Candidate::Named(ResolvedRef::EventPlayer(player)) => {
                 resolution::player_role(&player.role) == Some(EventPlayerRole::Other)
                     && matches!(self.trigger, Some(ast::Trigger::DealsDamage(damage))
@@ -294,6 +295,14 @@ impl Walker<'_> {
         }
     }
 
+    /// The account reads the object at `path` from the trigger's event.
+    fn names_event_object(&self, path: &str) -> bool {
+        (self.out.iter()).any(|entry| {
+            matches!(entry, RefEntry::Ref(row)
+                if row.path == path && matches!(*row.r#ref, ResolvedRef::EventObject(_)))
+        })
+    }
+
     /// The player the clause of the anaphor is about. CR 118.12: "if [that
     /// player / they] does" asks the preceding decision's one decider. A
     /// personal pronoun in an instruction's operand names that instruction's
@@ -349,7 +358,17 @@ impl Walker<'_> {
                 ast::PlayerRef::Controller(_) | ast::PlayerRef::Owner(_)
             ) && (self.out.iter())
                 .any(|entry| matches!(entry, RefEntry::Evaluated(e) if e.path == *subject));
-            let candidate = if evaluated {
+            // CR 603.3d: who chooses a target is read as it is chosen, from
+            // the event.
+            let entered = || {
+                matches!(who, ast::PlayerRef::Controller(_))
+                    && self.names_event_object(&format!("{subject}/of"))
+            };
+            let candidate = if evaluated && path.ends_with("/chosenBy") && entered() {
+                Candidate::Named(kernel_player_ref(
+                    mtg_contracts::kir::EventPlayerRole::ControllerOfEventObject,
+                ))
+            } else if evaluated {
                 // "Its controller searches their library": the one player
                 // the instruction evaluated.
                 Candidate::Named(ResolvedRef::Past(Past::Picked(subject.clone())))

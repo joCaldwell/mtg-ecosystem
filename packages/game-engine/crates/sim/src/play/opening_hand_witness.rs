@@ -206,7 +206,6 @@ impl Table {
 }
 
 #[test]
-#[ignore = "slow tier"]
 fn leylines_begin_in_turn_order_and_work_from_the_first_upkeep() {
     let mut t = Table::new(printed(), 332, 2);
     let r = t.until(|_, r| r.reason == Reason::OpeningHandAction);

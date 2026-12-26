@@ -67,7 +67,7 @@ pub(super) fn die(
 pub(super) fn table(
     cx: &mut StepCx<'_>,
     s: &ast::Effect,
-    mut branch: impl FnMut(
+    branch: impl Fn(
         &mut SpellProgram,
         &mut BTreeMap<String, u32>,
         &[ast::Sentence],
@@ -106,16 +106,18 @@ pub(super) fn table(
     let var = die.id();
     let mut covered: Vec<(u32, u32)> = Vec::with_capacity(rows.len());
     let mut branches = Vec::with_capacity(rows.len());
-    for row in rows {
-        if row.label.is_some() {
-            return Err(reject_roll("row_label"));
-        }
+    let at = crate::references::step_path(s).ok_or_else(|| reject_roll("table"))?;
+    for (index, row) in rows.iter().enumerate() {
         let (low, high) = faces(&row.range, sides)?;
         if covered.iter().any(|&(a, b)| low <= b && a <= high) {
             return Err(reject_roll("overlapping_rows"));
         }
         covered.push((low, high));
-        let then = coin::outcome(cx, &mut branch, &row.effects, reject_roll)?;
+        let (at, known) = (format!("{at}/table/rows/{index}"), (cx.vars, cx.context));
+        let mut own = |program: &mut SpellProgram, slots: &mut BTreeMap<_, _>, effects: &_| {
+            for_each::controlled(program, slots, known, effects, &at, &branch).map(|_| ())
+        };
+        let then = coin::outcome(cx, &mut own, &row.effects, reject_roll)?;
         let result = || Amount::Var {
             of: Ref::BoundVar { id: var },
         };
@@ -200,6 +202,38 @@ fn faces(range: &ast::DiceRange, sides: u32) -> Result<(u32, u32), Failure> {
         return Err(reject_roll("row_range"));
     }
     Ok((low, high))
+}
+
+/// The players "choose an opponent at random" chooses from.
+pub(super) fn player_choice(s: &ast::Effect) -> Option<&ast::PlayerRef> {
+    let ast::Effect::ChooseRandom(pick) = s else {
+        return None;
+    };
+    match pick.what.as_ref() {
+        ast::ConditionTargetsTarget::PlayerRef(who) => Some(who),
+        _ => None,
+    }
+}
+
+/// CR 608.2d: "choose an opponent at random": one public player, whom the
+/// following instructions name as "that player".
+pub(super) fn player(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
+    let who = player_choice(s).ok_or_else(|| reject_pick("unread"))?;
+    reads_only(s, &["what"])?;
+    let crate::operands::Who::Some(players) = crate::operands::players(who, &mut cx.at(None))?
+    else {
+        return Err(reject_pick("player"));
+    };
+    let path = crate::references::player_path(who).ok_or_else(|| reject_pick("player"))?;
+    let chooser = kir::ChoiceBy::Random {
+        player: PlayerExpr::you(cx.context),
+    };
+    Ok(Instruction::Kernel {
+        node: cx.chosen_player(chooser, players, Some(&path), |_, _| {
+            Ok(kir::Node::Seq(vec![]))
+        })?,
+        source_block: cx.source_block,
+    })
 }
 
 /// CR 608.2d: "choose N [battlefield filter] at random": the chooser, the

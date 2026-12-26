@@ -121,6 +121,7 @@ pub(super) fn colour(color: &Color) -> &'static str {
 fn slot_labels(
     d: &Decision<Viewer>,
     rules: Option<&Decision<Rules>>,
+    controller: PlayerId,
     slots: &[Slot],
     labels: &[CandidateLabel],
 ) -> Vec<SlotLabel> {
@@ -130,10 +131,11 @@ fn slot_labels(
         let name = match slot.role {
             SlotRole::Target { spec } => {
                 let role = match rules.map(|r| &r.reason) {
-                    Some(Reason::Targets { specs }) => specs
-                        .iter()
-                        .find(|s| s.slot == spec)
-                        .map(targets::target_name),
+                    Some(Reason::Targets { specs }) => {
+                        specs.iter().find(|s| s.slot == spec).map(|s| {
+                            targets::target_name(s, &targets::named_to(d.player, controller, s))
+                        })
+                    }
                     _ => None,
                 }
                 .unwrap_or_else(|| format!("Target {}", i + 1));
@@ -142,6 +144,7 @@ fn slot_labels(
                     None => role,
                 }
             }
+            SlotRole::Picker { .. } => "Who picks the target".into(),
             SlotRole::Choice if matches!(d.reason, Reason::ChooseModes) => {
                 if i == 0 { "Modes" } else { "Entwine" }.into()
             }
@@ -597,7 +600,8 @@ pub(super) fn describe(
             ctx.slots = labels;
         }
     } else if shown {
-        ctx.slots = slot_labels(d, rules, slots, &ctx.candidates);
+        let controller = txn.top().map_or(d.player, |entry| entry.controller);
+        ctx.slots = slot_labels(d, rules, controller, slots, &ctx.candidates);
         if retarget {
             targets::originals(txn, d, slots, ctx);
         }

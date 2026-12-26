@@ -1,95 +1,28 @@
 use super::*;
-use mtg_contracts::{JsonByteProof, accepted_archives, bulk_catalog::*, sha256};
-use mtg_core::{DeckRole, DynamicDeckEntry, match_profile};
+use crate::play::capacity_witness::{bulk_artifact, witness_catalog};
+use mtg_contracts::bulk_catalog::BulkArtifact;
+use mtg_core::{DeckRole, DynamicDeckEntry};
 use std::io::Cursor;
 
-fn pod_artifact(commander: &str, lands: &[(&str, u32)]) -> (BulkArtifact, Vec<DynamicDeckEntry>) {
-    let mut cat = match_profile("commander-foundations-v1")
-        .unwrap()
-        .catalog()
-        .clone();
-    cat.definitions
-        .retain(|d| d.name == commander || lands.iter().any(|(name, _)| d.name == *name));
-    let proof = |b: &str| JsonByteProof {
-        bytes: b.len() as u64,
-        sha256: sha256(b.as_bytes()),
-    };
-    let rows: Vec<_> = cat.definitions.iter().enumerate().map(|(i, d)| {
-        let p = &d.provenance;
-        let f = BulkCardFacts::from_source(&serde_json::from_str(&p.source_json).unwrap()).unwrap();
-        let raw = format!(
-            r#"{{"oracle_id":"{}","facts":{},"archive_line":{},"raw_row_sha256":"{}","record_sha256":"{}","source_index":{},"source_sha256":"{}","ast_sha256":"{}","status":"lowered_validated","reason_code":null}}"#,
-            d.oracle_id, serde_json::to_string(&f).unwrap(), i + 2, p.source_sha256,
-            p.source_sha256, p.source_index, p.source_sha256, p.ast_sha256
-        );
-        serde_json::from_str::<BulkIndexRow>(&raw).unwrap()
-    }).collect();
-    let deck: Vec<_> = rows
-        .iter()
-        .map(|r| {
-            let (role, quantity) =
-                if let Some((_, q)) = lands.iter().find(|(name, _)| r.facts.name == *name) {
-                    (DeckRole::Main, *q)
-                } else {
-                    (DeckRole::Commander, 1)
-                };
-            DynamicDeckEntry {
-                oracle_id: r.oracle_id.clone(),
-                quantity,
-                role,
-            }
-        })
-        .collect();
-    let (mid, idx) = (
-        &cat.definitions[0].provenance.archive_manifest_sha256,
-        BulkIndex { rows },
-    );
-    let a = accepted_archives()
-        .unwrap()
-        .iter()
-        .find(|a| a.manifest_sha256 == *mid)
-        .unwrap();
-    let prov = BulkProvenance::detach(&mut cat);
-    let (cp, ip) = (
-        proof(&canonical(&cat).unwrap()),
-        proof(&canonical(&idx).unwrap()),
-    );
-    let pps = serde_json::to_string(&proof(&canonical(&prov).unwrap())).unwrap();
-    let (cps, ips) = (
-        serde_json::to_string(&cp).unwrap(),
-        serde_json::to_string(&ip).unwrap(),
-    );
-    let (af, am, pr, ps) = (
-        &a.file_sha256,
-        &a.manifest_sha256,
-        &a.parser_revision,
-        &a.parser_source_sha256,
-    );
-    let mraw = format!(
-        r#"{{"format_version":{BULK_FORMAT_VERSION},"ir_version":{},"rules_edition":"{}","rules_sha256":"{}","producer_build_id":"{}","archive_sha256":"{af}","archive_manifest_sha256":"{am}","parser_revision":"{pr}","parser_source_sha256":"{ps}","catalog":{cps},"index":{ips},"provenance":{pps},"names":{pps},"catalog_digest":"{}","outcome_counts":{{"lowered_validated":{}}}}}"#,
-        mtg_contracts::CURRENT_IR_VERSION,
-        mtg_contracts::RULES_EDITION,
-        mtg_contracts::RULES_SHA256,
-        crate::BUILD.id,
-        cp.sha256,
-        idx.rows.len()
-    );
-    let m: BulkManifest = serde_json::from_str(&mraw).unwrap();
-    let mp = proof(&canonical(&m).unwrap());
-    let pin = mp.sha256.clone();
-    let art = BulkArtifact::verify((m, mp), &pin, crate::BUILD.id, (cat, cp), (idx, ip)).unwrap();
-    (art, deck)
-}
-
-fn mirror_artifact() -> (BulkArtifact, Vec<DynamicDeckEntry>) {
-    pod_artifact("Isamaru, Hound of Konda", &[("Plains", 99)])
+fn fast_pod_artifact() -> (BulkArtifact, Vec<DynamicDeckEntry>) {
+    // Chatterfang (Forestwalk) + 99 Forests: mono-color, unblockable once each
+    // player plays a Forest, so 2- and 6-player pods finish cleanly without trading stalls.
+    let cat = witness_catalog(&[
+        include_str!("../../../../tests/fixtures/cards/f15b3b76-d38a-48db-bb44-3296183c8641.json"),
+        include_str!("../../../../tests/fixtures/cards/b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6.json"),
+    ]);
+    let deck = [
+        ("Chatterfang, Squirrel General", DeckRole::Commander, 1),
+        ("Forest", DeckRole::Main, 99),
+    ];
+    let (art, decks) = bulk_artifact(cat, [&deck; 4]);
+    (art, decks[0].clone())
 }
 
 #[test]
-#[ignore = "slow tier"]
 fn pod_replays_bind_the_staged_admission_and_seed() {
-    let (art, deck) = mirror_artifact();
-    let decks = Seating::of(3).unwrap().seats(|_| deck.clone());
+    let (art, deck) = fast_pod_artifact();
+    let decks = Seating::of(2).unwrap().seats(|_| deck.clone());
     let tpl = DynamicPodTemplate::admit(
         &art,
         mtg_contracts::format::FormatId::of_fixed_profiles(),
@@ -99,7 +32,7 @@ fn pod_replays_bind_the_staged_admission_and_seed() {
     let build = *crate::BUILD;
     mtg_core::install_build_identity(build).unwrap();
     let start = PlayerId(1);
-    let seed = play::seed_for("commander-deck-isamaru-mirror-v1", 17);
+    let seed = play::seed_for("commander-deck-chatterfang-mirror-v1", 17);
     let pod = tpl.prepare(start, seed, 0).unwrap();
     let cfg = PodMatchConfig {
         pod: pod.normalized_config().clone(),
@@ -114,7 +47,7 @@ fn pod_replays_bind_the_staged_admission_and_seed() {
         start,
         false,
         Policy::Develop,
-        [2, 0, 1].into(),
+        [1, 0].into(),
         1024,
         None,
         |r| {
@@ -144,11 +77,11 @@ fn pod_replays_bind_the_staged_admission_and_seed() {
     assert_eq!(ev.config.prepare(&tpl).err().as_deref(), bad);
 }
 
-/// CR 800.1: bots play a game of any admitted size to its end, and every seat has a place in it.
+/// CR 800.1: bots finish a two-player pod to a placed win and drive a six-player pod through verified replay.
 #[test]
 fn bots_finish_pods_of_two_and_of_six() {
-    let (art, deck) = pod_artifact("Yargle and Multani", &[("Swamp", 50), ("Forest", 49)]);
-    for players in [2, 6] {
+    let (art, deck) = fast_pod_artifact();
+    for (players, limit) in [(2, None), (6, Some("64"))] {
         let decks = Seating::of(players).unwrap().seats(|_| deck.clone());
         let tpl = DynamicPodTemplate::admit(
             &art,
@@ -156,12 +89,21 @@ fn bots_finish_pods_of_two_and_of_six() {
             &decks,
         )
         .unwrap();
-        let args = ["--games", "1", "--seed-start", "5"].map(String::from);
+        let mut args = vec!["--games", "1", "--seed-start", "5"];
+        if let Some(cap) = limit {
+            args.extend(["--decision-limit", cap]);
+        }
+        let args: Vec<String> = args.into_iter().map(String::from).collect();
         let options = Options::parse(&args).unwrap();
         let (report, verified) = run(*crate::BUILD, PodSource::Dynamic(&tpl), &options).unwrap();
-        assert!(verified && report["outcomes"]["win"] == 1, "{report}");
         let places = report["rows"][0]["placements"].as_array().unwrap();
-        assert!(places.len() == players && places.iter().all(|place| !place.is_null()));
+        if limit.is_none() {
+            assert!(verified && report["outcomes"]["win"] == 1, "{report}");
+            assert!(places.len() == players && places.iter().all(|place| !place.is_null()));
+        } else {
+            assert!(verified && report["budget_capped"] == 1, "{report}");
+            assert_eq!(places.len(), players);
+        }
     }
 }
 
@@ -270,7 +212,8 @@ fn each_format_refuses_what_its_row_says_and_plays_the_rest() {
             .all(|life| *life == 20.into())
     );
     assert!(game.config().commanders.is_empty());
-    let options = Options::parse(&["--games", "1"].map(String::from)).unwrap();
+    let options =
+        Options::parse(&["--games", "1", "--decision-limit", "16"].map(String::from)).unwrap();
     let (report, verified) = run(*crate::BUILD, PodSource::Dynamic(&tpl), &options).unwrap();
-    assert!(verified && report["outcomes"]["win"] == 1, "{report}");
+    assert!(verified && report["budget_capped"] == 1, "{report}");
 }

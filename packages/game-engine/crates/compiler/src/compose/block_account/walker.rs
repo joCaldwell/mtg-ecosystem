@@ -780,6 +780,13 @@ impl<'a> Walker<'a> {
         }
         let cost = self.paths.cost(path);
         let effect = self.paths.effect(path);
+        // CR 601.2c: targets are chosen before any instruction's "if" is asked.
+        if matches!(effect, Some(ast::Effect::DeclareTarget(_)))
+            && (self.paths.sentence(&discourse::sentence_of(path)))
+                .is_some_and(|s| s.condition.is_some())
+        {
+            return Err(no("declare-target:condition"));
+        }
         if let Some(event) = (cost.map(steps::cost))
             .or_else(|| effect.map(steps::effect))
             .and_then(|row| row.picked_event())
@@ -998,6 +1005,12 @@ impl<'a> Walker<'a> {
             && let Some(paid) = self.paid(path, result.event)
         {
             self.refer(format!("{path}/relation"), paid);
+        }
+        // CR 608.2c: "each creature chosen this way" is what the choice took.
+        if let Some(object) = path.strip_suffix("/filter")
+            && let Some(choice) = object_choice::this_way(self.paths, object)
+        {
+            self.refer(format!("{path}/relation"), choice);
         }
         // CR 400.3: "its owner's hand" names the owner of the moved object;
         // CR 110.2a: so does "under its owner's control".

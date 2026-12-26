@@ -16,9 +16,15 @@ fn the_bot_tries_an_unpayable_madness_cast_once() {
     let kyodai = ("Kyodai, Soul of Kamigawa", Commander, 1);
     let deck = [kyodai, (TEMPER, Main, 1), ("Mountain", Main, 98)];
     let staged = Box::leak(Box::new(bulk_artifact(cat, [&deck; 4])));
-    // No player plays a land, so each discards to hand size with no mana.
-    let mut t = Table::new(staged, 0, 0);
+    // Pick the first seed where seat 0 opens with Fiery Temper so turn 1 cleanup discards it.
     let holds = |g: &Game, p| hand(g, p).iter().any(|o| name(g, *o) == TEMPER);
+    let mut t = (0..64)
+        .find_map(|index| {
+            let mut t = Table::new(staged, index, 0);
+            t.until(|_, r| r.reason == Reason::Priority);
+            holds(&t.game, PlayerId(0)).then_some(t)
+        })
+        .expect("a seed with Fiery Temper in seat 0's opening hand");
     let r = t.until(|g, r| r.reason == Reason::Discard && holds(g, r.player));
     let (owner, temper) = (r.player, named(&t.game, &hand(&t.game, r.player), TEMPER));
     t.respond(&r, r.pick_object(temper));

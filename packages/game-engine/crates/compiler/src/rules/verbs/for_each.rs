@@ -36,8 +36,17 @@ pub(super) fn lower(
     else {
         return Err(step("for_each", "conditional_body"));
     };
-    let [body] = steps.as_slice() else {
-        return Err(step("for_each", "instructions"));
+    let body = match (steps.as_slice(), each) {
+        ([body], _) => body,
+        (_, ast::ConditionTargetsTarget::PlayerRef(who)) => {
+            let players = cx.doer(who)?;
+            let picks = match crate::references::player_path(who) {
+                Some(path) => target_group::per_player(cx, &path, &players, steps)?,
+                None => None,
+            };
+            return picks.ok_or_else(|| step("for_each", "instructions"));
+        }
+        _ => return Err(step("for_each", "instructions")),
     };
     let object = match each {
         ast::ConditionTargetsTarget::PlayerRef(who) => return player_body(cx, who, body),
@@ -239,6 +248,36 @@ pub(super) fn by_member(e: &ast::EffectForEach) -> Option<&ast::ObjectRef> {
     (matches!(**each, ast::ObjectRef::Each(_)) && !at_once).then_some(each)
 }
 
+/// Lowers the sentences an instruction holds at `at`, each with its own "if",
+/// "unless" and "you may", and says where they start.
+pub(super) fn controlled(
+    program: &mut SpellProgram,
+    slots: &mut BTreeMap<String, u32>,
+    (vars, context): (&compose::vars::VarIds<'_>, Context),
+    effects: &[ast::Sentence],
+    at: &str,
+    lower: impl Fn(
+        &mut SpellProgram,
+        &mut BTreeMap<String, u32>,
+        &[ast::Sentence],
+    ) -> Result<(), Failure>,
+) -> Result<usize, Failure> {
+    use crate::compose::control;
+    let (resolution, index, typed) = (vars.block).ok_or_else(|| step("for_each", "block"))?;
+    let peeled = control::peel_at(effects, at)?;
+    let site = control::Site {
+        resolution,
+        index,
+        typed,
+        context,
+        optional_sentence: false,
+        vars,
+        trigger: None,
+        targets: &[],
+    };
+    crate::compose::lower_controlled(program, slots, &peeled, &site, lower)
+}
+
 /// CR 608.2c, 608.2f: "for each [object], [sentences]", performed for one
 /// object after the other. The body keeps its own "unless" and "you may".
 pub(super) fn members(
@@ -251,24 +290,19 @@ pub(super) fn members(
         &[ast::Sentence],
     ) -> Result<(), Failure>,
 ) -> Result<Instruction, Failure> {
-    use crate::compose::control;
     let path = crate::references::path(each).ok_or_else(|| step("for_each", "member_reference"))?;
     let step_path = path.strip_suffix("/each").expect("a loop's objects");
-    let (resolution, index, typed) = (cx.vars.block).ok_or_else(|| step("for_each", "block"))?;
     let set = referent::board_set(cx, each)?;
     let member = cx.vars.bind_named(&path);
-    let peeled = control::peel_at(effects, step_path)?;
-    let site = control::Site {
-        resolution,
-        index,
-        typed,
-        context: cx.context,
-        optional_sentence: false,
-        vars: cx.vars,
-        trigger: None,
-        targets: &[],
-    };
-    let from = crate::compose::lower_controlled(cx.program, cx.slots, &peeled, &site, lower)?;
+    let (vars, context) = (cx.vars, cx.context);
+    let from = controlled(
+        cx.program,
+        cx.slots,
+        (vars, context),
+        effects,
+        step_path,
+        lower,
+    )?;
     let mut body: Vec<_> = (cx.program.instructions.drain(from..))
         .map(|Instruction::Kernel { node, .. }| node)
         .collect();
@@ -344,7 +378,8 @@ fn player_body(
     }
     let path = crate::references::player_path(who);
     if let Some(path) = &path
-        && let Some(instruction) = target_group::per_player(cx, path, &players, body)?
+        && let Some(instruction) =
+            target_group::per_player(cx, path, &players, std::slice::from_ref(body))?
     {
         return Ok(instruction);
     }
