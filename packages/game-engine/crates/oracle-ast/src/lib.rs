@@ -17,18 +17,28 @@ pub use steps::{
     SelfReference, StepList, StepModifiers, TreeEvent, TriggerModifiers,
 };
 
-// Generated layout is the generator's; rustfmt leaves it alone.
-#[rustfmt::skip]
-mod field_inventory;
-#[rustfmt::skip]
-mod generated;
-#[rustfmt::skip]
-pub mod printed;
+// Generated into OUT_DIR by build.rs from packages/oracle-parser TypeScript sources.
+#[allow(clippy::all, dead_code)]
+mod field_inventory {
+    include!(concat!(env!("OUT_DIR"), "/field_inventory.rs"));
+}
+#[allow(clippy::all, dead_code, non_camel_case_types)]
+mod generated {
+    include!(concat!(env!("OUT_DIR"), "/generated.rs"));
+}
+#[allow(clippy::all, dead_code)]
+pub mod printed {
+    include!(concat!(env!("OUT_DIR"), "/printed.rs"));
+}
 mod printed_decode;
-#[rustfmt::skip]
-mod steps;
-#[rustfmt::skip]
-pub mod vocab;
+#[allow(clippy::all, dead_code)]
+mod steps {
+    include!(concat!(env!("OUT_DIR"), "/steps.rs"));
+}
+#[allow(clippy::all, dead_code)]
+pub mod vocab {
+    include!(concat!(env!("OUT_DIR"), "/vocab.rs"));
+}
 
 /// Decode one already-dispatched union member.
 fn strict<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {

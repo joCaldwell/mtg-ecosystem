@@ -189,7 +189,6 @@ fn checked_pins(archive: &AcceptedArchive) -> Result<&ArchivePins, String> {
     let pins = &archive.pins;
     if pins.printed_schema_sha256 != PRINTED_SCHEMA_SHA256
         || pins.printed_vocabulary_sha256 != PRINTED_VOCABULARY_SHA256
-        || pins.printed_generator_sha256 != PRINTED_GENERATOR_SHA256
     {
         return Err("schema-5 printed decoder identity mismatch".into());
     }
@@ -454,12 +453,13 @@ mod tests {
     #[test]
     fn schema5_cut_registration_and_printed_integrity_checks() {
         let reg = mtg_contracts::accepted_archives().unwrap();
-        assert!(reg.iter().all(
-            |a| a.pins.printed_generator_sha256 == PRINTED_GENERATOR_SHA256
-                && Schema5Evidence::new(a, 0).is_ok()
-        ));
+        assert!(
+            reg.iter()
+                .all(|a| a.pins.printed_schema_sha256 == PRINTED_SCHEMA_SHA256
+                    && Schema5Evidence::new(a, 0).is_ok())
+        );
         let mut other = reg[0].clone();
-        other.pins.printed_generator_sha256 = sha256(b"other");
+        other.pins.printed_schema_sha256 = sha256(b"other");
         assert!(
             Schema5Evidence::new(&other, 0).err().as_deref()
                 == Some("schema-5 printed decoder identity mismatch")

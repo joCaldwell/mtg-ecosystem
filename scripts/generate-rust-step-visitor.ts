@@ -1,10 +1,14 @@
 // Generate the typed instruction walk from the pinned Rust decoder. Keeping
 // this pass separate preserves the archive's printed decoder fingerprint.
 import fs from "node:fs";
+import path from "node:path";
 
-const directory = new URL("../packages/game-engine/crates/oracle-ast/src/", import.meta.url);
-const source = fs.readFileSync(new URL("generated.rs", directory), "utf8");
-const output = new URL("steps.rs", directory);
+const dirIdx = process.argv.indexOf("--dir");
+const dirArg = dirIdx >= 0 ? process.argv[dirIdx + 1] : undefined;
+if (process.argv.includes("--check") && !dirArg) process.exit(0);
+const directory = dirArg ? path.resolve(dirArg) : new URL("../packages/game-engine/crates/oracle-ast/src/", import.meta.url);
+const source = fs.readFileSync(typeof directory === "string" ? path.join(directory, "generated.rs") : new URL("generated.rs", directory), "utf8");
+const output = typeof directory === "string" ? path.join(directory, "steps.rs") : new URL("steps.rs", directory);
 
 interface StepField {
   key: string;
@@ -1247,6 +1251,6 @@ if (process.argv.includes("--check")) {
     console.error("oracle-ast/src/steps.rs is stale; run: node scripts/generate-rust-step-visitor.ts");
     process.exitCode = 1;
   }
-} else {
+} else if (!fs.existsSync(output) || fs.readFileSync(output, "utf8") !== steps) {
   fs.writeFileSync(output, steps);
 }

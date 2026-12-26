@@ -55,9 +55,15 @@ const DOCKER_PATHS = [
   'packages/game-server/sdk', 'packages/game-server/tools', 'packages/game-engine/crates/contracts/formats.json',
   'packages/game-engine/rl/data/poolb-decks.json', 'packages/game-engine/rl/data/NOTICE*',
 ];
+const AST_GENERATOR_PATHS = [
+  'packages/oracle-parser/src/ast.ts', 'packages/oracle-parser/src/lexer.ts',
+  'packages/oracle-parser/src/printed/schema.ts', 'packages/oracle-parser/src/printed/vocabulary.ts',
+  'scripts/generate-rust-ast.ts', 'scripts/generate-rust-step-visitor.ts', 'scripts/generate-rust-field-inventory.ts',
+];
 const CATALOG_INPUT_PATHS = [
   'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml',
   'packages/game-engine/crates', 'packages/game-engine/tests/fixtures',
+  ...AST_GENERATOR_PATHS,
 ];
 const ENGINE_INPUT_PATHS = [
   ...CATALOG_INPUT_PATHS,
@@ -91,6 +97,7 @@ export const filterCaptureTree = listing => listing.split('\n').filter(line => {
   const file = line.split('\t')[1];
   if (!file) return false;
   if (file === 'Cargo.toml' || file === 'Cargo.lock' || file === 'rust-toolchain.toml') return true;
+  if (AST_GENERATOR_PATHS.includes(file)) return true;
   if (file.startsWith('packages/game-engine/tests/fixtures/')) return true;
   if (file.startsWith('packages/game-engine/crates/')) {
     const crate = file.slice('packages/game-engine/crates/'.length).split('/', 1)[0];

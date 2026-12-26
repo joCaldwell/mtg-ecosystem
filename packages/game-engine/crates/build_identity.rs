@@ -42,6 +42,13 @@ pub fn emit(root: &Path) {
         root.join("Cargo.toml"),
         root.join("Cargo.lock"),
         root.join("rust-toolchain.toml"),
+        root.join("packages/oracle-parser/src/ast.ts"),
+        root.join("packages/oracle-parser/src/lexer.ts"),
+        root.join("packages/oracle-parser/src/printed/schema.ts"),
+        root.join("packages/oracle-parser/src/printed/vocabulary.ts"),
+        root.join("scripts/generate-rust-ast.ts"),
+        root.join("scripts/generate-rust-step-visitor.ts"),
+        root.join("scripts/generate-rust-field-inventory.ts"),
     ];
     collect(&root.join("packages/game-engine/crates"), &mut files);
     let relative = |p: &Path| p.strip_prefix(root).unwrap().to_string_lossy().into_owned();
