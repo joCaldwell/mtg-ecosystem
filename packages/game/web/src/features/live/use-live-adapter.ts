@@ -269,6 +269,7 @@ export function useLiveAdapter({
         ...(count > 1 ? { count } : {}), ...(payment.payment && pick.single ? { grouped: true } : {}), ...(quiet || !picked && piles.idle?.has(id) ? { quiet: true } : {}),
         ...(offers.length || said.length ? { offers: [...offers, ...said] } : {}), ...(uses.size ? { uses: [...uses.values()] } : {}) };
     },
+    optional: playing,
     door: (id, half) => doorOption(id, half)?.label ?? null,
     openDoor: (id, half) => { const option = doorOption(id, half); if (option) take([option]); },
     choose: (id, group) => {
