@@ -18,7 +18,7 @@ export interface PlayContextValue {
   readonly yields: (element: HTMLElement) => boolean;
   /** Shows `card` in the preview at once, as a click to inspect it. */
   readonly inspect: (card: PlayCard, element: HTMLElement, covered?: number) => void;
-  readonly openMenu: (target: PlayMenuTarget, x: number, y: number, element: HTMLElement) => void;
+  readonly openMenu: (target: PlayMenuTarget, x: number, y: number, element: HTMLElement, longPress?: boolean) => void;
   /** Opens a pile's menu, when the host offers one. */
   readonly openPileMenu: (id: string, x: number, y: number, element: HTMLElement) => void;
   /** The stack zone's id, when the table shows a stack. */
@@ -45,6 +45,9 @@ export interface PlayContextValue {
   /** How a card takes part in the effect the host lights: its source or a
    * card it applies to. Undefined while no effect is lit. */
   readonly lit?: ((id: string) => 'source' | 'target' | undefined) | undefined;
+  /** Only the visible ends of direct links, without the Effects seat lights. */
+  readonly linked: ReadonlySet<string> | null;
+  readonly setLinked: ((ids: ReadonlySet<string> | null) => void) | undefined;
   /** Lights these cards, and the chips of boards not shown that hold them,
    * until the returned call takes it back. */
   readonly light: (ids: readonly string[]) => () => void;

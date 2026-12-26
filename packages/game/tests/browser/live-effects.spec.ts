@@ -112,6 +112,18 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(panel).toHaveCount(0);
 });
+test('hovering an exiler names its card and lights the closed pile until the pointer leaves', async ({ page }) => {
+  await host(page, false, (view) => {
+    Object.assign(view.objects.find(o => o.handle === 'v0-o0')!, { zone: { zone: 'exile' }, exiled_by: 'v0-o1' });
+  });
+  const pile = page.getByRole('button', { name: /^Exile, .*Exiled by Plains/ });
+  await page.getByRole('button', { name: /Plains, .*Exiled Isamaru/ }).hover();
+  await expect(page.locator('[data-play-popup][aria-hidden="true"]')).toContainText('Isamaru');
+  await expect(pile).toHaveAttribute('data-linked', 'true');
+  await page.mouse.move(2, 2);
+  await expect(pile).not.toHaveAttribute('data-linked', 'true');
+});
+
 test('a card attached to a player marks and lights that player, from the card and from its Effects line', async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await host(page, false, (view) => {

@@ -39,6 +39,8 @@ export interface PlayTableProps {
   onSelectionChange: (ids: ReadonlySet<string>) => void;
   /** The card under the pointer or focus, for host hotkeys. */
   onHoverChange?: ((id: string | null) => void) | undefined;
+  /** Give choosing targets, attackers and blockers precedence over link lighting. */
+  choosing?: boolean;
   /** Show other faces in the preview (the host tracks Shift). */
   alternate?: boolean;
   renderText?: ((face: PlayFace) => ReactNode) | undefined;
@@ -124,7 +126,7 @@ export interface PlayStage {
 /** The interactive single-seat table: battlefield lanes, hand, piles, player
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
-export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
+export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, choosing = false, alternate = false, renderText,
   label = 'Table', stackSlot, stackOrder, stackAction, stackDots, answering = false, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, panorama, focus, onFocusChange, keepFocus = false, highlight, rollNotice, revealNotice, casts, onCastsDismiss, onTableMenu, stage: given_stage = null }: PlayTableProps) {
   const root = useRef<HTMLDivElement>(null), stageRef = useRef<HTMLDivElement>(null), listedRef = useRef<PlayZone | null>(null);
   const [draggedSeat, setDraggedSeat] = useState<string | null>(null);
@@ -139,11 +141,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const { lit, hover, inspect, hold, yields, beginDrag, registerDrop, refocus, pointerOver } = useTableHover({
     root, model, cards, settings, setShown, timer, showing, shownRef, hoverChange, setDragging, setOver,
   });
-  const openMenu = useCallback((target: PlayMenuTarget, x: number, y: number, element: HTMLElement) => {
-    if (!adapter.menu(target).length) return;
+  const openMenu = useCallback((target: PlayMenuTarget, x: number, y: number, element: HTMLElement, longPress = false) => {
+    if (!longPress && !adapter.menu(target).length) return;
     if (!element.hasAttribute('data-play-card')) { setMenu({ target, x, y, element }); return; }
     const box = element.getBoundingClientRect();
-    setMenu({ target, x: box.right + 6, y: Math.max(box.top, Math.min(y, box.bottom - 24)), element, beside: { left: box.left - 6, right: box.right + 6 } });
+    setMenu({ target, longPress, x: box.right + 6, y: Math.max(box.top, Math.min(y, box.bottom - 24)), element, beside: { left: box.left - 6, right: box.right + 6 } });
   }, [adapter]);
   const openPileMenu = useCallback((id: string, x: number, y: number, element: HTMLElement) => {
     if (!adapter.pileMenu?.(id).length) return;
@@ -158,10 +160,12 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   }, [actable]);
   const { light, lighting, effectLit, marks, tip, showTip, tipEffects, tipRef, tipBox } = useTableEffects({ root, model, settings, highlight });
   const stackZone = model.stack?.id ?? null;
+  const [linked, setLinked] = useState<ReadonlySet<string> | null>(null);
   const context = useMemo<PlayContextValue>(() => ({
+    linked: choosing ? null : linked, setLinked: choosing ? undefined : setLinked,
     cards, adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters,
     counting: counters?.id ?? null, renderText, actable, mine, lit: effectLit, light, marks, tip: showTip,
-  }), [cards, adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters, counters, renderText, actable, mine, effectLit, light, marks, showTip]);
+  }), [linked, choosing, cards, adapter, settings, selected, select, hover, yields, inspect, openMenu, openPileMenu, stackZone, dragging, draggingStack, beginDrag, registerDrop, over, openCounters, counters, renderText, actable, mine, effectLit, light, marks, showTip]);
 
   const opening = model.handReveal === 'full';
   const revealShown = Boolean(revealNotice && !rollNotice && !overlay && !opening);
@@ -173,14 +177,17 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   });
   useSlide(band, seats.map(({ seat }) => seat.designations.filter((d) => d.active).map((d) => d.key).join()).join('|'), '[data-play-title]');
   const [stageBox, setStageBox] = useState<CSSProperties | null>(null);
-  usePreviewDock({ root, layout, stageRef, shown, setShown, setDock, model, adapter, box, cards, alternate, frameHeight, stageBox, givenStage: given_stage });
+  usePreviewDock({ root, layout, stageRef, shown, choosing, linked, setShown, setDock, model, adapter, box, cards, alternate, frameHeight, stageBox, givenStage: given_stage });
   const { overlayBox, overlayBelow } = useOverlayBox({ layout, overlayRef, promptRef, overlay, overlayAnchor, overlayPlacement, dockHeight, box, model });
   const { stage, staged, origin, stageBarRef, stageOpenNow } = useTableStage({ root, layout, stageRef, listedRef, givenStage: given_stage });
 
   const live = shown ? cards.get(shown.card.id) ?? shown.card : null;
   const menuLabel = menu?.pile ? [...model.piles, ...(shownSeat?.seat.piles ?? [])].find((pile) => pile.id === menu.pile)?.label ?? menu.pile
     : menu ? menuTitle(menu.target, cards) : '';
-  const menuItems = menu ? (menu.pile ? adapter.pileMenu?.(menu.pile) ?? [] : adapter.menu(menu.target)) : [];
+  const actions = menu ? (menu.pile ? adapter.pileMenu?.(menu.pile) ?? [] : adapter.menu(menu.target)) : [];
+  const pressed = menu?.longPress && cards.get(menu.target.id);
+  const menuItems = pressed && pressed.links?.length
+    ? [...actions, { id: 'inspect', label: 'Inspect', onSelect: () => inspect(pressed, menu.element) }] : actions;
   const menuGone = menu !== null && menuItems.length === 0;
   useEffect(() => { if (menuGone) setMenu(null); }, [menuGone]);
   // A roll can come from a card on another board. Follow the roller, not the anchor.
@@ -216,6 +223,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     <div ref={root} tabIndex={-1} className={`${surface.surface} ${styles.table}`} role="region" aria-label={label} data-play-table=""
       data-dragging={dragging ? '' : undefined} data-drawer={aside || undefined} data-highlight={highlight ? '' : undefined}
       onPointerOver={pointerOver}
+      onPointerDownCapture={(e) => { if (e.pointerType === 'touch' && shown?.asked) hover(null, null); }}
       onContextMenu={(e) => {
         const target = e.target as HTMLElement;
         if (!onTableMenu || e.defaultPrevented || target.closest('button, input, textarea, select, a, aside, [role="menu"], [role="dialog"], [data-play-overlay]')) return;

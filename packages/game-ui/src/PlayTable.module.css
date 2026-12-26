@@ -729,6 +729,18 @@
 }
 .drawer[data-bare] > .drawerBody { padding: .5rem; }
 
+/* A direct partner glows in place, even when buried in a closed pile.
+   Lifting the slot keeps its stats and other marks with its face. */
+.layout [data-play-card][data-linked] {
+  --game-face-edge: transparent;
+  box-shadow: 0 0 12px #e3eeffbc, 0 0 28px 4px #cfe5ff70, 0 7px 10px #000b;
+  filter: brightness(1.09);
+}
+.layout .pileCard[data-linked] { box-shadow: 0 3px 11px #e3eeff88, 0 5px 22px 5px #cfe5ff50, 0 7px 10px #000b; }
+@media (prefers-reduced-motion: no-preference) {
+  .layout [data-play-slot]:is([data-size='field'], [data-size='tucked']):has(> [data-linked]) { translate: 0 -5px; }
+}
+
 /* A lit effect: its source and the cards it applies to stand out, the rest dims. */
 /* A closed pile holding one lights its top card the same way. */
 .layout [data-play-card][data-lit], .layout .pileCard[data-lit] { outline-color: var(--game-accent); box-shadow: 0 0 0 3px rgb(242 239 230 / .3), 0 0 1.125rem rgb(242 239 230 / .45); }
@@ -740,6 +752,7 @@
    board), so nothing on it is ever under the drawer. */
 .table[data-drawer] > .layout { inset-inline-end: calc(18.75rem + .5rem); }
 @media (prefers-reduced-motion: reduce) {
+  .pileCard:hover:not(:disabled) { transform: none; }
   .lane, .pileCard, .layout, .drawer, .felt, .hand[data-fan] > [data-play-slot] > [data-play-card],
   .hand[data-fan] > [data-play-slot] > [data-play-card]::before { transition: none; }
 }
