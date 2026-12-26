@@ -68,9 +68,10 @@ impl Walker<'_> {
         )
     }
 
-    /// CR 201.5c: whether the pronoun at `path` is printed "he", "she", "him",
-    /// "her" or "his", as a card's text calls only the card itself. A name's
-    /// edit is a "~".
+    /// CR 201.5: whether the pronoun at `path` is printed "he", "she", "him",
+    /// "her" or "his". The parser rewrites one to "it" only where it proves
+    /// the word means the card itself (`oracle-parser/src/source-pronouns.ts`).
+    /// A name's edit is a "~".
     pub(super) fn personal(&self, path: &str) -> bool {
         let Some(Some(start)) = self.starts.get(path) else {
             return false;

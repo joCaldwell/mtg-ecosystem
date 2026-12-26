@@ -27,7 +27,7 @@ pub(super) struct RowCopy {
     pub(super) payer: bool,
 }
 
-/// CR 201.5c: [`crate::ingest::SourceLine::printed_names`].
+/// CR 201.5: [`crate::ingest::SourceLine::printed_names`].
 type PrintedNames = [(std::ops::Range<usize>, String)];
 
 #[derive(Clone)]

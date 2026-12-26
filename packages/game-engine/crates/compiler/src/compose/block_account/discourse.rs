@@ -320,7 +320,7 @@ impl Walker<'_> {
             }
         }
         agreement.filter(&mut candidates);
-        // CR 201.5c: "he" needs no mention before it to be the card.
+        // CR 201.5: "he" needs no mention before it to be the card.
         if candidates.is_empty() && local.is_none() && anaphor.it && self.personal(path) {
             candidates.extend(self.referent(anaphor, &Named::Source, path, false)?);
         }

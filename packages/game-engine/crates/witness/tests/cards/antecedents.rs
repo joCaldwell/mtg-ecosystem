@@ -723,7 +723,7 @@ fn a_word_means_what_its_own_sentence_is_about() {
         ),
         (
             // The token was made one step earlier, and the red planeswalker is the dealer.
-            "CR 120.2b, 201.5c: \"he\" is the card itself",
+            "CR 120.2b, 201.5: \"he\" is the card itself",
             &[
                 record!(witness_only "2588f348-d7a3-46c8-9ace-dca53ed5ef99"),
                 record!(witness_only "65ddd04c-7207-4f6c-ae1b-c5e02a520a51"),
