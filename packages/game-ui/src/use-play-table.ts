@@ -8,6 +8,7 @@ import type { PlayCard, PlaySeat, PlayTableModel } from './play-model.ts';
 import { preloadFaces } from './PlayCardFace.tsx';
 import type { PreviewDock } from './PlayPreview.tsx';
 
+const FOCUS_CARD = '[data-play-slot], [data-play-pile]';
 const NO_EFFECTS: readonly PlayEffect[] = [];
 
 const HOVER_DELAY_MS = 150;
@@ -29,6 +30,7 @@ export interface MenuState {
   target: PlayMenuTarget; x: number; y: number; element: HTMLElement; beside?: { left: number; right: number } | undefined;
   /** A pile's menu instead of a card's. */
   pile?: string;
+  longPress?: boolean;
 }
 
 /** Focus seat, drag/point state, menu/counter/preview state and selection sync. */
@@ -126,7 +128,7 @@ export function useTableHover({ root, model, cards, settings, setShown, timer, s
   // One card looks active at a time: when the pointer moves to another card
   // or zone, focus leaves the card it rested on.
   const unfocus = useCallback((over: Node) => {
-    const table = root.current, slot = table?.ownerDocument.activeElement?.closest('[data-play-slot]');
+    const table = root.current, slot = table?.ownerDocument.activeElement?.closest(FOCUS_CARD);
     if (!table || !slot || !table.contains(slot) || !table.contains(over) || slot.contains(over)) return;
     table.focus({ preventScroll: true });
   }, []);
@@ -224,9 +226,9 @@ export function useTableHover({ root, model, cards, settings, setShown, timer, s
 
   // What comes or goes under a still pointer leaves another card its focus and preview.
   const yields = useCallback((element: HTMLElement) => {
-    const active = element.ownerDocument.activeElement, slot = active?.closest('[data-play-slot]');
+    const active = element.ownerDocument.activeElement, slot = active?.closest(FOCUS_CARD);
     // An attached card's slot lies inside its host's, and is another card.
-    return !!still.current && target.current?.element !== element && !!slot && !!root.current?.contains(slot) && slot !== element.closest('[data-play-slot]');
+    return !!still.current && target.current?.element !== element && !!slot && !!root.current?.contains(slot) && slot !== element.closest(FOCUS_CARD);
   }, []);
   const pointerOver = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && !still.current) unfocus(e.target as Node);

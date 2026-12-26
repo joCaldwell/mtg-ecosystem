@@ -29,7 +29,7 @@ export interface PreviewStage {
   readonly group: PreviewBox;
 }
 
-const meets = (a: PreviewBox, b: PreviewBox) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+export const meets = (a: PreviewBox, b: PreviewBox) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 /** A preview's box at a spot. */
 export const boxAt = (spot: { readonly left: number; readonly top: number }, width: number, height: number): PreviewBox =>
   ({ left: spot.left, top: spot.top, right: spot.left + width, bottom: spot.top + height });
