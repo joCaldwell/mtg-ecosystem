@@ -62,6 +62,13 @@ function CastList({ ref, casts: { groups, log, fold }, layout }: { casts: PlayCa
     setRoom((was) => { const next = listRoom(frame, was); return JSON.stringify(was) === JSON.stringify(next) ? was : next; });
   };
   useLayoutEffect(() => measure.current());
+  // Cards on the move are measured where they are, so look again once they rest.
+  useEffect(() => {
+    let current = true;
+    const moves = layout.current?.getAnimations?.({ subtree: true }).filter((move) => move.effect?.getComputedTiming().endTime !== Infinity) ?? [];
+    if (moves.length) void Promise.allSettled(moves.map((move) => move.finished)).then(() => { if (current) measure.current(); });
+    return () => { current = false; };
+  });
   // Once the table's own frame is there: with the first paint it isn't yet.
   useEffect(() => {
     const frame = layout.current;
