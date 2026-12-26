@@ -2,7 +2,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import type { Allocation } from "./printings.ts";
-import { formatOf, legalityIn, type CheckedCard, type Format, type Legality } from "./formats.ts";
+import { copyLimit, formatOf, legalityIn, type CheckedCard, type Format } from "./formats.ts";
 import { creditedArt } from "./art.ts";
 import type { Database } from "./sqlite.ts";
 import type { Actor } from "./actor.ts";
@@ -132,11 +132,14 @@ export function applicationPorts(db: Database) {
         JOIN decks d ON d.id = dc.deck_id JOIN cards c ON c.oracle_id = dc.oracle_id WHERE d.user_id = ? AND dc.maybe = 0 AND d.id = coalesce(?, d.id)`).all(actor.user_id, deckId) as never as Array<{ format: string; legalities: string }>;
       return rows.map(({ legalities, ...row }) => ({ ...row, legality: legalityIn(formatOf(row.format), legalities) })) as never;
     },
-    /** The status in the format of each of these cards the card data has. Callers hold `sql`. */
-    legalities(format: Format, ids: string[]): Map<string, Legality | null> {
-      const rows = db.prepare(`SELECT oracle_id, legalities FROM cards
-        WHERE oracle_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)) as { oracle_id: string; legalities: string }[];
-      return new Map(rows.map((row) => [row.oracle_id, legalityIn(format, row.legalities)]));
+    /** Format legality and printed copy limits for precons. Callers hold `sql`. */
+    cardRules(format: Format, ids: string[]) {
+      const rows = db.prepare(`SELECT oracle_id, name, type_line, oracle_text, legalities FROM cards
+        WHERE oracle_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)) as { oracle_id: string; name: string; type_line: string; oracle_text: string; legalities: string }[];
+      return new Map(rows.map(row => {
+        const legality = legalityIn(format, row.legalities);
+        return [row.oracle_id, { name: row.name, legality, limit: copyLimit(row, format, legality) }];
+      }));
     },
     /** Shared catalog facts for a set of commanders. Callers hold sql. */
     commanderDisplay(ids: string[]) {
