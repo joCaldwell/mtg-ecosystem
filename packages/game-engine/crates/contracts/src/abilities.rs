@@ -10,6 +10,9 @@ use serde::Serialize;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ManaAbility {
+    /// CR 702.177a: the ability word or keyword it is told by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyword: Option<crate::KeywordAbility>,
     /// CR 602.5b: how often one object may activate it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<Limit>,
@@ -44,6 +47,7 @@ impl ManaAbility {
     /// CR 305.6: "{T}: Add [mana symbol]", as a basic land type gives it.
     pub fn intrinsic(color: Color) -> Self {
         Self {
+            keyword: None,
             limit: None,
             window: None,
             timing: None,

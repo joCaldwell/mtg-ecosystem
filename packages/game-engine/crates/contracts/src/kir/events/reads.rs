@@ -157,7 +157,10 @@ impl Happening {
         // Members of one event are no count of damage or of counters.
         let uncounted = matches!(
             self.act,
-            EventAct::DealsDamage | EventAct::CountersPut | EventAct::CountersRemoved
+            EventAct::DealsDamage
+                | EventAct::CountersPut
+                | EventAct::CountersRemoved
+                | EventAct::LosesLife
         );
         Reads {
             // A source-keyed damage group has one dealer.
@@ -166,7 +169,9 @@ impl Happening {
                 .map(|fact| ObjectFact { pred: None, ..fact }),
             other: None,
             successor: false,
-            players: Players::default().with(EventPlayerRole::Other, by == EventGroupBy::Recipient),
+            players: Players::default()
+                .with(EventPlayerRole::Actor, by == EventGroupBy::Actor)
+                .with(EventPlayerRole::Other, by == EventGroupBy::Recipient),
             // CR 603.2c: "that many" cards or permanents; a source's total,
             // or all the damage dealt to one player.
             amount: by != EventGroupBy::Event || !uncounted,
@@ -179,7 +184,8 @@ impl Happening {
     pub(super) fn groups_by(&self, by: EventGroupBy) -> bool {
         self.act.row().together.contains(&by)
             && match self.act {
-                EventAct::Enters => self.from.is_none(),
+                EventAct::Enters => self.from.or(self.not_from).is_none(),
+                EventAct::BecomesTapped => self.detail.is_none(),
                 EventAct::CountersPut | EventAct::CountersRemoved => {
                     self.much.is_none() && self.counters().is_some_and(|(_, each)| !each)
                 }

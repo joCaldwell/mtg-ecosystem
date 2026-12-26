@@ -205,14 +205,12 @@ pub enum HistoryZone {
     Command,
     /// CR 401.1: any library, only as a zone cards left.
     Library,
+    OwnLibrary,
+    /// CR 109.5: "their hand", of the player an event says acted.
+    TheirHand,
 }
 
 impl HistoryZone {
-    /// CR 603.6a: origins supported by an enters-the-battlefield trigger.
-    pub fn is_entry_origin(self) -> bool {
-        self.is_graveyard() || self == Self::Exile
-    }
-
     pub fn is_graveyard(self) -> bool {
         matches!(self, Self::Graveyard | Self::OwnGraveyard)
     }

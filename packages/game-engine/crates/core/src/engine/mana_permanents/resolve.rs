@@ -327,7 +327,8 @@ pub(super) fn mana_resume_available(
 }
 
 fn finish_mana_ability(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), String> {
-    let receipt = a.paid.take().ok_or("unpaid mana ability")?;
+    let mut receipt = a.paid.take().ok_or("unpaid mana ability")?;
+    txn.collect_mana_activation(&mut receipt, a.ability.keyword)?;
     txn.continue_mana_children(
         ManaChildren::new(*receipt, a.receipts, a.resume, a.children),
         None,

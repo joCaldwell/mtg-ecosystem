@@ -148,6 +148,9 @@ impl PendingTrigger {
     pub(super) fn caused_by_any(&self, events: &[EventId]) -> bool {
         events.iter().any(|event| self.caused_by(&event.occurrence))
     }
+    pub(super) fn caused_by_activation(&self, activation: StackId) -> bool {
+        matches!(&self.event, TriggerOccurrenceId::Activation(id) if id.activation == activation)
+    }
     pub(super) fn caused_by(&self, occurrence: &OccurrenceId) -> bool {
         matches!(&self.event, TriggerOccurrenceId::Batch(id) if id == occurrence)
     }
@@ -380,11 +383,14 @@ testkit_fields! {
     }
 }
 
-/// CR 602.2, 605.1a: a completed activation of a non-mana ability.
+/// CR 602.2: a completed activation. A mana ability never was on the stack
+/// (CR 605.3b); its id only tells it apart.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActivationOccurrence {
     pub stack_id: StackId,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mana: bool,
     /// CR 606.1, 702: what it is told by, as it was activated.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub loyalty: bool,

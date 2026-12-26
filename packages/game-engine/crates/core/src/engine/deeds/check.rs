@@ -145,10 +145,11 @@ fn one_group(txn: &RulesTxn, deed: &Deed, members: &[Deed], by: EventGroupBy) ->
                 && parent(id).is_some()
                 && parent(id) == parent(ids[0])
     };
-    let (whom, what) = match by {
-        EventGroupBy::Event => (None, None),
-        EventGroupBy::Recipient => (first.whom, None),
-        EventGroupBy::Source => (None, first.what.clone()),
+    let shared = |member: &Deed| match by {
+        EventGroupBy::Event => true,
+        EventGroupBy::Actor => member.who.is_some() && member.who == first.who,
+        EventGroupBy::Recipient => member.whom.is_some() && member.whom == first.whom,
+        EventGroupBy::Source => member.what.is_some() && member.what == first.what,
     };
     // CR 731.3: a move names each entrant or part once.
     let mut named = BTreeSet::new();
@@ -159,14 +160,8 @@ fn one_group(txn: &RulesTxn, deed: &Deed, members: &[Deed], by: EventGroupBy) ->
         && ids.windows(2).all(|pair| pair[0] < pair[1])
         && ids.iter().all(with_first)
         && distinct
-        && (by != EventGroupBy::Recipient || whom.is_some())
-        && (by != EventGroupBy::Source || what.is_some())
-        && members.iter().all(|member| {
-            member.members().is_empty()
-                && (whom.is_none() || member.whom == whom)
-                && (what.is_none() || member.what == what)
-        })
-        && together(members.to_vec(), whom, what).as_ref() == Some(deed)
+        && (members.iter()).all(|member| member.members().is_empty() && shared(member))
+        && together(members.to_vec(), by).as_ref() == Some(deed)
 }
 
 /// Whether the facts of one thing can be a card's of this game, of seated
@@ -392,6 +387,13 @@ fn proven(txn: &RulesTxn, deed: &Deed, act: EventAct) -> Result<bool, String> {
                     entry.declaration.x == deed.x && entry.payment.paid.is_none()
                 })
         }),
+        // CR 605.3b: no history row is kept of one.
+        (Proof::Activation(activation), Act::Activates) if activation.mana => {
+            activation.stack_id.0 < rules.next_stack_id
+                && !activation.loyalty
+                && who.is_some()
+                && (deed.other.as_ref()).is_some_and(|source| source.zone() == Zone::Battlefield)
+        }
         // CR 602.2: from the zone its history row records.
         (Proof::Activation(activation), Act::Activates) => {
             let id = HistoryId::Activation(activation.stack_id);

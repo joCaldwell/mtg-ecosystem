@@ -281,6 +281,7 @@ pub(crate) fn lower_mana_ability(
         window,
         timing,
         condition,
+        keyword: None,
         price: cost.into(),
         production,
         spend_restriction,

@@ -78,6 +78,8 @@ impl TargetingKind {
 #[serde(rename_all = "snake_case")]
 pub enum EventGroupBy {
     Event,
+    /// Those of the one player who does it.
+    Actor,
     Recipient,
     Source,
 }
@@ -136,6 +138,8 @@ pub enum AttackPlayerTest {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum AbilitySort {
+    /// CR 605.1a.
+    NotMana,
     Loyalty,
     Keyword(crate::KeywordAbility),
 }
@@ -566,11 +570,14 @@ impl Happening {
         }
     }
 
-    /// Whose turn it must be.
+    /// Whose turn it must be, where the matcher can tell: yours or an
+    /// opponent's.
     pub fn in_turn_of(&self) -> Option<&PlayerExpr> {
         match self.when.as_deref() {
             Some(Cond::Among { player, players }) if *player == PlayerExpr::active() => {
-                Some(players)
+                let plain =
+                    players.is_you() || *players == PlayerExpr::opponents(Context::Triggered);
+                plain.then_some(players)
             }
             _ => None,
         }

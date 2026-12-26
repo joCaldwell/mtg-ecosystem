@@ -210,6 +210,9 @@ impl<'a> Deeds<'a> {
         for member in members {
             self.mana_and_counters(member, &mut out)?;
         }
+        for bundle in &mut out {
+            bundle.group = members.first().and_then(|member| member.group.clone());
+        }
         Ok(out)
     }
 
@@ -507,8 +510,8 @@ impl<'a> Deeds<'a> {
             }
             DamageRecipient::Permanent { .. } => (None, None),
         };
-        out.push(Bundle {
-            deeds: vec![Deed {
+        out.push(
+            Deed {
                 what: Some(source.into()),
                 other,
                 whom,
@@ -520,9 +523,9 @@ impl<'a> Deeds<'a> {
                     hit: hit.clone(),
                 },
                 ..Deed::of(EventAct::DealsDamage)
-            }],
-            group: member.group.clone(),
-        });
+            }
+            .into(),
+        );
         Ok(())
     }
 
@@ -665,16 +668,12 @@ impl<'a> Deeds<'a> {
     /// CR 731.3: a merged permanent leaves once, and each of its cards is put
     /// into a zone.
     fn moves(&self, member: &Actual, out: &mut Vec<Bundle>) -> Result<(), String> {
-        let group = &member.group;
         let mut push = |deeds: Vec<Deed>| {
             if deeds
                 .iter()
                 .any(|deed| deed.act.is_some_and(|act| self.watched(act)))
             {
-                out.push(Bundle {
-                    deeds,
-                    group: group.clone(),
-                });
+                out.push(Bundle { deeds, group: None });
             }
         };
         let deed = |act, what| Deed {
@@ -916,30 +915,26 @@ impl<'a> Deeds<'a> {
             }
             _ => None,
         };
-        out.extend(deed.map(|deed| Bundle {
-            deeds: vec![deed],
-            group: member.group.clone(),
-        }));
-        // CR 701.17a,c, 603.2c: a mill action that moved a card, each read
-        // where it was put.
+        out.extend(deed.map(Bundle::from));
+        // CR 701.17a,c, 603.2c: each milled card, read where it was put.
         if let Some(Facet::Mill { player, .. }) = member.facet(FacetKind::Mill)
             && self.watched(EventAct::Mills)
         {
-            let cards = (members.iter().filter_map(Actual::zone_change))
-                .filter(|moved| moved.from == (Zone::Library { owner: *player }))
-                .filter(|moved| matches!(moved.destination, Zone::Graveyard { .. } | Zone::Exile))
-                .map(|moved| thing(self.after, moved.successor, moved.destination))
-                .collect::<Result<Vec<_>, _>>()?;
-            if !cards.is_empty() {
-                out.push(
-                    Deed {
-                        who: Some(*player),
-                        member: id,
-                        proof: Proof::Milled(cards),
-                        ..Deed::of(EventAct::Mills)
-                    }
-                    .into(),
-                );
+            for card in members {
+                if let Some(moved) = card.zone_change()
+                    && moved.from == (Zone::Library { owner: *player })
+                    && matches!(moved.destination, Zone::Graveyard { .. } | Zone::Exile)
+                {
+                    out.push(
+                        Deed {
+                            who: Some(*player),
+                            what: Some(thing(self.after, moved.successor, moved.destination)?),
+                            member: Some(card.id.clone()),
+                            ..Deed::of(EventAct::Mills)
+                        }
+                        .into(),
+                    );
+                }
             }
         }
         Ok(())
@@ -1037,8 +1032,8 @@ impl<'a> Deeds<'a> {
                     much = change.previous.clone();
                     much.subtract(&change.current);
                 }
-                out.push(Bundle {
-                    deeds: vec![Deed {
+                out.push(
+                    Deed {
                         what: Some(self.after.object_before(object)?.into()),
                         much: Some(much),
                         member: Some(member.id.clone()),
@@ -1047,9 +1042,9 @@ impl<'a> Deeds<'a> {
                             ordinal: None,
                         },
                         ..Deed::of(act)
-                    }],
-                    group: member.group.clone(),
-                });
+                    }
+                    .into(),
+                );
             }
         }
         Ok(())

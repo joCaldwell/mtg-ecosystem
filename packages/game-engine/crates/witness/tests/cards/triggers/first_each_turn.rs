@@ -1,5 +1,6 @@
 //! Abilities that trigger the first time something happens each turn, or not
-//! that time, and one-or-more deaths. CR 603.2, 603.2c, 603.10a.
+//! that time, one-or-more groups, and events that count only at some time or
+//! from some size. CR 120.9, 602.2, 603.2, 603.2c, 603.2e, 603.10a, 605.3b.
 use mtg_witness::{record, run_cases};
 
 #[test]
@@ -85,6 +86,74 @@ fn an_event_is_counted_within_its_turn() {
              0H Pyroclasm; 0B Mountain*2; libs Island*8",
             "play 5; restore; settle",
             "ctr 0:rev=1; hand 0=0; gy 0=3",
+        ),
+    ]);
+}
+
+#[test]
+fn an_event_says_when_how_much_and_which_it_counts() {
+    const LO_AND_LI: &str = record!("b5018037-cf4e-46d2-86c3-fb8eec6e44d1");
+    run_cases(&[
+        (
+            "lands milled together are the first time once, and a mill of four is one event",
+            &[LO_AND_LI, record!("98441834-7da0-4d9f-88a4-a342a9b2a4c3")],
+            "any; 0B Lo and Li, Royal Advisors; 0B Crawling Sensation; 0B Island*9; libs Forest*12",
+            "act 0; hyb U; t p1; pay 2,3,4; settle; chk tok 0=0; act 0; hyb U; t p0; pay 5,6,7; settle; restore; \
+             act 0; hyb U; t p0; pay 8,9,10; settle",
+            "tok 0=1; ctr 0:+1=1",
+        ),
+        (
+            "each nonland card milled is an event of its own",
+            &[LO_AND_LI, record!("b30eae2a-bc1c-45a3-93ae-e1c30d26797c")],
+            "any; 0B Lo and Li, Royal Advisors; 0B Glowing One; 0B Island*3; libs Grizzly Bears*12",
+            "act 0; hyb U; t p1; pay 2,3,4; settle_order",
+            "life 0=44",
+        ),
+        (
+            "the first draw of an opponent's own draw step is the only one excepted",
+            &[record!("4ae972ea-d5d8-4064-9d91-5b2040d7dcbf")],
+            "any; 0B Leela, Sevateem Warrior; 0H Sign in Blood; 0B Swamp*2; libs Island*8",
+            "play 1 t=p1 pay=2,3; settle; chk ctr 0:+1=2; to_turn 1; to Main; settle",
+            "ctr 0:+1=2; hand 1=3",
+        ),
+        (
+            "one alternative counts only during your turn, the other always",
+            &[record!("5cbbb3f3-63a4-4983-81ea-8c405b10e63f")],
+            "any; 0B Voice of Resurgence; 1H Lightning Bolt*2; 1B Mountain*2; libs Island*8",
+            "pass; play 1 t=p2 pay=3; settle; chk tok 0=1; to_turn 1; to Main; play 2 t=0 pay=4; settle",
+            "tok 0=2; zone 0=G0",
+        ),
+        (
+            "damage counts from five by one source",
+            &[record!("9e51ccf9-d55d-4231-8ff5-ef3ca1485c8d")],
+            "any; step=BeginCombat; 0B Dragonborn Champion; 0B Colossal Dreadmaw; 0B Grizzly Bears*3; \
+             libs Island*8",
+            "atk 1->1,2->1,3->1,4->1; to End",
+            "life 1=28; hand 0=1",
+        ),
+        (
+            "a mana ability is an ability of a creature",
+            &[record!("3f4d6f91-95ad-4687-8899-5a21a0abb49e")],
+            "any; 0B Elrond, Moon-Reader; 0B Llanowar Elves*2; libs Island*8",
+            "mana 1; restore; settle; chk hand 0=1; mana 2; settle",
+            "hand 0=1",
+        ),
+        (
+            "an exhaust ability is watched from the graveyard too",
+            &[
+                record!("8e7ac64d-42c3-4e3b-9a20-9f09ee9d8a7a"),
+                record!("b4d19e3a-c2f8-4503-bcfa-1b46bde972e5"),
+            ],
+            "any; 0B Rangers' Refueler; 0G Afterburner Expert; 0B Island*4; libs Island*8",
+            "use 0.0 pay=2,3,4,5; settle",
+            "hand 0=1; zone 1=B; ctr 0:+1=1",
+        ),
+        (
+            "creatures tapped together are one event",
+            &[record!("f91c860e-3feb-4a5a-b7ef-4e7d38d61c75")],
+            "any; step=BeginCombat; 0B Rewrite History; 0B Grizzly Bears*2; libs Island*8",
+            "atk 1->1,2->1; settle",
+            "ctr 0:plan=1",
         ),
     ]);
 }

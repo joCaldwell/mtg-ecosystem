@@ -68,6 +68,7 @@ pub(super) fn activate_selected_intrinsic_mana(
         ability_use: None,
         condition: None,
         credits: vec![],
+        activation: None,
         pending_triggers: vec![],
         child_uses: BTreeSet::new(),
         child_steps: false,
@@ -94,6 +95,7 @@ pub(super) fn activate_selected_intrinsic_mana(
     };
     receipt.retain_production(&row, None)?;
     let children = txn.take_mana_children(&row.id, &mut receipt)?;
+    txn.collect_mana_activation(&mut receipt, None)?;
     let resume = txn.save_frame(resume);
     txn.continue_mana_children(
         ManaChildren::new(receipt, Vec::new(), resume, children),

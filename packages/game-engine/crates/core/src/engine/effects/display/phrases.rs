@@ -213,7 +213,7 @@ pub(super) fn fallback(kind: &str, source: &str) -> String {
 pub(super) fn cast_zone(from: Option<HistoryZone>, caster: PlayerId, viewer: PlayerId) -> String {
     match from {
         None | Some(HistoryZone::Any) => String::new(),
-        Some(HistoryZone::OwnHand | HistoryZone::YourHand) => {
+        Some(HistoryZone::OwnHand | HistoryZone::YourHand | HistoryZone::TheirHand) => {
             format!(" from {} hand", own(viewer, caster))
         }
         Some(HistoryZone::Hand) => " from a hand".into(),
@@ -225,6 +225,7 @@ pub(super) fn cast_zone(from: Option<HistoryZone>, caster: PlayerId, viewer: Pla
         Some(HistoryZone::Battlefield) => " from the battlefield".into(),
         Some(HistoryZone::Command) => " from the command zone".into(),
         Some(HistoryZone::Library) => " from a library".into(),
+        Some(HistoryZone::OwnLibrary) => format!(" from {} library", own(viewer, caster)),
     }
 }
 

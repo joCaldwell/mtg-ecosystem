@@ -315,13 +315,14 @@ fn check_event_of(pattern: &EventPattern, source: EventSource<'_>) -> Result<(),
 }
 
 /// CR 603.2c, 700.1: a group and a sibling must never claim the same actual
-/// member. Entry and damage have distinct event kinds. Graveyard movement
-/// can overlap other zone events, so it only groups with its like.
+/// member. Entry, damage, milling, losing life and tapping have distinct
+/// event kinds. Graveyard movement can overlap other zone events, so it only
+/// groups with its like.
 fn check_alternatives(pattern: &EventPattern) -> Result<(), KirError> {
     let overlap =
         || KirError::Scope("grouped alternatives must share a membership boundary".into());
     if pattern.together().is_some() {
-        let asked = |one: &Happening| (one.act, one.when.clone(), one.rank);
+        let asked = |one: &Happening| (one.act, one.much, one.when.clone(), one.rank);
         let first = pattern.happenings().next().map(asked);
         let alike = |one: &Happening| {
             Some(asked(one)) == first
@@ -347,6 +348,13 @@ fn check_alternatives(pattern: &EventPattern) -> Result<(), KirError> {
         let previous = match one.act {
             EventAct::Enters | EventAct::IsCreated => &mut entry,
             EventAct::DealsDamage | EventAct::IsDealtDamage => &mut damage,
+            EventAct::Mills | EventAct::LosesLife | EventAct::BecomesTapped if grouped => {
+                let like = |other: &&Happening| other.act == one.act;
+                if pattern.happenings().filter(like).count() > 1 {
+                    return Err(overlap());
+                }
+                continue;
+            }
             _ if grouped => return Err(overlap()),
             // CR 305.1, 603.6a: playing a land or moving a card out of a
             // graveyard can be the very same entry.
@@ -494,8 +502,8 @@ impl Happening {
         let Some(when) = self.when.as_deref() else {
             return true;
         };
-        if let Some(who) = self.in_turn_of() {
-            return who.is_you() || *who == PlayerExpr::opponents(Context::Triggered);
+        if self.in_turn_of().is_some() {
+            return true;
         }
         let phase = matches!(when, Cond::CurrentPhase { .. });
         let bare = Self {
@@ -522,12 +530,12 @@ impl Happening {
             return false;
         }
         match self.act {
-            EventAct::Enters => {
-                self.not_from.is_none()
-                    && self.from.is_none_or(|zone| {
-                        zone.is_entry_origin() && !mentions(self.thing(), Ref::AttachedTo)
-                    })
-            }
+            EventAct::Enters => (self.from.or(self.not_from)).is_none_or(|zone| {
+                !matches!(
+                    zone,
+                    HistoryZone::Any | HistoryZone::Battlefield | HistoryZone::TheirHand
+                ) && !mentions(self.thing(), Ref::AttachedTo)
+            }),
             EventAct::LeavesGraveyard => self.from.is_some_and(HistoryZone::is_graveyard),
             EventAct::Activates => self.not_from.is_none(),
             EventAct::PutIntoExile => self.not_from.is_none() && self.thing().asks_nontoken(),
@@ -542,7 +550,7 @@ impl Happening {
                     && (self.not_from).is_none_or(|zone| zone == HistoryZone::Battlefield)
                     && (self.from.or(self.not_from).is_some() || self.thing().asks_nontoken())
             }
-            _ => true,
+            _ => self.from != Some(HistoryZone::TheirHand),
         }
     }
 
@@ -595,19 +603,26 @@ impl Happening {
             (EventAct::CountersPut | EventAct::CountersRemoved, Some(Much::Reaches { count })) => {
                 count > 0 && self.who.is_none()
             }
+            // CR 120.9.
+            (
+                EventAct::DealsDamage | EventAct::IsDealtDamage,
+                Some(Much::Is {
+                    cmp: Cmp::AtLeast,
+                    count,
+                }),
+            ) => count > 0,
             (_, None) => true,
             _ => false,
         }
     }
 
-    /// CR 120.1, 603.2c: a source's whole damage names no recipient, and one
-    /// or more hits on permanents are no event yet.
+    /// CR 120.1, 603.2c: a source's whole damage names no recipient.
     fn members(&self) -> bool {
         if self.act != EventAct::DealsDamage {
             return true;
         }
         let (thing, player) = (self.other.thing.is_some(), self.other.player.is_some());
-        !(thing && (player || self.together.is_some()))
+        !(thing && (player || !matches!(self.together, None | Some(EventGroupBy::Event))))
             && (thing || player) == (self.together != Some(EventGroupBy::Source))
     }
 

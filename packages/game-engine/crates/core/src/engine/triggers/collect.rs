@@ -85,8 +85,40 @@ impl RulesTxn {
             other: Some(source.into()),
             proof: Proof::Activation(ActivationOccurrence {
                 stack_id: activation,
+                mana: false,
                 loyalty: ability.cost().terms.is_loyalty(),
                 keyword: ability.keyword,
+            }),
+            ..Deed::of(EventAct::Activates)
+        };
+        self.see(
+            None,
+            &TriggerOccurrenceId::Activation(ActivationOccurrenceId { activation }),
+            &deed.into(),
+        )
+    }
+
+    /// CR 602.2, 605.3b: a mana ability was activated and its costs paid.
+    pub(in crate::engine) fn collect_mana_activation(
+        &mut self,
+        receipt: &mut ManaActivationReceipt,
+        keyword: Option<mtg_contracts::KeywordAbility>,
+    ) -> Result<(), String> {
+        if !Watched::by(self)?.has(EventAct::Activates) {
+            return Ok(());
+        }
+        let activation = StackId(self.state.rules.next_stack_id);
+        self.rules_mut().next_stack_id =
+            (activation.0.checked_add(1)).ok_or("stack ID resource limit")?;
+        receipt.activation = Some(activation);
+        let deed = Deed {
+            who: Some(receipt.player),
+            other: Some(receipt.source.clone().into()),
+            proof: Proof::Activation(ActivationOccurrence {
+                stack_id: activation,
+                mana: true,
+                loyalty: false,
+                keyword,
             }),
             ..Deed::of(EventAct::Activates)
         };

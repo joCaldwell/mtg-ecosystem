@@ -6,7 +6,7 @@ use super::*;
 use crate::query::{self, PlayerView, Tri, player_in};
 use mtg_contracts::kir::{
     AbilitySort, Atom, AttackDefenderTest, AttackPlayerTest, Cmp, CounterPick, DamageDealer,
-    Detail, EventCause, EventGroupBy, Happening, Much, Place, Pred, Ref, TargetKind,
+    Detail, EventCause, EventGroupBy, Happening, HistoryZone, Much, Place, Pred, Ref, TargetKind,
 };
 use mtg_view::Candidate;
 use triggers::{Frozen, cast_as_holds, cast_facts, holds, names, spell_facts_hold};
@@ -53,11 +53,6 @@ impl Reader<'_> {
         let mut kept = deed.clone();
         let asks_other = one.other.thing.is_some();
         match &mut kept.proof {
-            Proof::Milled(cards) => {
-                let first = cards.iter().position(|card| self.thing(one.thing(), card));
-                kept.what = first.map(|first| cards.swap_remove(first));
-                kept.proof = Proof::None;
-            }
             Proof::Opposed(_) if !asks_other => kept.proof = Proof::None,
             Proof::Hit { .. } if !asks_other => kept.other = None,
             Proof::Counters { ordinal, .. } if one.counters().is_some_and(|(_, each)| each) => {
@@ -147,7 +142,10 @@ impl Reader<'_> {
     /// face-down entry from exile. A permanent cast from a graveyard enters
     /// from the stack. What leaves the game goes to no zone (CR 800.4a).
     fn zones(&self, one: &Happening, deed: &Deed) -> bool {
-        let is = |zone, at: Option<Zone>| history_query::zone_matches(zone, at, self.players.you);
+        let is = |zone, at: Option<Zone>| match (zone, deed.who) {
+            (HistoryZone::TheirHand, Some(who)) => at == Some(Zone::Hand { owner: who }),
+            _ => history_query::zone_matches(zone, at, self.players.you),
+        };
         let from = || match &deed.proof {
             Proof::Cast(cast) => Some(cast.cast_from),
             // CR 602.2b: as it was announced.
@@ -171,6 +169,10 @@ impl Reader<'_> {
             // CR 700.14.
             (Some(Much::Reaches { count }), Proof::Cast(cast)) => {
                 (self.game.state.rules.history).expended(cast.stack_id, count)
+            }
+            // CR 120.9: that much at once, of a group in all.
+            (Some(Much::Is { cmp, count }), Proof::Hit { .. } | Proof::Damaged(_)) => {
+                one.together.is_some() || comes_to(deed, cmp, count)
             }
             // Read with the creatures it counts.
             _ => true,
@@ -220,6 +222,7 @@ impl Reader<'_> {
             }
             (Proof::Discard { cycled, .. }, _) => *cycled || !one.cycled(),
             (Proof::Activation(activation), Some(Detail::Ability { sort })) => match sort {
+                AbilitySort::NotMana => !activation.mana,
                 AbilitySort::Loyalty => activation.loyalty,
                 AbilitySort::Keyword(family) => {
                     (activation.keyword).is_some_and(|keyword| keyword.counts_as(*family))
@@ -293,8 +296,6 @@ impl Reader<'_> {
                     &|_| None,
                 )
             }
-            // CR 701.17c: any milled card, read where it was put.
-            (Proof::Milled(cards), _) => cards.iter().any(|card| self.thing(pred, card)),
             (Proof::Declaration { .. }, _) => self.counted(one, deed).is_some(),
             // CR 109.2, 702.62a: a permanent filter never sees an exiled card.
             // A threshold on the source observes its own incarnation.
@@ -523,14 +524,9 @@ impl Reader<'_> {
             return Ok(None);
         };
         let id = first.member.clone().ok_or("missing grouped event member")?;
-        let (whom, source) = match by {
-            EventGroupBy::Event => (None, None),
-            EventGroupBy::Recipient => match first.whom {
-                Some(whom) => (Some(whom), None),
-                None => return Ok(None),
-            },
-            EventGroupBy::Source => (None, first.what.clone()),
-        };
+        if by == EventGroupBy::Recipient && first.whom.is_none() {
+            return Ok(None);
+        }
         let mut found: BTreeMap<EventId, (Deed, &Bundle)> = BTreeMap::new();
         for bundle in all {
             let Some(other) = bundle.first().and_then(|deed| deed.member.as_ref()) else {
@@ -546,9 +542,13 @@ impl Reader<'_> {
             let Some(deed) = find(bundle)? else {
                 continue;
             };
-            if by == EventGroupBy::Recipient && deed.whom != whom
-                || by == EventGroupBy::Source && deed.subject() != first.subject()
-            {
+            let apart = match by {
+                EventGroupBy::Event => false,
+                EventGroupBy::Actor => deed.who != first.who,
+                EventGroupBy::Recipient => deed.whom != first.whom,
+                EventGroupBy::Source => deed.subject() != first.subject(),
+            };
+            if apart {
                 continue;
             }
             // Only its first matching member is the group's own.
@@ -558,21 +558,26 @@ impl Reader<'_> {
             found.insert(other.clone(), (deed, bundle));
         }
         // CR 603.2c, 608.2h: the group's single dealer has one appearance.
-        if source.is_some() && found.values().any(|(deed, _)| deed.what != source) {
+        if by == EventGroupBy::Source && found.values().any(|(deed, _)| deed.what != first.what) {
             return Err("inconsistent grouped damage source facts".into());
         }
         let (members, bundles): (Vec<_>, Vec<_>) = found.into_values().unzip();
-        let group = together(members, whom, source).ok_or("an event group has no members")?;
-        Ok(Some((group, bundles)))
+        let group = together(members, by).ok_or("an event group has no members")?;
+        let enough = match leaves[0].much {
+            Some(Much::Is { cmp, count }) => comes_to(&group, cmp, count),
+            _ => true,
+        };
+        Ok(enough.then_some((group, bundles)))
     }
 }
 
-/// CR 603.2c: the one occurrence `members` are.
-pub(super) fn together(
-    members: Vec<Deed>,
-    whom: Option<PlayerId>,
-    what: Option<Thing>,
-) -> Option<Deed> {
+/// CR 107.1a: whether its number is what a description asks.
+fn comes_to(deed: &Deed, cmp: Cmp, count: u32) -> bool {
+    (deed.much.as_ref()).is_some_and(|much| condition::compare(much, cmp, &i64::from(count).into()))
+}
+
+/// CR 603.2c: the one occurrence `members` are, with what they share.
+pub(super) fn together(members: Vec<Deed>, by: EventGroupBy) -> Option<Deed> {
     // CR 120.9: a group of damage is its total; any other is counted.
     let mut much = Quantity::zero();
     for member in &members {
@@ -581,11 +586,13 @@ pub(super) fn together(
             _ => much.add(&1.into()),
         }
     }
+    let first = members.first()?;
     Some(Deed {
-        whom,
-        what,
+        who: (first.who).filter(|_| by == EventGroupBy::Actor),
+        whom: (first.whom).filter(|_| by == EventGroupBy::Recipient),
+        what: (first.what.clone()).filter(|_| by == EventGroupBy::Source),
         much: Some(much),
-        ..Deed::of(members.first()?.act?)
+        ..Deed::of(first.act?)
     })
     .map(|deed| Deed {
         proof: Proof::Together(members),

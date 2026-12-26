@@ -35,8 +35,7 @@ pub enum EventAct {
     Sacrifices,
     /// CR 701.9a, 603.10: a card is matched where it was put.
     Discards,
-    /// CR 701.17a, c: each player's mill is one occurrence, if any milled card
-    /// matches. One that moved no card is none.
+    /// CR 701.17a, c: a card is matched where it was put.
     Mills,
     /// CR 116.2a, 305.4: matched on the permanent the land became.
     Plays,
@@ -132,8 +131,9 @@ pub enum EventAct {
     Casts,
     /// CR 707.10: a copy isn't cast; each one is an occurrence.
     Copies,
-    /// CR 602.2, 605.1a: an ability that isn't a mana ability. Its source,
-    /// `other`, is matched as the activation was announced (CR 602.2b).
+    /// CR 602.2, 605.1a: a mana ability too, unless the sort says otherwise.
+    /// Its source, `other`, is matched as the activation was announced
+    /// (CR 602.2b).
     Activates,
     /// CR 115.1, 601.2c: a permanent, or a player when `other` names one;
     /// `who` controls what targets it.
@@ -278,6 +278,7 @@ pub struct ActRow {
 }
 
 const BY_EVENT: &[EventGroupBy] = &[EventGroupBy::Event];
+const BY_ACTOR: &[EventGroupBy] = &[EventGroupBy::Event, EventGroupBy::Actor];
 const BY_ANY: &[EventGroupBy] = &[
     EventGroupBy::Event,
     EventGroupBy::Recipient,
@@ -459,7 +460,11 @@ impl EventAct {
                 carries: Carries::Ability,
                 ..Row::card("discards", Asks::PRINTED)
             },
-            Self::Mills => Row::card("mills", Asks::PRINTED).told(" milled"),
+            Self::Mills => Row {
+                counts: true,
+                together: BY_ACTOR,
+                ..Row::card("mills", Asks::PRINTED).told(" milled")
+            },
             Self::Plays => Row {
                 from: Said::May,
                 ..Row::card("plays", NONE)
@@ -471,6 +476,7 @@ impl EventAct {
             },
             Self::LosesLife => Row {
                 counts: true,
+                together: BY_EVENT,
                 ..Row::by("loses_life")
             },
             Self::Surveils => Row::by("surveils").told(" surveiled"),
@@ -507,6 +513,7 @@ impl EventAct {
                 asks: PERMANENT.and(Asks::FOUGHT),
                 other: Said::May,
                 carries: Carries::Tap,
+                together: BY_EVENT,
                 ..Row::of("becomes_tapped")
             },
             Self::BecomesUntapped => Row {

@@ -3,8 +3,8 @@
 //! event, and [`kir::check_event`] refuses what the act's row doesn't have.
 
 use mtg_contracts::kir::{
-    self, AttackDetail, Cond, Detail, EventAct, EventCause, EventGroupBy, Happening, MarkIs,
-    MarkName, Much, SplitHalf,
+    self, AbilitySort, AttackDetail, Cond, Detail, EventAct, EventCause, EventGroupBy, Happening,
+    MarkIs, MarkName, Much, SplitHalf,
 };
 
 use super::subject;
@@ -149,7 +149,7 @@ pub(super) fn happening<'a>(
         left,
     };
     let when = (event.left.when.take())
-        .map(|when| turn_of(when).ok_or_else(|| event.no("when")))
+        .map(|when| during(when).ok_or_else(|| event.no("when")))
         .transpose()?;
     let mut events = event.lower(act(of.act).ok_or_else(|| event.no("unlowered"))?, other)?;
     if let Some(field) = event.left.left().next() {
@@ -161,17 +161,40 @@ pub(super) fn happening<'a>(
     Ok(events)
 }
 
-/// CR 102.1, 500.1: "during your turn", "during an opponent's turn".
-fn turn_of(when: &ast::HappenedWhen) -> Option<Box<Cond>> {
-    use ast::{HappenedWhenWhose::TurnOwner as Whose, TurnOwner as Of};
-    let whose = match (when.phase, when.whose.as_deref()?) {
-        (ast::PhaseName::Turn, Whose(Of::Your)) => you(),
-        (ast::PhaseName::Turn, Whose(Of::Opponent | Of::EachOpponent)) => {
-            PlayerExpr::opponents(Context::Triggered)
+/// CR 102.1, 500.1, 505.1, 506.1: "during your turn", "during combat", "during
+/// your main phase". "Their turn" is that of the player who acts.
+fn during(when: &ast::HappenedWhen) -> Option<Box<Cond>> {
+    use ast::{HappenedWhenWhose as Whose, PhaseName, TurnOwner as Of};
+    let whose = match when.whose.as_deref() {
+        None => None,
+        Some(Whose::TurnOwner(Of::Your)) => Some(you()),
+        Some(Whose::TurnOwner(Of::Opponent | Of::EachOpponent)) => {
+            Some(PlayerExpr::opponents(Context::Triggered))
         }
+        Some(Whose::TurnOwner(Of::EventPlayer)) => Some(PlayerExpr::Is {
+            who: Ref::EventPlayer {
+                role: kir::EventPlayerRole::Actor,
+            },
+        }),
+        Some(_) => return None,
+    };
+    let phase = |phase| Cond::CurrentPhase {
+        phase,
+        ordinal: None,
+    };
+    let phase = match when.phase {
+        PhaseName::Turn => None,
+        PhaseName::Main => Some(phase(kir::PhaseKind::Main)),
+        PhaseName::Combat => Some(phase(kir::PhaseKind::Combat)),
         _ => return None,
     };
-    Some(Box::new(Happening::turn_of(whose)))
+    Some(Box::new(match (phase, whose.map(Happening::turn_of)) {
+        (None, None) => return None,
+        (Some(one), None) | (None, Some(one)) => one,
+        (Some(phase), Some(turn)) => Cond::All {
+            conditions: vec![turn, phase],
+        },
+    }))
 }
 
 impl<'a> Event<'a> {
@@ -221,7 +244,14 @@ impl<'a> Event<'a> {
     /// The filter of a card, printed as a card.
     fn moved_card(&mut self) -> Read<Pred> {
         let what = self.thing()?;
-        let card = filter(what).filter(|f| f.cls == Some(ast::ObjectFilterCls::Card));
+        let is_card = |one: &ast::ObjectFilter| one.cls == Some(ast::ObjectFilterCls::Card);
+        let card = filter(what).filter(|one| {
+            is_card(one)
+                || one
+                    .any_of
+                    .as_ref()
+                    .is_some_and(|any| any.iter().all(is_card))
+        });
         Printed::event().describe(card.ok_or_else(|| self.no("what"))?, Thing::Card(None))
     }
 
@@ -255,7 +285,16 @@ impl<'a> Event<'a> {
                 None => None,
             },
         };
-        zone.map(|zone| cast_origin(zone).ok_or_else(|| self.no(field)))
+        let origin = |zone: &ast::ZoneRef| match (zone.zone, zone.owner.as_deref()) {
+            _ if zone.position.is_some() || zone.depth.is_some() => None,
+            (ast::Zone::Library, Some(Owner::Your)) => Some(kir::HistoryZone::OwnLibrary),
+            // CR 109.5: of the player who acts.
+            (ast::Zone::Hand, Some(Owner::Their)) if field == "not_from" => {
+                Some(kir::HistoryZone::TheirHand)
+            }
+            _ => cast_origin(zone),
+        };
+        zone.map(|zone| origin(zone).ok_or_else(|| self.no(field)))
             .transpose()
     }
 
@@ -308,11 +347,11 @@ impl<'a> Event<'a> {
             },
             Act::Enters => {
                 let status = self.entering()?;
-                let from = self.origin("from")?;
+                let (from, not_from) = (self.origin("from")?, self.origin("not_from")?);
                 let mut object = self.permanent()?;
                 object.0.extend(status);
                 let object = self.under(object)?;
-                self.together(act.of(object).from(from))
+                self.together(act.of(object).from(from).not_from(not_from))
             }
             Act::Dies | Act::Leaves | Act::LeavesWithoutDying => {
                 let object = self.permanent()?;
@@ -332,13 +371,19 @@ impl<'a> Event<'a> {
             }
             Act::Discards => self.discards()?,
             Act::Mills => {
-                // CR 701.17a, 603.2c: each player's mill is one occurrence.
-                self.left
-                    .together
-                    .take()
-                    .ok_or_else(|| self.no("per_card"))?;
-                let who = self.who()?;
-                act.of(self.moved_card()?).who(who)
+                // CR 603.2c: "you mill one or more" are that player's, "one or
+                // more are milled" whoever milled them.
+                let who = self.actor()?;
+                let event = act.of(self.moved_card()?);
+                let by = match &who {
+                    Some(_) => EventGroupBy::Actor,
+                    None => EventGroupBy::Event,
+                };
+                let event = event.who(who.unwrap_or(PlayerExpr::EachPlayer));
+                match self.left.together.take() {
+                    Some(_) => event.together(by),
+                    None => event,
+                }
             }
             Act::Exploits => {
                 // CR 702.110b: the sacrifice its controller makes.
@@ -683,7 +728,7 @@ impl<'a> Event<'a> {
             Some(Said::Keyword(paid))
                 if paid.keyword == ast::HappenedDetailKeywordKeyword::Cycling =>
             {
-                let sort = kir::AbilitySort::Keyword(KeywordAbility::Cycling);
+                let sort = AbilitySort::Keyword(KeywordAbility::Cycling);
                 event = event.detail(Detail::Ability { sort });
             }
             Some(_) => return Err(self.no("detail")),
@@ -866,7 +911,11 @@ impl<'a> Event<'a> {
     fn deals_damage(&mut self, other: Option<&'a HappenedThing>) -> Read<Vec<Happening>> {
         let kind = self.damage();
         let (dealer, source) = self.dealer()?;
-        let hit = EventAct::DealsDamage.of(source).damage(kind, dealer);
+        let much = self.dealt()?;
+        let hit = Happening {
+            much,
+            ..(EventAct::DealsDamage.of(source)).damage(kind, dealer)
+        };
         let sources = self.left.together.take().is_some();
         let (Some(to), Some(other)) = (self.left.other.take(), other) else {
             return Ok(vec![hit.together(EventGroupBy::Source)]);
@@ -874,7 +923,8 @@ impl<'a> Event<'a> {
         if to.comparison.is_some() {
             return Err(self.no("other"));
         }
-        let by = match (sources, to.together.is_some()) {
+        let to_many = to.together.is_some();
+        let by = match (sources, to_many) {
             (_, true) => Some(EventGroupBy::Event),
             (true, _) => Some(EventGroupBy::Recipient),
             _ => None,
@@ -882,6 +932,13 @@ impl<'a> Event<'a> {
         let hit = match other {
             HappenedThing::Player(to) => {
                 hit.to_player(event_player(&to.who).ok_or_else(|| self.no("other"))?)
+            }
+            // One source and all it hits at once.
+            to if to_many
+                && !sources
+                && let Some(any) = filter(to) =>
+            {
+                hit.other(Printed::event().describe(any, Thing::Permanent)?)
             }
             _ if by.is_some() => return Err(self.no("grouped_permanent_recipient")),
             // CR 120.3, 603.2c: "a player or planeswalker" is either
@@ -926,20 +983,39 @@ impl<'a> Event<'a> {
     /// once for all of it at once; "one or more" players are one event.
     fn dealt_damage(&mut self) -> Read<Happening> {
         let kind = self.damage();
+        let much = self.dealt()?;
         let what = self.thing()?;
         let HappenedThing::Player(to) = what else {
             let hit = EventAct::IsDealtDamage.of(self.is(what, "what")?);
-            return Ok(hit.damage(kind, kir::DamageDealer::Permanent));
+            let hit = hit.damage(kind, kir::DamageDealer::Permanent);
+            return Ok(Happening { much, ..hit });
         };
-        let together = self.left.together.take().is_some();
+        let together = match (self.left.detail.take(), self.left.together.take()) {
+            // "By a single source": each hit of its own.
+            (Some(Said::SingleSource(_)), None) => None,
+            (Some(_), _) => return Err(self.no("detail")),
+            (None, Some(_)) => Some(EventGroupBy::Event),
+            (None, None) => Some(EventGroupBy::Recipient),
+        };
         let to = event_player(&to.who).ok_or_else(|| self.no("what"))?;
-        Ok((EventAct::DealsDamage.of(Pred::default()))
-            .damage(kind, kir::DamageDealer::Source)
-            .to_player(to)
-            .together(match together {
-                true => EventGroupBy::Event,
-                false => EventGroupBy::Recipient,
-            }))
+        Ok(Happening {
+            much,
+            together,
+            ..(EventAct::DealsDamage.of(Pred::default()))
+                .damage(kind, kir::DamageDealer::Source)
+                .to_player(to)
+        })
+    }
+
+    /// CR 120.9: "3 or more damage".
+    fn dealt(&mut self) -> Read<Option<Much>> {
+        let Some(size) = self.left.comparison.take() else {
+            return Ok(None);
+        };
+        match self.left.measure.take() {
+            Some(ast::HappenedMeasure::Amount) => self.at_least(size).map(Some),
+            _ => Err(self.no("measure")),
+        }
     }
 
     fn reaches(&mut self) -> Read<Option<u32>> {
@@ -1072,38 +1148,48 @@ impl<'a> Event<'a> {
                     .all(|field| READ.contains(field))
             })
             .ok_or_else(|| self.no("what"))?;
-        // Closed: an exhaust ability can be a mana ability, which isn't seen.
-        let sort = match (what.loyalty_ability, what.ability_keyword.as_deref()) {
-            (None, None) => None,
-            (Some(true), None) => Some(kir::AbilitySort::Loyalty),
-            (None, Some("boast")) => Some(kir::AbilitySort::Keyword(KeywordAbility::Boast)),
-            (None, Some("power-up")) => Some(kir::AbilitySort::Keyword(KeywordAbility::PowerUp)),
+        let sort = match (
+            what.mana_ability,
+            what.loyalty_ability,
+            what.ability_keyword.as_deref(),
+        ) {
+            (None, None, None) => None,
+            (Some(false), None, None) => Some(AbilitySort::NotMana),
+            (None, Some(true), None) => Some(AbilitySort::Loyalty),
+            (None, None, Some(name)) => Some(AbilitySort::Keyword(match name {
+                "boast" => KeywordAbility::Boast,
+                "exhaust" => KeywordAbility::Exhaust,
+                "outlast" => KeywordAbility::Outlast,
+                "power-up" => KeywordAbility::PowerUp,
+                _ => return Err(self.no("sort")),
+            })),
             _ => return Err(self.no("sort")),
         };
-        // A mana ability is a mana activation (CR 605.1a), which this event
-        // never sees, so the trigger must print "isn't a mana ability" or
-        // name a sort that never is one (CR 606.2).
-        if what.mana_ability != sort.is_none().then_some(false) {
-            return Err(self.no("mana_ability"));
-        }
         let event = match sort {
             Some(sort) => event.detail(Detail::Ability { sort }),
             None => event,
         };
         let source = match what.ability_source.as_deref() {
-            None if sort.is_some() => return Ok(event),
-            source => source.and_then(one_filter),
+            None => return Ok(event),
+            Some(own) if names_own_card(own) => {
+                let from = Some(kir::HistoryZone::Battlefield);
+                return Ok(event.other(subject(self.card, own)?).from(from));
+            }
+            Some(source) => one_filter(source),
         };
         let mut source = source.ok_or_else(|| self.no("source"))?.clone();
         let from = match source.zone.take().as_deref() {
             None if !names_permanent(&source) => None,
             None => Some(kir::HistoryZone::Battlefield),
             Some(zone) if plain_battlefield(zone) => Some(kir::HistoryZone::Battlefield),
+            Some(zone) if zone.zone == ast::Zone::Graveyard => {
+                Some(cast_origin(zone).ok_or_else(|| self.no("source_zone"))?)
+            }
             Some(_) => return Err(self.no("source_zone")),
         };
         let thing = match from {
-            Some(_) => Thing::Permanent,
-            None => Thing::Source,
+            Some(kir::HistoryZone::Battlefield) => Thing::Permanent,
+            _ => Thing::Source,
         };
         Ok(event
             .other(Printed::event().describe(&source, thing)?)
@@ -1208,7 +1294,7 @@ fn names_permanent(filter: &ast::ObjectFilter) -> bool {
             .any(|f| f.cls.is_some() || f.types.is_some() || f.subtypes.is_some())
 }
 
-fn names_own_card(what: &ast::ObjectRef) -> bool {
+pub(super) fn names_own_card(what: &ast::ObjectRef) -> bool {
     matches!(what, ast::ObjectRef::SelfObject(_)) || crate::references::names_source(what)
 }
 

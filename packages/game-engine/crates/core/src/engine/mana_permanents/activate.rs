@@ -1351,6 +1351,7 @@ fn settle_mana_ability(
             .map(|c| rules_txn.activation_condition_check(a.player, a.source, c))
             .transpose()?,
         credits: vec![],
+        activation: None,
         pending_triggers: vec![],
         child_uses: BTreeSet::new(),
         child_steps: false,

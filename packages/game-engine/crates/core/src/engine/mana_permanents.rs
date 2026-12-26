@@ -277,6 +277,9 @@ testkit_fields! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub condition: Option<ConditionEvidence>,
         pub credits: Vec<ManaCredit>,
+        /// The activation triggers that watch for one were told of.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub activation: Option<StackId>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub pending_triggers: Vec<TriggerId>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -447,6 +450,9 @@ impl ManaActivationReceipt {
                 .credits
                 .iter()
                 .any(|credit| trigger.caused_by(&credit.occurrence))
+            || self
+                .activation
+                .is_some_and(|id| trigger.caused_by_activation(id))
     }
 
     pub(super) fn retain_production(

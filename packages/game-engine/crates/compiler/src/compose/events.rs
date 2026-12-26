@@ -31,6 +31,8 @@ pub(super) fn pattern(
 ) -> Result<EventPattern, Failure> {
     let mut events = vec![];
     let printed = printed(trigger);
+    // CR 201.5: "when this enters and whenever it attacks".
+    let mut own = None;
     for one in &printed {
         match one {
             ast::Trigger::Event(one) => {
@@ -42,7 +44,12 @@ pub(super) fn pattern(
                     }
                     _ => vec![None],
                 };
-                for what in things(one.of.what.as_deref()) {
+                for mut what in things(one.of.what.as_deref()) {
+                    match what.and_then(object) {
+                        Some(ast::ObjectRef::It(_)) if own.is_some() => what = own,
+                        Some(it) if happening::names_own_card(it) => own = what,
+                        _ => {}
+                    }
                     for &other in &others {
                         for event in happening::happening(card, &one.of, [what, other], each)? {
                             events.push(asked(event, &one.of)?);

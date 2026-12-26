@@ -2,7 +2,9 @@
 //! an event's place among those of its kind, counted in the turn's history up
 //! to and with itself.
 use super::*;
-use crate::kir::{HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryEvent, HistoryPlayer};
+use crate::kir::{
+    HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryEvent, HistoryPlayer, HistoryZone,
+};
 use crate::kir::{HistoryQuery, HistoryWindow, Recall};
 
 /// Which of its kind an event must be.
@@ -59,6 +61,19 @@ impl Happening {
                     if counts(who)) =>
                 {
                     HistoryEvent::CreateToken {}
+                }
+                // CR 404.1: a card, never a token.
+                EventAct::PutIntoGraveyard
+                    if self.to == Some(HistoryZone::OwnGraveyard)
+                        && player == HistoryPlayer::Controller =>
+                {
+                    let mut card = self.thing().clone();
+                    card.0.retain(|atom| *atom != Atom::isnt(Atom::Token));
+                    HistoryEvent::EnterGraveyard {
+                        from: self.from.unwrap_or(HistoryZone::Any),
+                        card,
+                        candidate: false,
+                    }
                 }
                 _ => return None,
             },
@@ -173,6 +188,7 @@ impl Happening {
                 _ => None,
             })?,
             EventAct::DealsDamage => all_of(self.other.player.as_ref()?)?,
+            EventAct::PutIntoGraveyard => HistoryPlayer::Controller,
             EventAct::BecomesTarget => all_of(self.who.as_ref()?)?,
             _ if self.who.is_none() => HistoryPlayer::Any,
             _ if self.together.is_some() => all_of(self.who.as_ref()?)?,

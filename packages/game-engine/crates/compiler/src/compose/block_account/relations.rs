@@ -46,7 +46,8 @@ pub(super) fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
         ("to" | "controller", "owner") => Relation::MovedOwner,
         ("control" | "turn", "opponent")
         | ("owner", "an-opponent")
-        | ("during" | "owner" | "whose", "each-opponent") => {
+        | ("during" | "owner" | "whose", "each-opponent")
+        | ("whose", "opponent") => {
             Relation::Derived(PlayerRelation::Opponents)
         }
         ("control" | "own", "not-you") => Relation::Derived(PlayerRelation::OtherPlayers),
@@ -54,7 +55,7 @@ pub(super) fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
         ("control" | "owner", "that-player") => Relation::ThatPlayer,
         // Words of these fields that name no player of the block: this
         // turn, the next or an added turn, any or every player's, a damage recipient,
-        // the day or night it becomes.
+        // the day or night it becomes, the turn of the one the event names.
         // A prohibition's "during [whose] [next] turn" names its player in
         // `whose`, which this account reads.
         (
@@ -75,7 +76,7 @@ pub(super) fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
             | "your" | "their" | "divided" | "won" | "lost",
         )
         | ("turn", "current" | "next" | "that")
-        | ("whose", "each-player") => Relation::Unrelated,
+        | ("whose", "each-player" | "event-player") => Relation::Unrelated,
         // Any other word of a relation field names a player the account
         // does not prove.
         (

@@ -149,8 +149,6 @@ pub enum Proof {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cause: Option<PlayerId>,
     },
-    /// CR 701.17c: the milled cards in a public zone, until one is matched.
-    Milled(Vec<Thing>),
     /// CR 701.54a: the permanent the action chose.
     Chose(ObjectId),
     During(Box<ActionDone>),

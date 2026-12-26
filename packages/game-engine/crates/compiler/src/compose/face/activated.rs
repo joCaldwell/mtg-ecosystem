@@ -488,7 +488,7 @@ fn lower_priced(
     if !peeled.is_plain() {
         return Err(unsupported("mana.activation", "unsupported mana control"));
     }
-    let mana = lower_mana_ability(
+    let mut mana = lower_mana_ability(
         costs,
         &peeled.sentences,
         activation_restrictions::mana_gate(printed_restriction, timing, restriction),
@@ -497,6 +497,7 @@ fn lower_priced(
         Some(definition.triggered.len() as u32),
     )?
     .ok_or_else(|| unsupported("mana.activation", "unproved mana production"))?;
+    mana.keyword = keyword;
     if mana.cost().terms.things().is_some() {
         costs::printed(costs, printed_costs)?;
     }
