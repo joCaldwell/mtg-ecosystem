@@ -29,6 +29,16 @@ impl Walk<'_, '_> {
             None => {}
         }
         match rule {
+            Rule::PlayerKeywords {
+                protection: Some(crate::kir::ProtectionFrom::ChosenColors(of)),
+                ..
+            } => self
+                .expect(
+                    of,
+                    &[RefKind::Value(crate::kir::ValueKind::Colors)],
+                    "chosen colors",
+                )
+                .map(drop),
             Rule::Combat { rules, .. } => {
                 for rule in rules {
                     (rule.players()).try_for_each(|player| self.player(player.all_but().0))?;

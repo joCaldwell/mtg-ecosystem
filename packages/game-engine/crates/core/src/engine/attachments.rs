@@ -327,9 +327,7 @@ fn aura_may_enter(
             AttachmentHost::Player { player } => {
                 RulesTxn::aura_enchants_player(txn.copiable_definition(object)?)
                     && txn.is_live(player)
-                    && !txn
-                        .player_keywords(player, None)?
-                        .contains(&KeywordAbility::ProtectionFromEverything)
+                    && !txn.player_protected_from(player, &characteristics, controller, None)?
                     && (chosen || txn.player_targetable_by(player, source.controller)?)
             }
         })
@@ -597,9 +595,13 @@ impl<K: Held> CurrentAbilities<K> {
                 AbilityRow::Remove(removed) => {
                     (self.keywords).retain(|k| !removed.iter().any(|r| k.name().counts_as(*r)))
                 }
-                AbilityRow::Qualities(grants) => {
+                AbilityRow::Protection {
+                    qualities: grants, ..
+                } => {
                     for quality in grants.iter() {
-                        if !self.qualities.contains(quality) {
+                        if let Some(name) = mtg_contracts::kir::ProtectionFrom::keyword(quality) {
+                            self.add(name.into());
+                        } else if !self.qualities.contains(quality) {
                             self.qualities.push(quality.clone());
                         }
                     }
@@ -669,12 +671,38 @@ fn player_targetable_by(
 ) -> Result<bool, String> {
     // CR 702.11c: in Commander every other player is an opponent.
     let keywords = txn.player_keywords(player, None)?;
-    Ok(
-        !keywords.contains(&KeywordAbility::ProtectionFromEverything)
-            && !keywords.contains(&KeywordAbility::Shroud)
-            && (player == controller || !keywords.contains(&KeywordAbility::Hexproof)),
-    )
+    Ok(!keywords.contains(&KeywordAbility::Shroud)
+        && (player == controller || !keywords.contains(&KeywordAbility::Hexproof)))
 }
+/// CR 702.16n: omit only the granting Aura's exempt effect for this
+/// attachment check. A second instance of protection can still remove it.
+fn protection_detaches(
+    txn: &RulesTxn,
+    target: ObjectId,
+    attachment: &Object,
+    aura: bool,
+) -> Result<bool, String> {
+    use mtg_contracts::kir::Keeps;
+    let (rows, forbidden) = txn.ability_rows(target, None)?;
+    let applicable = rows.iter().filter(|row| match row {
+        ability_layers::AbilityRow::Protection {
+            keeps: Keeps::ThisAura,
+            source,
+            ..
+        } => *source != Some(attachment.id),
+        ability_layers::AbilityRow::Protection {
+            keeps: Keeps::Auras,
+            ..
+        } => !aura,
+        _ => true,
+    });
+    let held = folded_abilities::<KeywordAbility>(txn, target, None, applicable, &forbidden)?;
+    Ok(held.protects(
+        txn.color_layer(attachment.id)?.as_ref(),
+        attachment.controller,
+    ))
+}
+
 fn attachment_sbas(txn: &RulesTxn, occurrences: &mut Vec<ProposedEvent>) -> Result<(), String> {
     let mut present = vec![];
     for o in txn
@@ -756,9 +784,12 @@ fn attachment_sba_for(
         Some(AttachmentHost::Player { player }) => {
             aura && RulesTxn::aura_enchants_player(txn.copiable_definition(o.id)?)
                 && txn.is_live(player)
-                && !txn
-                    .player_keywords(player, None)?
-                    .contains(&KeywordAbility::ProtectionFromEverything)
+                && !txn.player_protected_from(
+                    player,
+                    txn.color_layer(o.id)?.as_ref(),
+                    o.controller,
+                    None,
+                )?
         }
         Some(AttachmentHost::Object(target)) => {
             target != o.id
@@ -766,7 +797,7 @@ fn attachment_sba_for(
                     .current(target)
                     .is_ok_and(|t| t.present_on_battlefield() && txn.is_live(t.controller))
                 && txn.may_stay_attached(o.id, target)?
-                && !txn.protected_from_object(target, o.id)?
+                && !protection_detaches(txn, target, o, aura)?
         }
         None => false,
     };

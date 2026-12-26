@@ -108,6 +108,8 @@ pub enum Rule {
     /// CR 702.11c, 702.16j, 702.18a: the affected players have these.
     PlayerKeywords {
         player: PlayerExpr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        protection: Option<ProtectionFrom>,
         keywords: Vec<KeywordAbility>,
     },
     /// CR 113.10, 601.2-3, 611.2f: what matching spells are given as they
@@ -533,12 +535,24 @@ impl Rule {
                             _ => !matches!(until, U::EndOfCombat | U::ControllerNextStep { .. }),
                         }
                 }
-                Self::PlayerKeywords { keywords, .. } => {
-                    use KeywordAbility::{Hexproof, ProtectionFromEverything, Shroud};
-                    !keywords.is_empty()
+                Self::PlayerKeywords {
+                    keywords,
+                    protection,
+                    ..
+                } => {
+                    (!keywords.is_empty() || protection.is_some())
                         && keywords.windows(2).all(|pair| pair[0] < pair[1])
-                        && (keywords.iter())
-                            .all(|k| matches!(k, Hexproof | Shroud | ProtectionFromEverything))
+                        && keywords
+                            .iter()
+                            .all(|k| matches!(k, KeywordAbility::Hexproof | KeywordAbility::Shroud))
+                        && match protection {
+                            None | Some(ProtectionFrom::Everything) => true,
+                            Some(ProtectionFrom::ChosenColors(of)) => of.answer_var().is_some(),
+                            Some(ProtectionFrom::Qualities(q)) => {
+                                Pred::valid_protection(q) && !q.iter().any(Pred::reads_answer)
+                            }
+                            _ => false,
+                        }
                         && matches!(until, U::EndOfTurn | U::ControllerNextTurn | U::Indefinite)
                 }
                 Self::MaximumHandSize { change, .. } => {

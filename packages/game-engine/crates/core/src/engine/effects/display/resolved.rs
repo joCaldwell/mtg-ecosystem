@@ -415,8 +415,16 @@ pub(super) fn rule_effect<O>(
             out.text = players_text(ctx.viewer, players, &format!("may play {what}"));
             out.players = players.clone();
         }
-        Rule::PlayerKeywords { keywords, .. } => {
-            player_keywords_effect(ctx, out, players, keywords);
+        Rule::PlayerKeywords {
+            keywords,
+            protection,
+            ..
+        } => {
+            let mut names = keywords.clone();
+            if let Some(from) = protection {
+                names.extend(from.clone().grant().possible_keywords());
+            }
+            player_keywords_effect(ctx, out, players, &names);
         }
         Rule::MaximumHandSize { change, .. } => max_hand_size_effect(ctx, out, players, change),
         Rule::SpellAbility(rule) => spell_rule_effect(ctx, out, rule, bound),

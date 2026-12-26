@@ -38,14 +38,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn printed_protection_from_everything(
-        &self,
-        object: ObjectId,
-    ) -> Result<bool, String> {
-        printed_protection_from_everything(self, object)
-    }
-
-    #[inline]
     pub(super) fn effective_protection_colors(
         &self,
         object: ObjectId,
@@ -134,12 +126,6 @@ fn has_keyword<'a>(
         KeywordSource::Historical(object) => object.keywords.has(keyword),
     })
 }
-fn printed_protection_from_everything(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
-    Ok(txn
-        .copiable_keywords(object)?
-        .has(KeywordAbility::ProtectionFromEverything)
-        && !txn.printed_abilities_lost(object)?)
-}
 fn effective_protection_colors(
     txn: &RulesTxn,
     object: ObjectId,
@@ -165,19 +151,25 @@ fn protected_from(
         return Ok(false);
     }
     let held = attachments::current_abilities::<KeywordAbility>(txn, target, None)?;
-    Ok(held
-        .keywords
-        .contains(&KeywordAbility::ProtectionFromEverything)
-        || held.players.contains(&player)
-        || held
-            .keywords
-            .into_iter()
-            .filter_map(KeywordAbility::fixed_protection_color)
-            .any(|color| source.colors.contains(&color))
-        || held
-            .qualities
-            .iter()
-            .any(|q| q.matches_characteristics(source) == Some(true)))
+    Ok(held.protects(source, player))
+}
+
+impl attachments::CurrentAbilities {
+    /// CR 702.16b-f: one test of the source for every protection.
+    pub(super) fn protects(&self, source: &Characteristics, player: PlayerId) -> bool {
+        self.keywords
+            .contains(&KeywordAbility::ProtectionFromEverything)
+            || self.players.contains(&player)
+            || self
+                .keywords
+                .iter()
+                .filter_map(|k| k.fixed_protection_color())
+                .any(|color| source.colors.contains(&color))
+            || self
+                .qualities
+                .iter()
+                .any(|q| q.matches_characteristics(source) == Some(true))
+    }
 }
 /// CR 101.2, 702.11b,d, 702.16b: whether a rule, protection, or hexproof
 /// from a quality of its source keeps the spell or ability `by` from

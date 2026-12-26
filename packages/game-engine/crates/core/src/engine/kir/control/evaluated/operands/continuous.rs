@@ -1,6 +1,5 @@
 //! Nested continuous effects, play permissions, and nested resolution effects.
 
-use mtg_contracts::Keyword;
 use mtg_contracts::kir::{
     Change, ChangeOp, ColorsValue, Fixed, Lasting, Past, Permit, PermitHolder, PickedValue,
     PlayerExpr, Ref, Resolved, SetExpr, SubtypeFamily, SubtypesValue, Until, Verb,
@@ -320,32 +319,31 @@ fn resolve_nested_change(
                 },
             }
         }
-        // CR 608.2d, 105.4: the colour the enclosing choice named, saved
-        // as its protection keyword.
-        Change::ColorProtection {
-            colors: ColorsValue::Chosen { of },
+        // CR 608.2d, 105.4: keep the colors named by this choice.
+        Change::Protection {
+            from: mtg_contracts::kir::ProtectionFrom::ChosenColors(of),
+            ..
         } => {
             let Some(PickedValue::Colors { colors }) = task.answer(of) else {
                 return Err("missing chosen colors".into());
             };
-            ResolvedChange::AddKeywords {
-                keywords: colors
+            ResolvedChange::Protection {
+                qualities: colors
                     .iter()
-                    .map(|c| {
-                        mtg_contracts::fixed_color_protection::keyword_for_color(*c)
-                            .map(|keyword| Keyword::from(*keyword))
-                            .ok_or("protection colour")
+                    .map(|&color| {
+                        mtg_contracts::kir::Pred(vec![mtg_contracts::kir::Atom::Color { color }])
                     })
-                    .collect::<Result<_, _>>()?,
+                    .collect(),
             }
         }
-        Change::QualityProtection { qualities }
-            if qualities.iter().any(mtg_contracts::kir::Pred::reads_answer) =>
-        {
+        Change::Protection {
+            from: mtg_contracts::kir::ProtectionFrom::Qualities(qualities),
+            ..
+        } if qualities.iter().any(mtg_contracts::kir::Pred::reads_answer) => {
             let told = |q: &mtg_contracts::kir::Pred| {
                 q.answered(&mut |of| Ok::<_, String>(Some(task.answer(of).cloned())))
             };
-            ResolvedChange::QualityProtection {
+            ResolvedChange::Protection {
                 qualities: qualities.iter().map(told).collect::<Result<_, _>>()?,
             }
         }

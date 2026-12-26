@@ -1,7 +1,7 @@
 //! Battlefield entry hosts, entry question offers/answers/validation, and entry-group commits.
 use std::collections::BTreeMap;
 
-use mtg_contracts::{Act, KeywordAbility, TargetSpec, kir::CounterKind};
+use mtg_contracts::{Act, TargetSpec, kir::CounterKind};
 
 use super::{EntryAnswer, EntryQuestion, EntryReveals, subset};
 use crate::engine::battlefield_entry::EntryChoice;
@@ -187,20 +187,17 @@ fn entry_hosts(
         true => txn.proposal_definition(aura, false)?,
         false => txn.copiable_definition(aura)?,
     };
+    // CR 110.2a, 303.4e: "you" is the player it enters under.
+    let you = foreign.unwrap_or(txn.state.rules.cards[&aura.card].owner);
     if RulesTxn::aura_enchants_player(definition) {
         let mut hosts = vec![];
         for player in txn.live_players() {
-            if !txn
-                .player_keywords(player, None)?
-                .contains(&KeywordAbility::ProtectionFromEverything)
-            {
+            if !txn.player_protected_from(player, &characteristics, you, None)? {
                 hosts.push(AttachmentHost::Player { player });
             }
         }
         return Ok(Some(hosts));
     }
-    // CR 110.2a, 303.4e: "you" is the player it enters under.
-    let you = foreign.unwrap_or(txn.state.rules.cards[&aura.card].owner);
     let mut hosts = vec![];
     for object in txn.state.rules.objects.values() {
         if object.id != aura

@@ -122,6 +122,58 @@ impl RulesTxn {
         player_restrictions(self, player, sources)
     }
 
+    /// CR 702.16b-e: use the same live grant for targets, Auras and damage.
+    /// During prevention only the named effect is being applied.
+    pub(in crate::engine) fn player_protected_from(
+        &self,
+        player: PlayerId,
+        source: &Characteristics,
+        controller: PlayerId,
+        effect: Option<EffectKey>,
+    ) -> Result<bool, String> {
+        use mtg_contracts::kir::ProtectionFrom;
+        let wanted = |r: &Rule| {
+            matches!(
+                r,
+                Rule::PlayerKeywords {
+                    protection: Some(_),
+                    ..
+                }
+            )
+        };
+        for now in self.rules_now(None, |s| s.player_keywords, wanted)? {
+            if effect.is_some_and(|k| now.effect() != k) || !now.is_about(self, player) {
+                continue;
+            }
+            let Rule::PlayerKeywords {
+                protection: Some(from),
+                ..
+            } = now.rule
+            else {
+                continue;
+            };
+            if match from {
+                ProtectionFrom::Everything => true,
+                ProtectionFrom::Player(who) => now.names(self, who, controller),
+                ProtectionFrom::Qualities(q) => q.iter().any(|q| {
+                    if let RuleBy::Static(held) = now.by
+                        && q.reads_kept_answer()
+                    {
+                        q.with_kept(&|id| self.kept(held.maker).value(id).cloned())
+                            .matches_characteristics(source)
+                            == Some(true)
+                    } else {
+                        q.matches_characteristics(source) == Some(true)
+                    }
+                }),
+                _ => false,
+            } {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// CR 702.11c, 702.18a: the keywords statics give `player` now.
     #[inline]
     pub(in crate::engine) fn player_keywords(
@@ -632,10 +684,17 @@ fn player_keywords(
     let wanted = |r: &Rule| matches!(r, Rule::PlayerKeywords { .. });
     let mut abilities = vec![];
     for now in txn.rules_now(sources, |s| s.player_keywords, wanted)? {
-        if let Rule::PlayerKeywords { keywords, .. } = now.rule
+        if let Rule::PlayerKeywords {
+            keywords,
+            protection,
+            ..
+        } = now.rule
             && now.is_about(txn, player)
         {
             abilities.extend_from_slice(keywords);
+            if let Some(from) = protection {
+                abilities.extend(from.clone().grant().possible_keywords());
+            }
         }
     }
     abilities.sort_unstable();

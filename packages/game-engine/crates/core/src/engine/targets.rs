@@ -377,7 +377,13 @@ impl RulesTxn {
         match *target {
             Candidate::Player { player } => Ok(self.player_target_named(by, spec, player)?
                 && self.is_live(player)
-                && self.player_targetable_by(player, by.controller)?),
+                && self.player_targetable_by(player, by.controller)?
+                && by
+                    .characteristics
+                    .as_deref()
+                    .map(|source| self.player_protected_from(player, source, by.controller, None))
+                    .transpose()?
+                    == Some(false)),
             Candidate::Object { object } => self.object_target_legal(by, spec, object, pick),
             Candidate::Stack { stack } => Ok(by.itself != Some(stack)
                 && (self.state.rules.stack.iter())

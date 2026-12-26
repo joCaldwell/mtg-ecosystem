@@ -261,32 +261,33 @@ impl Change {
                 H::Elsewhere | H::Spell => false,
             },
             // CR 702.16a, 903.4f: live protection is read in layer 6.
-            Self::ColorProtection { colors } => {
-                creatures
-                    && !at(&[H::Elsewhere, H::Spell, H::Exiled])
-                    && match colors {
-                        ColorsValue::Listed { colors } => colors_within(colors, 1, 5),
-                        ColorsValue::Chosen { of } => {
+            Self::Protection { from, keeps } => {
+                !at(&[H::Elsewhere, H::Spell, H::Exiled])
+                    && (*keeps == Keeps::Nothing
+                        || at(&[H::Attached]) && to.printed.is_some_and(|d| d.becomes_aura()))
+                    && match from {
+                        ProtectionFrom::Everything => true,
+                        ProtectionFrom::ChosenColors(of) => {
                             of.answer_var().is_some() && at(&[H::Captured])
-                                || (to.printed)
+                                || to
+                                    .printed
                                     .is_some_and(|d| Links::of(d).answers(of, ValueKind::Colors))
                         }
-                        ColorsValue::OutsideCommanderIdentity {} => by_static,
+                        ProtectionFrom::OutsideCommanderIdentity => by_static,
+                        ProtectionFrom::Player(player) => {
+                            *keeps == Keeps::Nothing
+                                && to.printed.is_some_and(|d| Links::of(d).names(player))
+                        }
+                        ProtectionFrom::Qualities(q) => {
+                            Pred::valid_protection(q)
+                                && match to.printed {
+                                    Some(d) => {
+                                        q.iter().all(|q| super::statics::answers_linked(q, d))
+                                    }
+                                    None => at(&[H::Captured]) || !q.iter().any(Pred::reads_answer),
+                                }
+                        }
                     }
-            }
-            Self::QualityProtection { qualities } => {
-                creatures
-                    && !at(&[H::Elsewhere, H::Spell, H::Exiled])
-                    && Pred::valid_protection(qualities)
-                    && match to.printed {
-                        Some(d) => qualities
-                            .iter()
-                            .all(|q| super::statics::answers_linked(q, d)),
-                        None => at(&[H::Captured]) || !qualities.iter().any(Pred::reads_answer),
-                    }
-            }
-            Self::PlayerProtection { player } => {
-                creatures && to.printed.is_some_and(|d| Links::of(d).names(player))
             }
             // CR 113.10b: losing the name would leave the abilities that
             // came with it, and a name no effect gives is read elsewhere.
@@ -325,7 +326,6 @@ impl Change {
                         // no layer changes.
                         ColorsValue::Chosen { of } => (to.printed)
                             .is_some_and(|d| Links::of(d).answers(of, ValueKind::Colors)),
-                        ColorsValue::OutsideCommanderIdentity {} => false,
                     }
             }
             // CR 205.1b: types added to every other type.

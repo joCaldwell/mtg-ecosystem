@@ -216,7 +216,7 @@ fn intrinsic_protection_keys(
         player,
     };
     keys.extend(held.players.into_iter().map(from));
-    if txn.printed_protection_from_everything(object)? {
+    if txn.has_keyword(object, KeywordAbility::ProtectionFromEverything)? {
         keys.push(EffectKey::IntrinsicProtectionFromEverything { source: object });
     }
     if txn.current(object)?.counter_count(&CounterKind::Shield) > Quantity::zero() {
@@ -227,6 +227,23 @@ fn intrinsic_protection_keys(
 
 /// What `pair`'s effect makes of its hit; None when it doesn't apply. A
 /// matching effect this engine cannot carry out is an error, never skipped.
+pub(super) fn protects_hit(
+    txn: &RulesTxn,
+    d: &PreparedDamage,
+    key: EffectKey,
+) -> Result<bool, String> {
+    let DamageRecipient::Player { player } = d.recipient else {
+        return Ok(false);
+    };
+    let source = txn.damage_source_appearance(d)?;
+    txn.player_protected_from(
+        player,
+        &source.characteristics,
+        source.controller,
+        Some(key),
+    )
+}
+
 fn damage_application(
     txn: &RulesTxn,
     tx: &DamageGroup,
@@ -254,7 +271,7 @@ fn damage_application(
                 || !txn
                     .current(*source)
                     .is_ok_and(|o| o.present_on_battlefield())
-                || !txn.printed_protection_from_everything(*source)?
+                || !txn.has_keyword(*source, KeywordAbility::ProtectionFromEverything)?
             {
                 return Ok(None);
             }
@@ -359,7 +376,9 @@ fn damage_application(
                     (after, prevented)
                 }
 
-                kind if kind.protects_player(&d.recipient) => (Quantity::zero(), d.amount.clone()),
+                ResolvedEffectKind::Rule { .. } if protects_hit(txn, d, pair.effect)? => {
+                    (Quantity::zero(), d.amount.clone())
+                }
                 _ => return Ok(None),
             }
         }
@@ -397,13 +416,20 @@ fn damage_application(
                     _ => None,
                 },
             }));
-            let Some((after, prevented, recipient)) =
-                txn.static_damage_application(tx.kind, d, *ability)?
-            else {
-                return Ok(None);
-            };
-            recipient_after = recipient;
-            (after, prevented)
+            if matches!(d.recipient, DamageRecipient::Player { .. })
+                && txn.static_summary().player_keywords
+                && protects_hit(txn, d, pair.effect)?
+            {
+                (Quantity::zero(), d.amount.clone())
+            } else {
+                let Some((after, prevented, recipient)) =
+                    txn.static_damage_application(tx.kind, d, *ability)?
+                else {
+                    return Ok(None);
+                };
+                recipient_after = recipient;
+                (after, prevented)
+            }
         }
     };
     // CR 615.12: no prevention effect, protection included, prevents

@@ -185,6 +185,15 @@ pub(super) fn lower(
             .collect(),
         until,
     ));
+    with_choice(cx, instruction, fresh)
+}
+
+/// CR 608.2d: one choice for the whole grant, to permanents or to players.
+pub(super) fn with_choice(
+    cx: &StepCx<'_>,
+    instruction: Instruction,
+    fresh: Option<(crate::compose::vars::BoundId<'_>, kir::ValueDomain)>,
+) -> Result<Instruction, Failure> {
     let Some((bound, kind)) = fresh else {
         return Ok(instruction);
     };
@@ -205,7 +214,7 @@ pub(super) fn lower(
 
 /// CR 702.16a: the qualities one protection grant names. "The color of your
 /// choice" binds `fresh`, chosen as the effect is applied (CR 608.2d).
-fn protection_changes<'v>(
+pub(super) fn protection_changes<'v>(
     vars: &'v crate::compose::vars::VarIds<'v>,
     from: &[ast::ProtectionScope],
     fresh: &mut Option<(crate::compose::vars::BoundId<'v>, kir::ValueDomain)>,
@@ -223,21 +232,18 @@ fn protection_changes<'v>(
                         maximum: 1,
                         except: vec![],
                     },
-                    kir::Change::ColorProtection {
-                        colors: kir::ColorsValue::Chosen { of },
-                    },
+                    kir::ProtectionFrom::ChosenColors(of).grant(),
                 ),
                 Category::CardType => (
                     kir::ValueDomain::CardType {
                         among: kir::CardTypeName::ALL.to_vec(),
                     },
-                    kir::Change::QualityProtection {
-                        qualities: vec![kir::Pred(vec![kir::Atom::Chosen {
-                            what: kir::ValueKind::CardType,
-                            of,
-                            negated: false,
-                        }])],
-                    },
+                    kir::ProtectionFrom::Qualities(vec![kir::Pred(vec![kir::Atom::Chosen {
+                        what: kir::ValueKind::CardType,
+                        of,
+                        negated: false,
+                    }])])
+                    .grant(),
                 ),
             };
             *fresh = Some((bound, kind));

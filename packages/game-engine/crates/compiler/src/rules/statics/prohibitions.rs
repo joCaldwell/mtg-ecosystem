@@ -256,28 +256,16 @@ pub(super) fn trigger_suppression(
     ))
 }
 
-/// CR 702.11c, 702.18a: "You have hexproof" / "Players have shroud". Only
-/// hexproof and shroud have a player runtime; any other player keyword,
-/// "hexproof from" included, is refused by name.
+/// CR 702.11c, 702.16, 702.18a: an ability a player has while this is present.
 pub(super) fn player_keywords(
     value: &ast::StaticEffectPlayerAbilities,
 ) -> Result<StaticAbility, Failure> {
-    let keywords = value
-        .abilities
-        .iter()
-        .map(|grant| match keyword(grant)? {
-            k @ (KeywordAbility::Hexproof | KeywordAbility::Shroud) => Ok(k),
-            other => Err(gap(&format!("player-abilities:{other:?}"))),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rule(
-        FunctioningZone::Battlefield,
-        Rule::PlayerKeywords {
-            player: whom(&value.who)?,
-            keywords,
-        },
-        None,
-    ))
+    let grants = grants::player_grants(whom(&value.who)?, &value.abilities, |from| {
+        crate::compose::keywords::protection(from, true)
+            .map(|p| p.changes())
+            .map_err(|why| gap(&why))
+    })?;
+    Ok(rule(FunctioningZone::Battlefield, grants, None))
 }
 
 /// CR 101.2: a rule about what players can or can't do. "Can't" rules

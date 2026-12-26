@@ -4,13 +4,13 @@
 use super::{PROMPT_LIMIT, choices, colour, counter_name, nouns, offers, title};
 use crate::engine::{CreatureRestriction, Quantity, TargetSpec};
 use mtg_contracts::kir::{
-    Amount, Atom, CardPick, Change, ChoiceDomain, ClearedStatus, Cmp, ColorsValue, CombatAct,
-    CombatObstacle, CombatOther, CombatRule, CombatSays, Cond, CostChange, CounterKind,
-    CounterPick, DayNight, Deed, Domain, EventChange, Fixed, InspectSource, InspectVisibility,
-    KeywordAction, Lasting, LibraryPartitionDestination, ManaChange, MarkChange, MarkHolder,
-    MarkName, Node, PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref, ReplacedEvent,
-    Rule, SearchZone, SetExpr, SpellRuleGift, Subject, SubtypeFamily, SubtypesValue, TokenPart,
-    TokenSpec, TurnPart, ValueDomain, Verb, Whom, ZoneExpr,
+    Amount, Atom, CardPick, Change, ChoiceDomain, ClearedStatus, Cmp, CombatAct, CombatObstacle,
+    CombatOther, CombatRule, CombatSays, Cond, CostChange, CounterKind, CounterPick, DayNight,
+    Deed, Domain, EventChange, Fixed, InspectSource, InspectVisibility, KeywordAction, Lasting,
+    LibraryPartitionDestination, ManaChange, MarkChange, MarkHolder, MarkName, Node, PlayAction,
+    PlayerCounterKind, PlayerExpr, PlayerResult, Ref, ReplacedEvent, Rule, SearchZone, SetExpr,
+    SpellRuleGift, Subject, SubtypeFamily, SubtypesValue, TokenPart, TokenSpec, TurnPart,
+    ValueDomain, Verb, Whom, ZoneExpr,
 };
 use mtg_view::{keyword_name, keyword_text};
 
@@ -74,16 +74,15 @@ fn given(change: &Change) -> Option<Vec<String>> {
     Some(match change {
         Change::PowerToughness { power, toughness } => vec![size_change(power, toughness)?],
         Change::AddKeywords { keywords } => keywords.iter().map(keyword_text).collect(),
-        Change::ColorProtection {
-            colors: ColorsValue::Listed { .. },
-        } => change
+        Change::Protection {
+            from: mtg_contracts::kir::ProtectionFrom::Qualities(_),
+            ..
+        } if change.grants_keywords() => change
             .possible_keywords()
             .into_iter()
             .map(keyword_name)
             .collect(),
-        Change::ColorProtection { .. }
-        | Change::QualityProtection { .. }
-        | Change::PlayerProtection { .. } => {
+        Change::Protection { .. } => {
             vec!["protection".into()]
         }
         _ => return None,

@@ -10,8 +10,8 @@ mod rules;
 mod tokens;
 
 pub use changes::{
-    Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, Layer, SubtypeFamily,
-    SubtypesValue, Supertype,
+    Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, Keeps, Layer, ProtectionFrom,
+    SubtypeFamily, SubtypesValue, Supertype,
 };
 pub use continuous::Until;
 pub use counters::{

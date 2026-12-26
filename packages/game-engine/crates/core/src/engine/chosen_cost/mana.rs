@@ -627,7 +627,7 @@ fn ending_interferes(
             board.haste_matters && keywords.contains(&KeywordAbility::Haste)
         }
         // CR 702.16: protection never changes what a tap can do.
-        ResolvedChange::QualityProtection { .. } => false,
+        ResolvedChange::Protection { .. } => false,
         ResolvedChange::RemoveAllAbilities
         | ResolvedChange::GrantAbility { .. }
         | ResolvedChange::Colors { .. }

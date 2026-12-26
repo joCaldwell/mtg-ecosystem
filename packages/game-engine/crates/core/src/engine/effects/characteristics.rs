@@ -302,8 +302,7 @@ pub(in crate::engine) fn static_colors<'a>(
                 _ => None,
             }
         }
-        mtg_contracts::kir::ColorsValue::Chosen { .. }
-        | mtg_contracts::kir::ColorsValue::OutsideCommanderIdentity {} => {
+        mtg_contracts::kir::ColorsValue::Chosen { .. } => {
             return Err("unsupported static color change".into());
         }
     })

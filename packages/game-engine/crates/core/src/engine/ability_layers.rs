@@ -189,7 +189,11 @@ pub(in crate::engine) enum AbilityRow<'a> {
     Grant(&'a [Keyword]),
     /// A keyword that is whole by its name.
     GrantName(KeywordAbility),
-    Qualities(std::borrow::Cow<'a, [mtg_contracts::kir::Pred]>),
+    Protection {
+        qualities: std::borrow::Cow<'a, [mtg_contracts::kir::Pred]>,
+        keeps: mtg_contracts::kir::Keeps,
+        source: Option<ObjectId>,
+    },
     /// CR 702.16k: protection from a player.
     FromPlayer(PlayerId),
     Remove(&'a [KeywordAbility]),

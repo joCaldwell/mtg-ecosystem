@@ -41,9 +41,7 @@ fn change_direction(change: &ResolvedChange) -> ChangeDir {
             }
             only.unwrap_or(ChangeDir::Other)
         }
-        ResolvedChange::QualityProtection { .. } | ResolvedChange::GrantAbility { .. } => {
-            ChangeDir::Up
-        }
+        ResolvedChange::Protection { .. } | ResolvedChange::GrantAbility { .. } => ChangeDir::Up,
         ResolvedChange::AddKeywords { keywords } => {
             if keywords.is_empty() {
                 ChangeDir::Other
@@ -130,7 +128,7 @@ pub(super) fn change_text(
             (None, None) => None,
         },
         ResolvedChange::SwitchPowerToughness => Some("power and toughness switched".into()),
-        ResolvedChange::QualityProtection { qualities } => Some(format!(
+        ResolvedChange::Protection { qualities } => Some(format!(
             "{} {}",
             verb("gains", "gain"),
             protection_text(qualities)
@@ -158,7 +156,7 @@ pub(super) fn change_text(
                 matches!(
                     c,
                     ResolvedChange::AddKeywords { .. }
-                        | ResolvedChange::QualityProtection { .. }
+                        | ResolvedChange::Protection { .. }
                         | ResolvedChange::GrantAbility { .. }
                 )
             });
@@ -232,7 +230,7 @@ pub(super) fn compute_unmet_keywords<O: Clone + PartialEq>(
     changes: &[ResolvedChange],
     live_members: &[(ObjectId, O)],
 ) -> Result<(Option<String>, Vec<VisibleUnmet<O>>), String> {
-    let given: Vec<Keyword> = changes
+    let mut given: Vec<Keyword> = changes
         .iter()
         .flat_map(|c| match c {
             ResolvedChange::AddKeywords { keywords } => keywords.as_slice(),
@@ -243,7 +241,17 @@ pub(super) fn compute_unmet_keywords<O: Clone + PartialEq>(
     let qualities: Vec<&Pred> = changes
         .iter()
         .flat_map(|c| match c {
-            ResolvedChange::QualityProtection { qualities } => qualities.iter().collect(),
+            ResolvedChange::Protection { qualities } => qualities
+                .iter()
+                .filter(|q| {
+                    if let Some(k) = mtg_contracts::kir::ProtectionFrom::keyword(q) {
+                        given.push(k.into());
+                        false
+                    } else {
+                        true
+                    }
+                })
+                .collect(),
             _ => vec![],
         })
         .collect();

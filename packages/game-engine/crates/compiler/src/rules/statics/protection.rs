@@ -13,13 +13,15 @@ pub(super) fn granted_protection(
         protection_attachment_exception,
         cost_definition,
     } = &**g;
-    // CR 702.16c-d: "This effect doesn't remove <this Aura>" exempts an
-    // attachment from the protection's SBA, which the printed keyword's
-    // runtime has no exception for; a defined cost is a cost no keyword
-    // here reads.
-    if protection_attachment_exception.is_some() {
-        return Err(gap("modifier:protection:attachment-exception"));
-    }
+    use ast::ProtectionAttachmentException as Exception;
+    let keeps = match protection_attachment_exception.as_deref() {
+        None => kir::Keeps::Nothing,
+        Some(Exception::SourceAura(a)) if matches!(&*a.aura, ast::ObjectRef::This(_)) => {
+            kir::Keeps::ThisAura
+        }
+        Some(Exception::Auras(_)) => kir::Keeps::Auras,
+        _ => return Err(gap("modifier:protection:attachment-exception")),
+    };
     if cost_definition.is_some() {
         return Err(gap("modifier:grant:cost-definition"));
     }
@@ -32,7 +34,7 @@ pub(super) fn granted_protection(
     }
     use ast::ProtectionScope as P;
     match from {
-        [P::ColorsOf(of)] => {
+        [P::ColorsOf(of)] if keeps == kir::Keeps::Nothing => {
             let Some(crate::references::Resolved {
                 entry: crate::resolution::RefEntry::Ref(entry),
             }) = crate::references::object(&of.what)
@@ -49,7 +51,18 @@ pub(super) fn granted_protection(
             }
         }
         scopes => crate::compose::keywords::protection(scopes, true)
-            .map(|p| Some(p.changes()))
+            .map(|p| {
+                let mut grants = p.changes();
+                for change in &mut grants {
+                    if let Change::Protection {
+                        keeps: exception, ..
+                    } = change
+                    {
+                        *exception = keeps;
+                    }
+                }
+                Some(grants)
+            })
             .map_err(|reason| gap(&format!("modifier:protection:{reason}"))),
     }
 }

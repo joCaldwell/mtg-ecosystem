@@ -619,16 +619,14 @@ fn visible_damage_effect_candidate(
         EffectKey::Delayed { .. } | EffectKey::Emblem { .. } => {
             return Err("non-damage effect in choice".into());
         }
-        EffectKey::StaticAbility { ability } => match txn
-            .live_damage_rule(ability)?
-            .ok_or("missing static damage rule")?
-            .1
-            .change
-        {
-            EventChange::Amount { .. } => DamageEffectKind::ModifyDamage,
-            EventChange::Redirect { .. } => DamageEffectKind::RedirectDamage,
-            _ => DamageEffectKind::PreventDamage,
-        },
+        EffectKey::StaticAbility { ability } => {
+            match txn.live_damage_rule(ability)?.map(|(_, r)| &r.change) {
+                Some(EventChange::Amount { .. }) => DamageEffectKind::ModifyDamage,
+                Some(EventChange::Redirect { .. }) => DamageEffectKind::RedirectDamage,
+                Some(_) => DamageEffectKind::PreventDamage,
+                None => DamageEffectKind::ProtectionFromQuality,
+            }
+        }
         EffectKey::Resolved { id } => match &txn
             .state
             .rules

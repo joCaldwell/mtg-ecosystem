@@ -119,6 +119,10 @@ impl RulesTxn {
 
 fn is_damage_rule(rule: &Rule) -> bool {
     match rule {
+        Rule::PlayerKeywords {
+            protection: Some(_),
+            ..
+        } => true,
         Rule::Replacement { replacement } => {
             matches!(replacement.event, ReplacedEvent::Damage(_))
         }
@@ -150,7 +154,12 @@ fn static_damage_keys(txn: &RulesTxn) -> Result<Vec<EffectKey>, String> {
     Ok(txn
         .live_damage_rules()?
         .into_iter()
-        .filter(|live| matches!(live.rule, Rule::Replacement { .. }))
+        .filter(|live| {
+            matches!(
+                live.rule,
+                Rule::Replacement { .. } | Rule::PlayerKeywords { .. }
+            )
+        })
         .map(|live| live.effect())
         .collect())
 }

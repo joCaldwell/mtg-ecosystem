@@ -100,16 +100,10 @@ pub(in crate::compose) fn printed(
         }
     }
     let intrinsic = faces().any(|face| !face.protection_qualities.is_empty())
-        || lowered.iter().any(|k| k.is_color_protection());
+        || lowered.iter().any(|k| protection(*k));
     let observed = listed.contains("protection");
     if observed != intrinsic
-        && !(observed
-            && given(&|change| {
-                matches!(
-                    change,
-                    kir::Change::ColorProtection { .. } | kir::Change::QualityProtection { .. }
-                )
-            }))
+        && !(observed && given(&|change| matches!(change, kir::Change::Protection { .. })))
     {
         return Err(mismatch());
     }

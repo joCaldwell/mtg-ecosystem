@@ -80,6 +80,23 @@ fn as_told(printed: &Rule, saved: &Rule) -> bool {
     {
         *filter = saved.clone();
     }
+    use mtg_contracts::kir::ProtectionFrom;
+    if let (
+        Rule::PlayerKeywords {
+            protection: Some(from),
+            ..
+        },
+        Rule::PlayerKeywords {
+            protection: Some(ProtectionFrom::Qualities(q)),
+            ..
+        },
+    ) = (&mut told, saved)
+        && matches!(from, ProtectionFrom::ChosenColors(_))
+        && q.len() == 1
+        && ProtectionFrom::keyword(&q[0]).is_some()
+    {
+        *from = ProtectionFrom::Qualities(q.clone());
+    }
     told == *saved
 }
 

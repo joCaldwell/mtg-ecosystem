@@ -281,7 +281,7 @@ impl Definition {
                     .capability(self.characteristics.kind, ability.functioning_zone),
             );
             if matches!(&ability.effect, StaticEffect::Continuous(kir::Lasting { changes, .. })
-                if changes.iter().any(|c| matches!(c, kir::Change::QualityProtection { .. } | kir::Change::PlayerProtection { .. })))
+                if changes.iter().any(|c| matches!(c, kir::Change::Protection { .. } if !c.grants_keywords())))
             {
                 set.insert(Capability::QualityProtectionV1);
             }

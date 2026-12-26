@@ -20,6 +20,24 @@ const BRAVE_THE_ELEMENTS: &str = record!("9d73a51a-1c8e-40cd-8124-aeff406a0884")
 fn chosen_colours_anchors_and_protection() {
     run_cases(&[
         (
+            "a player chooses protection in combat, then loses it at cleanup",
+            &[record!(witness_only "7d71a78d-fda8-424d-b343-b901a0df3acf")],
+            "any; 0H Seht's Tiger; 0B Plains*4; 1B Grizzly Bears; libs Island*8",
+            "to_main 1; atk 5->0; pass 3; cast 0; pay 1..=4; choice; col G; settle; restore; to Main2; next_turn",
+            "life 0=40",
+        ),
+        (
+            "a Ward spares itself until a second protection removes it",
+            &[
+                MOTHER_OF_RUNES,
+                BRAVE_THE_ELEMENTS,
+                record!(witness_only "860468b3-625a-4663-a5ae-336ae10fc7d0"),
+            ],
+            "any; 0B Mother of Runes; 0H Brave the Elements; 0H White Ward; 0B Plains*2; libs Island*8",
+            "play 2 t=0 pay=3; chk attach 2=0; chk kw 0=protection_from_white; cast 1; pay 4; choice; col W; settle; recover",
+            "zone 2=G0; kw 0=protection_from_white",
+        ),
+        (
             "single chosen color expires at cleanup and unlocks Terror's nonblack filter",
             &[TIDAL_VISIONARY, YARGLE_AND_MULTANI, TERROR],
             "any; seed=54; 0B Tidal Visionary; 1B Yargle and Multani; 0H Terror; 0B Swamp*2; libs Island*8",

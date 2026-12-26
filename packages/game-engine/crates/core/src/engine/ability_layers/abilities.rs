@@ -10,7 +10,7 @@ use crate::engine::{
     history_query, spell_gifts, triggers,
 };
 use crate::query::GrantedRef;
-use mtg_contracts::kir::{Change, Layer, Rule, SpellCasts, SpellRuleGift};
+use mtg_contracts::kir::{Change, Keeps, Layer, ProtectionFrom, Rule, SpellCasts, SpellRuleGift};
 
 pub(super) fn granted_activated_abilities(
     txn: &RulesTxn,
@@ -287,58 +287,81 @@ fn static_rows<'a>(
             Change::AddKeywords { keywords } => rows.push((granting, AbilityRow::Grant(keywords))),
             // CR 607.2d, 702.16a: a chosen quality is the one the source
             // keeps.
-            Change::QualityProtection { qualities } => {
-                let told = if qualities
-                    .iter()
-                    .any(mtg_contracts::kir::Pred::reads_kept_answer)
-                {
-                    let kept = txn.kept(held.maker);
-                    let told = |q: &mtg_contracts::kir::Pred| {
-                        q.with_kept(&|link| kept.value(link).cloned())
-                    };
-                    qualities.iter().map(told).collect::<Vec<_>>().into()
-                } else {
-                    qualities.as_slice().into()
-                };
-                rows.push((granting, AbilityRow::Qualities(told)))
-            }
-            Change::PlayerProtection { player } => {
-                let link = player.answer_link().ok_or("protection from a player")?;
-                if let Some(player) = txn.kept(held.maker).player(link) {
-                    rows.push((granting, AbilityRow::FromPlayer(player)))
-                }
-            }
-            Change::ColorProtection { colors } => {
-                let outside;
-                let colors = if matches!(
-                    colors,
-                    mtg_contracts::kir::ColorsValue::OutsideCommanderIdentity {}
-                ) {
-                    // CR 109.4c, 109.5: "your" follows the static source.
-                    let controller = held.maker.you();
-                    let Some(identity) = crate::query::commander_colors(
-                        txn.state.rules.commanders.records.values(),
-                        controller,
-                    ) else {
+            Change::Protection { from, keeps } => {
+                let qualities = match from {
+                    ProtectionFrom::Qualities(qualities) => {
+                        if qualities
+                            .iter()
+                            .any(mtg_contracts::kir::Pred::reads_kept_answer)
+                        {
+                            let kept = txn.kept(held.maker);
+                            qualities
+                                .iter()
+                                .map(|q| q.with_kept(&|link| kept.value(link).cloned()))
+                                .collect::<Vec<_>>()
+                                .into()
+                        } else {
+                            qualities.as_slice().into()
+                        }
+                    }
+                    ProtectionFrom::Everything => {
+                        rows.push((
+                            granting,
+                            AbilityRow::GrantName(KeywordAbility::ProtectionFromEverything),
+                        ));
                         continue;
-                    };
-                    outside = [Color::W, Color::U, Color::B, Color::R, Color::G]
-                        .into_iter()
-                        .filter(|c| !identity.contains(c))
-                        .collect::<Vec<_>>();
-                    outside.as_slice()
-                } else if let mtg_contracts::kir::ColorsValue::Listed { colors } = colors {
-                    colors
-                } else {
-                    let kept = txn.kept(held.maker);
-                    crate::engine::effects::characteristics::static_colors(kept, colors)?
-                        .unwrap_or_default()
+                    }
+                    ProtectionFrom::Player(player) => {
+                        let link = player.answer_link().ok_or("protection from a player")?;
+                        if let Some(player) = txn.kept(held.maker).player(link) {
+                            rows.push((granting, AbilityRow::FromPlayer(player)))
+                        }
+                        continue;
+                    }
+                    other => {
+                        let colors = match other {
+                            ProtectionFrom::OutsideCommanderIdentity => {
+                                let Some(identity) = crate::query::commander_colors(
+                                    txn.state.rules.commanders.records.values(),
+                                    held.maker.you(),
+                                ) else {
+                                    continue;
+                                };
+                                [Color::W, Color::U, Color::B, Color::R, Color::G]
+                                    .into_iter()
+                                    .filter(|c| !identity.contains(c))
+                                    .collect::<Vec<_>>()
+                            }
+                            ProtectionFrom::ChosenColors(of) => {
+                                let kept = txn.kept(held.maker);
+                                let Some(mtg_contracts::kir::PickedValue::Colors { colors }) =
+                                    of.answer_link().and_then(|link| kept.value(link))
+                                else {
+                                    continue;
+                                };
+                                colors.clone()
+                            }
+                            _ => unreachable!(),
+                        };
+                        colors
+                            .into_iter()
+                            .map(|color| {
+                                mtg_contracts::kir::Pred(vec![mtg_contracts::kir::Atom::Color {
+                                    color,
+                                }])
+                            })
+                            .collect::<Vec<_>>()
+                            .into()
+                    }
                 };
-                for color in colors {
-                    let keyword = mtg_contracts::fixed_color_protection::keyword_for_color(*color)
-                        .ok_or("protection colour")?;
-                    rows.push((granting, AbilityRow::GrantName(*keyword)));
-                }
+                rows.push((
+                    granting,
+                    AbilityRow::Protection {
+                        qualities,
+                        keeps: *keeps,
+                        source: held.key.source.object(),
+                    },
+                ))
             }
             Change::GrantAbility { ability } => rows.push((
                 granting,
@@ -374,9 +397,14 @@ fn collect_resolved_ability_rows<'a>(
     for (effect, index, change) in txn.resolved_effect_changes(object) {
         let order = (effect.timestamp, 1, 0, None, false);
         match change {
-            ResolvedChange::QualityProtection { qualities } => {
-                rows.push((order, AbilityRow::Qualities(qualities.into())))
-            }
+            ResolvedChange::Protection { qualities } => rows.push((
+                order,
+                AbilityRow::Protection {
+                    qualities: qualities.into(),
+                    keeps: Keeps::Nothing,
+                    source: None,
+                },
+            )),
             ResolvedChange::AddKeywords { keywords } => {
                 rows.push((order, AbilityRow::Grant(keywords)))
             }

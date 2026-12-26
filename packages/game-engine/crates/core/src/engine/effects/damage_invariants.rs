@@ -458,12 +458,6 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                 // damage was prevented, never the recipient as it is now (it
                 // may have left). Protection from everything has no
                 // damage-source test, so only the source's identity is read.
-                //
-                // "The kept keywords hold it" is "printed and not lost" only
-                // because protection from everything is never granted,
-                // removed or forbidden (`KeywordAbility::facts`), and
-                // `current_keywords` starts empty when printed abilities are
-                // lost. Admitting any of those must revisit this check.
                 let qualification = a
                     .qualification
                     .as_deref()
@@ -472,10 +466,6 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                 txn.validate_fact_identity(protector)?;
                 txn.validate_source_appearance(&d, &qualification.damage_source)?;
                 if !kept_protector(txn, &d, *source, protector)
-                    || !txn
-                        .fact_definition(protector)?
-                        .keywords
-                        .has(KeywordAbility::ProtectionFromEverything)
                     || !protector
                         .keywords
                         .has(KeywordAbility::ProtectionFromEverything)
@@ -621,7 +611,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                         }
                     }
 
-                    kind if kind.protects_player(&d.recipient) => {
+                    ResolvedEffectKind::Rule { .. } if damage::protects_hit(txn, &d, a.effect)? => {
                         (Quantity::zero(), a.before.clone())
                     }
                     _ => return Err("applied effect wrong domain".into()),
@@ -652,48 +642,66 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                     (StaticAt::Given { .. }, Some(origin)) => Some(txn.static_text(origin)?),
                     _ => None,
                 };
-                let Some(StaticEffect::Rule {
-                    rule: Rule::Replacement { replacement },
-                    ..
-                }) = text.map(|a| &a.effect)
-                else {
-                    return Err("static damage prefix names no rule".into());
-                };
-                if !matches!(
-                    replacement.event,
-                    mtg_contracts::kir::ReplacedEvent::Damage(_)
+                if matches!(
+                    text.map(|a| &a.effect),
+                    Some(StaticEffect::Rule {
+                        rule: Rule::PlayerKeywords {
+                            protection: Some(_),
+                            ..
+                        },
+                        ..
+                    })
                 ) {
-                    return Err("static damage prefix names another event".into());
-                }
-                if let EventChange::Redirect { to } = &replacement.change {
-                    let destination =
-                        damage_rules::redirect_recipient(to, holder.object, holder.attached_to)
-                            .ok_or("redirect prefix has no destination")?;
-                    if destination == d.recipient {
-                        return Err("redirect prefix leaves recipient unchanged".into());
-                    }
-                    // CR 800.4a can remove a participant or object mid-choice.
-                    // Otherwise the current rule must authenticate the receipt,
-                    // including when the claimed destination is not damageable.
-                    if everyone_live
-                        || (txn.recipient_chooser(&d.recipient)?.is_some()
-                            && txn.recipient_chooser(&destination)?.is_some()
-                            && txn.is_live(holder.controller))
+                    if !matches!(d.recipient, DamageRecipient::Player { .. })
+                        || everyone_live && !damage::protects_hit(txn, &d, a.effect)?
                     {
-                        let applied = txn.static_damage_application(tx.kind, &d, *ability)?;
-                        if applied.and_then(|(_, _, to)| to) != Some(destination) {
-                            return Err(
-                                "redirect prefix destination differs from static rule".into()
-                            );
-                        }
+                        return Err("invalid player protection prefix".into());
                     }
-                    redirected = Some(destination);
-                    (a.before.clone(), Quantity::zero())
-                } else if unprevented(replacement, a) {
-                    (a.before.clone(), Quantity::zero())
+                    (Quantity::zero(), a.before.clone())
                 } else {
-                    damage_rules::changed_amounts(&replacement.change, &a.before, None)?
-                        .ok_or("damage prefix applied a prevention of nothing")?
+                    let Some(StaticEffect::Rule {
+                        rule: Rule::Replacement { replacement },
+                        ..
+                    }) = text.map(|a| &a.effect)
+                    else {
+                        return Err("static damage prefix names no rule".into());
+                    };
+                    if !matches!(
+                        replacement.event,
+                        mtg_contracts::kir::ReplacedEvent::Damage(_)
+                    ) {
+                        return Err("static damage prefix names another event".into());
+                    }
+                    if let EventChange::Redirect { to } = &replacement.change {
+                        let destination =
+                            damage_rules::redirect_recipient(to, holder.object, holder.attached_to)
+                                .ok_or("redirect prefix has no destination")?;
+                        if destination == d.recipient {
+                            return Err("redirect prefix leaves recipient unchanged".into());
+                        }
+                        // CR 800.4a can remove a participant or object mid-choice.
+                        // Otherwise the current rule must authenticate the receipt,
+                        // including when the claimed destination is not damageable.
+                        if everyone_live
+                            || (txn.recipient_chooser(&d.recipient)?.is_some()
+                                && txn.recipient_chooser(&destination)?.is_some()
+                                && txn.is_live(holder.controller))
+                        {
+                            let applied = txn.static_damage_application(tx.kind, &d, *ability)?;
+                            if applied.and_then(|(_, _, to)| to) != Some(destination) {
+                                return Err(
+                                    "redirect prefix destination differs from static rule".into()
+                                );
+                            }
+                        }
+                        redirected = Some(destination);
+                        (a.before.clone(), Quantity::zero())
+                    } else if unprevented(replacement, a) {
+                        (a.before.clone(), Quantity::zero())
+                    } else {
+                        damage_rules::changed_amounts(&replacement.change, &a.before, None)?
+                            .ok_or("damage prefix applied a prevention of nothing")?
+                    }
                 }
             }
         };

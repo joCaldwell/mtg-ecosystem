@@ -111,6 +111,20 @@ fn installed_rule_kinds(
             return Ok(vec![]);
         }
     }
+    // CR 608.2d, 611.2d: keep the chosen quality, not the choice variable.
+    if let Rule::PlayerKeywords {
+        protection: Some(from),
+        ..
+    } = &mut rule
+        && let mtg_contracts::kir::ProtectionFrom::ChosenColors(of) = from
+    {
+        let Some(mtg_contracts::kir::PickedValue::Colors { colors }) =
+            task.and_then(|t| t.answer(of))
+        else {
+            return Err("missing chosen protection color".into());
+        };
+        *from = mtg_contracts::kir::ProtectionFrom::colors(colors.iter().copied());
+    }
     match printed {
         Rule::Combat { rules, .. } => {
             bound.combat = combat_rules(txn, frame, task, rules)?;

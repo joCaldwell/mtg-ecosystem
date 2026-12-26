@@ -98,11 +98,7 @@ fn own_color_protection(
                         },
                         condition: condition.clone(),
                     },
-                    changes: vec![Change::ColorProtection {
-                        colors: kir::ColorsValue::Listed {
-                            colors: vec![color],
-                        },
-                    }],
+                    changes: vec![kir::ProtectionFrom::colors([color]).grant()],
                 }),
             ))
         })
@@ -267,8 +263,7 @@ fn abilities_modifier(
     plain!(m);
     // CR 113.10, 613.1f: one layer-6 effect may add keywords and
     // quoted abilities; each kind is its own change.
-    let mut qualities = vec![];
-    let (mut keywords, mut quoted, mut protection) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut keywords, mut quoted) = (Vec::new(), Vec::new());
     for grant in &m.abilities {
         if let Some(recipe) = (site.keyword)(grant, affects)? {
             let (names, abilities) = recipe.given()?;
@@ -288,19 +283,7 @@ fn abilities_modifier(
             }
             other => {
                 if let Some(grants) = granted_protection(other, what)? {
-                    for grant in grants {
-                        match grant {
-                            Change::ColorProtection {
-                                colors: kir::ColorsValue::Listed { colors },
-                            } => protection.extend(colors),
-                            grant @ (Change::ColorProtection { .. }
-                            | Change::PlayerProtection { .. }) => changes.push(grant),
-                            Change::QualityProtection { qualities: granted } => {
-                                qualities.extend(granted)
-                            }
-                            _ => return Err(gap("modifier:grant")),
-                        }
-                    }
+                    changes.extend(grants);
                 } else {
                     *own_colors = true;
                 }
@@ -309,14 +292,6 @@ fn abilities_modifier(
     }
     if !keywords.is_empty() {
         changes.push(Change::AddKeywords { keywords });
-    }
-    if !protection.is_empty() {
-        changes.push(Change::ColorProtection {
-            colors: kir::ColorsValue::Listed { colors: protection },
-        });
-    }
-    if !qualities.is_empty() {
-        changes.push(Change::QualityProtection { qualities });
     }
     changes.extend(
         quoted

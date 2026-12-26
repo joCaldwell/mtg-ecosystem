@@ -795,10 +795,24 @@ pub(super) fn validate_spell_or_player_rule(
                     }),
                 }
         }
-        Rule::PlayerKeywords { player, keywords } => {
+        Rule::PlayerKeywords {
+            player,
+            keywords,
+            protection,
+        } => {
             on_battlefield
                 && player_is_bound(player)
-                && !keywords.is_empty()
+                && (!keywords.is_empty() || protection.is_some())
+                && match protection {
+                    None | Some(ProtectionFrom::Everything) => true,
+                    Some(ProtectionFrom::Qualities(q)) => {
+                        Pred::valid_protection(q) && q.iter().all(|q| answers_linked(q, definition))
+                    }
+                    Some(ProtectionFrom::Player(who)) => {
+                        who.is_opponents_of_you() || Links::of(definition).names(who)
+                    }
+                    _ => false,
+                }
                 && keywords.iter().all(|keyword| {
                     matches!(keyword, KeywordAbility::Hexproof | KeywordAbility::Shroud)
                 })

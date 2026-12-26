@@ -5,8 +5,8 @@ use crate::kir::check::{KirError, Read, Tiers, Walk, kind, scope, unaudited};
 use crate::kir::lasting::{Holder, Holders, Lasts};
 use crate::kir::{
     Change, ChangeOp, ColorsValue, Context, CopyException, EventObjectRole, EventPattern,
-    GrantedAbility, Past, PlayerExpr, Ref, RefKind, SetExpr, SubtypeFamily, SubtypesValue, Until,
-    ValueKind, ZoneExpr,
+    GrantedAbility, Past, PlayerExpr, ProtectionFrom, Ref, RefKind, SetExpr, SubtypeFamily,
+    SubtypesValue, Until, ValueKind, ZoneExpr,
 };
 use crate::{Capability, TargetRoute, kir::StackPlace};
 
@@ -28,8 +28,9 @@ impl Walk<'_, '_> {
                 Ok(())
             }
             // CR 105.4, 608.2d: colors an enclosing decided choice named.
-            Change::ColorProtection {
-                colors: ColorsValue::Chosen { of },
+            Change::Protection {
+                from: ProtectionFrom::ChosenColors(of),
+                ..
             }
             | Change::Colors {
                 colors: ColorsValue::Chosen { of },
@@ -38,7 +39,10 @@ impl Walk<'_, '_> {
                 .expect(of, &[RefKind::Value(ValueKind::Colors)], "chosen colors")
                 .map(drop),
             // CR 608.2d, 702.16a: the quality an enclosing decided choice named.
-            Change::QualityProtection { qualities } => {
+            Change::Protection {
+                from: ProtectionFrom::Qualities(qualities),
+                ..
+            } => {
                 let mut read = vec![];
                 qualities.iter().for_each(|q| q.answers_read(&mut read));
                 (read.iter()).try_for_each(|(of, what)| {
@@ -468,7 +472,8 @@ impl Walk<'_, '_> {
 /// supertypes and families of subtypes may differ.
 fn repeated(changes: &[Change]) -> bool {
     let same = |a: &Change, b: &Change| match (a, b) {
-        (Change::GrantAbility { .. }, Change::GrantAbility { .. }) => a == b,
+        (Change::Protection { .. }, Change::Protection { .. })
+        | (Change::GrantAbility { .. }, Change::GrantAbility { .. }) => a == b,
         (Change::Subtypes { family: a, .. }, Change::Subtypes { family: b, .. }) => a == b,
         (Change::AddSupertype { .. }, Change::AddSupertype { .. })
         | (Change::RemoveSupertype { .. }, Change::RemoveSupertype { .. }) => a == b,
@@ -512,7 +517,7 @@ pub(super) fn capabilities(
 ) {
     for change in changes {
         match change {
-            Change::QualityProtection { .. } => {
+            Change::Protection { .. } if !change.grants_keywords() => {
                 out.insert(Capability::QualityProtectionV1);
             }
             change if change.grants_keywords() => {

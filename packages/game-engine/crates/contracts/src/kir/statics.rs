@@ -528,7 +528,7 @@ impl StaticEffect {
                     Change::PowerToughness { power, toughness } => [power, toughness]
                         .iter()
                         .all(|n| n.as_fixed().is_some_and(|n| !n.is_negative())),
-                    Change::QualityProtection { .. } | Change::PlayerProtection { .. } => true,
+                    Change::Protection { .. } => true,
                     change if change.grants_keywords() => change
                         .possible_keywords()
                         .iter()

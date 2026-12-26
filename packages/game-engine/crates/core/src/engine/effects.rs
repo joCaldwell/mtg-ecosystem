@@ -36,7 +36,7 @@ pub enum ResolvedChange {
     AddKeywords {
         keywords: Vec<Keyword>,
     },
-    QualityProtection {
+    Protection {
         qualities: Vec<Pred>,
     },
     RemoveKeywords {
@@ -367,14 +367,6 @@ impl ResolvedEffectKind {
             Self::Replacement { replacement, .. } => replacement.then.as_deref(),
             _ => None,
         }
-    }
-
-    /// CR 702.16e,j: only the grant protecting this hit's player prevents damage.
-    fn protects_player(&self, recipient: &DamageRecipient) -> bool {
-        matches!((self, recipient), (Self::Rule { rule, bound, .. }, DamageRecipient::Player { player })
-            if bound.players.contains(player)
-                && matches!(&**rule, Rule::PlayerKeywords { keywords, .. }
-                    if keywords.contains(&KeywordAbility::ProtectionFromEverything)))
     }
 
     /// CR 611.2c, 400.7: the incarnations this effect binds as it is created;

@@ -21,10 +21,12 @@ pub(super) fn player_rule(
     duration: &Option<Box<ast::Duration>>,
     printed: PlayerRule<'_>,
 ) -> Result<Instruction, Failure> {
-    use crate::rules::statics::grants::{hand_size, player_grant};
+    use crate::rules::statics::grants::{hand_size, player_grants};
     let duration = required("player-rule", duration)?;
     let until = continuous::until(cx, Some(duration), None)
         .ok_or_else(|| operand("duration", variant(duration)))?;
+    let vars = cx.vars;
+    let mut fresh = None;
     let mut players = |who: &ast::PlayerRef| {
         let player = cx.doer(who)?;
         if reads_game_state(&player) {
@@ -42,21 +44,11 @@ pub(super) fn player_rule(
                 restricted_action(rule).map_err(|code| step("player-rule", &code))?;
             players_cant(players(who)?, action)
         }
-        PlayerRule::Grant(e) => {
-            let mut keywords = e
-                .abilities
-                .iter()
-                .map(player_grant)
-                .collect::<Result<Vec<_>, _>>()?;
-            keywords.sort_unstable();
-            keywords.dedup();
-            Rule::PlayerKeywords {
-                player: players(&e.who)?,
-                keywords,
-            }
-        }
+        PlayerRule::Grant(e) => player_grants(players(&e.who)?, &e.abilities, |from| {
+            gain_abilities::protection_changes(vars, from, &mut fresh)
+        })?,
     };
-    lasting(cx, rule, until)
+    gain_abilities::with_choice(cx, lasting(cx, rule, until)?, fresh)
 }
 
 /// CR 502.3, 611.2a-b: "[that permanent] doesn't untap during its
