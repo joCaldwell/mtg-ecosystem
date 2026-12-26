@@ -334,7 +334,7 @@ fn group_discard_smallpox_random_hymn_and_short_library_mill() {
         check(&g, expected);
         for (seat, mut events) in seats.into_iter().enumerate() {
             events.retain(|e| {
-                matches!(e, VisibleTableEvent::KeywordAction { .. })
+                matches!(e, VisibleTableEvent::Did { .. })
                     || matches!(
                         e,
                         VisibleTableEvent::Moved {
@@ -347,7 +347,7 @@ fn group_discard_smallpox_random_hymn_and_short_library_mill() {
                 let mut objects =
                     cards.map(|c| g.object_handle_id(PlayerId(seat as u8), g.obj(c)).unwrap());
                 objects.sort();
-                VisibleTableEvent::KeywordAction {
+                VisibleTableEvent::Did {
                     player: PlayerId(player),
                     action: TableKeywordAction::Mill { count: 2 },
                     objects: objects.map(ObjectHandle::from).to_vec(),

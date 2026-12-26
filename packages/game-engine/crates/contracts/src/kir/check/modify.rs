@@ -268,19 +268,7 @@ impl Walk<'_, '_> {
         &self,
         role: EventObjectRole,
     ) -> Result<Tiers, KirError> {
-        if matches!(
-            role,
-            EventObjectRole::Entered
-                | EventObjectRole::Attacked
-                | EventObjectRole::CombatCounterpart
-                | EventObjectRole::AbilitySource
-                | EventObjectRole::Damaged
-                | EventObjectRole::TurnedFaceUp
-                | EventObjectRole::Transformed
-                | EventObjectRole::Spared
-                | EventObjectRole::Host
-                | EventObjectRole::Subject
-        ) && self
+        if self
             .env
             .event
             .is_some_and(|event| event.supplies_battlefield_object(role))

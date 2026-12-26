@@ -442,7 +442,7 @@ impl Walker<'_> {
         use ast::ObjectFilterCls::Spell;
         let (targeting, at) = match self.trigger? {
             ast::Trigger::Cast(_) if anaphor.it && alone => {
-                let entry = event_object(EventObjectRole::CastSpell);
+                let entry = event_object(EventObjectRole::Subject);
                 return Some((entry, "/trigger/what"));
             }
             trigger => targeting(trigger)?,

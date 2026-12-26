@@ -10,7 +10,7 @@ use crate::engine::{
     RulesTxn, StackId, StackInstance, TurnStep, Zone, day_night, optional_costs,
     resolution_triggers, spell_copy, tokens,
 };
-use mtg_contracts::kir::{HistoryCombatRole, KeywordAction, Ref};
+use mtg_contracts::kir::{EventAct, HistoryCombatRole, Ref};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn validate_history_appearance(
@@ -349,15 +349,18 @@ fn validate_moved_fact<'a>(
     Ok(())
 }
 
-fn validate_keyword_action_fact<'a>(
+fn validate_action_fact<'a>(
     txn: &RulesTxn,
     record: &'a HistoryRecord,
-    action: mtg_contracts::kir::KeywordAction,
+    action: mtg_contracts::kir::EventAct,
     completion: Option<&'a CompletedAction>,
     completed: &mut BTreeSet<&'a crate::engine::StepInstance>,
     action_placements: &mut BTreeMap<&'a crate::engine::StepInstance, (&'a ActionBinding, EventId)>,
 ) -> Result<(), String> {
     let invalid = || "snapshot history occurrence invariant".to_owned();
+    if !action.is_action() {
+        return Err(invalid());
+    }
     if let Some(CompletedAction::Player {
         origin,
         player,
@@ -369,9 +372,9 @@ fn validate_keyword_action_fact<'a>(
             || action != *completed_action
             || !matches!(
                 action,
-                mtg_contracts::kir::KeywordAction::Tempt
-                    | mtg_contracts::kir::KeywordAction::ManifestDread
-                    | mtg_contracts::kir::KeywordAction::WinClash
+                mtg_contracts::kir::EventAct::Tempts
+                    | mtg_contracts::kir::EventAct::ManifestsDread
+                    | mtg_contracts::kir::EventAct::WinsClash
             )
             || chosen.is_some() && !action.chooses_object()
             || !completed.insert(origin)
@@ -390,9 +393,9 @@ fn validate_keyword_action_fact<'a>(
         if binding.action != action
             || !matches!(
                 action,
-                mtg_contracts::kir::KeywordAction::Explore
-                    | mtg_contracts::kir::KeywordAction::Connive
-                    | mtg_contracts::kir::KeywordAction::Exploit
+                mtg_contracts::kir::EventAct::Explores
+                    | mtg_contracts::kir::EventAct::Connives
+                    | mtg_contracts::kir::EventAct::Exploits
             )
             || !matches!(
                 binding.role,
@@ -400,10 +403,7 @@ fn validate_keyword_action_fact<'a>(
                     | Ref::Target { .. }
                     | Ref::BoundVar { .. }
                     | Ref::EventObject {
-                        role: mtg_contracts::kir::EventObjectRole::Entered
-                            | mtg_contracts::kir::EventObjectRole::Attacked
-                            | mtg_contracts::kir::EventObjectRole::DealtDamage
-                            | mtg_contracts::kir::EventObjectRole::Subject
+                        role: mtg_contracts::kir::EventObjectRole::Subject
                     }
             )
             || object.zone != Zone::Battlefield
@@ -424,7 +424,7 @@ fn validate_keyword_action_fact<'a>(
     {
         txn.validate_fact_identity(object)?;
         if *paid != action
-            || !matches!(action, KeywordAction::Exert | KeywordAction::Behold)
+            || !matches!(action, EventAct::Exerts | EventAct::Beholds)
             || object.zone != Zone::Battlefield
             || object.controller != record.player
         {
@@ -715,8 +715,8 @@ pub(super) fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                     HistoryFact::Drew {} => 3,
                     HistoryFact::Discarded { .. } => 4,
                     HistoryFact::CreatedToken {} => 5,
-                    HistoryFact::KeywordAction { action, completion } => {
-                        validate_keyword_action_fact(
+                    HistoryFact::Did { action, completion } => {
+                        validate_action_fact(
                             txn,
                             record,
                             *action,

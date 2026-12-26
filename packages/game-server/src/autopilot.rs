@@ -1,8 +1,9 @@
 //! Answers a human seat asked the host to give for it, so a routine run of
 //! decisions costs the client no round trip: running a spell's payment from
-//! the client's plan or core's payment advice (auto-pay), and the passes and
-//! empty combat declarations its priority stops, yields and Always pass
-//! rules make, and the yes or no it always gives a trigger's question. This is the only place that decides them; the client sends
+//! the client's plan or core's payment advice (auto-pay), the passes its
+//! priority stops, yields and Always pass rules make, an empty combat
+//! declaration (`declare`), and the yes or no it always gives a trigger's
+//! question. This is the only place that decides them; the client sends
 //! the settings and draws `PilotStatus`. Never a pass that loses mana the
 //! seat could still use unless the seat asks (`answer`). Among people no pass
 //! depends on what a hand holds, since how fast it comes would tell (`install`).
@@ -1102,9 +1103,9 @@ fn flag_answer(decision: &Decision<Viewer>, accept: bool) -> Option<Answer> {
 
 /// An empty attack or block declaration, only where declaring none is
 /// legal (core's feasibility check: requirements, CR 508.1d): nothing can be
-/// declared; or, for attackers outside Full control, a turn-long yield or no
-/// combat stop kept on the seat's turn. Blocks are never skipped while a
-/// creature could block.
+/// declared; or, for attackers outside Full control, a turn-long yield. Stops
+/// never skip an attack, and blocks are never skipped while a creature could
+/// block.
 fn declare(stops: &PassStops, decision: &Decision<Viewer>) -> Option<DeclareWhy> {
     let Shape::Declare(problem) = &decision.shape else {
         return None;
@@ -1120,10 +1121,7 @@ fn declare(stops: &PassStops, decision: &Decision<Viewer>) -> Option<DeclareWhy>
     }
     let turn_long = (stops.yields.iter())
         .any(|y| matches!(y.until, YieldUntil::Turn { .. } | YieldUntil::Next { .. }));
-    if turn_long {
-        return Some(DeclareWhy::Yield);
-    }
-    (!stops.own.iter().any(|step| COMBAT.contains(step))).then_some(DeclareWhy::Stops)
+    turn_long.then_some(DeclareWhy::Yield)
 }
 
 /// A stack entry as the stops see it: its id (the entry's handle, else its

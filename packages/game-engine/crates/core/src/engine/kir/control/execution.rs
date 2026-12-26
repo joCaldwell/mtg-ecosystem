@@ -336,7 +336,18 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
                 && txn.entry(txn.kernel_root()?.stack_id)?.kind.is_spell() =>
         {
             let (to, frame) = (to.clone(), txn.kernel_root()?.clone());
-            txn.move_resolving_spell(frame, block, &to)?;
+            let host = match txn.writing_instruction()?.write() {
+                Some(mtg_contracts::kir::LinkWrite::Join { other, .. }) => {
+                    let mtg_contracts::kir::Resolved::Present(id) =
+                        txn.evaluated_object(&task, other)?
+                    else {
+                        return txn.return_kernel(task.resume);
+                    };
+                    Some(id)
+                }
+                _ => None,
+            };
+            txn.move_resolving_spell(frame, block, &to, host)?;
         }
         Node::Do(
             verb @ (Verb::Draw { .. }

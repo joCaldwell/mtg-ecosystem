@@ -69,14 +69,6 @@ pub(super) fn bind(face: &mut Definition) -> Result<(), Failure> {
         .any(|Instruction::Kernel { node, .. }| {
             node.any_verb(&mut |v| matches!(v, Verb::CopyCard { what, .. } if what.reads_links()))
         });
-    let spell = |k: &CardKind| matches!(k, CardKind::Instant | CardKind::Sorcery);
-    let only_spells = |pred: &kir::Pred| {
-        pred.0.iter().any(|a| match a {
-            kir::Atom::Type { kind } => spell(kind),
-            kir::Atom::AnyType { kinds } => !kinds.is_empty() && kinds.iter().all(spell),
-            _ => false,
-        })
-    };
     if face.delve
         || face
             .required_objects()
@@ -136,10 +128,9 @@ pub(super) fn bind(face: &mut Definition) -> Result<(), Failure> {
                                             .find(|t| t.slot == *slot)
                                             .is_some_and(|target| {
                                                 !target.things.is_empty()
-                                                    && target
-                                                        .things
-                                                        .iter()
-                                                        .all(|kind| only_spells(&kind.is))
+                                                    && target.things.iter().all(|kind| {
+                                                        kind.is.requires_instant_or_sorcery()
+                                                    })
                                             }),
                                         SetExpr::Pool {
                                             pool: kir::Ref::BoundVar { id },
@@ -158,10 +149,12 @@ pub(super) fn bind(face: &mut Definition) -> Result<(), Failure> {
                                                 return false;
                                             };
                                             var == id
-                                                && only_spells(filter)
+                                                && filter.requires_instant_or_sorcery()
                                                 && body.verb() == Some(v)
                                         }),
-                                        SetExpr::Matching { filter, .. } => only_spells(filter),
+                                        SetExpr::Matching { filter, .. } => {
+                                            filter.requires_instant_or_sorcery()
+                                        }
                                         _ => false,
                                     }
                             }

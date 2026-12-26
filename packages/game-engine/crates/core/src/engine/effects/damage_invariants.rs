@@ -224,12 +224,44 @@ fn validate_characteristic_identity(
     Ok(())
 }
 
+/// CR 506.4, 800.4a: whether `now` can be what is left of the part `before`
+/// had in combat after a player left: the creatures it opposed and what it
+/// attacked may be gone, or it was itself removed. Nothing else changes a
+/// part while damage waits.
+fn combat_remains(txn: &RulesTxn, before: &ObjectBefore, now: &ObjectBefore) -> bool {
+    use crate::query::Attacked;
+    let (was, is) = (&before.combat, &now.combat);
+    if (was, before.attacked) == (is, now.attacked) {
+        return true;
+    }
+    if !txn.someone_left() {
+        return false;
+    }
+    if *is == CombatBefore::default() {
+        return now.attacked.is_none();
+    }
+    let mut opposed = was.opposed.iter();
+    let attacks = (is.attacked, now.attacked) == (was.attacked, before.attacked)
+        || was.attacked.is_some() && (is.attacked, now.attacked) == (Some(Attacked::Nothing), None);
+    attacks
+        && (is.unblocked, is.blocked, is.blocking) == (was.unblocked, was.blocked, was.blocking)
+        && is
+            .opposed
+            .iter()
+            .all(|kept| opposed.any(|object| object == kept))
+}
+
 fn frozen_damage_source_matches(
-    _txn: &RulesTxn,
+    txn: &RulesTxn,
     frozen: &ObjectBefore,
     current: ObjectBefore,
 ) -> bool {
+    if !combat_remains(txn, frozen, &current) {
+        return false;
+    }
     ObjectBefore {
+        combat: frozen.combat.clone(),
+        attacked: frozen.attacked,
         marks: frozen.marks.clone(),
         effective_marks: frozen.effective_marks.clone(),
         transforms: frozen.transforms,
@@ -271,7 +303,10 @@ fn validate_source_appearance(
             .is_none_or(|c| c.owner != fact.owner)
         || (fact.attack_ready && !damage.source.attack_ready)
         || (fact.controller != damage.source.controller && fact.zone != Zone::Battlefield)
+        || !combat_remains(txn, &damage.source, fact)
         || (ObjectBefore {
+            combat: fact.combat.clone(),
+            attacked: fact.attacked,
             transforms: fact.transforms,
             face_down: fact.face_down,
             controller: fact.controller,
@@ -423,7 +458,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
         hit.recipient = hit.original_recipient;
         hit.applied.clear();
     }
-    let everyone_live = txn.seating().all().all(|player| txn.is_live(player));
+    let everyone_live = !txn.someone_left();
     let mut shields: BTreeMap<EffectId, Quantity> = BTreeMap::new();
     for a in &tx.applications {
         let d = prefix
@@ -582,20 +617,30 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                         "resolved damage effect cannot carry protection qualification".into(),
                     );
                 }
-                let e = txn
-                    .state
-                    .rules
-                    .effects
-                    .iter()
-                    .find(|e| e.id == *id)
-                    .ok_or("missing applied resolved effect")?;
-                match &e.kind {
-                    ResolvedEffectKind::Replacement {
+                let applied = txn.state.rules.effects.iter().find(|e| e.id == *id);
+                match applied.map(|e| &e.kind) {
+                    // CR 611.2b, 800.4a: one that lasted for as long as
+                    // something a player took along was there has ended. What
+                    // it prevented stays prevented.
+                    None => {
+                        let mut whole = a.after.clone();
+                        whole.add(&a.prevented);
+                        if id.0 >= txn.state.rules.next_effect_id
+                            || a.recipient_after.is_some()
+                            || a.after.is_negative()
+                            || !a.prevented.is_positive()
+                            || whole != a.before
+                        {
+                            return Err("missing applied resolved effect".into());
+                        }
+                        (a.after.clone(), a.prevented.clone())
+                    }
+                    Some(ResolvedEffectKind::Replacement {
                         replacement,
                         bound,
                         remaining,
                         ..
-                    } => {
+                    }) => {
                         let mtg_contracts::kir::ReplacedEvent::Damage(event) = &replacement.event
                         else {
                             return Err("applied effect wrong domain".into());
@@ -634,7 +679,21 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                         }
                     }
 
-                    ResolvedEffectKind::Rule { .. } if damage::protects_hit(txn, &d, a.effect)? => {
+                    // CR 800.4a: a player who left is no longer protected.
+                    Some(ResolvedEffectKind::Rule { .. })
+                        if damage::protects_hit(txn, &d, a.effect)?
+                            || (txn.recipient_chooser(&d.recipient)?.is_none()
+                                && matches!(
+                                    applied.and_then(|e| e.rule()),
+                                    Some((
+                                        Rule::PlayerKeywords {
+                                            protection: Some(_),
+                                            ..
+                                        },
+                                        _
+                                    ))
+                                )) =>
+                    {
                         (Quantity::zero(), a.before.clone())
                     }
                     _ => return Err("applied effect wrong domain".into()),
@@ -657,16 +716,11 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                 }
                 // CR 712.15: the face the holder had up when its
                 // ability applied, even after it departed (CR 800.4a).
-                let text = match (ability.at, &qualification.given) {
-                    (StaticAt::Printed { index }, None) => {
-                        let definition = txn.fact_definition(holder)?;
-                        definition.static_abilities.get(index as usize)
-                    }
-                    (StaticAt::Given { .. }, Some(origin)) => Some(txn.static_text(origin)?),
-                    _ => None,
-                };
+                let given = qualification.given.as_ref();
+                let text = ability_layers::used_static(txn, ability.at, holder, given)?
+                    .map(|used| &used.ability.effect);
                 if matches!(
-                    text.map(|a| &a.effect),
+                    text,
                     Some(StaticEffect::Rule {
                         rule: Rule::PlayerKeywords {
                             protection: Some(_),
@@ -675,9 +729,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                         ..
                     })
                 ) {
-                    if !matches!(d.recipient, DamageRecipient::Player { .. })
-                        || everyone_live && !damage::protects_hit(txn, &d, a.effect)?
-                    {
+                    if !matches!(d.recipient, DamageRecipient::Player { .. }) {
                         return Err("invalid player protection prefix".into());
                     }
                     (Quantity::zero(), a.before.clone())
@@ -685,7 +737,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                     let Some(StaticEffect::Rule {
                         rule: Rule::Replacement { replacement },
                         ..
-                    }) = text.map(|a| &a.effect)
+                    }) = text
                     else {
                         return Err("static damage prefix names no rule".into());
                     };
@@ -709,16 +761,26 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                         if destination == d.recipient {
                             return Err("redirect prefix leaves recipient unchanged".into());
                         }
-                        // CR 800.4a can remove a participant or object mid-choice.
-                        // Otherwise the current rule must authenticate the receipt,
-                        // including when the claimed destination is not damageable.
-                        if everyone_live
-                            || (txn.recipient_chooser(&d.recipient)?.is_some()
-                                && txn.recipient_chooser(&destination)?.is_some()
-                                && txn.is_live(holder.controller))
+                        // CR 800.4a can remove a participant or object
+                        // mid-choice, or end what the rule reads, so that it
+                        // no longer applies. One that still does must name the
+                        // same destination.
+                        let whose = a.relative.as_deref().unwrap_or(holder).controller;
+                        let recipient = match d.recipient {
+                            DamageRecipient::Permanent { .. } => Some(whose),
+                            DamageRecipient::Player { player } => Some(player),
+                        };
+                        if txn.recipient_chooser(&d.recipient)? == recipient
+                            && txn.recipient_chooser(&destination)?.is_some()
+                            && txn.is_live(holder.controller)
+                            && txn.current(holder.object).is_ok_and(|now| {
+                                (now.controller, now.attached_to)
+                                    == (holder.controller, holder.attached_to)
+                            })
                         {
                             let applied = txn.static_damage_application(tx.kind, &d, *ability)?;
-                            if applied.and_then(|read| read.recipient) != Some(destination) {
+                            let now = applied.and_then(|read| read.recipient);
+                            if now.is_some_and(|now| now != destination) {
                                 return Err(
                                     "redirect prefix destination differs from static rule".into()
                                 );

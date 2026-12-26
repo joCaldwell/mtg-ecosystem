@@ -3,7 +3,9 @@
 
 import { canonicalizeNamePunctuation, type CardNameCatalog } from "./card-names.ts";
 import { TrackedText, type EditTag, type TrackedNormalization } from "./printed/text.ts";
+import { PARSED_KEYWORDS } from "./parser/keywords.ts";
 import { namesLegendaryCharacter, sourcePronounRewrites } from "./source-pronouns.ts";
+import { CARD_TYPES, COLORS, OBJECT_CLASSES, STATUS_WORDS, SUPERTYPES, canonicalSubtypeName, singularize } from "./vocab.ts";
 
 type LiteralTag = Extract<EditTag, { edit: "literal-name" }>;
 type SelfNameForm = Extract<EditTag, { edit: "self-name" }>["form"];
@@ -124,7 +126,9 @@ function nameRewrites(
       }
       if (/\b(?:a|an|another|each|every|all|other)\s+$/i.test(before) ||
           /\btarget\s+$/i.test(before) && !/\bthat\s+target\s+$/i.test(before) ||
-          /^\s+(?:planeswalkers?|spells?|cards?|creatures?|tokens?)\b/i.test(rest)) continue;
+          /^\s+(?:planeswalkers?|spells?|cards?|creatures?|tokens?)\b/i.test(rest) ||
+          // A longer name that starts alike belongs to something else.
+          form === "first-word" && /^ \p{Lu}/u.test(rest)) continue;
     }
     // "named Squadron Hawk" stays literal when the ability is copied (CR 201.5).
     if (/\bnamed\s+"$/i.test(before)) continue;
@@ -138,21 +142,34 @@ function nameRewrites(
   return rewrites;
 }
 
-/** Contextual legendary shortenings (CR 201.5c). First-word form also needs a printed trigger subject. */
-export function shortNameForm(name: string, typeLine?: string): [string, SelfNameForm] | undefined {
-  const comma = name.indexOf(",");
-  if (comma > 0) return [name.slice(0, comma).trim(), "before-comma"];
-  const prefix = name.split(" ")[0];
+/** Words of the rules themselves, which a name's first word alone never replaces. */
+function isRulesWord(word: string): boolean {
+  const singular = singularize(word.toLowerCase());
+  return [CARD_TYPES, OBJECT_CLASSES, SUPERTYPES, COLORS, STATUS_WORDS].some(words => words.has(singular))
+    || canonicalSubtypeName(word) !== undefined || PARSED_KEYWORDS.includes(singular);
+}
+
+/** Every shortened spelling of a name (CR 201.5c), longest first. A legendary
+ * character is called by the part before a comma or an epithet, by its first
+ * word ("Zurgo" Bellstriker), or by a title and one later word of the name
+ * ("Captain" Kathryn "Janeway", "King Darien" XLVIII). */
+export function shortNameForms(name: string, typeLine?: string): [string, SelfNameForm][] {
+  const comma = name.indexOf(",") > 0;
+  const character = comma ? name.split(",")[0].trim() : name;
+  const short: [string, SelfNameForm][] = comma ? [[character, "before-comma"]] : [];
+  const [prefix, ...later] = character.split(" ");
   const [types, printedSubtypes] = typeLine?.split(/—|\s-\s/u) ?? [];
-  const subtypes = printedSubtypes?.trim().split(/\s+/u) ?? [];
   if (types && /\bPlaneswalker\b/.test(types)) {
-    return name !== prefix && subtypes.includes(prefix) ? [prefix, "planeswalker-subtype"] : undefined;
+    return !comma && later.length && printedSubtypes?.trim().split(/\s+/u).includes(prefix) ? [[prefix, "planeswalker-subtype"]] : short;
   }
-  if (!namesLegendaryCharacter(typeLine)) return undefined;
+  if (!namesLegendaryCharacter(typeLine)) return short;
   // "Shang-Chi and the Ten Rings" is shortened to "Shang-Chi".
-  const epithet = /^(.+?) (?:and the|the|of) ./u.exec(name);
-  if (epithet) return [epithet[1], "before-epithet"];
-  if (name.includes(" ") && /^\p{Lu}/u.test(prefix) && !subtypes.includes(prefix)) return [prefix, "first-word"];
+  const epithet = comma ? null : /^(.+?) (?:and the|the|of) ./u.exec(name);
+  if (epithet) return [[epithet[1], "before-epithet"]];
+  if (!/^\p{Lu}/u.test(prefix) || prefix === "The") return short;
+  if (later.length > 1) for (const word of later) if (/^\p{Lu}/u.test(word)) short.push([`${prefix} ${word}`, "first-word"]);
+  if (!comma && later.length && !isRulesWord(prefix)) short.push([prefix, "first-word"]);
+  return short;
 }
 
 function pronounRewrites(text: string): Rewrite[] {
@@ -223,14 +240,8 @@ function normalize(
     if (name.startsWith("The ")) {
       text = applyRewrites(text, nameRewrites(text, `the ${name.slice(4)}`, "article", protect), tracked);
     }
-    const short = shortNameForm(name, typeLine);
-    if (short) {
-      const [prefix, form] = short;
-      if (form !== "first-word" || new RegExp(
-        `\\b(?:When|Whenever) ${escapeRegExp(prefix)}(?= (?:enters|attacks|dies|leaves|blocks|deals|becomes|is|transforms|or|and)\\b)`, "u",
-      ).test(text)) {
-        text = applyRewrites(text, nameRewrites(text, prefix, form, protect), tracked);
-      }
+    for (const [short, form] of shortNameForms(name, typeLine)) {
+      text = applyRewrites(text, nameRewrites(text, short, form, protect), tracked);
     }
     // Literal names stay opaque while pronouns are decided.
     if (namesLegendaryCharacter(typeLine)) text = applyRewrites(text, pronounRewrites(text), tracked);

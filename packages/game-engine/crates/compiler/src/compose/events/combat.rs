@@ -1,7 +1,7 @@
 //! Combat trigger patterns: attacks, attack declarations, blocks, and blocking pairs.
 
 use crate::operands::{Printed, Thing};
-use mtg_contracts::kir;
+use mtg_contracts::kir::{self, AttackDetail, Detail, EventAct, Much};
 
 use super::{only, subject, tiers, typed_fields, unbound};
 use crate::ast;
@@ -81,19 +81,43 @@ fn creature_attack_defender(
 
 pub(super) fn attacked(attack: &ast::TriggerIsAttacked) -> Result<EventPattern, Failure> {
     let player = attack_player(&attack.who).ok_or_else(|| trigger_field("is-attacked", "who"))?;
-    Ok(EventPattern::AttackDeclaration {
-        player: PlayerExpr::EachPlayer,
-        attackers: Pred::default(),
-        including: None,
-        cmp: kir::Cmp::AtLeast,
-        count: 1,
-        defender: Some(kir::AttackDefenderTest {
-            player: Some(player),
-            planeswalker_controller: None,
-        }),
-        per_defender: true,
-        unblocked: false,
-    })
+    let defender = kir::AttackDefenderTest {
+        player: Some(player),
+        planeswalker_controller: None,
+    };
+    Ok(declaration(
+        PlayerExpr::EachPlayer,
+        Pred::default(),
+        Much::at_least(1),
+        Some(defender),
+        AttackDetail {
+            per_defender: true,
+            ..AttackDetail::default()
+        },
+    ))
+}
+
+/// CR 508.3b, d-e: how many matching creatures one player declared.
+pub(super) fn declaration(
+    player: PlayerExpr,
+    attackers: Pred,
+    much: Much,
+    defender: Option<kir::AttackDefenderTest>,
+    asked: AttackDetail,
+) -> EventPattern {
+    let event = (EventAct::DeclaresAttack.of(attackers))
+        .who(player)
+        .much(much)
+        .attacking(defender);
+    qualified(event, asked).into()
+}
+
+/// A plain attack has nothing to ask of its declaration.
+fn qualified(event: kir::Happening, asked: AttackDetail) -> kir::Happening {
+    match asked == AttackDetail::default() {
+        true => event,
+        false => event.detail(Detail::Attack(asked)),
+    }
 }
 
 /// CR 508.1k/m, 603.2c: one or more matching members of the entire
@@ -157,15 +181,12 @@ pub(super) fn attack_declaration(
         if player != PlayerExpr::EachPlayer {
             attackers.0.push(Atom::ControlledBy { player });
         }
-        return Ok(EventPattern::Attacks {
-            attacker: attackers,
-            defender,
-        });
+        return Ok((EventAct::Attacks.of(attackers)).attacking(defender).into());
     }
     if defender.is_none() && attack.whom_grouping.is_some() {
         return Err(reject("whomGrouping"));
     }
-    let (cmp, count) = match attack.count.as_deref() {
+    let much = match attack.count.as_deref() {
         Some(comparison) => {
             let (cmp, value) = control::compare_fixed(comparison)?;
             let count = value
@@ -175,20 +196,15 @@ pub(super) fn attack_declaration(
             if cmp == kir::Cmp::AtMost {
                 return Err(reject("count"));
             }
-            (cmp, count)
+            Much::Is { cmp, count }
         }
-        None => (kir::Cmp::AtLeast, 1),
+        None => Much::at_least(1),
     };
-    Ok(EventPattern::AttackDeclaration {
-        player,
-        attackers,
-        including: None,
-        cmp,
-        count,
+    let asked = AttackDetail {
         per_defender: defender.is_some() && attack.whom_grouping.is_none(),
-        unblocked: false,
-        defender,
-    })
+        ..AttackDetail::default()
+    };
+    Ok(declaration(player, attackers, much, defender, asked))
 }
 
 pub(super) fn attacks(
@@ -224,20 +240,19 @@ pub(super) fn attacks(
                 None,
             )
         };
-        return Ok(EventPattern::AttackDeclaration {
-            player: PlayerExpr::EachPlayer,
+        return Ok(declaration(
+            PlayerExpr::EachPlayer,
             attackers,
-            including,
-            cmp: kir::Cmp::AtLeast,
-            count,
-            per_defender: attack.whom.is_some(),
-            unblocked: false,
-            defender: attack
-                .whom
-                .as_deref()
+            Much::at_least(count),
+            (attack.whom.as_deref())
                 .map(creature_attack_defender)
                 .transpose()?,
-        });
+            AttackDetail {
+                including,
+                per_defender: attack.whom.is_some(),
+                ..AttackDetail::default()
+            },
+        ));
     }
     let what = Subject::of(&attack.what).ok_or_else(|| trigger_field(name, "what"));
     let defender = attack
@@ -247,12 +262,12 @@ pub(super) fn attacks(
         .transpose()?;
     // CR 506.5, 506.6: a qualified attack never falls back to an ordinary one.
     let event = |attacker| {
-        let defender = defender.clone();
-        if attack.alone.is_some() {
-            EventPattern::AttacksAlone { attacker, defender }
-        } else {
-            EventPattern::Attacks { attacker, defender }
-        }
+        let asked = AttackDetail {
+            alone: attack.alone.is_some(),
+            ..AttackDetail::default()
+        };
+        let event = EventAct::Attacks.of(attacker).attacking(defender.clone());
+        EventPattern::from(qualified(event, asked))
     };
     let typed = what.and_then(|what| Ok(event(lower_attack_subject(card, &what)?)));
     tiers(trigger, None, typed, || {
@@ -283,34 +298,31 @@ pub(super) fn attacks_unblocked(
     // CR 603.2c, 802.4: one event for each player or planeswalker attacked.
     if attack.grouping.is_some() {
         typed_fields(trigger)?;
-        return Ok(EventPattern::AttackDeclaration {
-            player: PlayerExpr::EachPlayer,
-            attackers: Printed::event()
-                .describe(grouped_attackers(&attack.what)?, Thing::Permanent)?,
-            including: None,
-            cmp: kir::Cmp::AtLeast,
-            count: 1,
+        let asked = AttackDetail {
             per_defender: defender.is_some(),
-            defender,
             unblocked: true,
-        });
+            ..AttackDetail::default()
+        };
+        return Ok(declaration(
+            PlayerExpr::EachPlayer,
+            Printed::event().describe(grouped_attackers(&attack.what)?, Thing::Permanent)?,
+            Much::at_least(1),
+            defender,
+            asked,
+        ));
     }
+    let event = |attacker| {
+        let event = EventAct::AttacksUnblocked.of(attacker);
+        EventPattern::from(event.attacking(defender.clone()))
+    };
     let typed = Subject::of(&attack.what)
         .ok_or_else(|| trigger_field(name, "what"))
-        .and_then(|what| {
-            Ok(EventPattern::AttacksUnblocked {
-                attacker: lower_attack_subject(card, &what)?,
-                defender: defender.clone(),
-            })
-        });
+        .and_then(|what| Ok(event(lower_attack_subject(card, &what)?)));
     tiers(trigger, None, typed, || {
         if !only(trigger, &["what", "whom"]) {
             return Ok(None);
         }
-        Ok(Some(EventPattern::AttacksUnblocked {
-            attacker: subject(card, &attack.what)?,
-            defender,
-        }))
+        Ok(Some(event(subject(card, &attack.what)?)))
     })
 }
 
@@ -320,53 +332,13 @@ pub(super) fn blocks(
     trigger: &ast::Trigger,
     blocks: &ast::TriggerBlocks,
 ) -> Result<EventPattern, Failure> {
+    let acts = [EventAct::Blocks, EventAct::BlocksCreature];
+    let many = ["blockingGrouping", "blockingSize"];
+    let size = blocks.blocking_size.as_deref();
+    let other = blocks.blocking.as_ref().map(|other| (&**other, "blocking"));
     tiers(trigger, None, Err(unbound()), || {
-        lower_blocks(card, trigger, blocks)
+        meets(card, trigger, acts, &blocks.what, other, (many, size))
     })
-}
-
-fn lower_blocks(
-    card: &Card<'_>,
-    trigger: &ast::Trigger,
-    blocks: &ast::TriggerBlocks,
-) -> Result<Option<EventPattern>, Failure> {
-    if let Some(other) = &blocks.blocking
-        && trigger.first_unread_field(&["what", "blocking"]).is_none()
-    {
-        return Ok(
-            blocking_pair(card, &blocks.what, other)?.map(|(blocker, attacker)| {
-                EventPattern::BlockingPair {
-                    subject: kir::BlockingSubject::Blocker,
-                    attacker,
-                    blocker,
-                }
-            }),
-        );
-    }
-    // CR 509.3e: "blocks one or more black creatures".
-    if let Some(other) = &blocks.blocking
-        && only(
-            trigger,
-            &["what", "blocking", "blockingGrouping", "blockingSize"],
-        )
-    {
-        let size = blocks.blocking_size.as_deref();
-        return Ok(
-            opposing(card, &blocks.what, other, size)?.map(|(blocker, attackers)| {
-                EventPattern::Blocks {
-                    blocker,
-                    attackers: Some(attackers),
-                }
-            }),
-        );
-    }
-    if trigger.first_unread_field(&["what"]).is_some() {
-        return Ok(None);
-    }
-    Ok(Some(EventPattern::Blocks {
-        blocker: subject(card, &blocks.what)?,
-        attackers: None,
-    }))
 }
 
 pub(super) fn becomes_blocked(
@@ -374,62 +346,49 @@ pub(super) fn becomes_blocked(
     trigger: &ast::Trigger,
     blocked: &ast::TriggerBecomesBlocked,
 ) -> Result<EventPattern, Failure> {
+    let acts = [EventAct::BecomesBlocked, EventAct::BecomesBlockedByCreature];
+    let many = ["byGrouping", "bySize"];
+    let size = blocked.by_size.as_deref();
+    let other = blocked.by.as_ref().map(|other| (&**other, "by"));
     tiers(trigger, None, Err(unbound()), || {
-        if let Some(other) = &blocked.by
-            && only(trigger, &["what", "by"])
-        {
-            return Ok(
-                blocking_pair(card, &blocked.what, other)?.map(|(attacker, blocker)| {
-                    EventPattern::BlockingPair {
-                        subject: kir::BlockingSubject::Attacker,
-                        attacker,
-                        blocker,
-                    }
-                }),
-            );
-        }
-        if let Some(other) = &blocked.by
-            && only(trigger, &["what", "by", "byGrouping", "bySize"])
-        {
-            let size = blocked.by_size.as_deref();
-            return Ok(
-                opposing(card, &blocked.what, other, size)?.map(|(attacker, blockers)| {
-                    EventPattern::BecomesBlocked {
-                        attacker,
-                        blockers: Some(blockers),
-                    }
-                }),
-            );
-        }
-        if !only(trigger, &["what"]) {
-            return Ok(None);
-        }
-        Ok(Some(EventPattern::BecomesBlocked {
-            attacker: subject(card, &blocked.what)?,
-            blockers: None,
-        }))
+        meets(card, trigger, acts, &blocked.what, other, (many, size))
     })
 }
 
-/// CR 509.3e: a creature and how many of a kind it meets in one block.
-fn opposing(
+/// One side of a block: alone, once for each creature it meets, or once for
+/// "one or more" of a kind (CR 509.3e).
+fn meets(
     card: &Card<'_>,
+    trigger: &ast::Trigger,
+    [once, each]: [EventAct; 2],
     what: &ast::ObjectRef,
-    other: &ast::ObjectRef,
-    size: Option<&ast::Comparison>,
-) -> Result<Option<(Pred, kir::OpposingCreatures)>, Failure> {
-    let at_least = match size {
-        Some(size) => at_least(size, unbound)?,
-        None => 1,
+    other: Option<(&ast::ObjectRef, &str)>,
+    (many, size): ([&str; 2], Option<&ast::Comparison>),
+) -> Result<Option<EventPattern>, Failure> {
+    let Some((other, field)) = other else {
+        return match only(trigger, &["what"]) {
+            true => Ok(Some(once.of(subject(card, what)?).into())),
+            false => Ok(None),
+        };
     };
-    Ok(blocking_pair(card, what, other)?
-        .map(|(subject, creature)| (subject, kir::OpposingCreatures { creature, at_least })))
+    if only(trigger, &["what", field]) {
+        return Ok(blocking_pair(card, what, other)?
+            .map(|(subject, other)| each.of(subject).other(other).into()));
+    }
+    if !only(trigger, &["what", field, many[0], many[1]]) {
+        return Ok(None);
+    }
+    let count = size.map_or(Ok(1), |size| at_least(size, unbound))?;
+    Ok(blocking_pair(card, what, other)?.map(|(subject, other)| {
+        let event = once.of(subject).other(other);
+        event.much(Much::at_least(count)).into()
+    }))
 }
 
 /// CR 509.3b, 509.3d: "[this] blocks a [filtered] creature" (`blocks`) or
 /// "[this] becomes blocked by a [filtered] creature": once per blocking
 /// pair, each creature read as it was declared (CR 509.3f). "One or
-/// more" is one trigger for all of them ([`opposing`]).
+/// more" is one trigger for all of them ([`meets`]).
 fn blocking_pair(
     card: &Card<'_>,
     what: &ast::ObjectRef,

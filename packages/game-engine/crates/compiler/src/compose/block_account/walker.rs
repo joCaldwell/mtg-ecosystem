@@ -273,12 +273,11 @@ pub(super) fn refs(
     let mentions = event_objects
         .iter()
         .filter(|(path, role)| {
-            matches!(
-                role,
-                EventObjectRole::CastSpell
-                    | EventObjectRole::Attacked
-                    | EventObjectRole::ZoneChangeSuccessor
-            ) && paths.object(path).is_none()
+            (*role == EventObjectRole::ZoneChangeSuccessor
+                || paths.happened_to(path, *role, |event| {
+                    printed_events::of_spell(event) || printed_events::attacks(event)
+                }))
+                && paths.object(path).is_none()
         })
         .map(|(path, role)| {
             (

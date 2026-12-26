@@ -1,6 +1,7 @@
 //! Source-text integrity normalization, matching parser revision 327b3360.
 //! This never interprets an ability or discards a source clause.
 use super::{Failure, invalid};
+use mtg_oracle_ast::printed::EditSelfNameForm;
 use regex::Regex;
 use std::{
     collections::BTreeMap,
@@ -23,7 +24,7 @@ fn normalize_punctuation(text: &str) -> String {
         .replace('–', "—")
 }
 fn normalize_self_names(text: &str, name: &str, type_line: &str) -> String {
-    fn replace(text: &str, name: &str, short: bool) -> String {
+    fn replace(text: &str, name: &str, short: Option<&EditSelfNameForm>) -> String {
         if name.is_empty() {
             return text.into();
         }
@@ -55,7 +56,10 @@ fn normalize_self_names(text: &str, name: &str, type_line: &str) -> String {
                 continue;
             }
             let literal = lower.ends_with("named ");
-            if short {
+            if let Some(form) = short {
+                // A longer name that starts alike belongs to something else.
+                let longer =
+                    *form == EditSelfNameForm::FirstWord && regex(r"^ \p{Lu}").is_match(after);
                 let guarded = regex(
                     r#"(?i)\b(?:named|partner\s+with|a|an|another|each|every|all|other)\s+"?$"#,
                 )
@@ -74,7 +78,7 @@ fn normalize_self_names(text: &str, name: &str, type_line: &str) -> String {
                             && !label.contains(['.', ',', ':', ';', '{'])
                             && label.split_whitespace().count() <= 4
                     });
-                if guarded || label {
+                if guarded || longer || label {
                     continue;
                 }
             }
@@ -89,35 +93,14 @@ fn normalize_self_names(text: &str, name: &str, type_line: &str) -> String {
         result.push_str(&text[copied..]);
         result
     }
-    let mut text = replace(text, name, false);
+    let mut text = replace(text, name, None);
     if let Some(rest) = name.strip_prefix("The ") {
-        text = replace(&text, &format!("the {rest}"), false);
+        text = replace(&text, &format!("the {rest}"), None);
     }
-    let types = type_line.split('—').next().unwrap_or(type_line);
-    let subtypes = type_line.split_once('—').map_or("", |(_, s)| s);
-    let legendary_character = types.split_whitespace().any(|s| s == "Legendary")
-        && types
-            .split_whitespace()
-            .any(|s| matches!(s, "Creature" | "Planeswalker"));
-    let short = if let Some((short, _)) = name.split_once(',') {
-        Some(short.trim())
-    } else if types.split_whitespace().any(|s| s == "Planeswalker") {
-        name.split_whitespace()
-            .next()
-            .filter(|p| *p != name && subtypes.split_whitespace().any(|s| s == *p))
-    } else if legendary_character {
-        [name.find(" and the "), name.find(" the "), name.find(" of ")].into_iter().flatten().min().map(|i| &name[..i]).or_else(|| {
-            let first = name.split_whitespace().next()?;
-            let subject = regex(&format!(r"\b(?:When|Whenever) {} (?:enters|attacks|dies|leaves|blocks|deals|becomes|is|transforms|or|and)\b", regex::escape(first)));
-            (name.contains(' ') && first.chars().next().is_some_and(char::is_uppercase) && !subtypes.split_whitespace().any(|s| s == first) && subject.is_match(&text)).then_some(first)
-        })
-    } else {
-        None
-    };
-    if let Some(short) = short {
-        text = replace(&text, short, true);
+    for (short, form) in short_names(name, type_line) {
+        text = replace(&text, &short, Some(&form));
     }
-    if legendary_character {
+    if legendary_character(type_parts(type_line).0) {
         text = text
             .split('\n')
             .map(pronouns)
@@ -125,6 +108,98 @@ fn normalize_self_names(text: &str, name: &str, type_line: &str) -> String {
             .join("\n");
     }
     text
+}
+
+/// The card types and the subtypes a type line prints.
+pub(super) fn type_parts(type_line: &str) -> (&str, &str) {
+    static SPLIT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"—|\s-\s").expect("type separator"));
+    let mut parts = SPLIT.split(type_line);
+    (parts.next().unwrap_or(""), parts.next().unwrap_or(""))
+}
+
+pub(super) fn legendary_character(types: &str) -> bool {
+    let has = |word| types.split_whitespace().any(|t| t == word);
+    has("Legendary") && (has("Creature") || has("Planeswalker"))
+}
+
+/// Every shortened spelling of a name (CR 201.5c), longest first, as the
+/// parser's `shortNameForms`.
+pub(super) fn short_names(name: &str, type_line: &str) -> Vec<(String, EditSelfNameForm)> {
+    use EditSelfNameForm::*;
+    let before_comma = (name.split_once(','))
+        .map(|(before, _)| before.trim())
+        .filter(|before| !before.is_empty());
+    let mut short: Vec<_> = before_comma
+        .map(|before| (before.to_owned(), BeforeComma))
+        .into_iter()
+        .collect();
+    let mut words = before_comma.unwrap_or(name).split(' ');
+    let first = words.next().unwrap_or("");
+    let later: Vec<_> = words.collect();
+    let (types, subtypes) = type_parts(type_line);
+    if types.split_whitespace().any(|t| t == "Planeswalker") {
+        if before_comma.is_none()
+            && !later.is_empty()
+            && subtypes.split_whitespace().any(|t| t == first)
+        {
+            short.push((first.to_owned(), PlaneswalkerSubtype));
+        }
+        return short;
+    }
+    if !legendary_character(types) {
+        return short;
+    }
+    let epithet = regex(r"^(.+?) (?:and the|the|of) .");
+    if let Some(epithet) = epithet.captures(name).filter(|_| before_comma.is_none()) {
+        return vec![(epithet[1].to_owned(), BeforeEpithet)];
+    }
+    let capital = |word: &str| word.starts_with(char::is_uppercase);
+    if !capital(first) || first == "The" {
+        return short;
+    }
+    if later.len() > 1 {
+        let titled = later.iter().filter(|word| capital(word));
+        short.extend(titled.map(|word| (format!("{first} {word}"), FirstWord)));
+    }
+    if before_comma.is_none() && !later.is_empty() && !rules_word(first) {
+        short.push((first.to_owned(), FirstWord));
+    }
+    short
+}
+
+/// Words of the rules themselves, which a name's first word alone never replaces.
+/// The parser knows more of them; a word missing here only refuses the card.
+fn rules_word(word: &str) -> bool {
+    object_word(&word.to_lowercase())
+        || matches!(
+            word,
+            "Legendary" | "Basic" | "Snow" | "World" | "White" | "Blue" | "Black" | "Red" | "Green"
+        )
+        || NORMALIZATION_SUBTYPES.split('|').any(|s| s == word)
+}
+
+/// A card type or a class of object.
+fn object_word(word: &str) -> bool {
+    matches!(
+        word,
+        "artifact"
+            | "battle"
+            | "creature"
+            | "enchantment"
+            | "instant"
+            | "kindred"
+            | "tribal"
+            | "land"
+            | "planeswalker"
+            | "sorcery"
+            | "permanent"
+            | "spell"
+            | "card"
+            | "token"
+            | "ability"
+            | "source"
+    )
 }
 
 fn pronouns(line: &str) -> String {
@@ -193,26 +268,10 @@ fn pronouns(line: &str) -> String {
         let contested = neuter
             || nouns.find_iter(&line[anchor..m.start()]).any(|m| {
                 let raw = m.as_str();
-                matches!(
-                    raw.to_lowercase().as_str(),
-                    "target"
-                        | "artifact"
-                        | "battle"
-                        | "creature"
-                        | "enchantment"
-                        | "instant"
-                        | "kindred"
-                        | "tribal"
-                        | "land"
-                        | "planeswalker"
-                        | "sorcery"
-                        | "permanent"
-                        | "spell"
-                        | "card"
-                        | "token"
-                        | "ability"
-                        | "source"
-                ) || NORMALIZATION_SUBTYPES.split('|').any(|s| s == raw)
+                let word = raw.to_lowercase();
+                word == "target"
+                    || object_word(&word)
+                    || NORMALIZATION_SUBTYPES.split('|').any(|s| s == raw)
             });
         let replacement = if contested {
             ["~", "~", "~'s", "~ is", "~"][role]

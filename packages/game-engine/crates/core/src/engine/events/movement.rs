@@ -450,8 +450,9 @@ fn settle_arrival(
     }
     // CR 400.7, 613.7d/m: only the final destination earns a time.
     // The new nonbattlefield object already has its owner's APNAP rank.
-    if matches!(entering.zone, Zone::Graveyard { .. })
-        && ability_layers::graveyard_grantor(txn.physical_definition(previous.card)?)
+    if ability_layers::public_zone(entering.zone).is_some()
+        && entering.exiled_face_down.is_none()
+        && ability_layers::public_grantor(txn.physical_definition(previous.card)?, entering.zone)
     {
         let boundary = movement.member_time.or_else(|| {
             movement

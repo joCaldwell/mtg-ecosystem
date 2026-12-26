@@ -1,5 +1,6 @@
-//! Event bindings (captured objects, players, and amounts) and reflexive payment witnesses.
-use super::{TriggerEventWitness, frozen_role};
+//! Event bindings: what an invocation keeps of its event's objects, players
+//! and amount.
+use crate::engine::deeds::{Deed, Proof};
 use crate::engine::{ObjectBefore, ObjectId, PlayerId, Quantity, RulesTxn, Zone, publish};
 use crate::query::{PlayerView, player_in};
 use mtg_contracts::kir::{self, EventAmountRole, EventObjectRole, EventPattern};
@@ -33,22 +34,6 @@ pub(super) struct EventObjectBinding {
     /// permanent became.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) others: Vec<ObjectId>,
-}
-
-pub(super) struct EventObjectEvidence<'a> {
-    pub(super) id: ObjectId,
-    pub(super) zone: Zone,
-    pub(super) facts: Option<&'a ObjectBefore>,
-}
-
-impl<'a> From<&'a ObjectBefore> for EventObjectEvidence<'a> {
-    fn from(facts: &'a ObjectBefore) -> Self {
-        Self {
-            id: facts.object,
-            zone: facts.zone,
-            facts: Some(facts),
-        }
-    }
 }
 
 impl EventObjectBinding {
@@ -86,22 +71,6 @@ impl EventObjectBinding {
     }
 }
 
-/// The names an event gives the object it happened to, the first it has.
-pub(super) const OWN_ROLES: [EventObjectRole; 12] = [
-    EventObjectRole::Entered,
-    EventObjectRole::Died,
-    EventObjectRole::LeftBattlefield,
-    EventObjectRole::CastSpell,
-    EventObjectRole::ManaProducer,
-    EventObjectRole::AbilitySource,
-    EventObjectRole::Sacrificed,
-    EventObjectRole::TurnedFaceUp,
-    EventObjectRole::Transformed,
-    EventObjectRole::Attacked,
-    EventObjectRole::DealtDamage,
-    EventObjectRole::Damaged,
-];
-
 impl EventBinding {
     /// The event a replacement or prevention effect changed (CR 614.6), as
     /// its body reads it.
@@ -123,19 +92,18 @@ impl EventBinding {
         }
     }
 
-    /// CR 603.2c: either event of "attacks or blocks" happened to one object,
-    /// which is kept once, under the event's own name for it.
     pub(super) fn row(&self, role: EventObjectRole) -> Option<&EventObjectBinding> {
-        self.objects.get(&role).or_else(|| {
-            (role == EventObjectRole::Subject)
-                .then(|| OWN_ROLES.iter().find_map(|own| self.objects.get(own)))
-                .flatten()
-        })
+        self.objects.get(&role)
+    }
+
+    /// CR 508.3d: the attackers its text counts.
+    pub(in crate::engine) fn attackers(&self) -> &[ObjectId] {
+        &self.attackers
     }
 
     /// The object a replaced move made of the permanent that left.
     pub(in crate::engine) fn bind_successor(&mut self, facts: ObjectBefore, others: Vec<ObjectId>) {
-        if (self.objects).contains_key(&EventObjectRole::LeftBattlefield) {
+        if (self.objects).contains_key(&EventObjectRole::Subject) {
             let row = EventObjectBinding::of(facts, others);
             self.objects
                 .insert(EventObjectRole::ZoneChangeSuccessor, row);
@@ -156,7 +124,7 @@ impl EventBinding {
     /// counted by the trigger and any merged permanent's other successors.
     pub(in crate::engine) fn named_sources<'a>(
         &'a self,
-        witness: &'a TriggerEventWitness,
+        deed: &'a Deed,
     ) -> impl Iterator<Item = (ObjectId, Option<&'a ObjectBefore>)> {
         self.objects
             .values()
@@ -166,7 +134,7 @@ impl EventBinding {
                     .map(move |id| (id, (id == facts.object).then_some(facts)))
             })
             .chain(self.attackers.iter().map(|&id| (id, None)))
-            .chain(witness.grouped_sources())
+            .chain(deed.grouped_sources())
     }
 
     pub(in crate::engine) fn all_facts(&self) -> impl Iterator<Item = &ObjectBefore> {
@@ -176,73 +144,42 @@ impl EventBinding {
             .map(|facts| &**facts)
     }
 
-    pub(in crate::engine) fn from_witness(
-        witness: &TriggerEventWitness,
-        pattern: Option<&EventPattern>,
-        observers: &RulesTxn,
+    /// What an invocation keeps of `deed`, whose observers read `game`.
+    pub(in crate::engine) fn of(
+        deed: &Deed,
+        game: &RulesTxn,
         after: &RulesTxn,
         departed: &[ObjectBefore],
     ) -> Result<Self, String> {
         let mut binding = Self::default();
-        let group_source = witness.grouped_damage_source(pattern)?;
         for role in EventObjectRole::ALL {
-            let Some(evidence) = witness.binding_evidence(role, group_source) else {
+            let Some(named) = deed.object(role) else {
                 continue;
             };
-            let facts = match evidence.facts {
+            let facts = match named.facts {
                 Some(facts) => facts.clone(),
                 // CR 603.6a: an object's new appearance exists only after
                 // the event, even in a pass that looks back for the card.
-                None if matches!(
-                    role,
-                    EventObjectRole::ZoneChangeSuccessor | EventObjectRole::Entered
-                ) =>
-                {
-                    after.object_before(evidence.id)?
+                None if role == EventObjectRole::ZoneChangeSuccessor => {
+                    after.object_before(named.id)?
                 }
                 // CR 608.2h: an object the event already moved (a paid
                 // sacrifice) is read as it last existed.
-                None => match departed.iter().find(|fact| fact.object == evidence.id) {
+                None => match departed.iter().find(|fact| fact.object == named.id) {
                     Some(facts) => facts.clone(),
-                    None => observers.object_before(evidence.id)?,
+                    None => game.object_before(named.id)?,
                 },
             };
             // CR 406.3a: a face-down exiled card is a hidden object, never a successor.
             if role == EventObjectRole::ZoneChangeSuccessor && facts.exiled_face_down.is_some() {
                 continue;
             }
-            binding.objects.insert(
-                role,
-                EventObjectBinding::of(facts, witness.other_successors(role)),
-            );
+            let row = EventObjectBinding::of(facts, deed.others(role));
+            binding.objects.insert(role, row);
         }
-        binding.players = witness.player_bindings(binding.frozen_controller(witness));
-        binding.amounts = witness.amount_bindings();
+        binding.players = deed.players();
+        binding.amounts = amounts(deed);
         Ok(binding)
-    }
-
-    /// CR 603.2: a relation printed in the trigger freezes its player.
-    pub(super) fn frozen_controller(&self, witness: &TriggerEventWitness) -> Option<PlayerId> {
-        self.controller_object(witness)
-            .map(|facts| facts.controller)
-    }
-
-    pub(super) fn controller_object<'a>(
-        &'a self,
-        witness: &'a TriggerEventWitness,
-    ) -> Option<&'a ObjectBefore> {
-        use EventObjectRole as Role;
-        let role = match witness {
-            TriggerEventWitness::ZoneChange { .. } if witness.dies() => Role::Died,
-            TriggerEventWitness::ZoneChange { .. } if witness.leaves() => Role::LeftBattlefield,
-            TriggerEventWitness::ZoneChange { .. } | TriggerEventWitness::TokenEntered { .. } => {
-                Role::Entered
-            }
-            TriggerEventWitness::PermanentLeftGame { .. } => Role::LeftBattlefield,
-            TriggerEventWitness::ManaProduced { .. } => Role::ManaProducer,
-            _ => return witness.bound_facts(),
-        };
-        self.row(role).map(|row| row.facts.as_ref())
     }
 
     pub(in crate::engine) fn players(&self) -> &BTreeMap<kir::EventPlayerRole, PlayerId> {
@@ -257,17 +194,15 @@ impl EventBinding {
         self.amounts.get(&role)
     }
 
-    pub(super) fn valid_amounts(
+    fn valid_amounts(
         &self,
-        witness: &TriggerEventWitness,
+        deed: &Deed,
         pattern: Option<&EventPattern>,
         controller: PlayerView,
     ) -> bool {
         // CR 603.2c: the attackers that matched are some of those declared.
         // Accepted-input replay re-derives which.
-        if let (TriggerEventWitness::AttackDeclared { attackers, .. }, Some(pattern)) =
-            (witness, pattern)
-        {
+        if let (Proof::Declaration { attackers, .. }, Some(pattern)) = (&deed.proof, pattern) {
             let mut declared = attackers.iter().map(|row| row.attacker.object);
             let counted = !self.attackers.is_empty()
                 && self
@@ -283,8 +218,8 @@ impl EventBinding {
         if !self.attackers.is_empty() {
             return false;
         }
-        let (Some(change), Some(pattern)) = (witness.shared_counter_change(), pattern) else {
-            return self.amounts == witness.amount_bindings();
+        let (Some(change), Some(pattern)) = (deed.shared_placement(), pattern) else {
+            return self.amounts == amounts(deed);
         };
         let Some(actual) = self.role_amount(EventAmountRole::Occurrence) else {
             return false;
@@ -293,23 +228,24 @@ impl EventBinding {
         // The history identifies the positive placers and the whole delta.
         // Each represented placer contributed at least one counter. Exact
         // shares are re-derived from the applications in accepted-input replay.
-        pattern.alternatives().any(|event| match event {
-            EventPattern::CountersChanged { counter, by, .. }
-                if counter.named().is_none_or(|kind| *kind == change.counter) =>
-            {
-                let named = |player: &PlayerId| {
-                    (by.as_ref()).is_none_or(|who| player_in(who, Some(*player), controller))
-                };
-                let matched = change.placed_by.iter().filter(|p| named(p)).count();
-                let unmatched = change.placed_by.len() - matched;
-                if unmatched == 0 {
-                    return *actual == total;
-                }
-                let mut maximum = total.clone();
-                maximum.subtract(&Quantity::from(unmatched as i64));
-                matched > 0 && *actual >= Quantity::from(matched as i64) && *actual <= maximum
+        pattern.happenings().any(|one| {
+            let Some((counter, _)) = one.counters() else {
+                return false;
+            };
+            if counter.named().is_some_and(|kind| *kind != change.counter) {
+                return false;
             }
-            _ => false,
+            let named = |player: &PlayerId| {
+                (one.who.as_ref()).is_none_or(|who| player_in(who, Some(*player), controller))
+            };
+            let matched = change.placed_by.iter().filter(|p| named(p)).count();
+            let unmatched = change.placed_by.len() - matched;
+            if unmatched == 0 {
+                return *actual == total;
+            }
+            let mut maximum = total.clone();
+            maximum.subtract(&Quantity::from(unmatched as i64));
+            matched > 0 && *actual >= Quantity::from(matched as i64) && *actual <= maximum
         })
     }
 
@@ -328,10 +264,11 @@ impl EventBinding {
     /// CR 701.54a: likewise the permanent an action chose, as chosen.
     pub(in crate::engine) fn departure_facts(
         &self,
+        deed: &Deed,
         role: EventObjectRole,
     ) -> Option<&ObjectBefore> {
         let facts = self.row(role)?.facts.as_ref();
-        (frozen_role(role) && facts.zone == Zone::Battlefield && facts.phased_out.is_none())
+        (deed.keeps(role) && facts.zone == Zone::Battlefield && facts.phased_out.is_none())
             .then_some(facts)
     }
 
@@ -411,7 +348,7 @@ impl EventBinding {
     }
 
     /// Who controlled the event's object then.
-    pub(in crate::engine) fn controller_at_match(&self, role: EventObjectRole) -> Option<PlayerId> {
+    pub(in crate::engine) fn controller_then(&self, role: EventObjectRole) -> Option<PlayerId> {
         self.row(role).map(|row| row.facts.controller)
     }
 
@@ -478,33 +415,22 @@ impl EventBinding {
             .collect()
     }
 
-    pub(in crate::engine) fn reads_departure(
-        &self,
-        witness: &TriggerEventWitness,
-        facts: &ObjectBefore,
-    ) -> bool {
-        self.objects
-            .iter()
-            .any(|(role, row)| Self::tracks_departure(witness, *role, row, facts))
+    pub(in crate::engine) fn reads_departure(&self, deed: &Deed, facts: &ObjectBefore) -> bool {
+        (self.objects.iter()).any(|(role, row)| Self::tracks_departure(deed, *role, row, facts))
     }
 
-    pub(super) fn tracks_departure(
-        witness: &TriggerEventWitness,
+    fn tracks_departure(
+        deed: &Deed,
         role: EventObjectRole,
         row: &EventObjectBinding,
         facts: &ObjectBefore,
     ) -> bool {
-        row.departs(facts)
-            && (!witness.looks_back() || role == EventObjectRole::ZoneChangeSuccessor)
+        row.departs(facts) && (!deed.looks_back() || role == EventObjectRole::ZoneChangeSuccessor)
     }
 
-    pub(in crate::engine) fn refresh(
-        &mut self,
-        witness: &TriggerEventWitness,
-        facts: &ObjectBefore,
-    ) {
+    pub(in crate::engine) fn refresh(&mut self, deed: &Deed, facts: &ObjectBefore) {
         for (role, row) in &mut self.objects {
-            if Self::tracks_departure(witness, *role, row, facts) {
+            if Self::tracks_departure(deed, *role, row, facts) {
                 row.last_known = Some(Box::new(facts.clone()));
             }
         }
@@ -513,12 +439,12 @@ impl EventBinding {
     pub(super) fn validate(
         &self,
         game: &RulesTxn,
-        witness: &TriggerEventWitness,
+        deed: &Deed,
         pattern: Option<&EventPattern>,
         controller: PlayerView,
     ) -> Result<(), String> {
-        if self.players != witness.player_bindings(self.frozen_controller(witness))
-            || !self.valid_amounts(witness, pattern, controller)
+        if self.players != deed.players()
+            || !self.valid_amounts(deed, pattern, controller)
             || self
                 .players
                 .values()
@@ -526,23 +452,18 @@ impl EventBinding {
         {
             return Err("invalid triggered event binding".into());
         }
-        let group_source = witness.grouped_damage_source(pattern)?;
         for role in EventObjectRole::ALL {
-            let (row, evidence) = (
-                self.objects.get(&role),
-                witness.binding_evidence(role, group_source),
-            );
-            let (row, evidence) = match (row, evidence) {
+            let (row, named) = match (self.objects.get(&role), deed.object(role)) {
                 (None, None) => continue,
-                (Some(row), Some(evidence)) => (row, evidence),
+                (Some(row), Some(named)) => (row, named),
                 _ => return Err("invalid triggered event object roles".into()),
             };
             let facts = &row.facts;
             game.validate_fact_identity(facts)?;
-            if facts.object != evidence.id
-                || facts.zone != evidence.zone
-                || row.others != witness.other_successors(role)
-                || evidence
+            if facts.object != named.id
+                || facts.zone != named.zone
+                || row.others != deed.others(role)
+                || named
                     .facts
                     .is_some_and(|expected| expected != facts.as_ref())
                 || game
@@ -557,7 +478,7 @@ impl EventBinding {
                 return Err("invalid triggered event object facts".into());
             }
             if let Some(last) = &row.last_known {
-                if !Self::tracks_departure(witness, role, row, last)
+                if !Self::tracks_departure(deed, role, row, last)
                     || last.owner != facts.owner
                     || last.default_controller != facts.default_controller
                 {
@@ -585,4 +506,12 @@ impl EventBinding {
         }
         Ok(())
     }
+}
+
+/// CR 603.2, 608.2h: the number the event carried ("that much"). How many
+/// attackers were declared counts only those the text means.
+fn amounts(deed: &Deed) -> BTreeMap<EventAmountRole, Quantity> {
+    (deed.much.iter())
+        .map(|much| (EventAmountRole::Occurrence, much.clone()))
+        .collect()
 }

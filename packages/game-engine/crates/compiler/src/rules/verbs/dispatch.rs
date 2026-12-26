@@ -268,7 +268,7 @@ fn lower_add_mana(
     s: &ast::Effect,
     e: &ast::EffectAddMana,
 ) -> Result<Instruction, Failure> {
-    if !cx.event.supplies_object(kir::EventObjectRole::ManaProducer) {
+    if !cx.event.is(kir::EventAct::TapsForMana) {
         return lower_resolving_mana(cx, s, e);
     }
     let bound = |colors| {
@@ -291,7 +291,7 @@ fn lower_add_mana(
                     || !matches!(
                         referent::resolve(cx, &what.what),
                         Ok(Ref::EventObject {
-                            role: kir::EventObjectRole::ManaProducer
+                            role: kir::EventObjectRole::Subject
                         })
                     )
                 {
@@ -329,7 +329,7 @@ fn lower_add_mana(
                 if matches!(
                     referent::resolve(cx, &controller.of)?,
                     Ref::EventObject {
-                        role: kir::EventObjectRole::ManaProducer
+                        role: kir::EventObjectRole::Subject
                     }
                 ) =>
             {

@@ -437,7 +437,7 @@ fn quoted_trigger(
             ast::AbilityNode::Object(ast::ObjectRef::SelfObject(_)) => {
                 named.get_or_insert("grantor_subject");
             }
-            ast::AbilityNode::Object(ast::ObjectRef::Variant29(_)) => {
+            ast::AbilityNode::Object(ast::ObjectRef::Variant28(_)) => {
                 named.get_or_insert("attachment");
             }
             _ => {}

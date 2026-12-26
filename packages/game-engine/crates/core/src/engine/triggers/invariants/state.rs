@@ -1,30 +1,21 @@
 //! Pending-trigger, stack-entry, and placement-frame restore invariants.
-use super::occurrences::{
-    CheckedOccurrence, check_trigger_occurrence, validate_trigger_occurrence,
-};
+use super::occurrences::{check_trigger_occurrence, validate_trigger_occurrence};
 use super::validate_trigger_grantor;
 use crate::engine::triggers::{
-    EffectiveTriggerAbility, PendingTrigger, TriggerEventWitness, TriggerId, TriggerOccurrences,
-    order_reads,
+    Deed, EffectiveTriggerAbility, PendingTrigger, TriggerId, TriggerOccurrences, order_reads,
 };
 use crate::engine::{
     Frame, ResolutionTriggerKey, RulesTxn, StackInstance, StackKind, chosen_cost,
     copiable_identity, publish,
 };
 use crate::query::PlayerView;
+use mtg_contracts::kir::EventAct;
 use std::collections::BTreeSet;
 
 pub(super) fn validate_trigger_entry(
     txn: &RulesTxn,
     entry: &StackInstance,
 ) -> Result<Option<TriggerId>, String> {
-    check_trigger_entry(txn, entry).map(|checked| checked.map(|(id, _)| id))
-}
-
-fn check_trigger_entry(
-    txn: &RulesTxn,
-    entry: &StackInstance,
-) -> Result<Option<(TriggerId, CheckedOccurrence)>, String> {
     let StackKind::Triggered {
         ability,
         grantor,
@@ -32,7 +23,7 @@ fn check_trigger_entry(
         source_handles,
         trigger_id,
         event,
-        witness,
+        deed,
         match_condition,
         binding,
         repeat: _,
@@ -51,7 +42,7 @@ fn check_trigger_entry(
     let mut instance = entry.trigger_instance().ok_or("missing trigger instance")?;
     instance.controller = controller;
     instance.validate_binding(txn, *enchanted_player)?;
-    if is_immediate_trigger(txn, entry.source_key, *ability, witness)? {
+    if is_immediate_trigger(txn, entry.source_key, *ability, deed)? {
         return Err("snapshot immediate mana trigger on stack".into());
     }
     validate_trigger_grantor(txn, *ability, grantor.as_deref())?;
@@ -62,23 +53,20 @@ fn check_trigger_entry(
             controller,
             *trigger_id,
             event,
-            witness,
+            deed,
         )?;
-        if !txn.has_definition(*ability)?
-            && (entry.death_controller.is_some() || !binding.handle_roles().is_empty())
-        {
+        if !txn.has_definition(*ability)? && !binding.handle_roles().is_empty() {
             return Err("resolution trigger has intrinsic event facts".into());
         }
     }
     if instance.validate_noncard_trigger(txn)? {
-        let occurrence = check_trigger_occurrence(txn, event, witness, entry.source, *ability);
+        let occurs = check_trigger_occurrence(txn, event, deed, entry.source, *ability);
         if entry.source.is_some()
             || entry.source_facts.is_some()
             || !source_handles.is_empty()
             || txn
                 .validate_match_condition(&instance, match_condition.as_ref())
                 .is_err()
-            || entry.death_controller.is_some()
             || entry.source_transforms != 0
             || entry.source_key.is_some()
             || (matches!(ability, EffectiveTriggerAbility::Rule { .. })
@@ -87,12 +75,11 @@ fn check_trigger_entry(
             || (entry.payment.paid.as_ref() != Some(&entry.payment.total)
                 && (entry.payment.paid.is_some() || txn.program_for(entry)?.targets.is_empty()))
             || trigger_id.0 >= txn.state.rules.next_trigger_id
+            || !occurs
         {
             return Err("snapshot source-independent trigger invariant".into());
         }
-        return occurrence
-            .map(|checked| Some((*trigger_id, checked)))
-            .ok_or_else(|| "snapshot source-independent trigger invariant".into());
+        return Ok(Some(*trigger_id));
     }
     txn.validate_trigger_source(
         entry.source_id()?,
@@ -117,33 +104,27 @@ fn check_trigger_entry(
                     .map(|facts| facts.kept().players())
                     .unwrap_or_default(),
             },
-            entry.death_controller,
-            (
-                witness,
-                &binding.handle_roles(),
-                entry.source_facts.as_ref(),
-            ),
+            (deed, &binding.handle_roles(), entry.source_facts.as_ref()),
         )?;
     }
-    let checked = check_trigger_occurrence(txn, event, witness, entry.source, *ability)
-        .ok_or("snapshot triggered invocation invariant")?;
-    if trigger_id.0 >= txn.state.rules.next_trigger_id
+    if !check_trigger_occurrence(txn, event, deed, entry.source, *ability)
+        || trigger_id.0 >= txn.state.rules.next_trigger_id
         || entry.source_facts.is_none()
         || !entry.payment.total.is_zero()
     {
         return Err("snapshot triggered invocation invariant".into());
     }
     txn.validate_match_condition(&instance, match_condition.as_ref())?;
-    Ok(Some((*trigger_id, checked)))
+    Ok(Some(*trigger_id))
 }
 
 fn is_immediate_trigger(
     txn: &RulesTxn,
     key: Option<copiable_identity::ValuesKey>,
     ability: EffectiveTriggerAbility,
-    witness: &TriggerEventWitness,
+    deed: &Deed,
 ) -> Result<bool, String> {
-    if !matches!(witness, TriggerEventWitness::ManaProduced { .. }) {
+    if !deed.is(EventAct::TapsForMana) {
         return Ok(false);
     }
     Ok(txn
@@ -185,7 +166,7 @@ pub(super) fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
         .iter()
         .chain(txn.state.rules.detached.values())
     {
-        let Some((id, checked)) = check_trigger_entry(txn, entry)? else {
+        let Some(id) = validate_trigger_entry(txn, entry)? else {
             if entry.copy_of.is_some() && entry.kind.is_spell() {
                 return Err("snapshot copy of a spell records an ability's controller".into());
             }
@@ -205,7 +186,7 @@ pub(super) fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
         if let StackKind::Triggered {
             ability,
             event,
-            witness,
+            deed,
             repeat,
             ..
         } = &entry.kind
@@ -215,7 +196,7 @@ pub(super) fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
                 entry.source,
                 entry.source_key,
                 *ability,
-                (event, witness, checked, *repeat),
+                (event, deed, *repeat),
                 &mut occurrences,
             )?;
         }
@@ -226,13 +207,13 @@ pub(super) fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
             StackKind::Triggered {
                 ability,
                 event,
-                witness,
+                deed,
                 binding,
                 ..
             } => order_reads::OrderReads::capture(
                 txn,
                 (*ability, entry.source, entry.source_key),
-                (event, witness, binding),
+                (event, deed, binding),
             )?
             .into_event(),
             _ => chosen_cost::payment_reads(txn, entry)?
@@ -244,27 +225,25 @@ pub(super) fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_pending_trigger<'a>(
+fn validate_pending_trigger(
     txn: &RulesTxn,
-    trigger: &'a PendingTrigger,
+    trigger: &PendingTrigger,
     immediate: bool,
     ids: &mut BTreeSet<TriggerId>,
-    occurrences: &mut TriggerOccurrences<'a>,
+    occurrences: &mut TriggerOccurrences,
 ) -> Result<(), String> {
     let instance = trigger.instance();
     instance.validate_binding(txn, trigger.enchanted_player)?;
     validate_trigger_grantor(txn, trigger.ability, trigger.grantor.as_deref())?;
-    let checked = check_trigger_occurrence(
+    if !check_trigger_occurrence(
         txn,
         &trigger.event,
-        &trigger.witness,
+        &trigger.deed,
         trigger.source,
         trigger.ability,
-    )
-    .ok_or("snapshot pending trigger identity invariant")?;
-    if (!immediate && !txn.is_live(trigger.controller))
+    ) || (!immediate && !txn.is_live(trigger.controller))
         || immediate
-            != is_immediate_trigger(txn, trigger.source_key, trigger.ability, &trigger.witness)?
+            != is_immediate_trigger(txn, trigger.source_key, trigger.ability, &trigger.deed)?
         || trigger.id.0 >= txn.state.rules.next_trigger_id
         || !ids.insert(trigger.id)
     {
@@ -277,11 +256,9 @@ fn validate_pending_trigger<'a>(
             trigger.controller,
             trigger.id,
             &trigger.event,
-            &trigger.witness,
+            &trigger.deed,
         )?;
-        if !txn.has_definition(trigger.ability)?
-            && (trigger.death_controller.is_some() || !trigger.binding.handle_roles().is_empty())
-        {
+        if !txn.has_definition(trigger.ability)? && !trigger.binding.handle_roles().is_empty() {
             return Err("resolution trigger has intrinsic event facts".into());
         }
     }
@@ -290,7 +267,6 @@ fn validate_pending_trigger<'a>(
             || trigger.source_facts.is_some()
             || !trigger.source_handles.is_empty()
             || trigger.source_key.is_some()
-            || trigger.death_controller.is_some()
             || txn
                 .validate_match_condition(&instance, trigger.match_condition.as_ref())
                 .is_err()
@@ -321,9 +297,8 @@ fn validate_pending_trigger<'a>(
                         .map(|facts| facts.kept().players())
                         .unwrap_or_default(),
                 },
-                trigger.death_controller,
                 (
-                    &trigger.witness,
+                    &trigger.deed,
                     &trigger.binding.handle_roles(),
                     trigger.source_facts.as_ref(),
                 ),
@@ -337,7 +312,7 @@ fn validate_pending_trigger<'a>(
         trigger.source,
         trigger.source_key,
         trigger.ability,
-        (&trigger.event, &trigger.witness, checked, trigger.repeat),
+        (&trigger.event, &trigger.deed, trigger.repeat),
         occurrences,
     )
 }

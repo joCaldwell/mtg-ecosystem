@@ -245,8 +245,8 @@ impl Walk<'_, '_> {
                 SetExpr::One {
                     object: Ref::EventObject { role },
                 } => {
-                    *role == EventObjectRole::Entered
-                        && (self.env.event).is_some_and(|e| *e == EventPattern::self_enters())
+                    *role == EventObjectRole::Subject
+                        && (self.env.event).is_some_and(EventPattern::enters_itself)
                 }
                 _ => false,
             };

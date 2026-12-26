@@ -55,6 +55,13 @@ export function parseStaticBasePt(c: Cursor): { power: Amount; toughness: Amount
   });
 }
 
+/** The rest of a "with" list that base power and toughness opens: "4/4 and
+ * lifelink", "8/8, flying, and first strike". The new description has these
+ * abilities for as long as the change lasts (CR 613.1f). */
+export function parseAbilitiesAfterStats(c: Cursor, parseAbilities: AbilityParser): GainedAbility[] | null {
+  return c.attempt(c => c.punct(',') || c.word('and') !== null ? parseAbilities(c) : null);
+}
+
 /** "[~'s power is equal to N] and its toughness is equal to that number
  * plus 1": one characteristic-defining ability with two values (CR 604.3,
  * 613.4a). "That number" is the power value stated in the same sentence, so
@@ -122,6 +129,7 @@ export function parseCharacteristicModifiers(c: Cursor, what: ObjectRef, parseAb
     let chosenSubtype: NonNullable<TypeChange['chosenSubtype']>['choice'] | undefined;
     let stats: { power: Amount; toughness: Amount } | undefined;
     let abilities: GainedAbility[] | undefined;
+    let abilitiesAt: [number, number] | undefined;
     const earlyStats = c.attempt(c => {
       const power = c.number();
       if (power === null || !c.punct('/')) return null;
@@ -184,7 +192,9 @@ export function parseCharacteristicModifiers(c: Cursor, what: ObjectRef, parseAb
       const pt = parseStaticBasePt(c);
       if (pt) {
         stats = pt;
-        abilities = c.attempt(c => c.words('and', 'has') ? parseAbilities(c) : null) ?? undefined;
+        const at = c.pos;
+        abilities = c.attempt(c => c.words('and', 'has') ? parseAbilities(c) : null) ?? parseAbilitiesAfterStats(c, parseAbilities) ?? undefined;
+        if (abilities) abilitiesAt = [at, c.pos];
       } else {
         abilities = parseAbilities(c) ?? undefined;
         if (!abilities) return null;
@@ -251,7 +261,8 @@ export function parseCharacteristicModifiers(c: Cursor, what: ObjectRef, parseAb
     if (colors) modifiers.push({ modifier: 'colors', operation: addColors ? 'add' : 'set', colors });
     if (stats) modifiers.push({ modifier: 'base-pt', ...stats,
       ...(stats.power.amount !== 'fixed' || stats.toughness.amount !== 'fixed' ? { valueScope: 'each-affected-object' as const } : {}) });
-    if (abilities) modifiers.push({ modifier: 'abilities', abilities });
+    // Beside stats the abilities own only their words, not the whole phrase.
+    if (abilities) modifiers.push(abilitiesAt ? c.mark({ modifier: 'abilities', abilities }, ...abilitiesAt) : { modifier: 'abilities', abilities });
     if (othersLost?.abilities) modifiers.push(c.mark({
       modifier: 'lose-abilities', removal: { removal: 'all-other', than: 'abilities-granted-by-this-effect' },
     }, removalAt, removalEnd));

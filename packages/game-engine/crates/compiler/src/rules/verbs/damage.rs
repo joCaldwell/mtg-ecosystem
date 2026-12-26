@@ -41,10 +41,11 @@ pub(super) fn replacement(
     };
     let object = referent::resolve(cx, &test.what)?;
     if test.time.is_none()
+        || !cx.event.is(kir::EventAct::Sacrifices)
         || !matches!(
             object,
             Ref::EventObject {
-                role: kir::EventObjectRole::Sacrificed
+                role: kir::EventObjectRole::Subject
             }
         )
     {

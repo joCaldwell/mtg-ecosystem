@@ -75,7 +75,7 @@ pub(super) fn tempt(cx: &StepCx<'_>) -> Instruction {
         node: Node::Perform {
             actor: acting.id(),
             participant: Ref::controller(cx.context),
-            action: kir::KeywordAction::Tempt,
+            action: kir::EventAct::Tempts,
             body: Box::new(choose),
         },
     }

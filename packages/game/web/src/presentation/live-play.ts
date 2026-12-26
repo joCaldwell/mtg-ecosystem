@@ -1,7 +1,7 @@
 import { allByName, byName, lowLife, seatAim, seatDeck, seatName } from './seat-names.ts';
 import type { PrintedCard, SeatResume } from '@multiverse/game-server-sdk';
 import { attachedKind, attackedBadge, attackedShort, blockedBadge, blockingBadge, commanderDamageBadge, commanderShort, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exiledMark, faceDownAbilityMarks, handBadge, markBadges, PLAYER_MARKS, playerKeywordBadge, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
-import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayLink, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
+import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayLink, PlayLinkGroup, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import { byOther, isRegeneration, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
 import { COLOR_WORDS, cardTypes, counters, faceOf, facesOf, grantLines, landTypeMark, limitedAbilities, LOST_ABILITIES, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
 import { manaPool, unasked } from '../mana/cost.ts';
@@ -138,6 +138,7 @@ export function livePlayModel(read: SeatResume, cards: readonly PrintedCard[], i
     // 103.6) keep the opening layout, so answering or waiting on another
     // seat never shows the table between two opening choices.
     ...(view.setup ? { handReveal: 'full' as const } : {}),
+    ...(card.linkedCards.length ? { linkedCards: card.linkedCards } : {}),
     ...(effects.length ? { effects } : {}),
     ...(damageToCome(read.state.observation) ? { blocks: view.combat.flatMap(({ attacker, blockers }) => blockers.map((blocker) => ({ blocker, attacker }))) } : {}),
   });
@@ -225,6 +226,51 @@ function buildGraveyards(view: View, byHandle: ReadonlyMap<string, VisibleObject
   return graveyards;
 }
 
+/** CR 406.3, 708.5. Use only public faces, even for a player allowed a private look.
+ * Both previews and Effects read this one index, never a neighbour's links. */
+function publicLinks(view: View, byHandle: ReadonlyMap<string, VisibleObject>, printed: Printings,
+  images: CardImages, tones: ReadonlyMap<number, number>, name: (player: number) => string) {
+  const links = new Map<string, PlayLink[]>(), groups = new Map<string, PlayLinkGroup>();
+  const describe = (to: VisibleObject, kind: PlayLink['kind']): PlayLink => {
+    const pile = to.zone.zone === 'exile', seat = pile ? to.owner : to.controller, mine = seat === view.viewer;
+    const face = to.face_down ? { name: 'Face-down card' } : faceOf(to, printed, images);
+    return {
+      id: to.handle, kind, face, faceDown: !!to.face_down,
+      ...(!mine ? { player: { id: seatHandle(seat), name: name(seat), tone: tones.get(seat) ?? 0 } } : {}),
+      ...(!pile && to.owner !== seat ? { owner: to.owner === view.viewer ? 'You own it' : name(to.owner) + ' owns it' } : {}),
+      place: pile ? mine ? 'Your exile pile' : 'Exile' : mine ? 'Your battlefield' : 'Battlefield',
+    };
+  };
+  const add = (id: string, link: PlayLink) => {
+    const rows = links.get(id) ?? [];
+    rows.push(link);
+    links.set(id, rows);
+  };
+  for (const row of view.links ?? []) {
+    const from = byHandle.get(row.from), to = byHandle.get(row.to);
+    const pair = row.kind === 'paired', encoded = row.kind === 'encoded', until = row.kind === 'until_source_leaves';
+    if (!from || !to || to.zone.zone !== 'battlefield' || from.zone.zone !== (pair ? 'battlefield' : 'exile')) continue;
+    const host = describe(to, pair ? 'Paired with' : encoded ? 'Encoded on' : 'Exiled by');
+    const other = describe(from, pair ? 'Paired with' : encoded ? 'Encoded' : 'Exiled');
+    const safe = !from.face_down && !to.face_down;
+    const lines = safe ? row.gives.map(line => {
+      const giver = line.by === row.from ? other : host;
+      return pair ? giver.face.name + ' — ' + line.text : line.text;
+    }).join(' ') : '';
+    const subject = from.face_down ? 'the face-down card' : other.face.name;
+    const returnText = until ? 'When this ' + (to.face_down ? 'permanent' : to.characteristics?.kind ?? 'permanent') + ' leaves the battlefield, ' + subject + ' returns.' : '';
+    const reverse = { ...host, ...(lines || returnText ? { consequence: lines || returnText } : {}) };
+    const forward = { ...other, ...(until ? { duration: 'until this leaves the battlefield' } : {}), ...(lines ? { consequence: lines } : {}) };
+    add(row.from, reverse);
+    add(row.to, forward);
+    const key = JSON.stringify([to.handle, row.kind, from.owner, lines]);
+    const group = groups.get(key) ?? { host, others: [] };
+    group.others.push(forward);
+    groups.set(key, group);
+  }
+  return { links, linkedCards: [...groups.values()] };
+}
+
 function createCardBuilder({ view, byHandle, printed, images, tones, name, blocksBegun = false }: {
   view: View;
   byHandle: ReadonlyMap<string, VisibleObject>;
@@ -240,32 +286,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, block
     const cards = object.merged?.length ? object.merged.map((part) => part.oracle_id) : object.token || object.copied_oracle_id ? [] : [object.oracle_id];
     return view.commanders.find((c) => cards.includes(c.oracle_id) && c.history.owner === object.owner);
   };
-  // CR 607.2a, 610.3: the view identifies both ends and says whether
-  // the card comes back. Keep only the public face, even in a private pile.
-  const links = new Map<string, PlayLink[]>();
-  const link = (from: VisibleObject, to: VisibleObject, relation: Pick<PlayLink, 'kind' | 'duration' | 'consequence'>) => {
-    const pile = to.zone.zone === 'exile', seat = pile ? to.owner : to.controller, mine = seat === view.viewer;
-    const { name: title, image, fallbackImage } = faceOf(to, printed, images);
-    const face = { name: title, ...(image ? { image } : {}), ...(fallbackImage ? { fallbackImage } : {}) };
-    const rows = links.get(from.handle) ?? [];
-    rows.push({
-      id: to.handle, face, faceDown: !!to.face_down, ...relation,
-      ...(!mine ? { player: { id: seatHandle(seat), name: name(seat), tone: tones.get(seat) ?? 0 } } : {}),
-      place: pile ? mine ? 'Your exile pile' : 'Exile' : mine ? 'Your battlefield' : 'Battlefield',
-    });
-    links.set(from.handle, rows);
-    return title;
-  };
-  for (const card of view.objects) {
-    const source = card.exiled_by && byHandle.get(card.exiled_by);
-    if (!source || source.zone.zone !== 'battlefield' || card.zone.zone !== 'exile') continue;
-    const until = card.exiled_until_it_leaves;
-    const title = link(source, card, { kind: 'Exiled', ...(until ? { duration: 'until this leaves the battlefield' } : {}) });
-    const subject = card.face_down ? 'the face-down card' : title;
-    link(card, source, { kind: 'Exiled by', ...(until ? {
-      consequence: `When this ${source.characteristics?.kind ?? 'permanent'} leaves the battlefield, ${subject} returns.`,
-    } : {}) });
-  }
+  const { links, linkedCards } = publicLinks(view, byHandle, printed, images, tones, name);
   const attacks = new Map(view.combat.map((attack) => [attack.attacker, attack]));
   // Each blocker by the attackers it blocks (CR 509.1).
   const blocking = new Map<string, string[]>();
@@ -429,7 +450,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, block
         label: `Attached to ${name(object.attached_player)}`, tone: tones.get(object.attached_player) ?? 0, ...attachedKind(object.characteristics?.subtypes ?? []) } } : {}),
     };
   };
-  return card;
+  return Object.assign(card, { linkedCards });
 }
 
 /** Graveyards and exile are public (CR 404.2, 406.3); library cards show only

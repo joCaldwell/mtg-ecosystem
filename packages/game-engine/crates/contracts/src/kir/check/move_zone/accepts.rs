@@ -3,8 +3,8 @@
 use super::super::{KirError, Tiers, Walk, unaudited, union_shape};
 use super::origin::{At, CROSS_ZONE, Named, Origin, Whose};
 use crate::kir::{
-    Change, Context, Destination, EntryFace, EventObjectRole, EventPattern, LibraryOrder,
-    LibraryPlace, Past, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr,
+    Change, Context, Destination, EntryFace, EventAct, EventObjectRole, LibraryOrder, LibraryPlace,
+    Past, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr,
 };
 
 /// The place of a [`Destination`], without how the cards arrive there.
@@ -556,7 +556,7 @@ impl Walk<'_, '_> {
                 Named::Event => {
                     triggered
                         && matches!(from.object, Some(Ref::EventObject { role })
-                        if *role == EventObjectRole::Damaged
+                        if self.damaged(*role)
                             || self.env.event.is_some_and(|event| {
                                 event.supplies_battlefield_object(*role)
                             }))
@@ -636,9 +636,7 @@ impl Walk<'_, '_> {
             // if no card moves. A death's card is where it went.
             Place::Shuffled => match from.named {
                 Named::Filter => from.whole || from.at != At::Hand,
-                Named::Became => {
-                    triggered && self.event_is(|event| matches!(event, EventPattern::Dies { .. }))
-                }
+                Named::Became => triggered && self.event_is(|event| event.act == EventAct::Dies),
                 _ => from.at != At::StackOrBattlefield && from.at != At::Unproven,
             },
             // CR 401.7: a spell or permanent goes to its owner's library.
@@ -676,9 +674,9 @@ impl Walk<'_, '_> {
                     })
                     && self.event_is(|event| {
                         matches!(
-                            event,
-                            EventPattern::Dies { .. } | EventPattern::LeavesBattlefield { .. }
-                        )
+                            event.act,
+                            EventAct::Dies | EventAct::Leaves | EventAct::LeavesWithoutDying
+                        ) && event.together.is_none()
                     })
             }
             // CR 110.2a, 603.7c: under the owner of that same object;
@@ -732,9 +730,12 @@ impl Walk<'_, '_> {
     fn watches_source(&self) -> bool {
         self.env.context == Context::Triggered
             && self.env.event.is_some_and(|event| {
-                *event == EventPattern::self_enters()
-                    || matches!(event, EventPattern::CountersChanged { object, occurs: crate::kir::CounterOccurrence::Reaching(_), .. }
-                        if *object == Pred::source())
+                event.enters_itself()
+                    || event.happening().is_some_and(|one| {
+                        one.counters().is_some()
+                            && one.reaches().is_some()
+                            && *one.thing() == Pred::source()
+                    })
             })
     }
 }

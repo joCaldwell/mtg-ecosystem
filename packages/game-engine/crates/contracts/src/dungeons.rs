@@ -106,15 +106,11 @@ fn room(
             modal: None,
             functioning_zone: FunctioningZone::Command,
             condition: TriggerCondition::Event {
-                pattern: EventPattern::KeywordAction {
-                    subject: ActionSubject::Player(you()),
-                    action: KeywordAction::Venture,
-                },
+                pattern: EventAct::Ventures.by(you()).into(),
                 intervening_if: None,
                 match_if: None,
                 once_each_turn: false,
                 action_once_each_turn: false,
-                turn: None,
             },
             program,
         },

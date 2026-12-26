@@ -90,8 +90,6 @@ fn sync_visible_object_in_place(
         faces,
         merged,
         face_down,
-        exiled_by,
-        exiled_until_it_leaves,
         exile_permission,
         phased_out,
         choices,
@@ -134,7 +132,6 @@ fn sync_visible_object_in_place(
         tapped,
     } = new;
     target.face_down = *face_down;
-    target.exiled_until_it_leaves = *exiled_until_it_leaves;
     target.exile_permission = *exile_permission;
     target.phased_out = *phased_out;
     target.printed_abilities_lost = *printed_abilities_lost;
@@ -164,9 +161,6 @@ fn sync_visible_object_in_place(
     }
     if old.merged != *merged {
         target.merged.clone_from(merged);
-    }
-    if old.exiled_by != *exiled_by {
-        target.exiled_by = exiled_by.as_ref().map(ObjectHandle::from);
     }
     if old.choices != *choices {
         target.choices.clone_from(choices);
@@ -363,6 +357,7 @@ impl StoredPermittedView {
                 votes,
                 emblems,
                 combat,
+                links,
                 viewer,
                 active,
                 turn_owner,
@@ -402,6 +397,9 @@ impl StoredPermittedView {
                     .cloned()
                     .map(|e| e.map_handle(|h| EffectHandle::from(&h)))
                     .collect();
+            }
+            if *links != ob.links {
+                target.links = links.iter().cloned().map(|a| a.convert()).collect();
             }
             if *combat != ob.combat {
                 target.combat = combat.iter().cloned().map(|a| a.convert()).collect();

@@ -201,7 +201,7 @@ pub(super) fn dread(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
     let once = Node::Perform {
         actor: actor.id(),
         participant,
-        action: kir::KeywordAction::ManifestDread,
+        action: kir::EventAct::ManifestsDread,
         body: Box::new(look),
     };
     Ok(Instruction::Kernel {

@@ -555,7 +555,7 @@ pub(super) fn connive(
         let once = Node::Perform {
             actor,
             participant: object,
-            action: kir::KeywordAction::Connive,
+            action: kir::EventAct::Connives,
             body: Box::new(body),
         };
         each_in_turn(group, once)
@@ -908,12 +908,8 @@ pub(super) fn earthbend(
         }])
     };
     let gone = EventPattern::AnyOf {
-        first: Box::new(EventPattern::Dies { object: it() }),
-        second: Box::new(EventPattern::LeavesBattlefield {
-            object: it(),
-            without_dying: false,
-            to: Some(kir::HistoryZone::Exile),
-        }),
+        first: Box::new(kir::EventAct::Dies.of(it()).into()),
+        second: Box::new((kir::EventAct::Leaves.of(it()).to(kir::HistoryZone::Exile)).into()),
     };
     let back = Verb::Move {
         what: SetExpr::One {

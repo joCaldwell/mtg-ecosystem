@@ -4,28 +4,29 @@
 use super::{
     RulesTxn,
     combat::{Attacker, DamageRecipient},
+    deeds::{AttackDestination, DeclaredAttacker, Deed},
     events::ObjectBefore,
     frame::Frame,
     state::{AttachmentHost, ObjectId, PaidPermanent, RulesTables},
-    triggers::{self, AttackDestination, DeclaredAttacker, TriggerEventWitness},
+    triggers,
 };
 use crate::query::Attacked;
 use std::collections::BTreeSet;
 
 /// The event of every trigger that hasn't finished resolving.
-fn live_witnesses(rules: &RulesTables) -> impl Iterator<Item = &TriggerEventWitness> {
+fn live_deeds(rules: &RulesTables) -> impl Iterator<Item = &Deed> {
     let entries = rules.stack.iter().chain(rules.detached.values());
     rules
         .pending_triggers
         .iter()
-        .map(|trigger| &trigger.witness)
-        .chain(entries.filter_map(|entry| entry.trigger_witness()))
+        .map(|trigger| &trigger.deed)
+        .chain(entries.filter_map(|entry| entry.trigger_deed()))
         .chain(
             rules
                 .resolution_triggers
                 .values()
                 .flatten()
-                .filter_map(|row| row.live_witness()),
+                .filter_map(|row| row.live_deed()),
         )
 }
 
@@ -33,14 +34,9 @@ fn live_witnesses(rules: &RulesTables) -> impl Iterator<Item = &TriggerEventWitn
 /// ability, or by a trigger that might copy the spell.
 pub(super) fn declarations(rules: &RulesTables) -> impl Iterator<Item = &super::cast::Declaration> {
     let entries = rules.stack.iter().chain(rules.detached.values());
-    entries
-        .map(|entry| &entry.declaration)
-        .chain(live_witnesses(rules).filter_map(|witness| match witness {
-            TriggerEventWitness::SpellCast { cast } => {
-                Some(&cast.announcement.as_ref()?.declaration)
-            }
-            _ => None,
-        }))
+    entries.map(|entry| &entry.declaration).chain(
+        live_deeds(rules).filter_map(|deed| Some(&deed.cast()?.announcement.as_ref()?.declaration)),
+    )
 }
 
 fn payments(rules: &RulesTables) -> impl Iterator<Item = ObjectId> {
@@ -60,12 +56,8 @@ impl super::cast::Declaration {
 /// CR 508.6, 608.2h: the creatures of each attack declaration an unresolved
 /// trigger may still read.
 fn declared_attackers(rules: &RulesTables) -> impl Iterator<Item = ObjectId> {
-    live_witnesses(rules)
-        .filter_map(|witness| match witness {
-            TriggerEventWitness::AttackDeclared { attackers, .. } => Some(attackers),
-            _ => None,
-        })
-        .flatten()
+    live_deeds(rules)
+        .flat_map(Deed::attackers)
         .map(|row| row.attacker.object)
 }
 

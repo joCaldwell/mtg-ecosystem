@@ -428,7 +428,7 @@ pub(in crate::kir) const COPY_CARD: VerbSignature = VerbSignature {
     slots: &[
         OperandSlot {
             field: "what",
-            accepts: &[OperandClass::StepResult],
+            accepts: &[OperandClass::StepResult, OperandClass::Grantor],
             quantity: None,
             absent: Absent::SkipVerb,
         },

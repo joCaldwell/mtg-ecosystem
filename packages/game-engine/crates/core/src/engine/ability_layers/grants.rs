@@ -107,6 +107,44 @@ pub(in crate::engine) enum GrantedBy {
     },
 }
 
+/// CR 113.7a. The grant may have ended, but its recorded face must
+/// have granted this very ability from the recorded zone.
+pub(in crate::engine) fn grant_zone(
+    txn: &RulesTxn,
+    grant: GrantKey,
+    facts: &ObjectBefore,
+    key: Option<copiable_identity::ValuesKey>,
+) -> bool {
+    if matches!(facts.zone, Zone::Battlefield) {
+        return true;
+    }
+    let GrantKey::Static {
+        grantor,
+        static_ability,
+        change,
+        inner: None,
+    } = grant
+    else {
+        return false;
+    };
+    if grantor != facts.object || facts.zone != Zone::Exile {
+        return false;
+    }
+    let Ok(d) = txn.physical_definition(grantor.card) else {
+        return false;
+    };
+    if key.is_some_and(|k| {
+        !txn.face_definition(k)
+            .is_ok_and(|other| other.oracle_id == d.oracle_id)
+    }) {
+        return false;
+    }
+    let Some(s) = d.static_abilities.get(static_ability as usize) else {
+        return false;
+    };
+    matches!(changes_of(s).get(change as usize),Some(Change::GrantAbility{ability:GrantedAbility::Triggered(a)}) if s.grants_from_exile(d,&a.program))
+}
+
 impl GrantedBy {
     /// What granted `grant` in `game`. A trigger reads the game it matched
     /// in: a look-back trigger's effect can end with its event (CR 603.10a,
@@ -151,7 +189,7 @@ impl GrantedBy {
         self.grants(grant)
             && match (self, grant) {
                 (Self::Object { facts }, _) => {
-                    facts.zone == Zone::Battlefield && txn.validate_fact_identity(facts).is_ok()
+                    grant_zone(txn, grant, facts, None) && txn.validate_fact_identity(facts).is_ok()
                 }
                 (
                     Self::Effect { installers, .. },

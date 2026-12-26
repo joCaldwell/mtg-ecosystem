@@ -69,10 +69,13 @@ impl RulesTxn {
 }
 
 fn indexed_static_source(txn: &RulesTxn, object: &Object) -> bool {
-    if matches!(object.zone, Zone::Graveyard { .. }) {
+    if let Some(zone) = ability_layers::public_zone(object.zone) {
+        if object.exiled_face_down.is_some() {
+            return false;
+        }
         return txn
             .physical_definition(object.id.card)
-            .is_ok_and(ability_layers::graveyard_static);
+            .is_ok_and(|d| ability_layers::public_static(d, zone));
     }
     // The type change of being bestowed or reconfigured applies like a
     // static's.
@@ -83,10 +86,13 @@ fn indexed_static_source(txn: &RulesTxn, object: &Object) -> bool {
                 .is_ok_and(|definition| definition.static_abilities.is_empty()))
 }
 fn has_other_core_static(txn: &RulesTxn, object: &Object) -> bool {
-    if matches!(object.zone, Zone::Graveyard { .. }) {
+    if let Some(zone) = ability_layers::public_zone(object.zone) {
+        if object.exiled_face_down.is_some() {
+            return false;
+        }
         return txn
             .physical_definition(object.id.card)
-            .map_or(true, ability_layers::graveyard_static);
+            .map_or(true, |d| ability_layers::public_static(d, zone));
     }
     if !object.present_on_battlefield() {
         return false;
@@ -266,21 +272,13 @@ fn static_source_index(txn: &RulesTxn) -> &[CardId] {
                     .is_some_and(|object| txn.indexed_static_source(object))
             })
             .collect();
-        let mut has_grave = false;
-        for gy in txn.state.rules.graveyards.iter() {
-            for id in gy {
-                if let Some(object) = txn.state.rules.objects.get(&id.card)
-                    && object.id == *id
-                    && txn.indexed_static_source(object)
-                {
-                    sources.push(id.card);
-                    has_grave = true;
-                }
-            }
-        }
-        if has_grave {
+        let battlefield = sources.len();
+        sources.extend(txn.state.rules.objects.values().filter_map(|o| {
+            (ability_layers::public_zone(o.zone).is_some() && txn.indexed_static_source(o))
+                .then_some(o.id.card)
+        }));
+        if sources.len() != battlefield {
             sources.sort_unstable();
-            sources.dedup();
         }
         sources.into()
     })

@@ -536,7 +536,7 @@ impl Task {
         &self,
         txn: &RulesTxn,
     ) -> Result<Option<PlayerId>, String> {
-        use mtg_contracts::kir::KeywordAction;
+        use mtg_contracts::kir::EventAct;
         let (
             Node::Perform {
                 participant,
@@ -549,10 +549,10 @@ impl Task {
             return Err("missing keyword action node".into());
         };
         Ok(match (participant, action) {
-            (Ref::Controller { .. }, KeywordAction::Tempt | KeywordAction::ManifestDread) => {
+            (Ref::Controller { .. }, EventAct::Tempts | EventAct::ManifestsDread) => {
                 Some(txn.entry(txn.kernel_root()?.stack_id)?.controller)
             }
-            (who, KeywordAction::WinClash) => {
+            (who, EventAct::WinsClash) => {
                 match txn
                     .control_players(self, &mtg_contracts::kir::PlayerExpr::Is { who: *who })?[..]
                 {
@@ -560,7 +560,7 @@ impl Task {
                     _ => None,
                 }
             }
-            (target @ Ref::Target { .. }, KeywordAction::ManifestDread) => {
+            (target @ Ref::Target { .. }, EventAct::ManifestsDread) => {
                 match txn.control_players(
                     self,
                     &mtg_contracts::kir::PlayerExpr::ControllerOf { object: *target },
@@ -1353,14 +1353,14 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
 pub(in crate::engine) fn unfinished_temptations(
     txn: &RulesTxn,
 ) -> Result<BTreeSet<PlayerId>, String> {
-    use mtg_contracts::kir::KeywordAction;
+    use mtg_contracts::kir::EventAct;
     let rules = &txn.state.rules;
     let mut players = BTreeSet::new();
     for frame in rules.all_frames() {
         if let Frame::Kernel { task } = frame
             && let Stage::FinishPlayerAction { player, .. } = task.stage
             && let (Node::Perform { action, .. }, _) = txn.node_at(task)?
-            && *action == KeywordAction::Tempt
+            && *action == EventAct::Tempts
         {
             players.insert(player);
         }

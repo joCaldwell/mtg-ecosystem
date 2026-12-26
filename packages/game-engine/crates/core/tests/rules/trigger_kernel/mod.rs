@@ -1,5 +1,5 @@
 use crate::rules_kernel::rehash_json;
-use mtg_contracts::kir::{EventGroupBy, EventPattern};
+use mtg_contracts::kir::EventGroupBy;
 use mtg_core::testkit::*;
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -49,10 +49,8 @@ fn simultaneous_deaths_enters_rollback_and_overflow_trigger_collection() {
         let id = TriggerOccurrenceId::Batch(occ.id);
         let sub = |e: &Event| match e {
             Event::TriggerCollected {
-                occurrence,
-                witness,
-                ..
-            } if *occurrence == id => witness.subject(),
+                occurrence, deed, ..
+            } if *occurrence == id => deed.subject(),
             _ => None,
         };
         assert_eq!(
@@ -72,7 +70,7 @@ fn simultaneous_deaths_enters_rollback_and_overflow_trigger_collection() {
     commit(&mut g, leaf(enter.clone())).unwrap();
     let succ = g.obj(4);
     let eq_succ = |e: &Event| match e {
-        Event::TriggerCollected { witness, .. } => witness.subject().unwrap() == succ,
+        Event::TriggerCollected { deed, .. } => deed.subject().unwrap() == succ,
         _ => true,
     };
     assert!(g.trace().diagnostics().all(eq_succ) && srcs(&g) == [3, 4, 17, 29].map(CardId).into());
@@ -139,8 +137,8 @@ fn natural_pending_trigger_snapshots_reject_rehashed_provenance_forgeries() {
         |t| t["source_handles"] = json!([]),
         |t| t["event"]["batch"] = json!(999),
         |t| t["event"]["path"] = json!([99]),
-        |t| t["witness"]["movement"]["previous"]["incarnation"] = json!(99),
-        |t| t["witness"]["movement"]["destination"] = json!({"zone": "exile"}),
+        |t| t["deed"]["moved"]["change"]["previous"]["incarnation"] = json!(99),
+        |t| t["deed"]["moved"]["change"]["destination"] = json!({"zone": "exile"}),
     ];
     let snap = g.snapshot().unwrap();
     for m in muts {
@@ -157,12 +155,15 @@ fn grouped_entry_spanning_simultaneous_occurrences_restores() {
         .iter_mut()
         .find(|d| d.name == "Essence Warden")
         .unwrap();
-    let pat = Box::new(def.triggered[0].condition.event().unwrap().clone());
-    let grp = EventPattern::Grouped {
-        pattern: pat,
-        by: EventGroupBy::Event,
-    };
-    def.triggered[0].condition = TriggerCondition::on(grp);
+    let mut one = (def.triggered[0]
+        .condition
+        .event()
+        .unwrap()
+        .happening()
+        .unwrap())
+    .clone();
+    one.together = Some(EventGroupBy::Event);
+    def.triggered[0].condition = TriggerCondition::on(one.into());
     def.capabilities = def.requirements();
     let prep = witness_scenario(cat, ScenarioConfig::triggers());
     for mode in [
@@ -180,8 +181,10 @@ fn grouped_entry_spanning_simultaneous_occurrences_restores() {
         let want = [vec![0], vec![1]];
         let ok = |t: &&PendingTrigger| {
             [3, 17, 29].contains(&t.source.unwrap().card.0)
-                && matches!(&t.witness, TriggerEventWitness::Grouped { player: None, members }
-                    if members.iter().map(|m| &m.id.occurrence.path).eq(want.iter()))
+                && t.deed.whom.is_none()
+                && (t.deed.members().iter())
+                    .map(|m| &m.member.as_ref().unwrap().occurrence.path)
+                    .eq(want.iter())
         };
         assert_eq!(g.state.rules.pending_triggers.iter().filter(ok).count(), 3);
         let (rest, _) = Game::read_snapshot(prep.clone(), &g.snapshot().unwrap()).unwrap();

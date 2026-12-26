@@ -57,6 +57,14 @@ impl Walker<'_> {
         printed_ref: Option<&str>,
     ) -> Proof<()> {
         match related {
+            _ if matches!(
+                related.relation.as_ref(),
+                ast::ObjectRelation::LinkedObject(_)
+            ) && related.number == ast::ObjectRefCopyResultNumber::Plural =>
+            {
+                self.refer(path.to_owned(), bound_var(path));
+            }
+
             // CR 701.21a, 701.9a: "the sacrificed creature" or "the
             // discarded card" is the one object the block's sacrifice or
             // discard selected; CR 118.8: "the exiled card" or "the
@@ -86,17 +94,10 @@ impl Walker<'_> {
                     ([step], None)
                         if event == ast::ObjectRelationEventResultEvent::Sacrifice
                             && self.mentions.iter().any(|(name, at)| {
-                                at == *step
-                                    && matches!(
-                                        name,
-                                        Named::TriggerRole {
-                                            role: EventObjectRole::Sacrificed,
-                                            ..
-                                        }
-                                    )
+                                at == *step && *name == Named::Paid(paid_event())
                             }) =>
                     {
-                        event_object(EventObjectRole::Sacrificed)
+                        paid_event()
                     }
                     ([step], None) => {
                         if !step.starts_with("/costs/")

@@ -171,10 +171,10 @@ impl Site<'_> {
                 // CR 400.7e, 708.2a: the card, not the permanent it was.
                 Some(Ref::EventObject { role })
                     if read == Read::CardNow
-                        && role.departed()
                         && self.trigger.is_some_and(|trigger| {
-                            (trigger.roles)
-                                .supplies_object(kir::EventObjectRole::ZoneChangeSuccessor)
+                            trigger.roles.departs(role)
+                                && (trigger.roles)
+                                    .supplies_object(kir::EventObjectRole::ZoneChangeSuccessor)
                         }) =>
                 {
                     Ok(Ref::EventObject {

@@ -391,6 +391,7 @@ fn publish_actuals(
     if reconcile || durations {
         txn.reconcile_controllers()?;
     }
+    txn.settle_relations()?;
     marks::grant_automatic(txn)?;
     if reserve_per_seat {
         publish::visibility::reserve_battlefield_arrivals(txn, &battlefield)?;

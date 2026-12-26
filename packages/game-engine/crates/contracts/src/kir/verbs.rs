@@ -23,8 +23,8 @@ pub use movement::{
     LibraryOrder, LibraryPartitionDestination, LibraryPlace,
 };
 pub use rules::{
-    EventChange, MoveCause, NamedTurn, ReplacedEvent, ReplacedKind, Replacement, ReplacementUses,
-    WaitTimes, Waits,
+    EventChange, MoveCause, NamedTurn, ReplacedEvent, Replacement, ReplacementUses, WaitTimes,
+    Waits,
 };
 pub use tokens::{TokenPart, TokenSpec};
 

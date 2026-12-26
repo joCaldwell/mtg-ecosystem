@@ -74,7 +74,7 @@ const NO_OFFERS: readonly PassOffer[] = [];
  * answer by clicking (amounts, splits, sections) are forms in the bar.
  * Nothing here decides legality. */
 export function LivePlayTable({ model, view, forecast, draft, request, enabled, onIntent, status, limit, command, stops, onStopsChange, rules = NO_RULES, onRulesChange, held, onHeldChange,
-  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, mats, onMatsChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, passedSource, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, findNames, advise, pilot, back, replay, menu = [], over = null, endNote = null, company, cursor = '', ended = false, winner, beats, departed, stackFlight, casts, onCastsSeen, startHand, keptHand, onHandOrder }: {
+  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, mats, onMatsChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, passedSource, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, findNames, advise, pilot, back, replay, menu = [], over = null, endNote = null, company, cursor = '', ended = false, winner, beats, departed, stackFlight, casts, castsFolded = false, onCastsFoldedChange, onCastsSeen, startHand, keptHand, onHandOrder }: {
   readonly model: LiveTableModel;
   readonly view: View;
   /** The view's rows on what combat damage will do, by attacked player. */
@@ -172,8 +172,11 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   /** How long a new object travels to the stack, in ms. */
   readonly stackFlight: number;
   /** What the bots cast, listed beside the hand. */
-  readonly casts?: PlayCasts | null | undefined;
-  /** The viewer acted on their own turn, or put the list away. */
+  readonly casts?: Pick<PlayCasts, 'groups'> | null | undefined;
+  /** That list folded to its title line; the host keeps the choice. */
+  readonly castsFolded?: boolean;
+  readonly onCastsFoldedChange?: ((folded: boolean) => void) | undefined;
+  /** The viewer acted on their own turn. */
   readonly onCastsSeen?: (() => void) | undefined;
   /** The opening hand's card names, in the order the viewer had them. */
   readonly startHand?: readonly string[] | undefined;
@@ -520,7 +523,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   // The stack replays each view's events (design E); the rest follows the
   // latest view. An ended game shows its final board at once: automated
   // seats can queue turns of beats after the viewer is out.
-  const beat = useStackBeats({ scope, manualRevision: layout.manualRevision, board: panorama ? `panorama:${panorama.seats.join(',')}` : focus, trail: beats?.trail ?? NO_TRAIL, stackAt: beats?.stackAt ?? (() => null), view, tones,
+  const beat = useStackBeats({ scope, manualRevision: layout.manualRevision, board: panorama ? `panorama:${model.player.out ? 'out:' : ''}${panorama.seats.join(',')}` : focus, trail: beats?.trail ?? NO_TRAIL, stackAt: beats?.stackAt ?? (() => null), view, tones,
     speed: beats?.speed ?? 'instant', until: beats?.until, finished: over !== null,
     atOnce: !!beats?.liveDuringCombat || !!beats?.brief, onStackIdle: beats?.onStackIdle,
     yours: request?.player === view.viewer ? requestKey : '', objects: model.objects,
@@ -637,7 +640,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
               <TableAction tone="go" disabled={back.rematch.busy} onClick={back.rematch.join}>Rematch</TableAction>
             </> : <><TableAction tone={back.recap || (match?.sideboard && !decided) ? undefined : 'go'} onClick={back.go}>{back.label}</TableAction>{match?.sideboard && !decided ? <TableAction tone="go" onClick={match.sideboard}>Sideboard</TableAction>
               : back.recap ? <TableAction tone="go" onClick={() => back.recap?.(winner)}>View recap</TableAction> : null}</>} />
-        : band)} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} stackFlight={stackFlight} answering={answering} turn={view.turn.number} casts={casts && (replay || over === null || limit) ? { ...casts, log: drawers.logBar } : null} onCastsDismiss={onCastsSeen}
+        : band)} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} stackFlight={stackFlight} answering={answering} turn={view.turn.number} casts={casts && (replay || over === null || limit) ? { ...casts, log: drawers.logBar, fold: { folded: castsFolded, onToggle: () => onCastsFoldedChange?.(!castsFolded) } } : null}
         selected={NONE} onSelectionChange={() => {}} drawer={drawers.drawer} highlight={drawers.highlight}
         panorama={panorama} focus={focus} onFocusChange={setFocus} keepFocus={pickedHere} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
         stage={stage.buildStage(stackDecision.stage)}

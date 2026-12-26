@@ -110,9 +110,9 @@ test("a rules game's board is taken as one undo step, with the tokens it made; o
   const [a, b] = frame.zones.hand, linked = structuredClone(frame);
   linked.zones.hand = linked.zones.hand.filter((held) => held !== a && held !== b);
   linked.zones.exile.push(a!, b!);
-  linked.objects.golem!.exiled_with = { cards: [a!, b!], shown: "" };
+  linked.objects.golem!.links = { rows: [a!, b!].map(other => ({kind:"exiled",other})), shown: "", controller:0, known:true };
   t.act({ type: "board", frame: linked, made: [] });
-  const links = (["hand", "exile"] as const).map((zone) => t.act({ type: "move", ids: [a!], zone }).session.frame.objects.golem!.exiled_with?.cards);
+  const links = (["hand", "exile"] as const).map((zone) => t.act({ type: "move", ids: [a!], zone }).session.frame.objects.golem!.links?.rows.map(l=>l.other));
   assert.deepEqual(links, [[b], undefined], "a card that left exile is dropped; one exiled by hand may be anyone's");
   for (let n = 0; n < 3; n++) t.act({ type: "undo" });
   assert.deepEqual(t.act({ type: "undo" }).session.frame, before);
@@ -137,11 +137,16 @@ test("a planeswalker enters with its printed loyalty once, as does a creature tu
   const { step: _, fired: _f, revealed: _r, opening: _o, stats: _s, ...frame } = structuredClone(f()), ring = frame.zones.hand.find((card) => frame.objects[card]!.oracle_id !== "id-teferi")!;
   frame.zones.hand = frame.zones.hand.filter((card) => card !== ring);
   frame.zones.battlefield.push(ring);
+  const encoded = frame.zones.hand.pop()!;
+  frame.zones.exile.push(encoded);
+  const rows = [{ kind: "encoded" as const, other: encoded }];
+  frame.objects[ring]!.links = { rows, shown: "", controller: 1, known: false };
   Object.assign(frame.objects[ring]!, { copied: "id-teferi", tapped: true, controller: 1, control: [1] });
   t.act({ type: "board", frame, made: [] });
   assert.deepEqual(f().zones.battlefield.map((one) => loyalty(one)), [3, 5, undefined], "a kept board brings its own counters");
   const kept = structuredClone(f().objects[ring]!), copy = (oracle_id: string | null, face = 0) => t.act({ type: "copied", id: ring, oracle_id, face }).session.frame.objects[ring]!;
   assert.deepEqual([copy(null).copied, copy("id-nissa", 1).counters], [undefined, { loyalty: 3 }]);
+  assert.deepEqual(f().objects[ring]!.links?.rows, rows, "copying another permanent keeps the encoding");
   t.act({ type: "token", copy_id: ring });
   assert.partialDeepStrictEqual(f().objects[f().zones.battlefield.at(-1)!], { oracle_id: "id-nissa", face: 1, token: true }, "a copy of a copy (CR 707.3)");
   const { oracle_id, token, tapped, counters } = t.act({ type: "copied", id: ring, oracle_id: null }).session.frame.objects[ring]!;
@@ -499,6 +504,19 @@ test("a seat is marked out by hand in one undoable step: its tokens go, your per
   t.act({ type: "undo" });
   f = t.view.session.frame;
   assert.deepEqual([seat(t, 2).defeated_turn, f.objects[soldier]?.owner, f.objects[ball].controller, f.objects[hawk].attacking], [null, 2, 2, 2]);
+});
+
+test("a partner follows a new top card but not a change into a noncreature", () => {
+  const t = table(["id-squadron-hawk", "id-llanowar", "id-ball"]);
+  const [hawk, elf, ball] = field(t, "id-squadron-hawk", "id-llanowar", "id-ball");
+  const { step: _, fired: _f, revealed: _r, opening: _o, stats: _s, ...frame } = structuredClone(t.view.session.frame);
+  frame.objects[elf]!.links = { rows: [{ kind: "paired", other: ball }], controller: 0, known: false, shown: "" };
+  t.act({ type: "board", frame, made: [] });
+  const partner = () => t.view.session.frame.objects[elf]!.links?.rows[0]?.other;
+  t.act({ type: "merge", id: hawk, into: ball, over: true });
+  assert.equal(partner(), hawk);
+  for (const oracle_id of ["id-forest", null]) t.act({ type: "copied", id: hawk, oracle_id });
+  assert.equal(partner(), undefined);
 });
 
 test("merged creatures are one permanent: it keeps the host's state, each card leaves to its owner's zone, and split and undo take it apart (CR 731)", () => {

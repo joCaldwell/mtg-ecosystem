@@ -1170,6 +1170,7 @@ spelling! { LitBeTargeted: Self::BeTargeted => Some("be-targeted") }
 spelling! { LitBeforeEntry: Self::BeforeEntry => Some("before-entry") }
 spelling! { LitBeginning: Self::Beginning => Some("beginning") }
 spelling! { LitBoast: Self::Boast => Some("boast") }
+spelling! { LitBoth: Self::Both => Some("both") }
 spelling! { LitCard: Self::Card => Some("card") }
 spelling! { LitCardName: Self::CardName => Some("card-name") }
 spelling! { LitCascade: Self::Cascade => Some("cascade") }
@@ -1247,6 +1248,7 @@ spelling! { LitOriginal: Self::Original => Some("original") }
 spelling! { LitOriginalTarget: Self::OriginalTarget => Some("original-target") }
 spelling! { LitOwnPrecedingChoices: Self::OwnPrecedingChoices => Some("own-preceding-choices") }
 spelling! { LitOwner: Self::Owner => Some("owner") }
+spelling! { LitPaired: Self::Paired => Some("paired") }
 spelling! { LitParity: Self::Parity => Some("parity") }
 spelling! { LitPayCost: Self::PayCost => Some("pay-cost") }
 spelling! { LitPerMemberOccurrence: Self::PerMemberOccurrence => Some("per-member-occurrence") }
@@ -1322,7 +1324,7 @@ spelling! { ObjectRefCopyResultNumber: Self::Singular => Some("singular"), Self:
 spelling! { ObjectRefPreventionEventObjectRole: Self::Source => Some("source"), Self::Recipient => Some("recipient") }
 spelling! { ObjectRefReplacementEventObjectRole: Self::Source => Some("source"), Self::Recipient => Some("recipient"), Self::Affected => Some("affected") }
 spelling! { ObjectRefTriggerEventObjectEvent: Self::Cast => Some("cast"), Self::Activate => Some("activate"), Self::Enter => Some("enter") }
-spelling! { ObjectRefVariant29Ref: Self::Equipped => Some("equipped"), Self::Enchanted => Some("enchanted") }
+spelling! { ObjectRefVariant28Ref: Self::Equipped => Some("equipped"), Self::Enchanted => Some("enchanted") }
 spelling! { ObjectRefZoneCardsZone: Self::Hand => Some("hand"), Self::Graveyard => Some("graveyard"), Self::Library => Some("library") }
 spelling! { ObjectRelationEventResultEvent: Self::Cast => Some("cast"), Self::Reveal => Some("reveal"), Self::Sacrifice => Some("sacrifice"), Self::Discard => Some("discard"), Self::Exile => Some("exile"), Self::Mill => Some("mill"), Self::Return => Some("return"), Self::Die => Some("die"), Self::Draw => Some("draw"), Self::Destroy => Some("destroy"), Self::Tap => Some("tap"), Self::Counter => Some("counter"), Self::Choose => Some("choose"), Self::Create => Some("create"), Self::Goad => Some("goad") }
 spelling! { ObjectRelationEventResultScope: Self::Contextual => Some("contextual"), Self::ThisWay => Some("this-way") }
@@ -1453,6 +1455,7 @@ rewrite! { ObjectFilterDraftedNotInDeck, |this, path, f| { at(path, "drafter", |
 rewrite! { PropertyConstraint, |this, path, f| { at(path, "comparison", |path| this.comparison.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectFilterHeldAbility, |this, path, f| { at(path, "ability", |path| this.ability.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectFilterCounterConstraintsItem, |this, path, f| { at(path, "comparison", |path| this.comparison.rewrite(path, f))?; Ok(()) } }
+rewrite! { ObjectRelationLinkedObject, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "source", |path| this.source.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectRelationEventResult, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectRelationZoneChangeFromZoneRef, |this, path, f| { at(path, "owner", |path| this.owner.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectRelationZoneChange, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "to", |path| this.to.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; Ok(()) } }
@@ -1482,7 +1485,6 @@ rewrite! { ObjectRefTarget, |this, path, f| { at(path, "filter", |path| this.fil
 rewrite! { ObjectRefAnyTarget, |this, path, f| { at(path, "count", |path| this.count.rewrite(path, f))?; at(path, "chosenBy", |path| this.chosen_by.rewrite(path, f))?; at(path, "excluding", |path| this.excluding.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectRefTargetedBy, |this, path, f| { at(path, "source", |path| this.source.rewrite(path, f))?; at(path, "filter", |path| this.filter.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectRefRelated, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; at(path, "relation", |path| this.relation.rewrite(path, f))?; Ok(()) } }
-rewrite! { ObjectRefSoulbondPair, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectRefRest, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectRefZoneCards, |this, path, f| { at(path, "owner", |path| this.owner.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectRefCommander, |this, path, f| { at(path, "owner", |path| this.owner.rewrite(path, f))?; at(path, "count", |path| this.count.rewrite(path, f))?; Ok(()) } }
@@ -2263,11 +2265,11 @@ rewrite! { CombatDefender, |this, path, f| match this { CombatDefender::Player(m
 rewrite! { ObjectFilterOtherThan, |this, path, f| match this { ObjectFilterOtherThan::ObjectRef(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { ZoneRefOwner, |this, path, f| match this { ZoneRefOwner::PlayerRef(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { ObjectRelationZoneChangeFrom, |this, path, f| match this { ObjectRelationZoneChangeFrom::ZoneRef(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { ObjectRelation, |this, path, f| match this { ObjectRelation::EventResult(member) => member.rewrite(path, f), ObjectRelation::ZoneChange(member) => member.rewrite(path, f), ObjectRelation::LinkedExile(member) => member.rewrite(path, f), ObjectRelation::LinkedEntry(member) => member.rewrite(path, f), ObjectRelation::ReplacementExileResults(member) => member.rewrite(path, f), ObjectRelation::ExileAndSearchResults(member) => member.rewrite(path, f), ObjectRelation::GroupedSearchResults(member) => member.rewrite(path, f), ObjectRelation::GroupedRevealResults(member) => member.rewrite(path, f), ObjectRelation::CraftMaterial(member) => member.rewrite(path, f), ObjectRelation::LinkedCreation(member) => member.rewrite(path, f), ObjectRelation::CountersPut(member) => member.rewrite(path, f), ObjectRelation::Devoured(member) => member.rewrite(path, f), ObjectRelation::TappedForCost(member) => member.rewrite(path, f), } }
+rewrite! { ObjectRelation, |this, path, f| match this { ObjectRelation::LinkedObject(member) => member.rewrite(path, f), ObjectRelation::EventResult(member) => member.rewrite(path, f), ObjectRelation::ZoneChange(member) => member.rewrite(path, f), ObjectRelation::LinkedExile(member) => member.rewrite(path, f), ObjectRelation::LinkedEntry(member) => member.rewrite(path, f), ObjectRelation::ReplacementExileResults(member) => member.rewrite(path, f), ObjectRelation::ExileAndSearchResults(member) => member.rewrite(path, f), ObjectRelation::GroupedSearchResults(member) => member.rewrite(path, f), ObjectRelation::GroupedRevealResults(member) => member.rewrite(path, f), ObjectRelation::CraftMaterial(member) => member.rewrite(path, f), ObjectRelation::LinkedCreation(member) => member.rewrite(path, f), ObjectRelation::CountersPut(member) => member.rewrite(path, f), ObjectRelation::Devoured(member) => member.rewrite(path, f), ObjectRelation::TappedForCost(member) => member.rewrite(path, f), } }
 rewrite! { ObjectRefVariant, |this, path, f| match this { ObjectRefVariant::Choice(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { ObjectRefCardExtractionGroupSource, |this, path, f| match this { ObjectRefCardExtractionGroupSource::Pool(member) => member.rewrite(path, f), ObjectRefCardExtractionGroupSource::Zone(member) => member.rewrite(path, f), } }
 rewrite! { ObjectRefTargetedBySource, |this, path, f| match this { ObjectRefTargetedBySource::ObjectRef(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { ObjectRef, |this, path, f| match this { ObjectRef::SelfObject(_) => f(path, SelfReference::ObjectRef(this)), ObjectRef::ChoiceResult(member) => member.rewrite(path, f), ObjectRef::LibraryCards(member) => member.rewrite(path, f), ObjectRef::GraveyardCards(member) => member.rewrite(path, f), ObjectRef::Variant(member) => member.rewrite(path, f), ObjectRef::That(member) => member.rewrite(path, f), ObjectRef::FromPool(member) => member.rewrite(path, f), ObjectRef::CardExtractionGroup(member) => member.rewrite(path, f), ObjectRef::Target(member) => member.rewrite(path, f), ObjectRef::AnyTarget(member) => member.rewrite(path, f), ObjectRef::TargetedBy(member) => member.rewrite(path, f), ObjectRef::Related(member) => member.rewrite(path, f), ObjectRef::SoulbondPair(member) => member.rewrite(path, f), ObjectRef::Rest(member) => member.rewrite(path, f), ObjectRef::ZoneCards(member) => member.rewrite(path, f), ObjectRef::Commander(member) => member.rewrite(path, f), ObjectRef::Each(member) => member.rewrite(path, f), ObjectRef::VoteLeaders(member) => member.rewrite(path, f), ObjectRef::All(member) => member.rewrite(path, f), ObjectRef::Filter(member) => member.rewrite(path, f), ObjectRef::Extremum(member) => member.rewrite(path, f), _ => Ok(()), } }
+rewrite! { ObjectRef, |this, path, f| match this { ObjectRef::SelfObject(_) => f(path, SelfReference::ObjectRef(this)), ObjectRef::ChoiceResult(member) => member.rewrite(path, f), ObjectRef::LibraryCards(member) => member.rewrite(path, f), ObjectRef::GraveyardCards(member) => member.rewrite(path, f), ObjectRef::Variant(member) => member.rewrite(path, f), ObjectRef::That(member) => member.rewrite(path, f), ObjectRef::FromPool(member) => member.rewrite(path, f), ObjectRef::CardExtractionGroup(member) => member.rewrite(path, f), ObjectRef::Target(member) => member.rewrite(path, f), ObjectRef::AnyTarget(member) => member.rewrite(path, f), ObjectRef::TargetedBy(member) => member.rewrite(path, f), ObjectRef::Related(member) => member.rewrite(path, f), ObjectRef::Rest(member) => member.rewrite(path, f), ObjectRef::ZoneCards(member) => member.rewrite(path, f), ObjectRef::Commander(member) => member.rewrite(path, f), ObjectRef::Each(member) => member.rewrite(path, f), ObjectRef::VoteLeaders(member) => member.rewrite(path, f), ObjectRef::All(member) => member.rewrite(path, f), ObjectRef::Filter(member) => member.rewrite(path, f), ObjectRef::Extremum(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { HappenedPeriod, |this, path, f| match this { HappenedPeriod::LastTurnOf(member) => member.rewrite(path, f), HappenedPeriod::EntryOf(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { HappenedWho, |this, path, f| match this { HappenedWho::PlayerRef(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { HappenedThingObjectWhat, |this, path, f| match this { HappenedThingObjectWhat::ObjectRef(member) => member.rewrite(path, f), _ => Ok(()), } }
@@ -2996,6 +2998,17 @@ impl Visit for ObjectFilterCounterConstraintsItem {
     }
 }
 
+impl Visit for ObjectRelationLinkedObject {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Some(value) = self.period.spelling() { at(path, "period", |path| walk.scalar(path, value)); }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "source", |path| self.source.visit(path, walk));
+        if let Some(value) = self.kind.spelling() { at(path, "kind", |path| walk.scalar(path, value)); }
+        if let Some(value) = self.ends.spelling() { at(path, "ends", |path| walk.scalar(path, value)); }
+    }
+}
+
 impl Visit for ObjectRelationEventResult {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
@@ -3343,13 +3356,6 @@ impl Visit for ObjectRefRelated {
     }
 }
 
-impl Visit for ObjectRefSoulbondPair {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        at(path, "of", |path| self.of.visit(path, walk));
-    }
-}
-
 impl Visit for ObjectRefRest {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
@@ -3405,7 +3411,7 @@ impl Visit for ObjectRefFilter {
     }
 }
 
-impl Visit for ObjectRefVariant29 {
+impl Visit for ObjectRefVariant28 {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if !walk.operands { return; }
         if let Some(value) = self.r#ref.spelling() { at(path, "ref", |path| walk.scalar(path, value)); }
@@ -13096,6 +13102,7 @@ impl Visit for ObjectRelation {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         match self {
+            Self::LinkedObject(_) => { at(path, "relation", |path| walk.scalar(path, "linked-object")); }
             Self::EventResult(_) => { at(path, "relation", |path| walk.scalar(path, "event-result")); }
             Self::ZoneChange(_) => { at(path, "relation", |path| walk.scalar(path, "zone-change")); }
             Self::LinkedExile(_) => { at(path, "relation", |path| walk.scalar(path, "linked-exile")); }
@@ -13111,6 +13118,7 @@ impl Visit for ObjectRelation {
             Self::TappedForCost(_) => { at(path, "relation", |path| walk.scalar(path, "tapped-for-cost")); }
         }
         match self {
+            Self::LinkedObject(member) => member.visit(path, walk),
             Self::EventResult(member) => member.visit(path, walk),
             Self::ZoneChange(member) => member.visit(path, walk),
             Self::LinkedExile(member) => member.visit(path, walk),
@@ -13190,7 +13198,6 @@ impl Visit for ObjectRef {
             Self::AnyTarget(_) => { at(path, "ref", |path| walk.scalar(path, "any-target")); }
             Self::TargetedBy(_) => { at(path, "ref", |path| walk.scalar(path, "targeted-by")); }
             Self::Related(_) => { at(path, "ref", |path| walk.scalar(path, "related")); }
-            Self::SoulbondPair(_) => { at(path, "ref", |path| walk.scalar(path, "soulbond-pair")); }
             Self::Rest(_) => { at(path, "ref", |path| walk.scalar(path, "rest")); }
             Self::ZoneCards(_) => { at(path, "ref", |path| walk.scalar(path, "zone-cards")); }
             Self::Commander(_) => { at(path, "ref", |path| walk.scalar(path, "commander")); }
@@ -13221,7 +13228,6 @@ impl Visit for ObjectRef {
             Self::AnyTarget(member) => member.visit(path, walk),
             Self::TargetedBy(member) => member.visit(path, walk),
             Self::Related(member) => member.visit(path, walk),
-            Self::SoulbondPair(member) => member.visit(path, walk),
             Self::Rest(member) => member.visit(path, walk),
             Self::ZoneCards(member) => member.visit(path, walk),
             Self::Commander(member) => member.visit(path, walk),
@@ -13229,7 +13235,7 @@ impl Visit for ObjectRef {
             Self::VoteLeaders(member) => member.visit(path, walk),
             Self::All(member) => member.visit(path, walk),
             Self::Filter(member) => member.visit(path, walk),
-            Self::Variant29(member) => member.visit(path, walk),
+            Self::Variant28(member) => member.visit(path, walk),
             Self::Fortified(member) => member.visit(path, walk),
             Self::Extremum(member) => member.visit(path, walk),
             _ => {}

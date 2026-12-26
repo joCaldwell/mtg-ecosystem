@@ -108,7 +108,7 @@ fn distinguished(txn: &RulesTxn) -> BTreeSet<Vec<Hop>> {
                 .flat_map(|o| &o.choices)
                 .map(|row| row.lenders.as_slice()),
         )
-        .chain(rules.linked_exile.iter().map(|row| row.lenders.as_slice()))
+        .chain(rules.linked_exile.iter().map(|row| row.lenders()))
         .chain(
             rules
                 .stack

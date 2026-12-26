@@ -179,11 +179,7 @@ pub(super) fn champion(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     };
     let enters = program(vec![exile.keep(0), sacrifice]);
     let leaves = program(vec![Node::Do(Verb::ReturnFromLinkedExile)]);
-    let left = EventPattern::LeavesBattlefield {
-        object: Pred::source(),
-        without_dying: false,
-        to: None,
-    };
+    let left = kir::EventAct::Leaves.of_source();
     Ok(vec![
         Piece::Triggered(trigger_on(EventPattern::self_enters(), enters)),
         Piece::Triggered(trigger_on(left, leaves)),
@@ -594,7 +590,7 @@ fn evolve(block: u32) -> TriggeredAbility {
             },
             kir::Cond::Satisfies {
                 object: Ref::EventObject {
-                    role: kir::EventObjectRole::Entered,
+                    role: kir::EventObjectRole::Subject,
                 },
                 filter: Pred(vec![Atom::AnyOf {
                     alternatives: vec![greater(kir::Stat::Power), greater(kir::Stat::Toughness)],
@@ -603,16 +599,13 @@ fn evolve(block: u32) -> TriggeredAbility {
         ],
     });
     trigger_on_if(
-        EventPattern::Enters {
-            from: None,
-            created: false,
-            object: Pred(vec![
-                creature(),
-                Atom::ControlledBy {
-                    player: PlayerExpr::you(Context::Triggered),
-                },
-            ]),
-        },
+        (kir::EventAct::Enters.of(Pred(vec![
+            creature(),
+            Atom::ControlledBy {
+                player: PlayerExpr::you(Context::Triggered),
+            },
+        ])))
+        .into(),
         intervening,
         program,
     )
@@ -625,7 +618,7 @@ fn exploit(block: u32) -> TriggeredAbility {
     let sacrifice = Node::Perform {
         actor: 0,
         participant: kir::Ref::Source,
-        action: kir::KeywordAction::Exploit,
+        action: kir::EventAct::Exploits,
         body: Box::new(Node::Do(Verb::Sacrifice {
             player: PlayerExpr::you(Context::Triggered),
             count: Some(Amount::fixed(1)),
@@ -647,6 +640,17 @@ pub(super) fn entry_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     let intervening;
     let pattern = match i.keyword.keyword.as_str() {
+        "soulbond" => {
+            return Ok([false, true]
+                .into_iter()
+                .map(|another| {
+                    let (event, condition, choice) = Node::pair_entry(another);
+                    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+                    program.instructions.push(kernel(choice, block));
+                    Piece::Triggered(trigger_on_if(event, Some(condition), program))
+                })
+                .collect());
+        }
         // CR 702.75a, 406.3, 607.2a: "When this permanent enters, look at the
         // top N cards of your library. Exile one of them face down and put
         // the rest on the bottom of your library in a random order." The
@@ -718,7 +722,7 @@ pub(super) fn entry_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                         from: Ref::Source,
                         to: SetExpr::One {
                             object: Ref::EventObject {
-                                role: kir::EventObjectRole::Entered,
+                                role: kir::EventObjectRole::Subject,
                             },
                         },
                         counter: kir::CounterPick::Named(kir::CounterKind::PlusOnePlusOne),
@@ -727,18 +731,15 @@ pub(super) fn entry_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 )?,
                 block,
             ));
-            EventPattern::Enters {
-                from: None,
-                created: false,
-                object: Pred(vec![
-                    Atom::Type {
-                        kind: CardKind::Creature,
-                    },
-                    Atom::IsNot {
-                        object: Ref::Source,
-                    },
-                ]),
-            }
+            let other = Pred(vec![
+                Atom::Type {
+                    kind: CardKind::Creature,
+                },
+                Atom::IsNot {
+                    object: Ref::Source,
+                },
+            ]);
+            kir::EventAct::Enters.of(other).into()
         }
         // CR 702.123a-b: each instance has its own decision and fallback.
         "fabricate" => return made(fabricate(n, block)?),

@@ -222,7 +222,7 @@ fn happened_to(site: &Site<'_>, path: &str, said: &ast::Happened) -> Result<Cond
             let of = match board::named(site, &format!("{path}/what/what"), what, Read::Now)? {
                 Ref::Source => Some(None),
                 entered @ Ref::EventObject {
-                    role: kir::EventObjectRole::Entered,
+                    role: kir::EventObjectRole::Subject,
                 } => Some(Some(entered)),
                 _ => None,
             };
@@ -309,7 +309,7 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
             if site.event_pattern.is_some() && matches!(*test.who, ast::PlayerRef::You(_)) =>
         {
             Cond::Among {
-                player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
+                player: PlayerExpr::event(kir::EventPlayerRole::Other),
                 players: players::player(site, &format!("{path}/who"), &test.who)?,
             }
         }

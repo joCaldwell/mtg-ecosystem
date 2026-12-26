@@ -353,7 +353,7 @@ pub(super) fn lower_exert_block(
                     act: kir::CombatAct::Attack,
                     other: kir::CombatOther::Any,
                     says: kir::CombatSays::Optional {
-                        cost: kir::KeywordAction::Exert,
+                        cost: kir::EventAct::Exerts,
                     },
                 }],
             },

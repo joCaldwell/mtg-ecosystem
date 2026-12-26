@@ -18,9 +18,8 @@ use mtg_contracts::{
     Keyword,
     kir::{
         Amount, Atom, AttackEntry, ChoiceBy, ChoiceDomain, CombatAct, CombatOther, CombatRule,
-        CombatSays, CostN, Destination, EntryFace, FaceDownEntry, FaceTurn, KeywordAction,
-        LibraryPlace, MarkName, Node, Past, Pay, PlayerExpr, Ref, SetExpr, TokenSpec, Verb,
-        ZoneExpr,
+        CombatSays, CostN, Destination, EntryFace, EventAct, FaceDownEntry, FaceTurn, LibraryPlace,
+        MarkName, Node, Past, Pay, PlayerExpr, Ref, SetExpr, TokenSpec, Verb, ZoneExpr,
     },
 };
 
@@ -89,8 +88,8 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
         Some(Node::ForEach { body, .. })
             if let Node::Perform { action, .. } = body.unnamed()
                 && let Some(prompt) = match action {
-                    KeywordAction::Connive => Some("Choose the next creature to connive"),
-                    KeywordAction::Explore => Some("Choose the next creature to explore"),
+                    EventAct::Connives => Some("Choose the next creature to connive"),
+                    EventAct::Explores => Some("Choose the next creature to explore"),
                     _ => None,
                 } =>
         {
