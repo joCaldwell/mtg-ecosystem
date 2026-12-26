@@ -173,6 +173,13 @@ impl SeatPolicy for Scripted {
                 },
             ) => self.pay(&table, d, cost, pool, step),
             (Reason::AnnounceX, Shape::Number { min, max }) => {
+                let v = table.v();
+                let own = (v.players.iter().find(|player| player.player == v.viewer))
+                    .filter(|_| v.stack.last().is_none_or(|entry| entry.cast_complete))
+                    .and_then(|player| player.wished_amount(max.as_ref()));
+                if let Some(value) = own {
+                    return Ok(Answer::Number { value });
+                }
                 let fixed = table
                     .v()
                     .stack

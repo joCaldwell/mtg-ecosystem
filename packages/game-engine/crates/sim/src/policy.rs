@@ -827,7 +827,10 @@ impl Strategy<'_> {
             // viewer's mana can pay beyond the rest of its price.
             (Reason::AnnounceX, Shape::Number { min, max }) => {
                 let resolution = game.and_then(|game| game.quote_resolution_x(v.viewer));
+                let own = (v.players.iter().find(|player| player.player == v.viewer))
+                    .and_then(|player| player.wished_amount(max.as_ref()));
                 let planned = match resolution {
+                    Some(_) if let Some(own) = own => own,
                     Some(base) => Quantity::from(
                         self.mana_upper(v)
                             .saturating_sub(base.total().to_usize().unwrap_or(usize::MAX))

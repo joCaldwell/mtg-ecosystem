@@ -46,6 +46,19 @@ impl Walker<'_> {
         Ok(true)
     }
 
+    /// CR 107.3i, 608.2c: the last sentence before this one, in its own
+    /// sequence, that says what X is. Its X is the same number here.
+    fn defining_sentence(&self, path: &str) -> Option<String> {
+        let (list, rest) = path.rsplit_once("/effects/")?;
+        let index: usize = rest.split('/').next()?.parse().ok()?;
+        (0..index)
+            .rev()
+            .map(|index| format!("{list}/effects/{index}"))
+            .find(|at| {
+                (self.paths.sentence(at)).is_some_and(|sentence| sentence.bindings.is_some())
+            })
+    }
+
     /// Account sentence bindings, `ThatMuch`, `Amount::X`, `{X}` mana symbols
     /// and keyword-cost controller roles.
     pub(super) fn apply_bindings_and_amounts(
@@ -147,8 +160,8 @@ impl Walker<'_> {
                     ResolvedRef::Past(Past::Number(self.priced_x.clone().unwrap_or_default()))
                 }
                 (None, false, None) => {
-                    let at = self
-                        .accepted_sentence(path)
+                    let at = (self.accepted_sentence(path))
+                        .or_else(|| self.defining_sentence(path))
                         .ok_or_else(|| no("binding:x-unannounced"))?;
                     let producer = self
                         .paths

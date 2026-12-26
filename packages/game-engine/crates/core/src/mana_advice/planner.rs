@@ -270,7 +270,7 @@ impl Planner<'_> {
             .iter()
             .enumerate()
             .filter(|(index, object)| {
-                (*index != source.object_index || !source.taps && !cost.excludes_source())
+                (*index != source.object_index || !source.taps)
                     && !self.used[*index]
                     && !self.tapped[*index]
                     && !object.tapped
@@ -279,7 +279,8 @@ impl Planner<'_> {
                     && !self.reserved.contains(&&object.handle)
                     && cost.filters().any(|filter| {
                         let object = query::in_view(self.view, object);
-                        query::matches_battlefield_pred(&object, self.view.viewer, filter).is_yes()
+                        let own = *index == source.object_index;
+                        query::matches_cost_part(&object, self.view.viewer, own, filter).is_yes()
                     })
             })
             // The helper may be summoning sick. Prefer one that cannot pay a tap

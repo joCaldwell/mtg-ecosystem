@@ -331,11 +331,7 @@ fn lower_block(
     };
     let finished_early = match &ability {
         ast::Ability::ClassLevelBar(bar) => {
-            let printed =
-                costs::PrintedCosts::outer(&face.result.lines[block], &face.typed_blocks[block])?;
-            definition
-                .activated
-                .push(gated::activation(bar, printed, label)?);
+            definition.activated.push(gated::activation(bar, label)?);
             labels.activated.push(label);
             false
         }

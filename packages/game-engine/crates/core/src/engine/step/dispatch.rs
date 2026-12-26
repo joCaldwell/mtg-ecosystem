@@ -84,10 +84,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
         frame @ Frame::LegendRule { .. } => txn.legend_step(frame)?,
         frame @ Frame::RevealAsDrawn { .. } => txn.reveal_as_drawn_step(frame)?,
         Frame::UntapStep { choice } => txn.untap_step_answer(choice)?,
-        Frame::ChosenObjectCost {
-            cast,
-            counter_source,
-        } => txn.chosen_cost_step(cast, counter_source)?,
+        Frame::ChosenObjectCost { cast, taken } => txn.chosen_cost_step(cast, taken)?,
         Frame::Setup => txn.setup_step()?,
 
         Frame::AdditionalCosts { cast } => txn.bind_additional_costs(cast)?,

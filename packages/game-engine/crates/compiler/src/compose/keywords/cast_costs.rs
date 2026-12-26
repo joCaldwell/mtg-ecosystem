@@ -113,6 +113,18 @@ fn printed_keyword_mana(
     crate::ingest::activation_mana(symbols, "keyword").map_err(|_| reject())
 }
 
+/// A keyword's one price, whatever it is, with the symbols the caster
+/// announces (CR 107.3a).
+fn cast_price(keyword: &ast::KeywordInstance, line: &SourceLine) -> Result<Cost, Failure> {
+    if single_mana(keyword).is_none() {
+        return costs::keyword(keyword, line);
+    }
+    let name = &keyword.keyword;
+    let prefix = format!("{}{} ", name[..1].to_uppercase(), &name[1..]);
+    let mana = printed_keyword_mana(keyword, &prefix, &line.text)?;
+    Ok(Cost::of(Some(mana), vec![]))
+}
+
 /// CR 702.35a, 702.94a: the cost of "Madness [cost]" or "Miracle [cost]", with
 /// an {X} the card announces (CR 107.3a).
 pub(in crate::compose) fn later_cost(
@@ -120,15 +132,7 @@ pub(in crate::compose) fn later_cost(
     line: &SourceLine,
     announces_x: bool,
 ) -> Result<kir::Cost, Failure> {
-    let cost = match single_mana(keyword) {
-        Some(_) => {
-            let name = &keyword.keyword;
-            let prefix = format!("{}{} ", name[..1].to_uppercase(), &name[1..]);
-            let mana = printed_keyword_mana(keyword, &prefix, &line.text)?;
-            kir::Cost::of(Some(mana), vec![])
-        }
-        None => costs::keyword(keyword, line)?,
-    };
+    let cost = cast_price(keyword, line)?;
     if cost.mana.is_none() || cost.xs() > 0 && !announces_x {
         return Err(unsupported(
             "keyword",
@@ -313,7 +317,7 @@ pub(crate) fn escape_exile(what: &ast::ObjectRef) -> Result<(u32, kir::Things), 
     }
     let exiled = kir::Things::new(kir::Act::Exile, Pred::default(), count)
         .from(kir::CostCardZone::Graveyard)
-        .another(true);
+        .other_than_source();
     Ok((count, exiled))
 }
 
@@ -367,28 +371,7 @@ pub(in crate::compose) fn flashback(
         option.then = Some(CastDeparture::Exile);
         return Ok(opening(option, CastZone::Graveyard));
     }
-    let reject = || {
-        unsupported(
-            "keyword",
-            "keyword:flashback:compound-graveyard-cast-payment",
-        )
-    };
-    let cost = costs::keyword(keyword, line).map_err(|_| reject())?;
-    match cost.terms.as_slice() {
-        [] | [CostTerm::Life(_)] => {}
-        // Keep the existing graveyard route's fixed sacrifice domain.
-        [term] if term.things().is_some_and(|cost| {
-            matches!(cost.act, kir::Act::Sacrifice | kir::Act::Tap)
-                && !cost.excludes_source()
-                && cost.together.is_none() && matches!(cost.count(), Some(1..=10))
-                && (cost.act == kir::Act::Tap
-                    || cost.filters().all(|filter| {
-                        *filter == Pred::creatures()
-                            || matches!(filter.0.as_slice(), [Atom::Subtype { subtype }] if kir::is_basic_land_type(subtype))
-                    }))
-        }) => {}
-        _ => return Err(reject()),
-    }
+    let cost = costs::keyword(keyword, line)?;
     let mut option = cast_option(Some(CastKeyword::Flashback), CastRole::Instead, cost);
     option.then = Some(CastDeparture::Exile);
     Ok(opening(option, CastZone::Graveyard))
@@ -649,7 +632,10 @@ pub(in crate::compose) fn face_down(
     };
     let mut cost = costs::keyword_paid(keyword, Some(line))?;
     // CR 107.3a: it is announced as the card is turned face up.
-    cost.x = (cost.xs() > 0).then_some(kir::CostX::Chosen { most: None });
+    cost.x = (cost.xs() > 0).then_some(kir::CostX::Chosen {
+        least: None,
+        most: None,
+    });
     Ok(FaceDownCast { kind, cost })
 }
 
@@ -682,7 +668,7 @@ pub(in crate::compose) fn optional_cost(
         Bargain => return Err(unsupported("keyword", "keyword:bargain:printed")),
         Conspire if line.text == "Conspire" => Cost::of(None, vec![conspire()]),
         Conspire => return Err(unsupported("keyword", "keyword:conspire:printed")),
-        _ => costs::keyword(keyword, line)?,
+        _ => cast_price(keyword, line)?,
     };
     let role = CastRole::Extra {
         required: false,

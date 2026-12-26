@@ -103,22 +103,10 @@ fn own_card_zone(effects: &[ast::Sentence]) -> Option<FunctioningZone> {
 pub(super) fn activation_header(
     costs: &[ast::Cost],
     timing: SpellTiming,
-    printed: costs::PrintedCosts<'_>,
 ) -> Result<ActivatedAbility, Failure> {
-    costs::printed(costs, printed)?;
-    let waterbend = costs::waterbend(costs);
-    let costs = waterbend.as_deref().unwrap_or(costs);
-    let (mut cost, functioning_zone) = match costs::source_zone(costs)? {
-        Some(cost) => cost,
-        None => (
-            costs::announced_number(costs::activation(costs)?),
-            FunctioningZone::Battlefield,
-        ),
-    };
-    if let (true, Some(mana)) = (waterbend.is_some(), &mut cost.mana) {
-        mana.by_tapping = true;
-    }
-    Ok(header(functioning_zone, cost.into(), timing))
+    let (cost, functioning_zone) = costs::from_any_zone(costs)?;
+    let price = costs::announced_number(cost).into();
+    Ok(header(functioning_zone, price, timing))
 }
 
 fn header(

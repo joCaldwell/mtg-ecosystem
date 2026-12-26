@@ -90,15 +90,18 @@ pub(super) fn counter_rows(
     let mut next = 0;
     let mut rows = vec![];
     for term in bound {
-        let holder = match &term.term {
-            CostTerm::Counters { on: On::The(_), .. } => Some(term.subject()?),
-            CostTerm::Counters { on: On::One(_), .. } => Some(
-                *term
-                    .selected
-                    .first()
-                    .ok_or("missing counter cost subject")?,
-            ),
-            CostTerm::Player { .. } => None,
+        // What it takes counters off or puts them on, with the kinds that
+        // come off chosen permanents.
+        let holders = match &term.term {
+            CostTerm::Counters { on: On::The(_), .. } => vec![(Some(term.subject()?), None)],
+            CostTerm::Counters { put: false, .. } => (term.taken.iter())
+                .map(|row| (Some(row.object), row.kind.clone()))
+                .collect(),
+            CostTerm::Counters { .. } => {
+                let on = term.selected.first();
+                vec![(Some(*on.ok_or("missing counter cost subject")?), None)]
+            }
+            CostTerm::Player { .. } => vec![(None, None)],
             _ => continue,
         };
         // Bound terms keep the locked order; an announced removal of 0 was
@@ -121,49 +124,47 @@ pub(super) fn counter_rows(
         if announced_removal(&locked[index]) {
             continue;
         }
+        let chosen = term.term.counters_on_chosen().is_some();
+        let open = matches!(&term.term, CostTerm::Counters { kind, .. } if kind.named().is_none());
         let proposed = term.proposed(pre)?;
-        let paid = occurrences
-            .iter()
-            .find(|o| o.proposed == proposed)
-            .ok_or("missing counter cost occurrence")?;
-        let mut count = Quantity::zero();
-        for change in &paid.counter_changes {
-            let held = match (holder, &change.holder) {
-                (Some(id), CounterHolder::Object { object, .. }) => *object == id,
-                (None, CounterHolder::Player { player: p }) => *p == player,
-                _ => false,
+        for (holder, kind) in holders {
+            let own = |event: &ProposedEvent| match (event, holder) {
+                (ProposedEvent::PayCounterCost { object, .. }, Some(holder)) => *object == holder,
+                (_, holder) => holder.is_none(),
             };
-            if held {
-                let mut moved = change.delta();
-                if moved.is_negative() {
-                    let mut flipped = Quantity::zero();
-                    flipped.subtract(&moved);
-                    moved = flipped;
+            let paid = (occurrences.iter())
+                .find(|o| own(&o.proposed) && proposed.contains(&o.proposed))
+                .ok_or("missing counter cost occurrence")?;
+            let mut count = Quantity::zero();
+            for change in &paid.counter_changes {
+                let held = match (holder, &change.holder) {
+                    (Some(id), CounterHolder::Object { object, .. }) => *object == id,
+                    (None, CounterHolder::Player { player: p }) => *p == player,
+                    _ => false,
+                };
+                if held && kind.as_ref().is_none_or(|kind| change.counter == *kind) {
+                    let mut moved = change.delta();
+                    if moved.is_negative() {
+                        let mut flipped = Quantity::zero();
+                        flipped.subtract(&moved);
+                        moved = flipped;
+                    }
+                    count.add(&moved);
                 }
-                count.add(&moved);
             }
+            if count == Quantity::zero() {
+                continue;
+            }
+            rows.push(PaidCounters {
+                term: u8::try_from(index).map_err(|_| "cost term index out of range")?,
+                count,
+                kind: kind.filter(|_| open),
+                on: holder
+                    .filter(|_| chosen)
+                    .map(|id| paid_permanent(pre, id))
+                    .transpose()?,
+            });
         }
-        if count == Quantity::zero() {
-            continue;
-        }
-        let chosen = term.term.counters_on_one().is_some();
-        rows.push(PaidCounters {
-            term: u8::try_from(index).map_err(|_| "cost term index out of range")?,
-            count,
-            kind: matches!(
-                term.term,
-                CostTerm::Counters {
-                    kind: mtg_contracts::kir::CounterPick::Any,
-                    ..
-                }
-            )
-            .then(|| term.counter.clone())
-            .flatten(),
-            on: holder
-                .filter(|_| chosen)
-                .map(|id| paid_permanent(pre, id))
-                .transpose()?,
-        });
     }
     Ok(rows)
 }
@@ -223,25 +224,27 @@ pub(super) fn validate(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Stri
     }
     last_known::validate_paid(txn, &costs.waterbent)?;
     let locked = locked_terms(txn, entry)?;
-    let mut prior = None;
+    let mut prior: Option<&PaidCounters> = None;
     for row in &costs.counters {
         let term = locked
             .get(usize::from(row.term))
             .filter(|term| !announced_removal(term));
         let shape = match term {
             Some(CostTerm::Counters { on, kind, .. }) => {
-                Some((kind.named().is_none(), matches!(on, On::One(_))))
+                Some((kind.named().is_none(), !matches!(on, On::The(_))))
             }
             Some(CostTerm::Player { .. }) => Some((false, false)),
             _ => None,
         };
-        if prior.is_some_and(|prior| prior >= row.term)
+        // Only counters off chosen permanents have several rows.
+        let several = term.is_some_and(CostTerm::takes_counters);
+        if prior.is_some_and(|prior| prior.term > row.term || prior.term == row.term && !several)
             || row.count <= Quantity::zero()
             || shape != Some((row.kind.is_some(), row.on.is_some()))
         {
             return Err("invalid counter cost receipt".into());
         }
-        prior = Some(row.term);
+        prior = Some(row);
         if let Some(on) = &row.on {
             last_known::validate_paid(txn, std::slice::from_ref(on))?;
         }

@@ -13,15 +13,27 @@ impl Site<'_> {
         path: &str,
         condition: &ast::ConditionPays,
         x: Option<kir::Amount>,
+        siblings: &Siblings<'_>,
     ) -> Result<kir::Price, Failure> {
         let for_each = condition.multiplier.as_deref();
-        let mut at = Asked { site: self, path };
+        let mut at = Asked {
+            site: self,
+            path,
+            siblings: Some(siblings),
+        };
         crate::compose::costs::resolving(&mut at, &condition.cost, for_each, x.map(kir::CostX::Is))
     }
 
     /// CR 107.3c: the X of such a price, where the sentence says what it is.
     pub(super) fn asked_x(&self, path: &str, x: &ast::Amount) -> Result<kir::Amount, Failure> {
-        crate::operands::lower_number(&mut Asked { site: self, path }, x)
+        crate::operands::lower_number(
+            &mut Asked {
+                site: self,
+                path,
+                siblings: None,
+            },
+            x,
+        )
     }
 
     /// CR 118.12a: "[B] unless [player] [does A]" is "[player] may [do A].
@@ -46,7 +58,12 @@ impl Site<'_> {
                     ast::ObjectRef::Filter(_) | ast::ObjectRef::All(_)
                 ) =>
             {
-                let object = Asked { site: self, path }.object(&sacrifice.what)?;
+                let object = Asked {
+                    site: self,
+                    path,
+                    siblings: None,
+                }
+                .object(&sacrifice.what)?;
                 if object == Ref::Source {
                     return Ok(None);
                 }
@@ -237,6 +254,8 @@ pub(crate) fn asked(who: &ast::PlayerRef, context: kir::Context) -> Option<Playe
 struct Asked<'a> {
     site: &'a Site<'a>,
     path: &'a str,
+    /// The instructions before it, where a number may read them.
+    siblings: Option<&'a Siblings<'a>>,
 }
 
 impl crate::operands::Place for Asked<'_> {
@@ -259,6 +278,27 @@ impl crate::operands::Place for Asked<'_> {
     }
     fn vars(&self) -> Option<&crate::compose::vars::VarIds<'_>> {
         Some(self.site.vars)
+    }
+    /// CR 608.2h: "for each {E} paid this way".
+    fn own(&mut self, amount: &ast::Amount) -> Result<Option<kir::Amount>, Failure> {
+        let paid = |kind: &ast::AmountVariant| {
+            matches!(kind, ast::AmountVariant::EnergyPaid(paid)
+                if paid.scope == ast::ObjectRelationEventResultScope::ThisWay)
+        };
+        let (ast::Amount::Variant(kind), Some(siblings)) = (amount, self.siblings) else {
+            return Ok(None);
+        };
+        let pays = |node: &Node| crate::rules::pays_amount(node, true);
+        Ok((siblings.nodes.iter())
+            .rposition(pays)
+            .filter(|_| paid(kind))
+            .map(|step| kir::Amount::Var {
+                of: Ref::Past {
+                    of: siblings.past(step),
+                    role: kir::StepRole::Amount,
+                    side: None,
+                },
+            }))
     }
     fn count(&mut self, of: &ast::ObjectFilter) -> Result<kir::Amount, Failure> {
         if let Some(revealed) = crate::rules::card_result::revealed_count(of, self)? {

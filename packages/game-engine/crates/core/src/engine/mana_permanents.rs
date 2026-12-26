@@ -499,7 +499,7 @@ fn cost_reverses(ability: &ManaAbility) -> bool {
         CostTerm::Life(_)
         | CostTerm::Counters {
             put: false,
-            on: On::One(_),
+            on: On::One(_) | On::Among(_),
             ..
         }
         | CostTerm::Counters { put: true, .. }

@@ -133,9 +133,10 @@ impl ManaUse {
         }
         let definition = txn.stack_definition(entry)?;
         let paid = history_query::paid_options(txn, entry);
-        let mut paid: Vec<_> = (paid.iter())
-            .filter_map(|row| row.option.resolve(definition)?.keyword)
+        let options: Vec<_> = (paid.iter())
+            .filter_map(|row| row.option.resolve(definition))
             .collect();
+        let mut paid: Vec<_> = options.iter().filter_map(|option| option.keyword).collect();
         paid.extend(route_keyword(txn, source, entry)?);
         if *owed == zero_mana_cost() {
             // CR 601.2b: until the total is locked, more may be announced.
@@ -153,7 +154,11 @@ impl ManaUse {
             true => &definition.characteristics.mana_cost,
             false => owed,
         })
-        .with_x(costs::entry_symbols(txn, entry)?.x > 0 || definition.required_mana_x());
+        .with_x(
+            costs::entry_symbols(txn, entry)?.x > 0
+                || definition.required_mana_x()
+                || options.iter().any(|option| option.cost().xs() > 0),
+        );
         let spell = paid_spell(object, from, definition, paid);
         let mut use_on = Self::new(
             txn,

@@ -45,7 +45,7 @@ impl SpellPayer {
     ) -> Self {
         let route = txn.route_terms(
             definition,
-            cast.cast_from,
+            (cast.cast_from, None),
             cast.play_permission.as_ref(),
             cast.price.as_ref(),
         );
@@ -60,7 +60,8 @@ impl SpellPayer {
         let definition = txn.stack_definition(entry)?;
         let route = match entry.cast_zone() {
             Some(from) => {
-                txn.route_terms(definition, from, entry.permission(), entry.effect_price())
+                let at = (from, entry.declaration.x.as_ref());
+                txn.route_terms(definition, at, entry.permission(), entry.effect_price())
             }
             None => vec![],
         };
@@ -102,10 +103,12 @@ impl SpellPayer {
                 return Ok(false);
             }
         }
-        let placeable = |term: &CostTerm| {
-            !term.places_on_one() || !counter_term_choices(txn, self.player, term, None).is_empty()
-        };
-        Ok(option.cost().terms.iter().all(placeable) && self.times(txn, option, hand)? != Some(0))
+        for term in option.cost().terms.iter() {
+            if term.places_on_one() && !counters::payable(txn, (self.player, None), term)? {
+                return Ok(false);
+            }
+        }
+        Ok(self.times(txn, option, hand)? != Some(0))
     }
 
     /// CR 118.5, 601.2g: whether a cast, with `option` if any, leaves mana to

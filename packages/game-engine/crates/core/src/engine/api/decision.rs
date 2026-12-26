@@ -95,8 +95,8 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         | Frame::Blockers { .. }
         | Frame::DamageChoice { .. }
         | Frame::Discard { .. } => return txn.combat_request(),
-        Frame::ChosenObjectCost { counter_source, .. } => {
-            return txn.chosen_cost_request(*counter_source);
+        Frame::ChosenObjectCost { taken, .. } => {
+            return txn.chosen_cost_request(taken);
         }
         Frame::Payment {
             cast,

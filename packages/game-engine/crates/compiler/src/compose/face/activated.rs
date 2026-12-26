@@ -214,40 +214,21 @@ pub(super) fn lower_activated_block(
     definition: &mut Definition,
     labels: &mut SourceLabels,
 ) -> Result<bool, Failure> {
-    let line = &face.result.lines[block.block];
-    let printed = costs::PrintedCosts::outer(line, &face.typed_blocks[block.block])?;
     let [ast::Cost::Choice(choice)] = ability.costs.as_slice() else {
-        return lower_priced(ability, printed, face, block, definition, labels);
+        return lower_priced(ability, &ability.costs, face, block, definition, labels);
     };
     // CR 118.12b, 602.1a: "{3}, {T} or {U}, {T}: ..." does the same for either
     // cost, so its player sees one ability for each.
-    let mut rest = line.text.as_str();
     let mut early = false;
-    for (at, costs) in choice.options.iter().enumerate() {
-        let end = if at + 1 < choice.options.len() {
-            " or "
-        } else {
-            ": "
-        };
-        let mismatch = || unsupported("compose.cost", "printed cost differs from the AST");
-        let (text, after) = rest.split_once(end).ok_or_else(mismatch)?;
-        rest = after;
-        let text = format!("{text}: ");
-        let printed = costs::PrintedCosts {
-            text: &text,
-            original: costs,
-            ..printed
-        };
-        let mut ability = ability.clone();
-        ability.costs.clone_from(costs);
-        early |= lower_priced(&ability, printed, face, block, definition, labels)?;
+    for costs in &choice.options {
+        early |= lower_priced(ability, costs, face, block, definition, labels)?;
     }
     Ok(early)
 }
 
 fn lower_priced(
     ability: &ast::AbilityActivated,
-    printed_costs: costs::PrintedCosts<'_>,
+    costs: &[ast::Cost],
     face: &FaceCtx<'_>,
     block: &BlockCtx<'_>,
     definition: &mut Definition,
@@ -259,7 +240,7 @@ fn lower_priced(
     let ast::AbilityActivated {
         ability_word: word,
         restriction,
-        costs,
+        costs: _,
         effects,
         cost_modifications,
         variable_constraints,
@@ -315,7 +296,7 @@ fn lower_priced(
     let keyword = keyword.and_then(|k| KeywordAbility::named(k.as_str()));
     // The whole ability as one that uses the stack.
     let whole = |peeled: &control::Peeled<'_>| -> Result<ActivatedAbility, Failure> {
-        let header = activation_header(costs, timing, printed_costs)?;
+        let header = activation_header(costs, timing)?;
         let lower = |sentences: &[ast::Sentence]| activation(&header, sentences, idx, block.vars);
         let mut ability = lower(&peeled.sentences)?;
         let site = control::Site {
@@ -469,9 +450,6 @@ fn lower_priced(
         Some(definition.triggered.len() as u32),
     )?
     .ok_or_else(|| unsupported("mana.activation", "unproved mana production"))?;
-    if mana.cost().terms.things().is_some() {
-        costs::printed(costs, printed_costs)?;
-    }
     // CR 603.7a: the rider's delayed trigger is carried on the face at the
     // index the spend rule names.
     if let Some(rider) = spend_trigger_rider(&peeled.sentences) {
@@ -495,7 +473,7 @@ pub(super) fn lower_additional_cost_block(
     if definition.spell.is_none() {
         return Err(unsupported("additional-cost", "source"));
     }
-    let options = costs::spell_additional(ability, line, definition)?;
+    let options = costs::spell_additional(ability, definition)?;
     definition.cast_options.extend(options);
     Ok(())
 }

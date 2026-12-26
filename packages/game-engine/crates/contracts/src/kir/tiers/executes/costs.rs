@@ -1,5 +1,5 @@
 use super::cell;
-use crate::kir::{Cost, CostN, CostTerm, Things};
+use crate::kir::{Cost, CostCardZone, CostN, CostTerm, Things};
 use crate::*;
 
 /// CR 118.5, 601.2f: fixed colored and generic mana.
@@ -18,7 +18,13 @@ pub(in crate::kir) fn alternative_mana(cost: &Cost) -> bool {
 /// CR 702.37a, 702.168a: what turning a card face up can cost: mana, and what
 /// its controller can give up while they have priority.
 pub(super) fn face_up_cost(cost: &Cost) -> bool {
-    let chosen = matches!(cost.x, Some(kir::CostX::Chosen { most: None }));
+    let chosen = matches!(
+        cost.x,
+        Some(kir::CostX::Chosen {
+            least: None,
+            most: None
+        })
+    );
     chosen == (cost.xs() > 0)
         && (cost.mana.is_some() || !cost.terms.is_empty())
         && (cost.mana.as_ref()).is_none_or(|mana| {
@@ -38,9 +44,12 @@ fn some_mana(mana: &ManaCost) -> bool {
     fixed_mana(mana) && !mana.is_zero()
 }
 
-/// A cohort whose objects are paid beside the cast's other costs.
+/// A cohort whose objects are paid beside the cast's other costs. A copy of
+/// the spell knows its payer by them, so they are the payer's own.
 fn cohort(cost: &Things) -> bool {
-    !cost.excludes_source() && cost.valid_counting_x()
+    !cost.excludes_source()
+        && !cost.only_from(CostCardZone::AnyGraveyard)
+        && cost.valid_counting_x()
 }
 
 /// CR 122.1, 601.2h: counters put on a chosen permanent of the caster's.
@@ -74,7 +83,13 @@ fn optional_cost_terms(option: &CastOption) -> bool {
             option.less,
             None | Some(PaidReduction::Each(_) | PaidReduction::Once(_))
         )
-        && option.cost().base().is_none_or(some_mana)
+        && option
+            .cost()
+            .base()
+            .is_none_or(|mana| match option.cost().xs() {
+                0 => some_mana(mana),
+                _ => fixed_mana(mana) && !option.repeats(),
+            })
 }
 
 /// CR 118.8-9: what a cast option another permanent gives costs. The spell's
@@ -182,6 +197,7 @@ fn required_term(term: &CostTerm) -> bool {
     }) || term
         .things()
         .is_some_and(|cost| !cost.picked_count() && cohort(cost))
+        || counter_placement(term)
 }
 
 /// CR 601.2h: a term of every cast that takes all of something, beside none
@@ -221,11 +237,18 @@ fn required_extra(option: &CastOption) -> bool {
             .all(|term| required_term(term) || takes_all_of(term, &option.cost().terms))
 }
 
+/// CR 107.3a: this optional cost is all of the card that announces an X, so
+/// the X is its own.
+fn only_x(d: &Definition, option: &CastOption) -> bool {
+    !d.announces_x()
+        && (d.cast_options.iter())
+            .all(|other| std::ptr::eq(other, option) || !other.cost().announces_x())
+}
+
 /// CR 118.8, 601.2b: one cost of a required choice: only mana, or one other.
 fn one_of(cost: &kir::Cost) -> bool {
     match (cost.base(), cost.terms.as_slice()) {
         (Some(mana), []) => some_mana(mana),
-        (None, [term]) if term.places_on_one() => counter_placement(term),
         (None, [term]) => !term.announces_x() && required_term(term),
         _ => false,
     }
@@ -269,7 +292,8 @@ pub(super) fn spell_costs(d: &Definition) -> bool {
         && extras().enumerate().all(|(n, option)| {
             option.usable_from.is_empty()
                 && (option.price.0.iter())
-                    .all(|cost| cost.hybrid().is_empty() && (cost.xs() == 0 || option.required()))
+                    .all(|cost| cost.hybrid().is_empty())
+                && (option.required() || !option.cost().announces_x() || only_x(d, option))
                 && option.when.is_none()
                 && (option.becomes.is_none() || program_extra(d, option))
                 && option.completion.is_none()
@@ -296,7 +320,7 @@ pub(super) fn spell_costs(d: &Definition) -> bool {
 }
 
 /// CR 107.14, 119.4, 601.2h: a term paid in place of a mana cost.
-fn alternative_term(term: &CostTerm<Quantity>) -> bool {
+pub(super) fn alternative_term(term: &CostTerm<Quantity>) -> bool {
     match term {
         CostTerm::Life(n) | CostTerm::Player { n, .. } => {
             n.fixed().is_some_and(Quantity::is_positive)
@@ -320,15 +344,22 @@ pub(in crate::kir) fn given_terms(terms: &kir::Terms) -> bool {
         && fixed.iter().filter(|term| term.things().is_some()).count() <= 1
 }
 
+/// CR 107.3a: the most an X of things can be is what there is to take, so
+/// nothing else the cast pays may take from the same.
+pub(super) fn lone_x(d: &Definition, option: &CastOption) -> bool {
+    !option.cost().terms.announces_x() || d.required_objects().next().is_none()
+}
+
 /// CR 118.9, 119.4, 601.2h: the terms a printed alternative cost pays in
 /// place of the mana cost. If they choose objects, no other option the caster
 /// announces does.
 pub(super) fn printed_alternative_terms(d: &Definition, option: &CastOption) -> bool {
-    let terms = option.fixed_terms();
+    let terms = option.cost().terms.at_x(Some(&1.into()));
     let chosen = terms.iter().filter(|term| term.things().is_some()).count();
     terms.len() == option.cost().terms.len()
         && terms.iter().all(alternative_term)
         && alternative_mana(option.cost())
+        && lone_x(d, option)
         && !option.opponent
         && chosen <= 1
         && (chosen == 0

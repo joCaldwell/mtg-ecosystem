@@ -853,8 +853,8 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
             ) {
                 txn.validate_targets(top)?;
             }
-            if let Frame::ChosenObjectCost { counter_source, .. } = stage {
-                txn.validate_chosen_cost_frame(top, cast, *counter_source)?;
+            if let Frame::ChosenObjectCost { taken, .. } = stage {
+                txn.validate_chosen_cost_frame(top, cast, taken)?;
             }
             if let Frame::Payment {
                 order: Some(order), ..

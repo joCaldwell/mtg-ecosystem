@@ -74,8 +74,7 @@ impl Paying {
 
     /// CR 106.6: what this payment's mana is spent on.
     pub(in crate::engine) fn mana_use(&self, txn: &RulesTxn) -> Result<payments::ManaUse, String> {
-        let xs = (self.price(txn)?.mana.as_ref()).is_some_and(|mana| mana.xs > 0);
-        let marks = payments::CostMarks::of(&self.due()).with_x(xs);
+        let marks = payments::CostMarks::of(&self.due()).with_x(self.price(txn)?.prints_x());
         match &self.for_ {
             PayFor::Action(action) => {
                 payments::ManaUse::special(txn, self.payer, action.kind, action.object, marks)

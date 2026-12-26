@@ -36,7 +36,9 @@ pub(super) fn with_objects_to_come(
     // No cost puts a permanent onto the battlefield or untaps one.
     let brings = |action| {
         (cost.any_of.iter()).any(|part| match part.zone {
-            CostCardZone::Graveyard | CostCardZone::BattlefieldOrGraveyard => {
+            CostCardZone::Graveyard
+            | CostCardZone::AnyGraveyard
+            | CostCardZone::BattlefieldOrGraveyard => {
                 matches!(action, Sacrifice | Act::Discard)
             }
             CostCardZone::Hand => action == Return,

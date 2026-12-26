@@ -88,13 +88,16 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
     );
     let mut counters = vec![];
     for (index, term) in terms.iter().enumerate() {
-        let row = receipt.and_then(|costs| {
-            costs
-                .counters
-                .iter()
-                .find(|row| usize::from(row.term) == index)
-        });
-        counters.extend(match (term, row) {
+        let mut rows = (receipt.iter())
+            .flat_map(|costs| &costs.counters)
+            .filter(|row| usize::from(row.term) == index);
+        if term.counters_on_chosen().is_some() {
+            for row in rows {
+                counters.push(object_row(term, row, handle)?);
+            }
+            continue;
+        }
+        counters.extend(match (term, rows.next()) {
             // CR 107.1c: the announced count, owned by the announcement.
             (
                 CostTerm::Counters {
@@ -112,16 +115,11 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
                     count: removal.count.clone(),
                 }),
             (_, None) => None,
-            (CostTerm::Counters { put, on, kind, .. }, Some(row)) => {
-                let kind =
-                    (kind.named().or(row.kind.as_ref())).ok_or("missing chosen counter kind")?;
-                Some(match on {
-                    On::The(_) => VisiblePaidCounters::Source {
-                        removed: !put,
-                        counter: kind.name(),
-                        count: row.count.clone(),
-                    },
-                    On::One(_) => object_row(!put, kind, row, handle)?,
+            (CostTerm::Counters { put, kind, .. }, Some(row)) => {
+                Some(VisiblePaidCounters::Source {
+                    removed: !put,
+                    counter: kind.named().ok_or("source counters of no kind")?.name(),
+                    count: row.count.clone(),
                 })
             }
             (CostTerm::Player { kind: counter, .. }, Some(row)) => {
@@ -150,15 +148,18 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
 }
 
 fn object_row<O>(
-    removed: bool,
-    counter: &mtg_contracts::kir::CounterKind,
+    term: &LockedTerm,
     row: &state::PaidCounters,
     handle: impl Fn(&Seats<Option<StoredObjectHandle>>) -> Option<O>,
 ) -> Result<VisiblePaidCounters<O>, String> {
+    let CostTerm::Counters { put, kind, .. } = term else {
+        return Err("counter receipt names no counter term".into());
+    };
+    let kind = (kind.named().or(row.kind.as_ref())).ok_or("missing chosen counter kind")?;
     let on = row.on.as_ref().ok_or("missing counter cost subject")?;
     Ok(VisiblePaidCounters::Object {
-        removed,
-        counter: counter.name(),
+        removed: !put,
+        counter: kind.name(),
         count: row.count.clone(),
         handle: handle(&on.handles),
         name: on.name.clone(),

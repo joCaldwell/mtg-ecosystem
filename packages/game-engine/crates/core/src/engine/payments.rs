@@ -333,10 +333,7 @@ fn announcement_life_cost(txn: &RulesTxn, stack: &StackInstance) -> Result<Quant
 fn life_x_limit(txn: &RulesTxn, stack: &StackInstance) -> Result<Option<Quantity>, String> {
     if !stack.kind.is_spell()
         || txn.is_spell_copy(stack)
-        || !txn
-            .stack_definition(stack)?
-            .required_terms()
-            .any(|term| matches!(term.life(), Some(CostN::X)))
+        || !(costs::x_terms(txn, stack)?.iter()).any(|term| term.life().is_some())
     {
         return Ok(None);
     }
@@ -733,7 +730,7 @@ fn spend_free_mana(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> 
 }
 /// The cost stage after the mana spend is chosen.
 fn enter_spent_stage(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
-    chosen_cost::pay_chosen_costs(txn, cast, None)
+    chosen_cost::pay_chosen_costs(txn, cast, vec![])
 }
 fn payment_step(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
     let binding = chosen_cost::settled_binding(txn, txn.top()?)?;
@@ -815,7 +812,7 @@ fn stack_spell_payment(
         return Ok(None);
     }
     let choosing = txn.choosing_terms(stack)?;
-    if !chosen_cost::picks_payable(txn, stack, &choosing, selected, None)? {
+    if !chosen_cost::picks_payable(txn, stack, &choosing, selected, &[])? {
         return Ok(None);
     }
     let terms = txn.spell_cost_terms(stack)?;
@@ -855,7 +852,7 @@ fn stack_spell_payment(
         phyrexian_life(&stack.declaration.hybrid),
         PaymentBinding {
             selected: selected.to_vec(),
-            counter: None,
+            taken: vec![],
         },
     )))
 }

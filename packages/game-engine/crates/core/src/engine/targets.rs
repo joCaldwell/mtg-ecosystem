@@ -760,21 +760,66 @@ fn together_rule(
             }));
         }
     };
-    let mut read = vec![];
-    for (index, candidate) in (0..).zip(candidates) {
-        read.push(match candidate {
-            Candidate::Player { player } => Keys::of([player.0.to_string()]),
+    let read = (0..)
+        .zip(candidates)
+        .map(|(index, candidate)| match candidate {
+            Candidate::Player { player } => Ok(Keys::of([player.0.to_string()])),
             Candidate::Object { object } if members.contains(&index) => {
-                let mut keys = compared_keys(txn, *object, *by)?;
-                // CR 201.2b: things without a name don't have different ones.
-                if !same && *by == Compared::Name && keys.named.is_empty() {
-                    keys.named.push(String::new());
-                }
-                keys
+                object_keys(txn, *object, *by, same)
             }
-            _ => Keys::default(),
-        });
+            _ => Ok(Keys::default()),
+        })
+        .collect::<Result<_, String>>()?;
+    Ok(Some(keys_rule(slots, read, same)))
+}
+
+/// What the members of one group of `objects` are compared by, for any pick
+/// among them.
+pub(super) fn compared_rule(
+    txn: &RulesTxn,
+    together: &Together,
+    objects: &[ObjectId],
+) -> Result<JointRule, String> {
+    let (by, same) = comparison(together)?;
+    let read = (objects.iter())
+        .map(|object| object_keys(txn, *object, by, same))
+        .collect::<Result<_, _>>()?;
+    Ok(keys_rule(vec![0], read, same))
+}
+
+/// Whether all of `objects` are such a group.
+pub(super) fn compare(
+    txn: &RulesTxn,
+    together: &Together,
+    objects: &[ObjectId],
+) -> Result<bool, String> {
+    let all = (0..).zip(objects).map(|(index, _)| index).collect();
+    Ok(compared_rule(txn, together, objects)?.holds(&[all]))
+}
+
+/// CR 608.2h: whether things that were as `facts` say were such a group.
+pub(super) fn facts_compare<'a>(
+    txn: &RulesTxn,
+    together: &Together,
+    facts: impl Iterator<Item = &'a ObjectBefore>,
+) -> Result<bool, String> {
+    let (by, same) = comparison(together)?;
+    let read = facts
+        .map(|facts| fact_keys(txn, facts, by)?.apart(by, same))
+        .collect::<Result<Vec<_>, String>>()?;
+    let all = (0..).zip(&read).map(|(index, _)| index).collect();
+    Ok(keys_rule(vec![0], read, same).holds(&[all]))
+}
+
+fn comparison(together: &Together) -> Result<(Compared, bool), String> {
+    match together {
+        Together::Same { by, with: None } => Ok((*by, true)),
+        Together::Different { by } => Ok((*by, false)),
+        _ => Err("a group that compares nothing".into()),
     }
+}
+
+fn keys_rule(slots: Vec<u32>, read: Vec<Keys>, same: bool) -> JointRule {
     let named: BTreeSet<_> = read.iter().flat_map(|keys| &keys.named).collect();
     let keys = (read.iter())
         .map(|keys| {
@@ -785,7 +830,7 @@ fn together_rule(
             own.map(|(at, _)| at).chain(any).collect()
         })
         .collect();
-    Ok(Some(JointRule::Keys { slots, keys, same }))
+    JointRule::Keys { slots, keys, same }
 }
 
 /// What an object is compared by: the values it has, or every creature type
@@ -803,37 +848,61 @@ impl Keys {
             every: false,
         }
     }
+
+    /// CR 201.2b: things without a name don't have different ones.
+    fn apart(mut self, by: Compared, same: bool) -> Result<Self, String> {
+        if !same && by == Compared::Name && self.named.is_empty() {
+            self.named.push(String::new());
+        }
+        Ok(self)
+    }
 }
 
 /// CR 201.2a, 205.2a, 608.2h: what `object` has of the quality `by`, as it is
 /// or as it last was; nothing if no one kept that.
-fn compared_keys(txn: &RulesTxn, object: ObjectId, by: Compared) -> Result<Keys, String> {
+fn object_keys(txn: &RulesTxn, object: ObjectId, by: Compared, same: bool) -> Result<Keys, String> {
     if by == Compared::Owner {
         let owner = txn.card_owner(object.card);
         return Ok(Keys::of(owner.map(|owner| owner.0.to_string())));
     }
     let live = (txn.current(object).ok()).filter(|object| object.phased_out.is_none());
-    let left = match live {
-        Some(_) => None,
-        None => last_known::departed(txn, object),
+    let keys = match live {
+        Some(live) => {
+            let names = || txn.object_names(live);
+            let facts = txn.characteristics(object)?;
+            quality_keys(txn, (object, live.controller, facts), names, by)?
+        }
+        None => match last_known::departed(txn, object) {
+            Some(left) => fact_keys(txn, left, by)?,
+            None => return Ok(Keys::default()),
+        },
     };
-    let (controller, facts) = match (live, left) {
-        (Some(live), _) => (live.controller, txn.characteristics(object)?),
-        (_, Some(left)) => (left.controller, left.characteristics.clone()),
-        _ => return Ok(Keys::default()),
-    };
+    keys.apart(by, same)
+}
+
+fn fact_keys(txn: &RulesTxn, facts: &ObjectBefore, by: Compared) -> Result<Keys, String> {
+    if by == Compared::Owner {
+        return Ok(Keys::of([facts.owner.0.to_string()]));
+    }
+    let read = (
+        facts.object,
+        facts.controller,
+        facts.characteristics.clone(),
+    );
+    quality_keys(txn, read, || txn.fact_names(facts), by)
+}
+
+fn quality_keys<'t>(
+    txn: &'t RulesTxn,
+    (object, controller, facts): (ObjectId, PlayerId, Characteristics),
+    names: impl FnOnce() -> Result<Vec<&'t str>, String>,
+    by: Compared,
+) -> Result<Keys, String> {
     let kinds = || triggers::card_types(&facts);
-    let number = |value: Option<Quantity>| Keys::of([value.unwrap_or_default().to_string()]);
+    let number = |value: Quantity| Keys::of([value.to_string()]);
     Ok(match by {
         Compared::Owner | Compared::Controller => Keys::of([controller.0.to_string()]),
-        Compared::Name => {
-            let names = match (live, left) {
-                (Some(live), _) => txn.object_names(live)?,
-                (_, Some(left)) => txn.fact_names(left)?,
-                _ => vec![],
-            };
-            Keys::of(names.into_iter().map(str::to_owned))
-        }
+        Compared::Name => Keys::of(names()?.into_iter().map(str::to_owned)),
         Compared::CardType => Keys::of(kinds().map(|kind| format!("{kind:?}"))),
         Compared::PermanentType => {
             let permanent = kinds().filter(|kind| kind.is_permanent_type());
@@ -847,9 +916,10 @@ fn compared_keys(txn: &RulesTxn, object: ObjectId, by: Compared) -> Result<Keys,
                 every: types.every,
             }
         }
+        Compared::Color => Keys::of(facts.colors.iter().map(|color| format!("{color:?}"))),
         Compared::LandType => return Err("targets compared by land type".into()),
-        Compared::Power => number(facts.power.clone()),
-        Compared::ManaValue => number(Some(facts.printed_mana_value())),
+        Compared::Power => number(facts.power.clone().unwrap_or_default()),
+        Compared::ManaValue => number(txn.mana_value_of(object, &facts)),
     })
 }
 

@@ -487,8 +487,7 @@ fn no_option_short(
     };
     let picks = vec![vec![]; slots.len()];
     d.shape.check(&Answer::Pick { picks }).ok()?;
-    let definition = txn.stack_definition(entry).ok()?;
-    if definition.required_costs_announce_x() || costs::entry_symbols(txn, entry).ok()?.x > 0 {
+    if costs::entry_has_x(txn, entry).ok()? {
         return None;
     }
     let hybrid = txn.entry_hybrid_symbols(entry).ok()?;

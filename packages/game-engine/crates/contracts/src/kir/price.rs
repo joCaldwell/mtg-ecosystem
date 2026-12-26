@@ -47,20 +47,6 @@ impl Pay {
         (self.price.0.iter()).any(|cost| matches!(cost.x, Some(CostX::Chosen { .. })))
     }
 
-    /// CR 107.3f: `who` "may pay any amount of mana": {1} as often as they
-    /// like, which only its number says anything about.
-    pub fn any_mana(who: PlayerExpr) -> Self {
-        let one = Cost {
-            mana: Some(ManaCost::new(1, vec![]).into()),
-            x: Some(CostX::Chosen { most: None }),
-            terms: Terms::default(),
-        };
-        Self {
-            times: Some(CostN::X),
-            ..Self::may(who, one)
-        }
-    }
-
     /// CR 101.4: every player of a group chooses whether to pay, and what
     /// with, before any of them does.
     pub fn each_decides(&self) -> bool {
@@ -90,15 +76,14 @@ impl Pay {
         }
     }
 
-    /// CR 107.3f: a payment of "any amount of mana".
-    pub fn any_amount(&self) -> bool {
-        !self.must && *self == Self::any_mana(self.who.clone())
-    }
-
     /// CR 107.3f: a payment that asks for its number alone, where zero is
-    /// not to pay.
+    /// not to pay: how often, or "may pay any amount of" one thing.
     pub fn asks_amount(&self) -> bool {
-        self.times == Some(CostN::X)
+        let picked = |cost: &Cost| {
+            matches!(cost.x, Some(CostX::Chosen { least: Some(_), .. }))
+                && cost.mana.iter().len() + cost.terms.len() == 1
+        };
+        self.times == Some(CostN::X) || !self.must && self.price.sole().is_some_and(picked)
     }
 
     /// CR 107.3: whether its entry keeps an X, or how often it was paid.
@@ -172,6 +157,10 @@ impl ManaPrice {
 pub enum CostX {
     /// CR 107.3a, 107.3f: the payer, up to the printed `most`.
     Chosen {
+        /// CR 107.1c: "any amount" (0) or "one or more" (1), where the text
+        /// prints no {X}.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        least: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         most: Option<Amount>,
     },
@@ -216,8 +205,8 @@ pub enum CostTerm<A = Amount> {
         up: bool,
         n: CostN<A>,
     },
-    /// CR 118.11, 122.1, 122.6: counters put on or removed from one
-    /// permanent. Of any kind: the payer picks it.
+    /// CR 118.11, 122.1, 122.6: counters put on or removed from
+    /// permanents. Of any kind: the payer picks each one's.
     Counters {
         put: bool,
         on: On,
@@ -244,13 +233,15 @@ pub enum CostTerm<A = Amount> {
     },
 }
 
-/// The permanent whose counters pay.
+/// The permanents whose counters pay.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum On {
     The(Ref),
     /// One of the payer's, chosen as the cost is paid.
     One(Pred),
+    /// CR 118.3: any of the payer's, which divide the number between them.
+    Among(Pred),
 }
 
 /// CR 701: what a cost does with the things it names. A tapped one must be
@@ -293,6 +284,8 @@ pub enum CostCardZone {
     /// their graveyard.
     BattlefieldOrGraveyard,
     Graveyard,
+    /// CR 404.1: any player's.
+    AnyGraveyard,
     Hand,
 }
 
@@ -318,9 +311,6 @@ pub struct Things {
 pub struct Part {
     pub filter: Pred,
     pub zone: CostCardZone,
-    /// CR 109.1: not the source.
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub another: bool,
 }
 
 impl Price {

@@ -264,12 +264,14 @@ pub fn target_need(node: &Node, target: TargetUse) -> Option<Need> {
             Some(Independent)
         }
         // CR 118.12a: an absent payer cannot pay. The unpaid branch
-        // still runs, and its own operands are checked when reached.
+        // still runs, and its own operands are checked when reached. Nor can
+        // anyone pay an X that is a measure of an absent object.
         Node::Pay(pay) => {
-            let other = Pay {
+            let mut other = Pay {
                 who: PlayerExpr::you(Context::Spell),
                 ..pay.clone()
             };
+            (other.price.0.iter_mut()).for_each(|cost| cost.x = None);
             (!target_uses(&Node::Pay(other)).contains(&target)).then_some(Independent)
         }
         _ => None,

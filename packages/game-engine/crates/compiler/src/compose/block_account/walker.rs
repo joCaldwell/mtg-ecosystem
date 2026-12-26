@@ -224,6 +224,7 @@ pub(super) fn refs(
             }) || matches!(typed, ast::Ability::Activated(block)
                 if block.costs.iter().any(super::super::costs::prints_x))
         }
+        "keywords" => super::relations::cast_keyword_x(typed),
         "static" => permanent && x_cost && static_effect.is_some_and(enters_replacement),
         "triggered" => match trigger {
             Some(ast::Trigger::Enters(_)) => self_event && x_cost && permanent,
@@ -243,7 +244,10 @@ pub(super) fn refs(
         },
         _ => false,
     };
-    let repeats = |at: &str| matches!(paths.effect(at), Some(ast::Effect::PayCost(pay)) if pay.times.is_some());
+    let repeats = |at: &str| {
+        matches!(paths.effect(at), Some(ast::Effect::PayCost(pay)) 
+        if pay.times.is_some() || crate::compose::costs::asks_chosen_amount(pay))
+    };
     let priced_x = match typed {
         ast::Ability::Triggered(block) if !x_announced && result_x.is_none() => {
             super::super::control::priced_x(&block.effects, None).and_then(|((index, step), x)| {

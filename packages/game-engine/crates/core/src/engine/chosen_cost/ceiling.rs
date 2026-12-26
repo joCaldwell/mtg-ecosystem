@@ -702,7 +702,8 @@ fn takes_any(
             CostTerm::Things(cost)
                 if !cost.act.gives_up()
                     || cost.only_from(CostCardZone::Hand)
-                    || cost.only_from(CostCardZone::Graveyard) =>
+                    || cost.only_from(CostCardZone::Graveyard)
+                    || cost.only_from(CostCardZone::AnyGraveyard) =>
             {
                 continue;
             }

@@ -434,7 +434,7 @@ impl CastOption {
         }
     }
 
-    /// The nonmana terms of an option that announces no X. An "any number"
+    /// The nonmana terms before any X is announced. An "any number"
     /// stays open until its objects are picked.
     pub fn fixed_terms(&self) -> Terms<Quantity> {
         self.cost().terms.fixed()

@@ -38,6 +38,8 @@ impl Walk<'_, '_> {
             // "Another" excludes the source of a permanent action only.
             || things.excludes_source() && !permanents
             || things.only_from(CostCardZone::BattlefieldOrGraveyard)
+            || things.only_from(CostCardZone::AnyGraveyard)
+            || things.names_one()
         {
             return unaudited("unsupported resolution object payment");
         }
@@ -50,8 +52,10 @@ impl Walk<'_, '_> {
     /// life the payer lost this turn.
     fn price_x(&mut self, x: &CostX) -> Result<(), KirError> {
         let amount = match x {
-            CostX::Chosen { most: None } => return Ok(()),
-            CostX::Chosen { most: Some(most) } => {
+            CostX::Chosen { most: None, .. } => return Ok(()),
+            CostX::Chosen {
+                most: Some(most), ..
+            } => {
                 let lost =
                     HistoryQuery::life(HistoryWindow::Turn, HistoryPlayer::Controller, false);
                 if !matches!(
@@ -145,7 +149,8 @@ impl Walk<'_, '_> {
         if let Some(x) = x {
             let plain = mana.as_ref().is_some_and(|mana| mana.hybrid.is_empty());
             let fits = match x {
-                CostX::Chosen { .. } => plain && (who.is_you() || pay.any_amount()),
+                CostX::Chosen { least, .. } if pay.asks_amount() => least.is_some() || plain,
+                CostX::Chosen { .. } => plain && who.is_you(),
                 CostX::Is(_) => plain || mana.is_none() || who.is_you(),
             };
             if !fits {
@@ -180,6 +185,10 @@ impl Walk<'_, '_> {
         let random = |term: &CostTerm| term.things().is_some_and(|things| things.random);
         if terms.iter().any(random) && (mana.is_some() || terms.len() > 1) {
             return unaudited("random card beside another payment");
+        }
+        // CR 601.2h: another payment could take a chosen permanent away.
+        if terms.iter().any(CostTerm::takes_counters) && terms.len() > 1 {
+            return unaudited("chosen counters beside another payment");
         }
         if let Some(mana) = mana {
             // CR 118.3c: whether the pool covers it is asked of one plain
@@ -218,7 +227,7 @@ impl Walk<'_, '_> {
             CostTerm::Life(CostN::X) => Ok(()),
             CostTerm::Life(CostN::Is(amount)) => self.price_number(who, amount),
             CostTerm::Player { kind, n } => {
-                let some = n.fixed().is_some_and(Quantity::is_positive);
+                let some = *n == CostN::X || n.fixed().is_some_and(Quantity::is_positive);
                 match *kind == crate::kir::PlayerCounterKind::Energy && some {
                     true => Ok(()),
                     false => unaudited("unsupported resolution payment"),
@@ -258,6 +267,18 @@ impl Walk<'_, '_> {
                     FunctioningZone::Battlefield => Ok(()),
                     _ => unaudited("payment:source_not_on_battlefield"),
                 }
+            }
+            // CR 118.12a: "unless you remove a counter from a permanent you control".
+            CostTerm::Counters {
+                put: false,
+                on: On::One(filter) | On::Among(filter),
+                kind: CounterPick::Named(_) | CounterPick::Any,
+                n,
+            } if !must
+                && n.fixed().is_some_and(Quantity::is_positive)
+                && (Acting::Payment { battlefield: true }).reads(filter) =>
+            {
+                Ok(())
             }
             CostTerm::Things(things) if *must && things.act != Act::Sacrifice => {
                 unaudited("unsupported required resolution payment")

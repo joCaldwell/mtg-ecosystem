@@ -213,9 +213,8 @@ impl Strategy<'_> {
             && (cost.act != Sacrifice
                 || cost.count() != Some(1)
                 || !self
-                    .sacrifice_objects(v, cost)
+                    .sacrifice_objects(v, cost, Some(&o.handle))
                     .iter()
-                    .filter(|t| !cost.excludes_source() || t.handle != o.handle)
                     .any(|t| self.sacrifice_worthwhile(v, &a.program, t)))
         {
             return None;

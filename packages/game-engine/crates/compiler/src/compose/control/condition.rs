@@ -59,10 +59,22 @@ impl<'a> Siblings<'a> {
 
     /// The step the archive path `step` lowered to.
     fn step(&self, step: &str) -> Option<usize> {
-        let at = crate::references::instruction_of(step)?;
+        self.at_path(step, |index| self.supply(index).is_some())
+    }
+
+    /// CR 608.2h: where the number that `definition` says X is was read.
+    fn number(&self, definition: &str) -> Option<usize> {
+        self.at_path(definition, |index| {
+            matches!(self.nodes[index].unnamed(), Node::Read { .. })
+        })
+    }
+
+    /// The one node that `is` what the archive path `path` lowered to.
+    fn at_path(&self, path: &str, is: impl Fn(usize) -> bool) -> Option<usize> {
+        let at = crate::references::instruction_of(path)?;
         let start = *self.starts.iter().rfind(|start| **start <= at)?;
-        let mut here = (0..self.nodes.len())
-            .filter(|index| self.starts[*index] == start && self.supply(*index).is_some());
+        let mut here =
+            (0..self.nodes.len()).filter(|index| self.starts[*index] == start && is(*index));
         here.next().filter(|_| here.next().is_none())
     }
 
@@ -190,8 +202,8 @@ impl Site<'_> {
             resolved: Some(&resolved),
             event_pattern: None,
             set: &set,
-            // CR 107.3a, 608.2c: "if X is N or more" reads the announced X
-            // the block account bound at the compared value.
+            // CR 107.3a, 608.2c: "if X is N or more" reads the X the block
+            // account bound at the compared value.
             amount: Some(&|at, value| match value {
                 ast::Amount::X(_) => {
                     match crate::compose::turn_facts::reference(
@@ -199,6 +211,21 @@ impl Site<'_> {
                         at,
                     ) {
                         Some(ResolvedRef::AnnouncedX(_)) => Ok(Some(kir::Amount::announced_x())),
+                        // CR 107.3i: what an earlier sentence says X is.
+                        Some(ResolvedRef::BoundVar(x)) => {
+                            let (siblings, step) = siblings
+                                .and_then(|siblings| Some((siblings, siblings.number(&x.id)?)))
+                                .ok_or_else(|| {
+                                    unsupported("compose.control", "condition:compare_x_binding")
+                                })?;
+                            Ok(Some(kir::Amount::Var {
+                                of: Ref::Past {
+                                    of: siblings.past(step),
+                                    role: kir::StepRole::Amount,
+                                    side: None,
+                                },
+                            }))
+                        }
                         _ => reject("condition:compare_x_binding"),
                     }
                 }

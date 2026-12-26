@@ -80,7 +80,7 @@ pub(super) fn station(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         kir::Node::Do(kir::Verb::put_counters(SetExpr::source(), charge, power)),
         i.block,
     ));
-    let tapped = kir::Things::new(kir::Act::Tap, Pred::creatures(), 1).another(true);
+    let tapped = kir::Things::new(kir::Act::Tap, Pred::creatures(), 1).other_than_source();
     let paid = Cost::of(None, vec![CostTerm::Things(tapped)]);
     made(activation(FunctioningZone::Battlefield, paid, program))
 }
@@ -547,7 +547,7 @@ pub(super) fn craft(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         CostTerm::Things(
             kir::Things::new(kir::Act::Exile, filter, count)
                 .from(kir::CostCardZone::BattlefieldOrGraveyard)
-                .another(true),
+                .other_than_source(),
         ),
         costs::source(kir::Act::Exile),
     ]);

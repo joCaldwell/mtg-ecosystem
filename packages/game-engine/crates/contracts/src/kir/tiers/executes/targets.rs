@@ -169,6 +169,7 @@ fn validate_together(p: &SpellProgram, target: &TargetSpec) -> Result<(), String
             | Compared::CardType
             | Compared::PermanentType
             | Compared::CreatureType
+            | Compared::Color
             | Compared::Power
             | Compared::ManaValue => true,
         },

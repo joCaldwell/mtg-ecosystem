@@ -39,11 +39,11 @@ pub use granted::{GrantedRef, granted_ability};
 pub(crate) use granted::{ability_at, exception};
 pub(crate) use matching::{
     commander_colors, match_pred, matches_pred_with, matches_view, matches_zone_pred_with,
-    try_matches_atom, try_matches_pred,
+    own_answer, try_matches_atom, try_matches_pred,
 };
 pub use matching::{
-    is_controlled_permanent, matches_atom, matches_battlefield_pred, matches_pred,
-    matches_stack_pred, matches_target_kind, matches_zone_pred,
+    is_controlled_permanent, matches_atom, matches_battlefield_pred, matches_cost_part,
+    matches_pred, matches_stack_pred, matches_target_kind, matches_zone_pred,
 };
 pub use view_facts::{InView, in_view};
 

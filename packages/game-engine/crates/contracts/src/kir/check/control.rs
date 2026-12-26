@@ -468,7 +468,7 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         let bound = match over {
             Domain::Players { players, from_you } => {
-                if *from_you && !node.pays_any() {
+                if *from_you && !node.pays_amount() {
                     return unaudited("an action in turn order starting with you");
                 }
                 // Distributed actions re-evaluate their domain instead
@@ -546,7 +546,7 @@ impl Walk<'_, '_> {
                 // the proved actions have a durable address here.
                 // CR 701.55d: villainous choices are faced one at a time.
                 distributable = over.event_controller()
-                    || node.pays_any()
+                    || node.pays_amount()
                     || signatures::asks_each_player(var, body)
                     || matches!(
                         body,

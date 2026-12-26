@@ -96,10 +96,11 @@ impl RulesTxn {
     pub(super) fn divide_within(
         &self,
         player: PlayerId,
+        reason: Reason<Rules>,
         rooms: Vec<(Candidate<Rules>, Quantity)>,
         total: Quantity,
     ) -> Decision<Rules> {
-        divide(self, player, rooms, total, &Quantity::zero())
+        divide(self, (player, reason), rooms, total, &Quantity::zero())
     }
 
     /// CR 601.2d: `player` divides `total` among `candidates`, each
@@ -128,12 +129,13 @@ fn divide_among(
         most.subtract(&minimum);
     }
     let rooms = candidates.into_iter().map(|member| (member, most.clone()));
-    divide(txn, player, rooms.collect(), total, &minimum)
+    let asked = (player, Reason::Divide);
+    divide(txn, asked, rooms.collect(), total, &minimum)
 }
 
 fn divide(
     txn: &RulesTxn,
-    player: PlayerId,
+    (player, reason): (PlayerId, Reason<Rules>),
     rooms: Vec<(Candidate<Rules>, Quantity)>,
     total: Quantity,
     minimum: &Quantity,
@@ -145,7 +147,7 @@ fn divide(
         max,
     });
     let shape = Shape::distribution(total, buckets.collect(), vec![], &[]);
-    txn.decision(player, Reason::Divide, candidates, shape)
+    txn.decision(player, reason, candidates, shape)
 }
 
 /// CR 601.2d, 608.2d: save the announced share of each bound target.

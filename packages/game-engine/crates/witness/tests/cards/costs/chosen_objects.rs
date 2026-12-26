@@ -65,12 +65,15 @@ fn chosen_discard_costs_stay_private_until_completion_and_reject_forged_order() 
             &[INFESTATION],
             "profile=r4-cost-witness; 0B Zombie Infestation; 0H Forest*3; empty",
         );
-        let source = serde_json::to_value(g.obj(0)).unwrap();
+        let source = g.obj(0);
         exec(
             &mut g,
             "act 0; req; chk reason=0:Things; chk offer_objs=1,2,3; chk hand 0=3; chk private 0=0",
         );
-        let tamper = |s: &mut serde_json::Value| s["frame"]["counter_source"] = source;
+        let tamper = |s: &mut serde_json::Value| {
+            s["frame"]["taken"] =
+                serde_json::json!([{ "object": source, "count": Quantity::from(1) }]);
+        };
         reject_forged(&g, tamper, "chosen-object cost progress");
         exec(
             &mut g,

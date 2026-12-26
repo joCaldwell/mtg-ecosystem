@@ -102,6 +102,8 @@ pub enum Compared {
     CreatureType,
     /// CR 205.3i: any two share one.
     LandType,
+    /// CR 105.2: a color; what is colorless has none.
+    Color,
     Power,
     ManaValue,
 }

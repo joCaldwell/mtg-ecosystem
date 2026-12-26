@@ -1,11 +1,12 @@
 //! Snapshot validation for chosen-cost frames, paid objects, and copied payments.
+use super::counters::Taken;
 use super::{CostOutcome, PaidObject, contribution, picks_payable};
+use crate::engine::targets;
 use crate::engine::{
     Act, CardKind, Casting, CostCardZone, Definition, KeywordAbility, ObjectId, PlayerId, Quantity,
     RulesTxn, StackInstance, Things, Zone, replacement, triggers,
 };
 use Act::{Behold, Discard, Exert, Exile, Return, Reveal, Sacrifice, Tap, Untap};
-use mtg_contracts::CostTerm;
 use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{Atom, Pred, Stat};
 
@@ -15,9 +16,9 @@ impl RulesTxn {
         &self,
         entry: &StackInstance,
         cast: &Casting,
-        counter_source: Option<ObjectId>,
+        taken: &[Taken],
     ) -> Result<(), String> {
-        validate_chosen_cost_frame(self, entry, cast, counter_source)
+        validate_chosen_cost_frame(self, entry, cast, taken)
     }
 
     #[inline]
@@ -53,14 +54,14 @@ fn validate_chosen_cost_frame(
     txn: &RulesTxn,
     entry: &StackInstance,
     cast: &Casting,
-    counter_source: Option<ObjectId>,
+    taken: &[Taken],
 ) -> Result<(), String> {
     let terms = txn.choosing_terms(entry)?;
     let (Some(term), Some(settled)) = (terms.get(cast.picks.len()), terms.get(..cast.picks.len()))
     else {
         return Err("snapshot lacks chosen-object cost".into());
     };
-    if !picks_payable(txn, entry, settled, &cast.picks, None)? {
+    if !picks_payable(txn, entry, settled, &cast.picks, &[])? {
         return Err("snapshot chosen-object picks invariant".into());
     }
     let spending = cast
@@ -68,14 +69,7 @@ fn validate_chosen_cost_frame(
         .as_ref()
         .ok_or("snapshot lacks chosen-cost mana selection")?;
     txn.validate_announced_allocation(entry, &txn.mana_due(entry, cast)?, spending)?;
-    if (counter_source.is_some()
-        && (!matches!(
-            term,
-            CostTerm::Counters {
-                kind: mtg_contracts::kir::CounterPick::Any,
-                ..
-            }
-        ) || txn.chosen_cost_request(counter_source)?.is_none()))
+    if !taken.is_empty() && (!term.takes_counters() || txn.chosen_cost_request(taken)?.is_none())
         || (entry.kind.activated().is_some()
             && txn.entry_activated(entry)?.cost().mana.is_none()
             && (!cast.mana_activations.is_empty() || cast.undo_mana))
@@ -132,6 +126,12 @@ fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<()
                 && chosen
                     .windows(2)
                     .all(|w| w[0].before.object.card < w[1].before.object.card)
+                && match cost.compared() {
+                    Some(together) => {
+                        targets::facts_compare(txn, together, chosen.iter().map(|one| &one.before))?
+                    }
+                    None => true,
+                }
         };
         if !payable {
             return Err("snapshot chosen-object cost count or order invariant".into());
@@ -185,11 +185,8 @@ fn validate_paid_objects(
     payer: Option<PlayerId>,
     reserve_source_tap: bool,
 ) -> Result<(), String> {
-    let is_source = |object: &PaidObject| {
-        source
-            .map(|source| object.before.object == source)
-            .ok_or("this invocation has no object source")
-    };
+    // CR 707.10: a copy has no source of its own to compare.
+    let is_source = |object: &PaidObject| Some(object.before.object) == source;
     for object in chosen {
         if matches!(
             object.outcome,
@@ -197,7 +194,7 @@ fn validate_paid_objects(
                 contribution: Some(_),
                 ..
             }
-        ) && !(cost.act == Tap && cost.together.is_some())
+        ) && !(cost.act == Tap && cost.total().is_some())
         {
             return Err("unexpected contribution evidence".into());
         }
@@ -212,10 +209,10 @@ fn validate_paid_objects(
         };
         let mut fits = false;
         for part in &cost.any_of {
-            let own = part.another || reserve_source_tap && cost.act == Tap;
+            let own = part.excludes_source() || reserve_source_tap && cost.act == Tap;
             let filter = paid_filter(&part.filter, object)?;
-            fits |= !(own && is_source(object)?)
-                && zone_holds(part.zone, object.before.zone)
+            fits |= !(own && is_source(object))
+                && zone_holds(part.zone, object.before.zone, payer)
                 && match cost.act {
                     // CR 608.2h: its characteristics just before payment.
                     Sacrifice => (txn.validate_sacrificed_fact(&object.before, &filter)).is_ok(),
@@ -230,27 +227,26 @@ fn validate_paid_objects(
     Ok(())
 }
 
-fn zone_holds(zone: CostCardZone, at: Zone) -> bool {
-    let graveyard = matches!(at, Zone::Graveyard { .. });
+fn zone_holds(zone: CostCardZone, at: Zone, payer: PlayerId) -> bool {
+    let graveyard = at == Zone::Graveyard { owner: payer };
     match zone {
         CostCardZone::Battlefield => at == Zone::Battlefield,
         CostCardZone::BattlefieldOrGraveyard => at == Zone::Battlefield || graveyard,
         CostCardZone::Graveyard => graveyard,
+        CostCardZone::AnyGraveyard => matches!(at, Zone::Graveyard { .. }),
         CostCardZone::Hand => matches!(at, Zone::Hand { .. }),
     }
 }
 
 /// CR 506.4: a paid creature's combat atoms are its recorded attack; the
-/// rest of the filter is checked against its last facts. The color it shared
-/// with the spell (CR 702.78a) was the spell's as it was paid.
+/// rest of the filter is checked against its last facts. What another object
+/// answered was asked as it was paid: that object may have changed since.
 fn paid_filter(filter: &Pred, object: &PaidObject) -> Result<Pred, String> {
     // CR 607.2d: the source, which it was read from, may have been the payment.
     let (combat, rest): (Vec<_>, Vec<_>) = filter
-        .without_answers()
+        .of_itself()
         .0
-        .iter()
-        .filter(|atom| !atom.shares_source_color())
-        .cloned()
+        .into_iter()
         .partition(|atom| matches!(atom, Atom::Attacking { defender: None } | Atom::Unblocked));
     if !combat.is_empty() && object.attack.is_none() {
         return Err("snapshot paid attack invariant".into());
@@ -337,10 +333,11 @@ fn validate_paid_object(
                     },
                 ),
             };
-            (if from == Zone::Battlefield {
-                paid.before.controller == player
-            } else {
-                paid.before.owner == player
+            (match from {
+                Zone::Battlefield => paid.before.controller == player,
+                // Whose graveyard it was in was checked with its filter.
+                Zone::Graveyard { .. } => true,
+                _ => paid.before.owner == player,
             }) && paid.before.zone == from
                 && movement.previous == id
                 && movement.from == from
@@ -358,6 +355,7 @@ fn validate_paid_object(
                     // sacrificed or returned token ceases to exist (CR 111.7).
                     None => {
                         !txn.is_live(player)
+                            || !txn.is_live(paid.before.owner)
                             || !movement.components.is_empty()
                             || from == Zone::Battlefield && txn.is_rowless(id)
                     }

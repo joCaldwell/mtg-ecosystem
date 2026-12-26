@@ -155,19 +155,6 @@ pub(super) fn fits(
     found: &[ObjectId],
 ) -> Result<bool, String> {
     match together {
-        // CR 201.2: no two have a name in common; a split card has both names
-        // in the library (CR 709.4a).
-        Together::Different { by: Compared::Name } => {
-            let mut names = BTreeSet::new();
-            for &card in found {
-                for name in txn.object_names(txn.current(card)?)? {
-                    if !names.insert(name) {
-                        return Ok(false);
-                    }
-                }
-            }
-            Ok(true)
-        }
         // CR 205.3i: every two have a land type in common.
         Together::Same {
             by: Compared::LandType,
@@ -200,22 +187,8 @@ pub(super) fn fits(
             Ok((0..found.len())
                 .all(|card| allocate(card, &fills, &mut taken, &mut vec![false; of.len()])))
         }
-        Together::Different { by } => {
-            let of = match by {
-                Compared::Power => mtg_contracts::kir::Stat::Power,
-                Compared::ManaValue => mtg_contracts::kir::Stat::ManaValue,
-                _ => return Err("objects picked together by an unread rule".into()),
-            };
-            let mut seen = vec![];
-            for &card in found {
-                let value = txn.total_stat([card], of)?;
-                if seen.contains(&value) {
-                    return Ok(false);
-                }
-                seen.push(value);
-            }
-            Ok(true)
-        }
+        // CR 201.2: a split card has both names in the library (CR 709.4a).
+        Together::Different { .. } => targets::compare(txn, together, found),
         // CR 107.1b: a comparison uses the signed value, even below zero.
         Together::TotalAtMost { stat, amount } => Ok(matches!(
             txn.number(task, amount)?,

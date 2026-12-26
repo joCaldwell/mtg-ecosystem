@@ -21,7 +21,7 @@ pub(crate) use triggers::*;
 pub(crate) use verbs::{
     MoveExile, ObjectChoice, StepCx, acted_operand, append_spell_effects, attach_to_result,
     card_result, cast_keyword_operands, copies_linked, exile_until_cast, gained_keyword,
-    library_owner, member_placement, move_exile, move_replaced, named, object_choice,
+    library_owner, member_placement, move_exile, move_replaced, named, object_choice, pays_amount,
     plain_distribution, shown_card, step_supply, tap_x, tied_operand,
 };
 pub(crate) use verbs::{dealt_this_way, same_but_entry};

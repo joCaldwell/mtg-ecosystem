@@ -345,8 +345,7 @@ fn quoted_frame(
         ))
     })?;
     let lower_all = |effects: &[ast::Sentence]| {
-        let printed = quoted_costs(quoted_path(ability, site)?, site, costs)?;
-        let header = activation_header(costs, timing, printed)?;
+        let header = activation_header(costs, timing)?;
         let mut lowered = quoted_activation(ability, &header, effects, site)?;
         lowered.restriction = gates.clone();
         Ok(lowered)
@@ -676,22 +675,4 @@ fn quoted_text<'a>(path: &str, site: &QuotedSite<'a>) -> Result<(&'a str, usize)
     let rest = rest.strip_prefix('"').unwrap_or(rest);
     let text = &rest[..rest.find('"').ok_or_else(unlocated)?];
     Ok((text, site.line.text.len() - rest.len()))
-}
-
-/// CR 113.10a, 602.1a: scope cost evidence to the quoted ability's path
-/// and measure its spans from the first byte inside the quotation marks.
-fn quoted_costs<'a>(
-    path: &'a str,
-    site: &QuotedSite<'a>,
-    original: &'a [ast::Cost],
-) -> Result<costs::PrintedCosts<'a>, Failure> {
-    let (text, offset) = quoted_text(path, site)?;
-    Ok(costs::PrintedCosts {
-        text,
-        line: site.line,
-        original,
-        path,
-        list: "costs",
-        offset,
-    })
 }

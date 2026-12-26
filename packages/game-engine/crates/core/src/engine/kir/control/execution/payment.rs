@@ -18,12 +18,9 @@ pub(in crate::engine) struct Paid {
 impl RulesTxn {
     /// CR 118.12: what was paid, as the entry of the step `task`.
     pub(in crate::engine) fn record_paid(&mut self, task: &Task, paid: Paid) -> Result<(), String> {
-        let total = match self.node_at(task)?.0.pays_any() {
-            true => paid.number.clone(),
-            false => None,
-        };
+        let number = paid.number.clone();
         evaluated::record_payment(self, task, paid)?;
-        add_paid(self, task, total)?;
+        add_paid(self, task, number)?;
         spend_action(self)
     }
 
@@ -36,7 +33,8 @@ impl RulesTxn {
     ) -> Result<(), String> {
         if decision != StepDecision::Accepted {
             let node = self.node_at(task)?.0;
-            if node.pays_any() {
+            if matches!(node, Node::Pay(pay) if pay.has_number()) {
+                // CR 608.2h: "that much" is 0 for one who paid nothing.
                 evaluated::record_number(self, task, Quantity::zero())?;
                 add_paid(self, task, Some(Quantity::zero()))?;
             } else if node.projects_players() {
@@ -125,7 +123,7 @@ pub(in crate::engine::kir::control) fn spend_action(txn: &mut RulesTxn) -> Resul
     Ok(())
 }
 
-/// CR 608.2c: adds the mana of one payer's "any amount" to the number of
+/// CR 608.2c: adds what one payer of "any amount" paid to the number of
 /// the loop that asks each of them.
 fn add_paid(txn: &mut RulesTxn, task: &Task, paid: Option<Quantity>) -> Result<(), String> {
     let (Some(paid), Some(_)) = (paid, task.path.last()) else {
@@ -133,7 +131,7 @@ fn add_paid(txn: &mut RulesTxn, task: &Task, paid: Option<Quantity>) -> Result<(
     };
     let mut around = task.clone();
     around.path.pop();
-    if !txn.node_at(&around)?.0.pays_any() {
+    if !txn.node_at(&around)?.0.pays_amount() {
         return Ok(());
     }
     around.iterations.pop();

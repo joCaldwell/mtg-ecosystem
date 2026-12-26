@@ -331,12 +331,25 @@ impl Pred {
     /// The terms that read no answer: what an effect that saves the answers
     /// as it is created asks later.
     pub fn without_answers(&self) -> Self {
-        let reads_none = |atom: &&Atom| atom.answer_read().is_none();
+        self.without(&|atom| atom.answer_read().is_some())
+    }
+
+    /// The terms a thing answers alone: neither an answer nor another object
+    /// is compared with it.
+    pub fn of_itself(&self) -> Self {
+        self.without(&|atom| atom.answer_read().is_some() || atom.compares())
+    }
+
+    fn without(&self, gone: &impl Fn(&Atom) -> bool) -> Self {
+        let stays = |atom: &&Atom| match atom {
+            Atom::Not { is } => !is.has(gone),
+            atom => !gone(atom),
+        };
         Self(
-            (self.0.iter().filter(reads_none))
+            (self.0.iter().filter(stays))
                 .map(|atom| match atom {
                     Atom::AnyOf { alternatives } => Atom::AnyOf {
-                        alternatives: (alternatives.iter()).map(Self::without_answers).collect(),
+                        alternatives: (alternatives.iter()).map(|is| is.without(gone)).collect(),
                     },
                     atom => atom.clone(),
                 })

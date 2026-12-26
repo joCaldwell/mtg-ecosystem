@@ -2,7 +2,7 @@
 //! colors spent, creatures in GYs, source power animation, and life gained this turn.
 //! CR 107.3, 113.7a, 118.12a, 608.2h, 701.47a, 704.5f.
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, run_cases, setup};
 
 const INVADE_THE_CITY: &str = record!("583a4744-89fb-4bd6-8d4c-c3d845e2e19c");
 pub(super) const ESPER_SENTINEL: &str = record!("5def9f38-0a0b-4e8d-9f9d-29dcb46520b4");
@@ -87,4 +87,28 @@ fn where_x_binds_amass_lki_power_and_history_amounts() {
         &mut g,
         "to_choice; chk step=BeginCombat; t 2; settle; chk zone 2=G0",
     );
+}
+
+/// CR 107.3i, 608.2c: a sentence reads the X an earlier one defined.
+#[test]
+fn a_later_sentence_reads_the_same_x() {
+    run_cases(&[
+        (
+            "damage and then life, both the artifacts counted once",
+            &[record!("d097991c-41df-47de-a439-57a0693b9581")],
+            "any; 0B Tezzeret, Master of the Bridge; 0B Sol Ring*3; libs Forest*9",
+            "act 0; settle_stack; recover",
+            "life 0=43; life 1=37",
+        ),
+        (
+            "a card only for a spell that five mana was spent on, not for one",
+            &[
+                record!("381df197-5fb7-44ab-a31f-96c4993a0e53"),
+                record!("0de0bc10-9699-47f9-bb98-b5bac2063756"),
+            ],
+            "any; 0B Shantotto, Tactician Magician; 0H Conflagrate; 0H Sol Ring; 0B Mountain*6; libs Forest*9",
+            "cast 1; x 2; t p1; pay 3..=7; settle_stack; chk hand 0=2; cast 2; pay 8; settle_stack",
+            "hand 0=1; life 1=38",
+        ),
+    ]);
 }

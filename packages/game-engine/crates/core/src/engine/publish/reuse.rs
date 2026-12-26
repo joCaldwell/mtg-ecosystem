@@ -82,10 +82,7 @@ impl Frame {
                 | Frame::AnnounceX { cast: _ }
                 | Frame::AnnounceCounterRemoval { cast: _ }
                 | Frame::HybridCost { cast: _ }
-                | Frame::ChosenObjectCost {
-                    cast: _,
-                    counter_source: _,
-                }
+                | Frame::ChosenObjectCost { cast: _, taken: _ }
                 | Frame::Paying { payment: _ }
                 | Frame::ManaAbility { activation: _ }
                 | Frame::ManaTrigger { mana: _ }

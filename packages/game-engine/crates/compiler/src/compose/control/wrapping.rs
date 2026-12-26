@@ -148,7 +148,7 @@ impl Site<'_> {
                 let id = self.vars.names.next();
                 // CR 118.12a: any one of them is enough.
                 if let Some(group) = asked(&condition.who, self.context) {
-                    let price = self.asked_price(path, condition, x)?;
+                    let price = self.asked_price(path, condition, x, siblings)?;
                     let pay = kir::Pay {
                         first: true,
                         ..kir::Pay::may(group, price)
@@ -159,7 +159,7 @@ impl Site<'_> {
                 // unless that player pays": each decides, all who pay do, then
                 // it happens to the others at once.
                 if let Some(group) = self.group_asked(path)? {
-                    let price = self.asked_price(path, condition, x)?;
+                    let price = self.asked_price(path, condition, x, siblings)?;
                     let member = self.vars.bind().id();
                     let pay = kir::Pay::may(group.clone(), price);
                     let mut node = *node;
@@ -189,7 +189,7 @@ impl Site<'_> {
                     });
                     return Ok(Node::Seq(steps));
                 }
-                let payment = self.asked_price(path, condition, x)?;
+                let payment = self.asked_price(path, condition, x, siblings)?;
                 with_decider(self.vars, payer, |payer| {
                     let pay = kir::Pay::may(payer, payment);
                     Node::Seq(Node::paying(id, pay, paid, *node).into())

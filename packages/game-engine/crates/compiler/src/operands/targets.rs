@@ -145,7 +145,8 @@ pub(crate) fn together(
         Shared::CardType => Ok(Compared::CardType),
         Shared::PermanentType => Ok(Compared::PermanentType),
         Shared::CreatureType => Ok(Compared::CreatureType),
-        Shared::Color | Shared::LandType => Err(refused()),
+        Shared::Color => Ok(Compared::Color),
+        Shared::LandType => Err(refused()),
     };
     Ok(match constraints {
         None => None,

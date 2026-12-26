@@ -375,6 +375,10 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
         A::LifeTotal(total) => Amount::LifeOf {
             player: players::player(&total.of, at)?,
         },
+        // CR 903.4f.
+        A::CommanderColorIdentityCount(count) => Amount::CommanderIdentityColors {
+            player: players::player(&count.whose, at)?,
+        },
         // CR 102.2-102.3, 608.2h: one player's total, the highest in a group.
         A::LifeTotalExtremum(highest)
             if highest.extremum == ast::ComparedExtremumExtremum::Maximum =>

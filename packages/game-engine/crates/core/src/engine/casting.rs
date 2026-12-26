@@ -209,7 +209,7 @@ impl RulesTxn {
     pub(super) fn route_terms(
         &self,
         definition: &Definition,
-        from: Zone,
+        from: (Zone, Option<&Quantity>),
         permission: Option<&PlayPermissionId>,
         effect: Option<&PlayPrice>,
     ) -> Vec<LockedTerm> {

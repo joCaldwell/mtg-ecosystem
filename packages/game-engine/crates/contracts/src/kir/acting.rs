@@ -75,17 +75,26 @@ impl Knows for Acting {
             (Self::Permanent | Self::Block, Compared::Related) => {
                 matches!(object, Ref::Source | Ref::AttachedTo)
             }
+            // CR 118.3: compared as it is paid. The record of the payment
+            // doesn't compare it again.
+            (Self::Payment { .. }, Compared::Other) => *object == Ref::Source,
+            (Self::Payment { battlefield: true }, Compared::Related) => *object == Ref::Source,
+            (Self::Payment { battlefield: true }, Compared::Same) => *object == Ref::AttachedTo,
             _ => false,
         }
     }
-    // CR 702.78a: read as the colors the spell has once it is proposed.
-    fn shares(&self, what: SharedCharacteristic, set: &SetExpr) -> bool {
-        *self == Self::Payment { battlefield: true }
-            && what == SharedCharacteristic::Color
-            && *set
-                == SetExpr::One {
-                    object: Ref::Source,
+    // CR 201.2a, 702.78a: read as it is paid, of the source (a spell once it
+    // is proposed) or of permanents.
+    fn shares(&self, _: SharedCharacteristic, set: &SetExpr) -> bool {
+        matches!(self, Self::Payment { .. })
+            && match set {
+                SetExpr::One { object } => *object == Ref::Source,
+                SetExpr::Matching { zone, filter } => {
+                    *zone == ZoneExpr::Battlefield
+                        && described(&Plain::within(zone), filter).is_ok()
                 }
+                _ => false,
+            }
     }
     // CR 607.2d: read from the source, which `answers_linked` proves.
     fn answer(&self, _: ValueKind, of: &Ref) -> bool {
@@ -146,15 +155,10 @@ impl Knows for Acting {
                 atom => !atom.is_characteristic(),
             },
             Self::Payment { battlefield } => match atom {
-                // A chosen-cost reader would need a hidden card's names.
-                Atom::Named { .. } => true,
-                Atom::Token | Atom::Keyword { .. } | Atom::Marked { .. } => !battlefield,
+                Atom::Token | Atom::Marked { .. } => !battlefield,
                 // The paid record doesn't say who was attacked.
                 Atom::Attacking { defender } => defender.is_some(),
-                Atom::Blocking { .. }
-                | Atom::Blocked { .. }
-                | Atom::BackFaceUp
-                | Atom::Attached { .. } => true,
+                Atom::Blocking { .. } | Atom::Blocked { .. } | Atom::BackFaceUp => true,
                 _ => false,
             },
         }

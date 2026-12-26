@@ -248,22 +248,19 @@ fn face_account(
     let kept_choices = kept_choices(&typed);
     let cost_object = cost_object(&typed);
     // CR 107.3a: X is announced for the mana cost, a required "pay X
-    // life", "waterbend {X}" or a required "X [objects]" term.
+    // life", "waterbend {X}" or a required "X [objects]" term, and for what
+    // a keyword has its caster pay.
     let x_cost = source.mana_cost.contains("{X}")
         || typed.iter().any(|ability| {
             matches!(ability, ast::Ability::AdditionalCost(cost)
             if cost.optional.is_none() && cost.costs.iter().any(super::costs::prints_x))
-        });
+        })
+        || typed.iter().any(relations::cast_keyword_x);
     // CR 107.3a: X announced for a cost of the card's own keyword, which its
     // trigger for paying it reads.
     let keyword_x = |named: &[&str]| {
-        typed.iter().any(|ability| {
-            matches!(ability, ast::Ability::Keywords(block) if block.keywords.iter().any(|one| {
-                named.contains(&one.keyword.as_str())
-                    && one.cost.as_deref().is_some_and(|cost| matches!(cost,
-                        [ast::Cost::Mana(mana)] if mana.symbols.iter().any(|s| s == "X")))
-            }))
-        })
+        (typed.iter().flat_map(relations::keywords_printing_x))
+            .any(|one| named.contains(&one.keyword.as_str()))
     };
     let x_cost = XCosts {
         cast: x_cost,
@@ -421,7 +418,7 @@ pub(super) fn clauses(text: &str, separator: char) -> Vec<(usize, usize)> {
 ///
 /// A clause's printed symbols, quoted abilities included, must equal the
 /// symbols its fields read, excluding fields another clause owns. A symbol
-/// with no reading (a `{P}` mode cost, `{TK}`, an X count of `{E}`) or a
+/// with no reading (a `{P}` mode cost, `{TK}`) or a
 /// read symbol the clause does not print declines the block.
 fn printed_symbols(
     fields: &SpanFields<'_>,
@@ -482,6 +479,21 @@ fn printed_symbols(
             else {
                 return Err(no("symbols:outside-clause"));
             };
+            // CR 107.14: "for each {E} paid this way" names the unit of what
+            // the clause's amounts read.
+            if text[index + 1..].starts_with(" paid this way") {
+                let reads = line.node_starts.keys().any(|path| {
+                    tree.nodes(path).any(|node| {
+                        matches!(node, ast::AbilityNode::Amount(ast::Amount::Variant(paid))
+                            if matches!(**paid, ast::AmountVariant::EnergyPaid(_)))
+                    }) && (owned_fields.iter())
+                        .any(|field| fields.owns_symbol(field, path, &nested_fields(field)))
+                });
+                if &text[start..=index] != "{E}" || !reads {
+                    return Err(no("symbols:unread"));
+                }
+                continue;
+            }
             // CR 107.4, 601.2h: "if {U}{B} was spent" and "the amount of
             // {S} spent" print what they ask about, one run of symbols.
             let mut run_start = start;
@@ -621,37 +633,6 @@ fn spent_symbols(node: ast::AbilityNode<'_>) -> Option<String> {
         }
         _ => None,
     }
-}
-
-/// CR 107.14. Prove the whole Pay clause independently of any award.
-pub(super) fn energy_clause(term: &str, cost: &ast::CostEnergy) -> bool {
-    let Some(body) = term.strip_prefix("Pay ") else {
-        return false;
-    };
-    let ast::Amount::Fixed(n) = cost.amount.as_ref() else {
-        return matches!(*cost.amount, ast::Amount::X(_)) && body == "X {E}";
-    };
-    let Some((word, rest)) = body.split_once("{E}") else {
-        return false;
-    };
-    let count = if word.is_empty() {
-        if !rest.trim_start_matches("{E}").is_empty() {
-            return false;
-        }
-        1 + (rest.len() / 3) as u64
-    } else {
-        let Ok(factor) = symbol_factor(word) else {
-            return false;
-        };
-        if !rest.is_empty()
-            || factor == 1
-            || !word.trim_end().bytes().all(|b| b.is_ascii_alphabetic())
-        {
-            return false;
-        }
-        factor
-    };
-    u64::try_from(n.value) == Ok(count)
 }
 
 /// An exact printed count word immediately before a symbol. For non-ASCII

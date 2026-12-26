@@ -333,7 +333,7 @@ impl Strategy<'_> {
         if let Some(cost) = spell_sacrifice(d, p)
             && !cost.announces_x()
             && !self
-                .sacrifice_objects(v, cost)
+                .sacrifice_objects(v, cost, None)
                 .iter()
                 .any(|o| self.sacrifice_worthwhile(v, p, o))
         {
@@ -439,7 +439,7 @@ impl Strategy<'_> {
                         d.activated
                             .get(*ability as usize)
                             .and_then(|a| a.cost().terms.things())
-                            .is_some_and(|cost| cost.together.is_some())
+                            .is_some_and(|cost| cost.total().is_some())
                     })
             })
             .cloned()

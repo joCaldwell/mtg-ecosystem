@@ -408,17 +408,13 @@ impl Atom {
         matches!(self, Self::Attacking { defender: Some(test) } if !test.filter_readable())
     }
 
-    /// CR 702.78a: "that shares a color with it", of the source.
-    pub fn shares_source_color(&self) -> bool {
+    /// Whether another object answers it too: the source, what that is
+    /// attached to, or what it is compared with.
+    pub fn compares(&self) -> bool {
         matches!(
             self,
-            Atom::SharesValue {
-                characteristic: SharedCharacteristic::Color,
-                set: SetExpr::One {
-                    object: Ref::Source
-                }
-            }
-        )
+            Self::Is { .. } | Self::IsNot { .. } | Self::SharesValue { .. } | Self::Attached { .. }
+        ) || self.relation().is_some()
     }
 
     /// CR 702.38a: "that shares a creature type with it", of the source.

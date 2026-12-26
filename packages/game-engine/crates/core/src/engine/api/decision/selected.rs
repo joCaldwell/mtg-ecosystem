@@ -168,7 +168,7 @@ impl PendingInput {
         let (Shape::Distribute { buckets, .. }, Answer::Distribute { amounts }) =
             (&self.decision.shape, &self.answer)
         else {
-            return Err("expected damage allocation".into());
+            return Err("expected an allocation".into());
         };
         buckets
             .iter()

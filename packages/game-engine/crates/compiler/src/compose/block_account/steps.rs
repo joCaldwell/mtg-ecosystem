@@ -247,12 +247,22 @@ pub(super) fn effect(effect: &Effect) -> Step<'_> {
     }
     match effect {
         Effect::Number(step) => reported!(Step::NONE, step, Some(&step.who), true),
-        Effect::PayCost(step) => reported!(
-            Step::NONE,
-            step,
-            Some(&step.who),
-            matches!(step.costs.as_slice(), [ast::Cost::ManaAmount(_)])
-        ),
+        // CR 107.3f, 608.2h: the payer's number is 0 for no payment, so "that
+        // much" has a value either way; a measured one was paid or wasn't.
+        Effect::PayCost(step) => {
+            let amount = match step.costs.as_slice() {
+                [cost] => crate::compose::costs::paid_amount(cost),
+                _ => None,
+            }
+            .filter(|amount| !matches!(amount, ast::Amount::Fixed(_) | ast::Amount::X(_)));
+            let mut row = reported!(Step::NONE, step, Some(&step.who), amount.is_some());
+            if let Some(total) = &mut row.quantity
+                && matches!(amount, Some(ast::Amount::Chosen(_)))
+            {
+                total.conditional = false;
+            }
+            row
+        }
         Effect::RemoveCounters(step) => reported!(Step::NONE, step, None, step.for_each.is_none()),
         Effect::Variant98(step) => reported!(
             Step::NONE,

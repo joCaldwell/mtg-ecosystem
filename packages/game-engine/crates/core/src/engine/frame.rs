@@ -76,7 +76,7 @@ macro_rules! frame_walk {
                 | Frame::AdditionalCosts { cast: _ }
                 | Frame::AnnounceX { cast: _ } | Frame::AnnounceCounterRemoval { cast: _ }
                 | Frame::HybridCost { cast: _ }
-                | Frame::ChosenObjectCost { cast: _, counter_source: _ }
+                | Frame::ChosenObjectCost { cast: _, taken: _ }
                 | Frame::Divide { cast: _ }
                 | Frame::SpendMana { cast: _ }
                 | Frame::Targets { cast: _ }

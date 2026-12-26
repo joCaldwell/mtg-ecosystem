@@ -140,7 +140,7 @@ impl Strategy<'_> {
         let upper = if d.announces_x() || !d.required_terms_announce_x() {
             mana_upper
         } else if let Some(cost) = spell_sacrifice(d, p).filter(|cost| cost.announces_x()) {
-            self.sacrifice_objects(v, cost).len()
+            self.sacrifice_objects(v, cost, None).len()
         } else {
             v.players
                 .iter()

@@ -7,7 +7,7 @@ use crate::kir::{
     OfPlayer, PlayerCounterKind, Pred, Ref, Stat, numbered,
 };
 use crate::{ColorHybridSymbol, FunctioningZone, HybridPayment, ManaCost, Quantity, SpendOnly};
-use crate::{Together, x_part};
+use crate::{Compared, Together, x_part};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::ops::{Deref, DerefMut};
@@ -229,7 +229,7 @@ impl<A> CostTerm<A> {
                 | Self::Player { n: CostN::X, .. }
                 | Self::Counters {
                     put: false,
-                    on: On::The(_),
+                    on: On::The(_) | On::Among(_),
                     n: CostN::X,
                     ..
                 }
@@ -250,25 +250,30 @@ impl<A> CostTerm<A> {
         }
     }
 
-    /// CR 601.2h: the filter of a counter cost whose permanent is chosen.
-    pub fn counters_on_one(&self) -> Option<&Pred> {
+    /// CR 601.2h: the filter of a counter cost whose permanents are chosen.
+    pub fn counters_on_chosen(&self) -> Option<&Pred> {
         match self {
             Self::Counters {
-                on: On::One(filter),
+                on: On::One(filter) | On::Among(filter),
                 ..
             } => Some(filter),
             _ => None,
         }
     }
 
+    /// Counters that come off chosen permanents.
+    pub fn takes_counters(&self) -> bool {
+        matches!(self, Self::Counters { put: false, .. }) && self.counters_on_chosen().is_some()
+    }
+
     /// Counters that only the source can give: nobody is asked for it.
     pub fn counters_on_source(&self) -> bool {
-        (self.counters_on_one()).is_some_and(|filter| split_source(filter).0 == Some(true))
+        (self.counters_on_chosen()).is_some_and(|filter| split_source(filter).0 == Some(true))
     }
 
     /// Counters put on a permanent the payer chooses.
     pub fn places_on_one(&self) -> bool {
-        matches!(self, Self::Counters { put: true, .. }) && self.counters_on_one().is_some()
+        matches!(self, Self::Counters { put: true, .. }) && self.counters_on_chosen().is_some()
     }
 
     /// How much of it the cost asks for, of what isn't a thing.
@@ -285,22 +290,27 @@ impl<A> CostTerm<A> {
 
     /// The same term with its number read by `read`.
     pub fn map<B>(&self, read: impl FnOnce(&A) -> B) -> CostTerm<B> {
+        self.numbered(|n| n.map(read))
+    }
+
+    /// The same term asking for the number `read` makes of its own.
+    pub fn numbered<B>(&self, read: impl FnOnce(&CostN<A>) -> CostN<B>) -> CostTerm<B> {
         match self {
             Self::Tap => CostTerm::Tap,
-            Self::Life(n) => CostTerm::Life(n.map(read)),
+            Self::Life(n) => CostTerm::Life(read(n)),
             Self::Player { kind, n } => CostTerm::Player {
                 kind: *kind,
-                n: n.map(read),
+                n: read(n),
             },
             Self::Loyalty { up, n } => CostTerm::Loyalty {
                 up: *up,
-                n: n.map(read),
+                n: read(n),
             },
             Self::Counters { put, on, kind, n } => CostTerm::Counters {
                 put: *put,
                 on: on.clone(),
                 kind: kind.clone(),
-                n: n.map(read),
+                n: read(n),
             },
             Self::The { act, what } => CostTerm::The {
                 act: *act,
@@ -309,7 +319,7 @@ impl<A> CostTerm<A> {
             Self::Things(things) => CostTerm::Things(things.clone()),
             Self::Top { exile, n } => CostTerm::Top {
                 exile: *exile,
-                n: n.map(read),
+                n: read(n),
             },
             Self::RevealChoice { link } => CostTerm::RevealChoice { link: *link },
         }
@@ -341,6 +351,18 @@ impl CostTerm {
                     n: CostN::Is(x.clone()),
                 })
             }
+            // CR 118.5: none are taken at X = 0.
+            CostTerm::Counters {
+                put,
+                on: on @ On::Among(_),
+                kind,
+                n: CostN::X,
+            } => x.filter(|x| x.is_positive()).map(|x| CostTerm::Counters {
+                put,
+                on,
+                kind,
+                n: CostN::Is(x.clone()),
+            }),
             CostTerm::Things(things) => things.locked(x)?.map(CostTerm::Things),
             term => Some(term),
         })
@@ -377,6 +399,22 @@ impl LockedTerm {
     }
 }
 
+/// CR 109.1: "another".
+const NOT_SOURCE: Atom = Atom::IsNot {
+    object: Ref::Source,
+};
+
+impl Part {
+    pub fn excludes_source(&self) -> bool {
+        self.filter.0.contains(&NOT_SOURCE)
+    }
+
+    /// What it says besides "another".
+    pub fn kind(&self) -> Pred {
+        split_source(&self.filter).1
+    }
+}
+
 impl Things {
     /// `count` things that fit `filter`, from where `act` finds them; an
     /// exile says its own zone ([`Self::from`]).
@@ -391,7 +429,6 @@ impl Things {
                     Act::Discard | Act::Reveal => CostCardZone::Hand,
                     _ => CostCardZone::Battlefield,
                 },
-                another: false,
             }],
             together: None,
         }
@@ -400,7 +437,7 @@ impl Things {
     /// CR 702.122a: "Tap any number of other untapped creatures you control
     /// with total power N or greater".
     pub fn crewed_by(power: u32) -> Self {
-        Self::teamwork(power).another(true)
+        Self::teamwork(power).other_than_source()
     }
 
     /// CR 702.194a: "tap any number of creatures you control with total power
@@ -434,7 +471,6 @@ impl Things {
         things.any_of.push(Part {
             filter: card,
             zone: CostCardZone::Hand,
-            another: false,
         });
         things
     }
@@ -444,9 +480,28 @@ impl Things {
         self
     }
 
-    pub fn another(mut self, another: bool) -> Self {
-        (self.any_of.iter_mut()).for_each(|part| part.another = another);
+    /// CR 109.1: other than the source.
+    pub fn other_than_source(mut self) -> Self {
+        for part in self
+            .any_of
+            .iter_mut()
+            .filter(|part| !part.excludes_source())
+        {
+            part.filter.0.push(NOT_SOURCE);
+        }
         self
+    }
+
+    /// CR 303.4, 301.5: the one object its words name, so that nobody
+    /// chooses it: what its source is attached to.
+    pub fn named(object: Ref, act: Act) -> Self {
+        Self::new(act, Pred(vec![Atom::Is { object }]), 1)
+    }
+
+    pub fn names_one(&self) -> bool {
+        self.single()
+            && (self.filter())
+                .is_some_and(|filter| matches!(filter.0.as_slice(), [Atom::Is { .. }]))
     }
 
     pub fn number(self, n: CostN) -> Self {
@@ -488,7 +543,9 @@ impl Things {
             graveyard |= cost.any_of.iter().any(|part| {
                 matches!(
                     part.zone,
-                    CostCardZone::Graveyard | CostCardZone::BattlefieldOrGraveyard
+                    CostCardZone::Graveyard
+                        | CostCardZone::AnyGraveyard
+                        | CostCardZone::BattlefieldOrGraveyard
                 )
             });
             tapping |= cost.act == Act::Tap;
@@ -504,6 +561,16 @@ impl Things {
             }
             _ => None,
         }
+    }
+
+    /// "That share a color", "with different names": how its members compare.
+    pub fn compared(&self) -> Option<&Together> {
+        (self.together.as_ref()).filter(|together| {
+            matches!(
+                together,
+                Together::Same { with: None, .. } | Together::Different { .. }
+            )
+        })
     }
 
     /// CR 107.1c: how many objects there are is picked as the cost is
@@ -531,12 +598,29 @@ impl Things {
 
     /// CR 109.1: it can't take the source.
     pub fn excludes_source(&self) -> bool {
-        self.any_of.iter().all(|part| part.another)
+        self.any_of.iter().all(Part::excludes_source)
+    }
+
+    /// CR 118.10: whether a chosen one leaves the zone its source is in.
+    pub(crate) fn empties(&self, zone: FunctioningZone) -> bool {
+        use CostCardZone::{AnyGraveyard, Battlefield, BattlefieldOrGraveyard, Graveyard, Hand};
+        self.act.gives_up()
+            && !self.takes_all()
+            && self.any_of.iter().any(|part| match zone {
+                FunctioningZone::Battlefield => {
+                    matches!(part.zone, Battlefield | BattlefieldOrGraveyard)
+                }
+                FunctioningZone::Graveyard => {
+                    matches!(part.zone, Graveyard | AnyGraveyard | BattlefieldOrGraveyard)
+                }
+                FunctioningZone::Hand => part.zone == Hand,
+                _ => false,
+            })
     }
 
     /// No part says anything about the things.
     pub fn any_kind(&self) -> bool {
-        self.any_of.iter().any(|part| part.filter.is_empty())
+        self.any_of.iter().any(|part| part.kind().is_empty())
     }
 
     /// The one filter of a cost that names one kind of thing.
@@ -587,78 +671,69 @@ impl Things {
         self.n.least().to_u32().unwrap_or(0) as usize
     }
 
-    /// What it takes from where, whatever its number.
-    fn objects_valid(&self) -> bool {
-        let part = match self.any_of.as_slice() {
-            [part] => part,
-            // "Another creature or an artifact": each part has its own words.
-            parts @ [_, _] if self.act == Act::Sacrifice && self.together.is_none() => {
-                return !self.random
-                    && parts.iter().all(|part| {
-                        part.zone == CostCardZone::Battlefield
-                            && Acting::Payment { battlefield: true }.reads(&part.filter)
-                    });
-            }
-            [permanent, card] if self.act == Act::Behold && self.together.is_none() => {
-                let fits = |part: &Part, zone| {
-                    let permanent = zone == CostCardZone::Battlefield;
-                    part.zone == zone
-                        && !part.another
-                        && Acting::Payment {
-                            battlefield: permanent,
-                        }
-                        .reads(&part.filter)
-                };
-                return !self.random
-                    && fits(permanent, CostCardZone::Battlefield)
-                    && fits(card, CostCardZone::Hand);
-            }
-            _ => return false,
-        };
-        let zones = match self.act {
-            Act::Discard | Act::Reveal => part.zone == CostCardZone::Hand,
-            Act::Return | Act::Sacrifice | Act::Tap | Act::Untap => {
-                part.zone == CostCardZone::Battlefield
-            }
-            Act::Exile => true,
-            Act::Behold | Act::Exert | Act::Unattach => false,
-        };
-        if !zones
-            || part.another && part.zone == CostCardZone::Hand
-            || self.random && self.act != Act::Discard
-        {
-            return false;
-        }
-        match &self.together {
-            None => Acting::Payment {
-                battlefield: part.zone == CostCardZone::Battlefield,
-            }
-            .reads(&part.filter),
-            Some(_) => {
-                matches!(self.n, CostN::Any)
-                    && match (self.act, self.total()) {
-                        (Act::Tap, Some((Stat::Power, 1..))) => part.filter == Pred::creatures(),
-                        (Act::Sacrifice, Some((Stat::Power, 1..))) => {
-                            Acting::Payment { battlefield: true }.reads(&part.filter)
-                        }
+    /// CR 118.3, 601.2h: its act can take such things from where they are,
+    /// and the payment can tell that they are what is described.
+    fn takes(&self) -> bool {
+        self.takes_each()
+            && match (&self.together, self.any_of.as_slice()) {
+                (None, _) => true,
+                (Some(_), [part]) if matches!(self.n, CostN::Any) => {
+                    match (self.act, self.total()) {
+                        (Act::Tap, Some((Stat::Power, 1..))) => part.kind() == Pred::creatures(),
+                        (Act::Sacrifice, Some((Stat::Power, 1..))) => true,
                         (Act::Exile, Some((Stat::ManaValue, 1..))) => {
                             part.zone == CostCardZone::Graveyard && part.filter.is_empty()
                         }
                         _ => false,
                     }
+                }
+                _ => false,
             }
-        }
+    }
+
+    /// [`Self::takes`], whatever they must be together.
+    fn takes_each(&self) -> bool {
+        use CostCardZone::{Battlefield, Hand};
+        let reaches = |zone| match self.act {
+            Act::Discard | Act::Reveal => zone == Hand,
+            Act::Return | Act::Sacrifice | Act::Tap | Act::Untap => zone == Battlefield,
+            Act::Exile => self.only_from(zone),
+            Act::Behold => matches!(zone, Battlefield | Hand),
+            Act::Exert | Act::Unattach => false,
+        };
+        !self.any_of.is_empty()
+            && (!self.random || self.act == Act::Discard)
+            && self.any_of.iter().all(|part| {
+                reaches(part.zone)
+                    && Acting::Payment {
+                        battlefield: part.zone == Battlefield,
+                    }
+                    .reads(&part.filter)
+            })
+    }
+
+    /// CR 118.3: "two cards that share a color": a stated number whose
+    /// members are compared with each other.
+    pub(crate) fn valid_compared(&self) -> bool {
+        self.takes_each()
+            && !self.random
+            && matches!(self.count(), Some(2..))
+            && match self.compared() {
+                Some(Together::Same { by, .. } | Together::Different { by }) => {
+                    *by != Compared::LandType
+                }
+                _ => false,
+            }
     }
 
     /// A stated number of them, or as many as reach a total.
     pub(crate) fn valid(&self) -> bool {
-        self.objects_valid() && (self.together.is_some() || matches!(self.count(), Some(1..)))
+        self.takes() && (self.together.is_some() || matches!(self.count(), Some(1..)))
     }
 
     /// One whose number may be announced or picked too.
     pub(crate) fn valid_counting_x(&self) -> bool {
-        self.valid()
-            || self.objects_valid() && matches!(self.n, CostN::X | CostN::Any | CostN::UpTo(_))
+        self.valid() || self.takes() && matches!(self.n, CostN::X | CostN::Any | CostN::UpTo(_))
     }
 
     /// CR 601.2h: a cost taking every matching card or permanent.
@@ -668,7 +743,7 @@ impl Things {
             && !self.random
             && !self.excludes_source()
             && self.together.is_none()
-            && self.objects_valid()
+            && self.takes()
     }
 }
 
@@ -704,6 +779,21 @@ impl<A> Terms<A> {
     /// CR 601.2h: paying it moves the source to another zone.
     pub fn moves_source(&self) -> bool {
         self.source_acts().any(Act::gives_up)
+    }
+
+    /// CR 118.10, 601.2h: its source is in `zone` and pays with itself once,
+    /// so nothing chosen beside it that leaves that zone is the source.
+    pub fn apart_from_source(mut self, zone: FunctioningZone) -> Self {
+        if self.moves_source() {
+            for term in self.0.iter_mut() {
+                if let CostTerm::Things(things) = term
+                    && things.empties(zone)
+                {
+                    *things = things.clone().other_than_source();
+                }
+            }
+        }
+        self
     }
 
     /// The secret choosing abilities whose answers paying this shows.
@@ -782,17 +872,7 @@ impl<A: CostNumber> Terms<A> {
     /// A chosen removal may spend counters on the source itself. Do not
     /// admit a second term that can change that same balance (CR 601.2h).
     pub(crate) fn competing_counter_cost(&self) -> Option<&'static str> {
-        let removes_chosen = |term: &CostTerm<A>| {
-            matches!(
-                term,
-                CostTerm::Counters {
-                    put: false,
-                    on: On::One(_),
-                    ..
-                }
-            )
-        };
-        if !self.iter().any(removes_chosen) {
+        if !self.iter().any(CostTerm::takes_counters) {
             return None;
         }
         self.iter().find_map(|term| match term {
@@ -827,8 +907,14 @@ impl<A: CostNumber> CostTerm<A> {
 impl Terms {
     /// The terms with the numbers they have before anything is announced.
     pub fn fixed(&self) -> Terms<Quantity> {
+        self.at_x(None)
+    }
+
+    /// CR 107.3a: the terms at the announced `x`; one of X things that isn't
+    /// announced yet is left out.
+    pub fn at_x(&self, x: Option<&Quantity>) -> Terms<Quantity> {
         (self.iter())
-            .filter_map(|term| term.locked(None).ok().flatten())
+            .filter_map(|term| term.locked(x).ok().flatten())
             .collect()
     }
 
@@ -874,7 +960,10 @@ impl Cost {
     pub fn of(mana: Option<ManaPrice>, terms: impl Into<Terms>) -> Self {
         let terms = terms.into();
         let x = (mana.iter().any(|mana| mana.xs > 0) || terms.iter().any(CostTerm::announces_x))
-            .then_some(CostX::Chosen { most: None });
+            .then_some(CostX::Chosen {
+                least: None,
+                most: None,
+            });
         Self { mana, terms, x }
     }
 
@@ -909,6 +998,11 @@ impl Cost {
     /// CR 601.2b: its mana has a symbol the payer chooses a value for.
     pub fn announces_mana(&self) -> bool {
         self.xs() > 0 || !self.hybrid().is_empty()
+    }
+
+    /// CR 106.6, 107.3f: it has an {X}. "Any amount of mana" has none.
+    pub fn prints_x(&self) -> bool {
+        self.xs() > 0 && !matches!(self.x, Some(CostX::Chosen { least: Some(_), .. }))
     }
 
     /// CR 107.3a, 602.2b: paying it announces an X, for {X} mana or a number

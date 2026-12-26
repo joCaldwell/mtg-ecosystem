@@ -74,8 +74,7 @@ pub(super) fn lock(
         };
         locked.terms.push(match term {
             CostTerm::Things(things) => CostTerm::Things(things.clone().number(CostN::of(n))),
-            CostTerm::Life(_) => CostTerm::Life(CostN::Is(n)),
-            term => term.map(|_| n),
+            term => term.numbered(|_| CostN::Is(n)),
         });
     }
     Ok(Some(locked))
@@ -114,7 +113,7 @@ pub(super) fn can_pay(
 ) -> Result<bool, String> {
     if let (Some(price), Some(mana)) = (&cost.mana, &locked.mana)
         && !(price.base.colored.is_empty() && price.base.parts.is_empty())
-        && !txn.can_pay_for(payer, mana, for_step(txn, payer, mana, price.xs > 0)?)?
+        && !txn.can_pay_for(payer, mana, for_step(txn, payer, mana, cost.prints_x())?)?
         && !(txn.state.rules.objects.values())
             .any(|object| txn.validate_mana_activation(payer, object.id).is_ok())
     {
@@ -141,6 +140,9 @@ pub(super) fn can_pay(
                 ..
             } => {
                 source.is_some_and(|source| txn.check_cost_term(payer, source, None, term).is_ok())
+            }
+            term if term.takes_counters() => {
+                chosen_cost::counters::payable(txn, (payer, source), term)?
             }
             CostTerm::Things(cost) if cost.takes_hand_cards() => {
                 let held = (txn.state.rules.objects.values())

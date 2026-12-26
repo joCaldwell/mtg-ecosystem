@@ -605,6 +605,12 @@ pub(super) fn own_zone_card(
                 reached: Some(kir::ZoneExpr::Graveyards),
                 filter,
             },
+            // CR 115.1: a target that is already there, said again.
+            Some(
+                set @ SetExpr::One {
+                    object: Ref::Target { slot, .. },
+                },
+            ) if graveyard && cx.program.targets[slot as usize].is_own_graveyard() => set,
             _ => return Err(step(verb, "from")),
         },
     };

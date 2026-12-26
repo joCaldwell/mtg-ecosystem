@@ -396,7 +396,7 @@ fn mana_receipt_tap_matches(
     u32::try_from(receipt.written_taps.len()).ok() == cost.count()
         && receipt.written_taps.iter().all(|tap| {
             let before = if tap.object == receipt.source.object {
-                if ability.taps_source() || cost.excludes_source() || tap.before.is_some() {
+                if ability.taps_source() || tap.before.is_some() {
                     return false;
                 }
                 &receipt.source
@@ -416,7 +416,8 @@ fn mana_receipt_tap_matches(
             };
             crate::query::is_controlled_permanent(&facts, receipt.player)
                 && (cost.filters()).any(|filter| {
-                    crate::query::matches_battlefield_pred(&facts, receipt.player, filter).is_yes()
+                    let own = tap.object == receipt.source.object;
+                    crate::query::matches_cost_part(&facts, receipt.player, own, filter).is_yes()
                 })
         })
 }
