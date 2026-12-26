@@ -1,7 +1,7 @@
 use super::super::branched::Branch;
 use super::super::resolution_triggers::{Performed, performed_by_you};
 use super::*;
-use crate::compose::costs::pays_any_amount;
+use crate::compose::costs::asks_chosen_amount;
 use crate::rules::card_result::Did;
 
 /// CR 608.2c: a block's closing "[if C,] repeat this process [N times]",
@@ -792,7 +792,7 @@ pub(super) fn pays_x<'e>(
     }
     // CR 603.12: its own ability has no other X defined, and reads "that
     // much" of any amount paid as one.
-    let x = match reflexive && pays_any_amount(pay) {
+    let x = match reflexive && asks_chosen_amount(pay) {
         true => PrintedX::Chosen(None),
         false => printed_x(sentence, pay).ok()??,
     };

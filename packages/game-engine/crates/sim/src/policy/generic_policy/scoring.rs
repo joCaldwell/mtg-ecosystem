@@ -280,14 +280,17 @@ impl Strategy<'_> {
         &self,
         v: &'a PermittedView,
         cost: &mtg_contracts::Things,
+        source: Option<&mtg_core::ObjectHandle>,
     ) -> Vec<&'a VisibleObject> {
         v.objects
             .iter()
             .filter(|o| {
                 let facts = query::in_view(v, o);
                 query::is_controlled_permanent(&facts, v.viewer)
-                    && (cost.filters())
-                        .any(|f| query::matches_battlefield_pred(&facts, v.viewer, f).is_yes())
+                    && (cost.filters()).any(|f| {
+                        let own = source == Some(&o.handle);
+                        query::matches_cost_part(&facts, v.viewer, own, f).is_yes()
+                    })
             })
             .collect()
     }

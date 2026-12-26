@@ -13,7 +13,7 @@
 use super::*;
 use Act::{Return, Sacrifice, Tap, Untap};
 use mtg_contracts::kir::CostNumber;
-use mtg_contracts::kir::{Amount, Atom, CounterKind, Part, Pred, Stat, split_source};
+use mtg_contracts::kir::{Amount, CounterKind, Pred, Resolved, Stat, split_source};
 use payment::PaymentBinding;
 
 mod ceiling;
@@ -337,11 +337,24 @@ pub(super) fn counter_term_choices<A: CostNumber>(
 type ChoosingTerm = (LockedTerm, Option<Vec<ObjectId>>);
 
 fn choosing_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<LockedTerm>, String> {
-    let terms = choosing(txn, entry)?.into_iter();
+    let terms = announced(txn, entry)?.into_iter();
     Ok(terms.map(|(term, _)| term).collect())
 }
 
+/// The terms of a cost that isn't paid yet, with what is settled of them.
 fn choosing(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ChoosingTerm>, String> {
+    let mut terms = announced(txn, entry)?;
+    for (term, picked) in &mut terms {
+        // CR 303.4: "sacrifice enchanted creature" names what it takes.
+        if let Some(cost) = term.things().filter(|cost| cost.names_one()) {
+            let named = txn.eligible_cost_objects(entry.controller, entry.source, cost, false)?;
+            *picked = (named.len() == 1).then_some(named);
+        }
+    }
+    Ok(terms)
+}
+
+fn announced(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ChoosingTerm>, String> {
     let settled = |term: LockedTerm| {
         let unasked = (term.things()).is_some_and(|cost| cost.random || cost.takes_all());
         (term, unasked.then(Vec::new))
@@ -544,65 +557,26 @@ fn eligible_cost_objects(
     {
         return Ok(vec![]);
     }
-    // CR 607.2d: "a creature of the chosen type".
-    let told;
-    let cost = if cost.filters().any(Pred::reads_kept_answer) {
-        let kept = txn.kept(txn.current(source.ok_or("a choice kept by no object")?)?);
-        let mut bound = cost.clone();
-        for part in &mut bound.any_of {
-            part.filter = (part.filter).with_kept(&|link| kept.value(link).cloned());
+    // CR 201.5, 607.2d, 702.78a: "another", "attached to this", "of the
+    // chosen type" and "that shares a color with it" are read of the source
+    // once, as the cost is.
+    let at = described::Binder::sourced(player, source);
+    let mut parts = vec![];
+    for part in &cost.any_of {
+        if let Resolved::Present(is) = at.bind(txn, &part.filter)? {
+            parts.push((part.zone, is));
         }
-        told = bound;
-        &told
-    } else {
-        cost
-    };
-    // CR 702.78a: it shares a color with the spell being cast.
-    let colored;
-    let cost = if (cost.filters()).any(|filter| filter.0.iter().any(Atom::shares_source_color)) {
-        let colors = txn
-            .color_layer(source.ok_or("a color shared with no object")?)?
-            .colors
-            .clone();
-        if colors.is_empty() {
-            return Ok(vec![]);
-        }
-        let of = |color| Pred(vec![Atom::Color { color }]);
-        let shares = Atom::AnyOf {
-            alternatives: colors.into_iter().map(of).collect(),
-        };
-        let mut bound = cost.clone();
-        (bound.any_of.iter_mut().flat_map(|part| &mut part.filter.0))
-            .filter(|atom| atom.shares_source_color())
-            .for_each(|atom| *atom = shares.clone());
-        colored = bound;
-        &colored
-    } else {
-        cost
-    };
-    if cost.act == Sacrifice {
-        let of = |part: &Part| {
-            txn.sacrifice_cost_candidates(player, &part.filter, source.filter(|_| part.another))
-        };
-        let mut found: Vec<_> = cost.any_of.iter().flat_map(of).collect();
-        if cost.any_of.len() > 1 {
-            found.sort_unstable();
-            found.dedup();
-        }
-        return Ok(found);
     }
-    Ok(txn
-        .state
-        .rules
-        .objects
-        .values()
-        .filter(|object| {
-            let own = Some(object.id) == source;
-            !(own && cost.act == Tap && reserve_source_tap)
-                && cost_candidate(txn, player, cost, object, own)
-        })
-        .map(|object| object.id)
-        .collect())
+    let mut found = vec![];
+    for object in txn.state.rules.objects.values() {
+        let own = Some(object.id) == source;
+        if !(own && cost.act == Tap && reserve_source_tap)
+            && cost_candidate(txn, player, cost.act, &parts, object)?
+        {
+            found.push(object.id);
+        }
+    }
+    Ok(found)
 }
 fn object_x_limit(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quantity>, String> {
     let count = if entry.kind.activated().is_some() {
@@ -660,51 +634,47 @@ fn tap_reserved(txn: &RulesTxn, object: ObjectId) -> bool {
         .and_then(|cast| cast.tap_payment.as_ref())
         .is_some_and(|picks| picks.iter().any(|(id, _)| *id == object))
 }
-/// CR 118.3: whether `cost` can take `object`; `own` if that is the source.
+/// CR 118.3: whether `act` can take `object` as one of `parts`.
 fn cost_candidate(
     txn: &RulesTxn,
     player: PlayerId,
-    cost: &Things,
+    act: Act,
+    parts: &[(CostCardZone, described::Meaning<'_>)],
     object: &Object,
-    own: bool,
-) -> bool {
+) -> Result<bool, String> {
     let controlled = object.present_on_battlefield() && object.controller == player;
-    let in_zone = |part: &&Part| {
-        !(own && part.another)
-            && match part.zone {
-                CostCardZone::Hand => object.zone == (Zone::Hand { owner: player }),
-                CostCardZone::Graveyard => object.zone == (Zone::Graveyard { owner: player }),
-                CostCardZone::Battlefield => controlled,
-                CostCardZone::BattlefieldOrGraveyard => {
-                    controlled || object.zone == (Zone::Graveyard { owner: player })
-                }
-            }
+    let in_zone = |(zone, _): &&(CostCardZone, _)| match zone {
+        CostCardZone::Hand => object.zone == (Zone::Hand { owner: player }),
+        CostCardZone::Graveyard => object.zone == (Zone::Graveyard { owner: player }),
+        CostCardZone::AnyGraveyard => matches!(object.zone, Zone::Graveyard { .. }),
+        CostCardZone::Battlefield => controlled,
+        CostCardZone::BattlefieldOrGraveyard => {
+            controlled || object.zone == (Zone::Graveyard { owner: player })
+        }
     };
     // CR 601.2h: a permanent reserved to tap for convoke or improvise can't
     // also tap for this cost, nor can a card reserved for delve pay it.
-    if cost.act == Tap && object.tapped
-        || (cost.act == Tap || object.zone != Zone::Battlefield) && tap_reserved(txn, object.id)
-        || cost.act == Untap && !object.tapped
+    if act == Tap && object.tapped
+        || (act == Tap || object.zone != Zone::Battlefield) && tap_reserved(txn, object.id)
+        || act == Untap && !object.tapped
     {
-        return false;
+        return Ok(false);
     }
-    let mut parts = cost.any_of.iter().filter(in_zone).peekable();
+    let mut parts = parts.iter().filter(in_zone).peekable();
     // CR 111.7, 704.5d: a token pays as a permanent before the next
     // state-based actions make it cease to exist outside the battlefield.
     if parts.peek().is_none()
         || object.zone != Zone::Battlefield && txn.state.rules.tokens.contains_key(&object.id.card)
     {
-        return false;
+        return Ok(false);
     }
     let facts = txn.object_facts(object);
-    parts.any(|part| {
-        if matches!(cost.act, Tap | Untap) {
-            crate::query::matches_battlefield_pred(&facts, player, &part.filter)
-        } else {
-            crate::query::matches_pred(&facts, player, &part.filter)
+    for (_, is) in parts {
+        if is.holds(txn, &facts, object.into())? {
+            return Ok(true);
         }
-        .is_yes()
-    })
+    }
+    Ok(false)
 }
 /// The keyword of the activation being paid for, which decides what a
 /// creature contributes to its total-power cost.

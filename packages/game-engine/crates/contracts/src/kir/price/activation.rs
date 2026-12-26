@@ -1,6 +1,6 @@
 //! CR 602.2b, 605.3: the terms an activation can pay.
 use super::{Act, CostCardZone, CostN, CostNumber, CostTerm, On, Terms, Things, split_source};
-use crate::kir::{Acting, CounterKind, CounterPick, PlayerCounterKind, Ref};
+use crate::kir::{Acting, Atom, CounterKind, CounterPick, PlayerCounterKind, Ref};
 use crate::{FunctioningZone, Quantity};
 
 /// The most terms one payment orders (CR 601.2h).
@@ -66,8 +66,8 @@ fn payable<A: CostNumber>(
         CostTerm::Tap => battlefield,
         CostTerm::RevealChoice { .. } => battlefield && !immediate && alone,
         CostTerm::The { act, what } => {
-            // CR 201.5a: "unattach [the Equipment that granted this]".
-            (*what == Ref::Source || *what == Ref::Grantor && *act == Act::Unattach && !immediate)
+            // CR 201.5a: "sacrifice [the Equipment that granted this]".
+            (*what == Ref::Source || *what == Ref::Grantor && !immediate)
                 && match act {
                     // CR 602.2a, 701.20a: a hand card reveals itself.
                     Act::Discard | Act::Reveal => zone == FunctioningZone::Hand,
@@ -75,7 +75,9 @@ fn payable<A: CostNumber>(
                     Act::Sacrifice | Act::Return | Act::Exert | Act::Unattach | Act::Untap => {
                         battlefield
                     }
-                    Act::Behold | Act::Tap => false,
+                    // {T} taps the source.
+                    Act::Tap => battlefield && *what == Ref::Grantor,
+                    Act::Behold => false,
                 }
         }
         // CR 605.1a: no mana ability moves a card out of a library.
@@ -83,7 +85,12 @@ fn payable<A: CostNumber>(
         CostTerm::Things(cost) => {
             // CR 601.2b, 602.2b: only an activation announces X.
             let counted = match immediate {
-                true => cost.valid() && !cost.random,
+                // A mana ability's record compares nothing but the source.
+                true => {
+                    cost.valid()
+                        && !cost.random
+                        && !(cost.any_of.iter()).any(|part| part.kind().has(&Atom::compares))
+                }
                 false => cost.valid_counting_x() && !cost.picked_count(),
             };
             (counted || cost.valid_taking_all() && battlefield)

@@ -655,6 +655,9 @@ pub(super) fn object_cost_detail(cost: &Things, count: Option<u32>, detail: Deta
     if cost.takes_all() {
         return format!("{verb} {}", all_words(cost));
     }
+    if cost.names_one() {
+        return format!("{verb} the enchanted or equipped permanent");
+    }
     let base = if cost.takes_permanents() {
         "permanent"
     } else {
@@ -938,17 +941,24 @@ pub(super) fn cost_term_words<A: mtg_contracts::kir::CostNumber>(
             act: Act::Untap, ..
         } => "{Q}".into(),
         CostTerm::Top { exile, n } => top_words(*exile, n),
-        // CR 201.5a: the Equipment that granted this ability.
+        // CR 201.5a: what granted this ability; only an Equipment unattaches.
         CostTerm::The {
             act,
             what: mtg_contracts::kir::Ref::Grantor,
-        } => format!("{} the Equipment", object_action(*act).0),
+        } => {
+            let what = match act {
+                Act::Unattach => "the Equipment",
+                _ => "what grants this",
+            };
+            format!("{} {what}", object_action(*act).0)
+        }
         CostTerm::The { act, .. } => format!("{} this", object_action(*act).0),
         CostTerm::Things(cost) => {
             let mut name = object_cost_name(cost);
             name.push_str(match cost.any_of.first().map(|part| part.zone) {
                 _ if cost.act != Act::Exile || cost.together.is_some() => "",
                 Some(CostCardZone::Graveyard) => " from your graveyard",
+                Some(CostCardZone::AnyGraveyard) => " from a graveyard",
                 Some(CostCardZone::BattlefieldOrGraveyard) => " you control or from your graveyard",
                 Some(CostCardZone::Hand) => " from your hand",
                 Some(CostCardZone::Battlefield) => " you control",

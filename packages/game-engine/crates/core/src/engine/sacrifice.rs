@@ -8,18 +8,6 @@ impl RulesTxn {
     pub(crate) fn sacrifice_candidates(&self, player: PlayerId, filter: &Pred) -> Vec<ObjectId> {
         sacrifice_candidates(self, player, filter)
     }
-
-    /// CR 109.1, 701.21a: the permanents `player` could sacrifice for a
-    /// cost, excluding `source` when the cost says "another".
-    #[inline]
-    pub(crate) fn sacrifice_cost_candidates(
-        &self,
-        player: PlayerId,
-        filter: &Pred,
-        another_than: Option<ObjectId>,
-    ) -> Vec<ObjectId> {
-        sacrifice_cost_candidates(self, player, filter, another_than)
-    }
 }
 
 fn sacrifice_candidates(txn: &RulesTxn, player: PlayerId, filter: &Pred) -> Vec<ObjectId> {
@@ -34,18 +22,6 @@ fn sacrifice_candidates(txn: &RulesTxn, player: PlayerId, filter: &Pred) -> Vec<
         })
         .map(|o| o.id)
         .collect()
-}
-fn sacrifice_cost_candidates(
-    txn: &RulesTxn,
-    player: PlayerId,
-    filter: &Pred,
-    another_than: Option<ObjectId>,
-) -> Vec<ObjectId> {
-    let mut candidates = txn.sacrifice_candidates(player, filter);
-    if let Some(source) = another_than {
-        candidates.retain(|id| id.card != source.card);
-    }
-    candidates
 }
 impl RulesTxn {
     #[inline]

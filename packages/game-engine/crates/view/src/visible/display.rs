@@ -125,7 +125,9 @@ impl From<mtg_contracts::CostCardZone> for CostZone {
         match zone {
             mtg_contracts::CostCardZone::Battlefield => Self::Battlefield,
             mtg_contracts::CostCardZone::BattlefieldOrGraveyard => Self::BattlefieldOrGraveyard,
-            mtg_contracts::CostCardZone::Graveyard => Self::Graveyard,
+            mtg_contracts::CostCardZone::Graveyard | mtg_contracts::CostCardZone::AnyGraveyard => {
+                Self::Graveyard
+            }
             mtg_contracts::CostCardZone::Hand => Self::Hand,
         }
     }

@@ -185,11 +185,8 @@ fn validate_paid_objects(
     payer: Option<PlayerId>,
     reserve_source_tap: bool,
 ) -> Result<(), String> {
-    let is_source = |object: &PaidObject| {
-        source
-            .map(|source| object.before.object == source)
-            .ok_or("this invocation has no object source")
-    };
+    // CR 707.10: a copy has no source of its own to compare.
+    let is_source = |object: &PaidObject| Some(object.before.object) == source;
     for object in chosen {
         if matches!(
             object.outcome,
@@ -212,10 +209,10 @@ fn validate_paid_objects(
         };
         let mut fits = false;
         for part in &cost.any_of {
-            let own = part.another || reserve_source_tap && cost.act == Tap;
+            let own = part.excludes_source() || reserve_source_tap && cost.act == Tap;
             let filter = paid_filter(&part.filter, object)?;
-            fits |= !(own && is_source(object)?)
-                && zone_holds(part.zone, object.before.zone)
+            fits |= !(own && is_source(object))
+                && zone_holds(part.zone, object.before.zone, payer)
                 && match cost.act {
                     // CR 608.2h: its characteristics just before payment.
                     Sacrifice => (txn.validate_sacrificed_fact(&object.before, &filter)).is_ok(),
@@ -230,27 +227,26 @@ fn validate_paid_objects(
     Ok(())
 }
 
-fn zone_holds(zone: CostCardZone, at: Zone) -> bool {
-    let graveyard = matches!(at, Zone::Graveyard { .. });
+fn zone_holds(zone: CostCardZone, at: Zone, payer: PlayerId) -> bool {
+    let graveyard = at == Zone::Graveyard { owner: payer };
     match zone {
         CostCardZone::Battlefield => at == Zone::Battlefield,
         CostCardZone::BattlefieldOrGraveyard => at == Zone::Battlefield || graveyard,
         CostCardZone::Graveyard => graveyard,
+        CostCardZone::AnyGraveyard => matches!(at, Zone::Graveyard { .. }),
         CostCardZone::Hand => matches!(at, Zone::Hand { .. }),
     }
 }
 
 /// CR 506.4: a paid creature's combat atoms are its recorded attack; the
-/// rest of the filter is checked against its last facts. The color it shared
-/// with the spell (CR 702.78a) was the spell's as it was paid.
+/// rest of the filter is checked against its last facts. What another object
+/// answered was asked as it was paid: that object may have changed since.
 fn paid_filter(filter: &Pred, object: &PaidObject) -> Result<Pred, String> {
     // CR 607.2d: the source, which it was read from, may have been the payment.
     let (combat, rest): (Vec<_>, Vec<_>) = filter
-        .without_answers()
+        .of_itself()
         .0
-        .iter()
-        .filter(|atom| !atom.shares_source_color())
-        .cloned()
+        .into_iter()
         .partition(|atom| matches!(atom, Atom::Attacking { defender: None } | Atom::Unblocked));
     if !combat.is_empty() && object.attack.is_none() {
         return Err("snapshot paid attack invariant".into());
@@ -337,10 +333,11 @@ fn validate_paid_object(
                     },
                 ),
             };
-            (if from == Zone::Battlefield {
-                paid.before.controller == player
-            } else {
-                paid.before.owner == player
+            (match from {
+                Zone::Battlefield => paid.before.controller == player,
+                // Whose graveyard it was in was checked with its filter.
+                Zone::Graveyard { .. } => true,
+                _ => paid.before.owner == player,
             }) && paid.before.zone == from
                 && movement.previous == id
                 && movement.from == from
@@ -358,6 +355,7 @@ fn validate_paid_object(
                     // sacrificed or returned token ceases to exist (CR 111.7).
                     None => {
                         !txn.is_live(player)
+                            || !txn.is_live(paid.before.owner)
                             || !movement.components.is_empty()
                             || from == Zone::Battlefield && txn.is_rowless(id)
                     }

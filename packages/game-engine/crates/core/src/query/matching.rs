@@ -381,6 +381,28 @@ pub(crate) fn matches_pred_with<E>(
     })
 }
 
+/// CR 118.3: whether a permanent is what a part of a cost describes, `own` if
+/// it is the cost's source.
+pub fn matches_cost_part(object: &impl ObjectFacts, you: PlayerId, own: bool, is: &Pred) -> Tri {
+    matches_zone_pred_with(object, you.into(), &ZoneExpr::Battlefield, is, &|atom| {
+        Ok::<_, Infallible>(own_answer(own, atom))
+    })
+    .unwrap_or_else(|never| match never {})
+}
+
+/// What "this" and "another" say of a thing that is, or isn't, the source.
+pub(crate) fn own_answer(own: bool, atom: &Atom) -> Option<Tri> {
+    match atom {
+        Atom::Is {
+            object: Ref::Source,
+        } => Some(own.into()),
+        Atom::IsNot {
+            object: Ref::Source,
+        } => Some((!own).into()),
+        _ => None,
+    }
+}
+
 /// CR 404.1, 111.8: whether an object is in a kernel zone. A token is never a
 /// card there.
 fn in_zone(object: &impl ObjectFacts, you: PlayerId, zone: &ZoneExpr) -> Tri {

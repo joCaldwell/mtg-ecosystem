@@ -313,7 +313,7 @@ pub(crate) fn escape_exile(what: &ast::ObjectRef) -> Result<(u32, kir::Things), 
     }
     let exiled = kir::Things::new(kir::Act::Exile, Pred::default(), count)
         .from(kir::CostCardZone::Graveyard)
-        .another(true);
+        .another();
     Ok((count, exiled))
 }
 

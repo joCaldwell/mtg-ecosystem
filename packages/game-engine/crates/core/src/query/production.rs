@@ -3,6 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::CostTerm;
 use mtg_contracts::KeywordList;
+use mtg_contracts::kir::SharedCharacteristic;
 use mtg_contracts::kir::{
     Amount, Ask, Atom, Change, ChangeOp, Cmp, Cond, Deed, EventAct, EventChange, EventPattern,
     GrantedAbility, HistoryEvent, Lasting, ManaChange, OfThings, Open, PlayerExpr, Pred, Priced,
@@ -510,7 +511,15 @@ pub(crate) fn taps_keep(filter: &Pred) -> Option<bool> {
             // CR 506.4, 509.1h: a tap ends neither an attack nor a block.
             Atom::Attacking { .. } | Atom::Blocking { .. } | Atom::Unblocked | Atom::Equipped => {}
             // The colors of the spell being cast.
-            atom if atom.shares_source_color() => {}
+            Atom::SharesValue {
+                characteristic: SharedCharacteristic::Color,
+                set: SetExpr::One {
+                    object: Ref::Source,
+                },
+            }
+            | Atom::IsNot {
+                object: Ref::Source,
+            } => {}
             Atom::AnyOf { alternatives } => {
                 for filter in alternatives {
                     reads_pt |= taps_keep(filter)?;

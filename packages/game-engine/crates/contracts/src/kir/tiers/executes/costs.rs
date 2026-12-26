@@ -1,5 +1,5 @@
 use super::cell;
-use crate::kir::{Cost, CostN, CostTerm, Things};
+use crate::kir::{Cost, CostCardZone, CostN, CostTerm, Things};
 use crate::*;
 
 /// CR 118.5, 601.2f: fixed colored and generic mana.
@@ -44,9 +44,12 @@ fn some_mana(mana: &ManaCost) -> bool {
     fixed_mana(mana) && !mana.is_zero()
 }
 
-/// A cohort whose objects are paid beside the cast's other costs.
+/// A cohort whose objects are paid beside the cast's other costs. A copy of
+/// the spell knows its payer by them, so they are the payer's own.
 fn cohort(cost: &Things) -> bool {
-    !cost.excludes_source() && cost.valid_counting_x()
+    !cost.excludes_source()
+        && !cost.only_from(CostCardZone::AnyGraveyard)
+        && cost.valid_counting_x()
 }
 
 /// CR 122.1, 601.2h: counters put on a chosen permanent of the caster's.

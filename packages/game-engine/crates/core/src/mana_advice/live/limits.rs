@@ -86,7 +86,9 @@ fn cost_limit<'t, A: 't>(
                     taps.push(cost.clone());
                 }
                 let from = |part: &mtg_contracts::kir::Part| match part.zone {
-                    CostCardZone::Graveyard | CostCardZone::Hand => Limit::Free,
+                    CostCardZone::Graveyard | CostCardZone::AnyGraveyard | CostCardZone::Hand => {
+                        Limit::Free
+                    }
                     CostCardZone::Battlefield | CostCardZone::BattlefieldOrGraveyard => {
                         chosen(&part.filter)
                     }
@@ -95,10 +97,10 @@ fn cost_limit<'t, A: 't>(
             }
         });
     }
-    for cost in &mut taps[before..] {
-        cost.any_of
-            .iter_mut()
-            .for_each(|part| part.another |= taps_source);
+    if taps_source {
+        for cost in &mut taps[before..] {
+            *cost = cost.clone().another();
+        }
     }
     Some(limit)
 }

@@ -264,7 +264,11 @@ fn check_cost_term<A: LifeQuote>(
                     .is_ok_and(|o| o.present_on_battlefield() && o.controller == player),
                 Act::Untap => txn.source_symbol_payable(player, source, true)?,
                 Act::Unattach => attachments::attached(txn, source),
-                Act::Behold | Act::Tap => false,
+                // CR 602.2b: {T} is `CostTerm::Tap`, with its own rules.
+                Act::Tap => txn.current(source).is_ok_and(|o| {
+                    o.present_on_battlefield() && o.controller == player && !o.tapped
+                }),
+                Act::Behold => false,
             };
             if !allowed {
                 return Err(ILLEGAL_ORDER.into());

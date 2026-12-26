@@ -677,6 +677,20 @@ impl<'a> Parts<'a> {
                 ));
                 return Some(());
             }
+            // CR 201.2a: "a card with the same name as a permanent you control".
+            Atom::SharesValue {
+                characteristic: SharedCharacteristic::Name,
+                set:
+                    SetExpr::Matching {
+                        zone: super::ZoneExpr::Battlefield,
+                        filter,
+                    },
+            } => {
+                let one = noun(filter, "permanent", self.named)?.one(false);
+                self.tail
+                    .push(after(format!("with the same name as {one}")));
+                return Some(());
+            }
             Atom::Keyword { keyword: k } => with(format!("with {}", keyword(*k))),
             Atom::Power { cmp, value, .. } => with(compared("power", *cmp, value)?),
             Atom::Toughness { cmp, value, .. } => with(compared("toughness", *cmp, value)?),

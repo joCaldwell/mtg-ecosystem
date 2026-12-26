@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::compose::control::asked;
-use crate::compose::costs::{pays_any_amount, resolving};
+use crate::compose::costs::{asks_chosen_amount, resolving};
 use crate::references::PrintedX;
 
 pub(super) fn lower(
@@ -25,8 +25,8 @@ pub(super) fn lower(
     if pay.decided_by.as_ref().is_some_and(|by| *by != pay.who) {
         return Err(refused("decider"));
     }
-    if pays_any_amount(pay) {
-        return any_amount(cx, pay);
+    if asks_chosen_amount(pay) {
+        return chosen_amount(cx, pay);
     }
     if pay.starting_with.is_some() {
         return Err(refused("starting_with"));
@@ -151,7 +151,7 @@ fn price_x(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Option<kir::CostX>, F
 
 /// CR 107.3f, 608.2c: "[Starting with you, each player | you] may pay any
 /// amount of [mana]", or "one or more".
-fn any_amount(cx: &mut StepCx<'_>, pay: &ast::EffectPayCost) -> Result<Instruction, Failure> {
+fn chosen_amount(cx: &mut StepCx<'_>, pay: &ast::EffectPayCost) -> Result<Instruction, Failure> {
     let refused = |detail| step("pay-cost", detail);
     // CR 107.3f: a payment nobody may decline has no 0 that means "no".
     if pay.optional.is_none() || pay.times.is_some() || pay.variable_constraints.is_some() {

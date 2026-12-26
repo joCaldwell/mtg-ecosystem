@@ -382,6 +382,22 @@ impl LockedTerm {
     }
 }
 
+/// CR 109.1: "another".
+const NOT_SOURCE: Atom = Atom::IsNot {
+    object: Ref::Source,
+};
+
+impl Part {
+    pub fn excludes_source(&self) -> bool {
+        self.filter.0.contains(&NOT_SOURCE)
+    }
+
+    /// What it says besides "another".
+    pub fn kind(&self) -> Pred {
+        split_source(&self.filter).1
+    }
+}
+
 impl Things {
     /// `count` things that fit `filter`, from where `act` finds them; an
     /// exile says its own zone ([`Self::from`]).
@@ -396,7 +412,6 @@ impl Things {
                     Act::Discard | Act::Reveal => CostCardZone::Hand,
                     _ => CostCardZone::Battlefield,
                 },
-                another: false,
             }],
             together: None,
         }
@@ -405,7 +420,7 @@ impl Things {
     /// CR 702.122a: "Tap any number of other untapped creatures you control
     /// with total power N or greater".
     pub fn crewed_by(power: u32) -> Self {
-        Self::teamwork(power).another(true)
+        Self::teamwork(power).another()
     }
 
     /// CR 702.194a: "tap any number of creatures you control with total power
@@ -439,7 +454,6 @@ impl Things {
         things.any_of.push(Part {
             filter: card,
             zone: CostCardZone::Hand,
-            another: false,
         });
         things
     }
@@ -449,9 +463,28 @@ impl Things {
         self
     }
 
-    pub fn another(mut self, another: bool) -> Self {
-        (self.any_of.iter_mut()).for_each(|part| part.another = another);
+    /// CR 109.1: other than the source.
+    pub fn another(mut self) -> Self {
+        for part in self
+            .any_of
+            .iter_mut()
+            .filter(|part| !part.excludes_source())
+        {
+            part.filter.0.push(NOT_SOURCE);
+        }
         self
+    }
+
+    /// CR 303.4, 301.5: the one object its words name, so that nobody
+    /// chooses it: what its source is attached to.
+    pub fn named(object: Ref, act: Act) -> Self {
+        Self::new(act, Pred(vec![Atom::Is { object }]), 1)
+    }
+
+    pub fn names_one(&self) -> bool {
+        self.single()
+            && (self.filter())
+                .is_some_and(|filter| matches!(filter.0.as_slice(), [Atom::Is { .. }]))
     }
 
     pub fn number(self, n: CostN) -> Self {
@@ -493,7 +526,9 @@ impl Things {
             graveyard |= cost.any_of.iter().any(|part| {
                 matches!(
                     part.zone,
-                    CostCardZone::Graveyard | CostCardZone::BattlefieldOrGraveyard
+                    CostCardZone::Graveyard
+                        | CostCardZone::AnyGraveyard
+                        | CostCardZone::BattlefieldOrGraveyard
                 )
             });
             tapping |= cost.act == Act::Tap;
@@ -536,12 +571,12 @@ impl Things {
 
     /// CR 109.1: it can't take the source.
     pub fn excludes_source(&self) -> bool {
-        self.any_of.iter().all(|part| part.another)
+        self.any_of.iter().all(Part::excludes_source)
     }
 
     /// CR 118.10: whether a chosen one leaves the zone its source is in.
     pub(crate) fn empties(&self, zone: FunctioningZone) -> bool {
-        use CostCardZone::{Battlefield, BattlefieldOrGraveyard, Graveyard, Hand};
+        use CostCardZone::{AnyGraveyard, Battlefield, BattlefieldOrGraveyard, Graveyard, Hand};
         self.act.gives_up()
             && !self.takes_all()
             && self.any_of.iter().any(|part| match zone {
@@ -549,7 +584,7 @@ impl Things {
                     matches!(part.zone, Battlefield | BattlefieldOrGraveyard)
                 }
                 FunctioningZone::Graveyard => {
-                    matches!(part.zone, Graveyard | BattlefieldOrGraveyard)
+                    matches!(part.zone, Graveyard | AnyGraveyard | BattlefieldOrGraveyard)
                 }
                 FunctioningZone::Hand => part.zone == Hand,
                 _ => false,
@@ -558,7 +593,7 @@ impl Things {
 
     /// No part says anything about the things.
     pub fn any_kind(&self) -> bool {
-        self.any_of.iter().any(|part| part.filter.is_empty())
+        self.any_of.iter().any(|part| part.kind().is_empty())
     }
 
     /// The one filter of a cost that names one kind of thing.
@@ -609,78 +644,50 @@ impl Things {
         self.n.least().to_u32().unwrap_or(0) as usize
     }
 
-    /// What it takes from where, whatever its number.
-    fn objects_valid(&self) -> bool {
-        let part = match self.any_of.as_slice() {
-            [part] => part,
-            // "Another creature or an artifact": each part has its own words.
-            parts @ [_, _] if self.act == Act::Sacrifice && self.together.is_none() => {
-                return !self.random
-                    && parts.iter().all(|part| {
-                        part.zone == CostCardZone::Battlefield
-                            && Acting::Payment { battlefield: true }.reads(&part.filter)
-                    });
-            }
-            [permanent, card] if self.act == Act::Behold && self.together.is_none() => {
-                let fits = |part: &Part, zone| {
-                    let permanent = zone == CostCardZone::Battlefield;
-                    part.zone == zone
-                        && !part.another
-                        && Acting::Payment {
-                            battlefield: permanent,
-                        }
-                        .reads(&part.filter)
-                };
-                return !self.random
-                    && fits(permanent, CostCardZone::Battlefield)
-                    && fits(card, CostCardZone::Hand);
-            }
-            _ => return false,
+    /// CR 118.3, 601.2h: its act can take such things from where they are,
+    /// and the payment can tell that they are what is described.
+    fn takes(&self) -> bool {
+        use CostCardZone::{Battlefield, Hand};
+        let reaches = |zone| match self.act {
+            Act::Discard | Act::Reveal => zone == Hand,
+            Act::Return | Act::Sacrifice | Act::Tap | Act::Untap => zone == Battlefield,
+            Act::Exile => self.only_from(zone),
+            Act::Behold => matches!(zone, Battlefield | Hand),
+            Act::Exert | Act::Unattach => false,
         };
-        let zones = match self.act {
-            Act::Discard | Act::Reveal => part.zone == CostCardZone::Hand,
-            Act::Return | Act::Sacrifice | Act::Tap | Act::Untap => {
-                part.zone == CostCardZone::Battlefield
-            }
-            Act::Exile => true,
-            Act::Behold | Act::Exert | Act::Unattach => false,
-        };
-        if !zones
-            || part.another && part.zone == CostCardZone::Hand
-            || self.random && self.act != Act::Discard
-        {
-            return false;
-        }
-        match &self.together {
-            None => Acting::Payment {
-                battlefield: part.zone == CostCardZone::Battlefield,
-            }
-            .reads(&part.filter),
-            Some(_) => {
-                matches!(self.n, CostN::Any)
-                    && match (self.act, self.total()) {
-                        (Act::Tap, Some((Stat::Power, 1..))) => part.filter == Pred::creatures(),
-                        (Act::Sacrifice, Some((Stat::Power, 1..))) => {
-                            Acting::Payment { battlefield: true }.reads(&part.filter)
-                        }
+        !self.any_of.is_empty()
+            && (!self.random || self.act == Act::Discard)
+            && self.any_of.iter().all(|part| {
+                reaches(part.zone)
+                    && Acting::Payment {
+                        battlefield: part.zone == Battlefield,
+                    }
+                    .reads(&part.filter)
+            })
+            && match (&self.together, self.any_of.as_slice()) {
+                (None, _) => true,
+                (Some(_), [part]) if matches!(self.n, CostN::Any) => {
+                    match (self.act, self.total()) {
+                        (Act::Tap, Some((Stat::Power, 1..))) => part.kind() == Pred::creatures(),
+                        (Act::Sacrifice, Some((Stat::Power, 1..))) => true,
                         (Act::Exile, Some((Stat::ManaValue, 1..))) => {
                             part.zone == CostCardZone::Graveyard && part.filter.is_empty()
                         }
                         _ => false,
                     }
+                }
+                _ => false,
             }
-        }
     }
 
     /// A stated number of them, or as many as reach a total.
     pub(crate) fn valid(&self) -> bool {
-        self.objects_valid() && (self.together.is_some() || matches!(self.count(), Some(1..)))
+        self.takes() && (self.together.is_some() || matches!(self.count(), Some(1..)))
     }
 
     /// One whose number may be announced or picked too.
     pub(crate) fn valid_counting_x(&self) -> bool {
-        self.valid()
-            || self.objects_valid() && matches!(self.n, CostN::X | CostN::Any | CostN::UpTo(_))
+        self.valid() || self.takes() && matches!(self.n, CostN::X | CostN::Any | CostN::UpTo(_))
     }
 
     /// CR 601.2h: a cost taking every matching card or permanent.
@@ -690,7 +697,7 @@ impl Things {
             && !self.random
             && !self.excludes_source()
             && self.together.is_none()
-            && self.objects_valid()
+            && self.takes()
     }
 }
 
@@ -736,7 +743,7 @@ impl<A> Terms<A> {
                 if let CostTerm::Things(things) = term
                     && things.empties(zone)
                 {
-                    *things = things.clone().another(true);
+                    *things = things.clone().another();
                 }
             }
         }

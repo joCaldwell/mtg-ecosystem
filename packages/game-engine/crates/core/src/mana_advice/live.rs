@@ -18,7 +18,7 @@ use self::steady::{changes_itself, unsteady_sources};
 use self::taps::{ManaTaps, gives_itself_up, made_for, spent_wishes};
 use super::{Work, definition_faces};
 use crate::query::{self, Tri};
-use mtg_contracts::kir::{Atom, Pred, ZoneExpr};
+use mtg_contracts::kir::{Atom, Ref, SetExpr, SharedCharacteristic, ZoneExpr};
 use mtg_contracts::{CastZone, Catalog, Color, FunctioningZone, Quantity, Things};
 use mtg_view::{
     Action, Answer, Candidate, Debt, Decision, MadeMana, ManaEffect, ManaSource, ObjectHandle,
@@ -617,12 +617,11 @@ impl Payment<'_> {
         }
         work.charge(gone.len() + self.taps.len() * self.view.objects.len())?;
         let left = |cost: &Things| {
-            let left = self.view.objects.iter().filter(|o| {
-                !o.tapped
-                    && !gone.contains(&o.handle)
-                    && !(cost.excludes_source() && Some(&o.handle) == self.own)
-                    && fits(cost, o)
-            });
+            let left = self
+                .view
+                .objects
+                .iter()
+                .filter(|o| !o.tapped && !gone.contains(&o.handle) && fits(cost, o));
             (left.count(), cost.count())
         };
         Some(self.taps.iter().map(left).collect())
@@ -630,30 +629,37 @@ impl Payment<'_> {
 
     fn fits(&self, cost: &Things, object: &VisibleObject) -> Tri {
         let you = self.view.viewer;
-        let fits = |filter: &Pred| {
-            let object = query::in_view(self.view, object);
-            query::matches_zone_pred(&object, you, &ZoneExpr::Battlefield, filter)
+        let own = Some(&object.handle) == self.own;
+        // CR 702.78a: "that shares a color with it", of the spell being cast.
+        let shares = || {
+            let spell = self.view.stack.last().and_then(|top| top.spell.as_ref());
+            let colors =
+                |object: &VisibleObject| Some(object.characteristics.as_ref()?.colors.clone());
+            spell
+                .and_then(|spell| colors(self.objects.get(&spell.0)?.1))
+                .zip(colors(object))
+                .map_or(Tri::Unknown, |(spell, own)| {
+                    spell.iter().any(|color| own.contains(color)).into()
+                })
         };
         let Some(filter) = cost.filter() else {
             return Tri::Unknown;
         };
-        if !filter.0.iter().any(Atom::shares_source_color) {
-            return fits(filter);
-        }
-        // CR 702.78a: "that shares a color with it", of the spell being cast.
-        let mut rest = filter.clone();
-        rest.0.retain(|atom| !atom.shares_source_color());
-        let spell = self.view.stack.last().and_then(|top| top.spell.as_ref());
-        let colors = |object: &VisibleObject| Some(object.characteristics.as_ref()?.colors.clone());
-        let shares = spell
-            .and_then(|spell| colors(self.objects.get(&spell.0)?.1))
-            .zip(colors(object))
-            .map(|(spell, own)| spell.iter().any(|color| own.contains(color)));
-        match (fits(&rest), shares) {
-            (Tri::No, _) | (_, Some(false)) => Tri::No,
-            (Tri::Yes, Some(true)) => Tri::Yes,
-            _ => Tri::Unknown,
-        }
+        let facts = query::in_view(self.view, object);
+        let bound = |atom: &Atom| {
+            Ok::<_, std::convert::Infallible>(match atom {
+                Atom::SharesValue {
+                    characteristic: SharedCharacteristic::Color,
+                    set:
+                        SetExpr::One {
+                            object: Ref::Source,
+                        },
+                } => Some(shares()),
+                atom => query::own_answer(own, atom),
+            })
+        };
+        query::matches_zone_pred_with(&facts, you.into(), &ZoneExpr::Battlefield, filter, &bound)
+            .unwrap_or_else(|never| match never {})
     }
 }
 

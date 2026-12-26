@@ -153,10 +153,10 @@ impl ChosenSacrifice {
             live: true,
         };
         cost.count() == Some(1)
-            && (!cost.excludes_source() || self.object != receipt.source.object)
             && crate::query::is_controlled_permanent(&facts, receipt.player)
             && (cost.filters()).any(|filter| {
-                crate::query::matches_battlefield_pred(&facts, receipt.player, filter).is_yes()
+                let own = self.object == receipt.source.object;
+                crate::query::matches_cost_part(&facts, receipt.player, own, filter).is_yes()
             })
     }
 

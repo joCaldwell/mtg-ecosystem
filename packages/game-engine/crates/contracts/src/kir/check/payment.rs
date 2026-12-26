@@ -38,6 +38,8 @@ impl Walk<'_, '_> {
             // "Another" excludes the source of a permanent action only.
             || things.excludes_source() && !permanents
             || things.only_from(CostCardZone::BattlefieldOrGraveyard)
+            || things.only_from(CostCardZone::AnyGraveyard)
+            || things.names_one()
         {
             return unaudited("unsupported resolution object payment");
         }

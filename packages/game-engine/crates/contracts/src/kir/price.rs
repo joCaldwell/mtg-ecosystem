@@ -282,6 +282,8 @@ pub enum CostCardZone {
     /// their graveyard.
     BattlefieldOrGraveyard,
     Graveyard,
+    /// CR 404.1: any player's.
+    AnyGraveyard,
     Hand,
 }
 
@@ -307,9 +309,6 @@ pub struct Things {
 pub struct Part {
     pub filter: Pred,
     pub zone: CostCardZone,
-    /// CR 109.1: not the source.
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub another: bool,
 }
 
 impl Price {

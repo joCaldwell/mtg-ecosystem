@@ -15,7 +15,7 @@ use targets::Targeting;
 
 mod meaning;
 mod number;
-pub(super) use meaning::Found;
+pub(super) use meaning::{Found, Meaning};
 pub(super) use number::Named;
 
 /// CR 601.2b-c: how a target bound reads X.

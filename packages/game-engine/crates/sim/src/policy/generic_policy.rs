@@ -333,7 +333,7 @@ impl Strategy<'_> {
         if let Some(cost) = spell_sacrifice(d, p)
             && !cost.announces_x()
             && !self
-                .sacrifice_objects(v, cost)
+                .sacrifice_objects(v, cost, None)
                 .iter()
                 .any(|o| self.sacrifice_worthwhile(v, p, o))
         {

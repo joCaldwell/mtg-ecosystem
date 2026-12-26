@@ -33,6 +33,7 @@ pub(crate) fn announced(costs: &[ast::Cost]) -> Result<(Cost, FunctioningZone), 
             ast::Cost::Exile(exile) if exile.from.is_some() && reader.own(cost)?.is_some() => {
                 zone = FunctioningZone::Graveyard;
             }
+            ast::Cost::Reveal(_) if reader.own(cost)?.is_some() => zone = FunctioningZone::Hand,
             _ => {}
         }
     }
@@ -119,6 +120,9 @@ impl<P: Place> Reader<'_, P> {
         if let Some(top) = exile_top(cost) {
             return top;
         }
+        if let Some(act) = self.host(cost) {
+            return Ok(CostTerm::Things(kir::Things::named(Ref::AttachedTo, act)));
+        }
         Ok(match cost {
             ast::Cost::TapSelf(_) => CostTerm::Tap,
             ast::Cost::UntapSelf(_) => source(Act::Untap),
@@ -173,6 +177,11 @@ impl<P: Place> Reader<'_, P> {
     fn own(&mut self, cost: &ast::Cost) -> Result<Option<(Act, Ref)>, Failure> {
         let (act, what) = match cost {
             ast::Cost::Sacrifice(cost) => (Act::Sacrifice, &*cost.what),
+            ast::Cost::TapObjects(cost) => (Act::Tap, &*cost.what),
+            // CR 701.20a: a hand card reveals itself.
+            ast::Cost::Reveal(cost) if (cost.from.as_deref()).is_some_and(your_hand) => {
+                (Act::Reveal, &*cost.what)
+            }
             ast::Cost::Exert(cost) => (Act::Exert, &*cost.what),
             ast::Cost::Unattach(cost) => (Act::Unattach, &*cost.what),
             ast::Cost::Return(cost)
@@ -193,6 +202,18 @@ impl<P: Place> Reader<'_, P> {
             _ => return Ok(None),
         };
         Ok(self.the(what)?.map(|what| (act, what)))
+    }
+
+    /// CR 303.4, 301.5: "sacrifice enchanted creature" takes what the source is
+    /// attached to, as chosen things are taken: it is a described thing, and
+    /// the payment records what it was.
+    fn host(&self, cost: &ast::Cost) -> Option<Act> {
+        let (act, what) = match cost {
+            ast::Cost::Sacrifice(cost) => (Act::Sacrifice, &cost.what),
+            ast::Cost::TapObjects(cost) => (Act::Tap, &cost.what),
+            _ => return None,
+        };
+        (self.announced && crate::references::names_attached_host(what)).then_some(act)
     }
 
     /// The object `what` names without a choice.

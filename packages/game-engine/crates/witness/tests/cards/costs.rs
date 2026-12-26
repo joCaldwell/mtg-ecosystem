@@ -24,6 +24,7 @@ mod chosen_reductions;
 mod conditional_modes;
 mod cost_words;
 mod counter_placement;
+mod described_things;
 mod exiled_to_cast;
 mod given_costs;
 mod graveyard_and_target_costs;
