@@ -257,10 +257,17 @@ fn deal(
         losses: vec![],
         dying: vec![],
     };
+    // An open CR 704.3 check has not committed its choices yet. Forecast
+    // the attack as it stands, without choosing for any seat on the copy.
+    let checking = txn
+        .state
+        .rules
+        .all_frames()
+        .any(|f| matches!(f, Frame::Stabilize { .. }));
     let copy = &mut outcome.after;
     let mut left = STEP_LIMIT;
     for &step in steps {
-        settle_state_based_actions(copy, &mut left)?;
+        settle_state_based_actions(copy, &mut left, checking)?;
         if step == TurnStep::FirstStrikeDamage {
             // CR 510.4: without one of these this step doesn't happen.
             let strikers = copy.first_strikers()?;
@@ -274,7 +281,10 @@ fn deal(
         }
         copy.rules_mut().turn.step = step;
         copy.rules_mut().frame = Frame::Damage;
-        let ((), journal) = copy.with_actual_journal(|copy| run(copy, &mut left))?;
+        let (stop, journal) = copy.with_actual_journal(|copy| run(copy, &mut left))?;
+        if matches!(stop, Stop::Choice) {
+            return Err("the damage waits for a choice".into());
+        }
         for actual in &journal.actuals {
             if let Some(Facet::Damage {
                 hit, counters, ..
@@ -308,7 +318,7 @@ fn deal(
     if spares || !creatures.is_empty() {
         let later = guarded(|| {
             let mut later = scratch(copy);
-            settle_state_based_actions(&mut later, &mut left)?;
+            settle_state_based_actions(&mut later, &mut left, checking)?;
             if learned_something(txn, &later) {
                 return Err("the next check shows a hidden card".into());
             }
@@ -337,13 +347,17 @@ fn losses(copy: &RulesTxn) -> Result<Vec<Loss>, String> {
     Ok(found.filter_map(loss).collect())
 }
 
-/// Step until the work on the copy is done, dividing damage as each question
-/// suggests. Any other question ends the forecast.
-fn run(copy: &mut RulesTxn, left: &mut u32) -> Result<(), String> {
+enum Stop {
+    Complete,
+    Choice,
+}
+
+/// Divide damage as suggested. Stop before answering any other question.
+fn run(copy: &mut RulesTxn, left: &mut u32) -> Result<Stop, String> {
     loop {
         let rules = &copy.state.rules;
         if rules.interrupted.is_empty() && matches!(rules.frame, Frame::Stabilize { .. }) {
-            return Ok(());
+            return Ok(Stop::Complete);
         }
         if let Some(decision) = copy.pending_decision()? {
             let (
@@ -356,7 +370,7 @@ fn run(copy: &mut RulesTxn, left: &mut u32) -> Result<(), String> {
                 },
             ) = (&decision.reason, &decision.shape)
             else {
-                return Err("the damage waits for a choice".into());
+                return Ok(Stop::Choice);
             };
             let input = AcceptedInput {
                 decision_id: decision.id,
@@ -375,16 +389,23 @@ fn run(copy: &mut RulesTxn, left: &mut u32) -> Result<(), String> {
 
 /// CR 704.3, except that nobody loses the game, no commander is offered its
 /// return and no trigger is placed.
-fn settle_state_based_actions(copy: &mut RulesTxn, left: &mut u32) -> Result<(), String> {
+fn settle_state_based_actions(
+    copy: &mut RulesTxn,
+    left: &mut u32,
+    checking: bool,
+) -> Result<(), String> {
     loop {
         let mut found = find_state_based_actions(copy)?;
-        if !found.legends.is_empty() {
+        // The sweep already leaves unchosen legends in play. Still settle
+        // other actions, including deaths between the two damage steps.
+        if !checking && !found.legends.is_empty() {
             return Err("the legend rule waits for a choice".into());
         }
         (found.occurrences).retain(|event| !matches!(event, ProposedEvent::Lose { .. }));
         if found.occurrences.is_empty() {
             return copy.consume_checked_deathtouch(&found.checked_deathtouch);
         }
+        let before = checking.then(|| scratch(copy));
         let parent = copy.save_frame(Frame::Priority);
         let resume = copy.save_frame(Frame::Stabilize {
             resume: parent,
@@ -400,7 +421,15 @@ fn settle_state_based_actions(copy: &mut RulesTxn, left: &mut u32) -> Result<(),
                 kept: vec![],
             },
         )?;
-        run(copy, left)?;
+        if matches!(run(copy, left)?, Stop::Choice) {
+            // A replacement or other question can interrupt the batch. No
+            // part of that wave counts, nor may we use a reveal it made.
+            let Some(before) = before.filter(|old| !learned_something(old, copy)) else {
+                return Err("a state-based action waits for a choice".into());
+            };
+            *copy = before;
+            return Ok(());
+        }
     }
 }
 

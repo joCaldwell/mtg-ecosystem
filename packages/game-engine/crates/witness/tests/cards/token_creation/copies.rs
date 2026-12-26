@@ -166,11 +166,17 @@ fn copies_for_each_opponent() {
     exec(&mut g, "to PostcombatMain");
     check(&g, "life 2=38; life 3=38; tok 0=0");
     // CR 113.7: the granted trigger's choice reads its granting line.
-    run(
-        &[LEGION_LOYALTY, GRAVECRAWLER],
-        "0B Legion Loyalty; 0B Gravecrawler",
+    let mut g = run(
+        &[LEGION_LOYALTY],
+        "0B Legion Loyalty; 0B Isamaru, Hound of Konda",
         "atk 1->1; pass; concede 1; to_choice",
         "instr 0=Creatures you control have myriad. (Whenever this creature attacks, for each opponent other than defending player, you may create a token copy that's tapped and attacking that player or a planeswalker they control. Exile the tokens at end of combat.)",
+    );
+    exec(&mut g, "pickp 2,3; choice");
+    assert!(matches!(g.req().reason, Reason::LegendRule { .. }));
+    assert_eq!(
+        crate::combat_forecast::told(&g.combat_forecasts()[2]),
+        "2: 2 38 0; 3: 2 38 0"
     );
     run(
         &[ANGEL, record!("01546b7d-a233-4176-8843-d732074dc5b6")],

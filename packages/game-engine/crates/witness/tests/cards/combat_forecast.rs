@@ -17,7 +17,7 @@ const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
 
 /// `seat`'s rows, each as `player: damage life poison commander totals loss`,
 /// a planeswalker's as `player's: damage loyalty 0`.
-fn told(rows: &[CombatForecast]) -> String {
+pub(super) fn told(rows: &[CombatForecast]) -> String {
     let row = |row: &CombatForecast| {
         let result = row.result.as_ref().map_or(" ?".to_owned(), |r| {
             let commanders: String = (r.commanders.iter())
