@@ -115,6 +115,9 @@ fn one_more(
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => SetExpr::One { object: held },
         // CR 608.2c: "each other creature" leaves the chosen one out.
         ast::ObjectRef::Each(each) if chosen && each.filter.other == Some(true) => {
+            if !referent::other_than_picked(&each.filter)? {
+                return Err(refused("other"));
+            }
             let mut filter = each.filter.as_ref().clone();
             filter.other = None;
             let mut rest = cx.permanents(&filter, None)?;
