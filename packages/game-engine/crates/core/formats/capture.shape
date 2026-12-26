@@ -278,7 +278,7 @@ $.profile.match_profile: string
 $.profile.reconstruction_schema: string
 $.profile.rules_digest: string
 $.profile.starting_player: number
-$.projection {battlefield,graveyard_grants,history,last_turns,players,timestamp_count}
+$.projection {battlefield,history,last_turns,players,public_grants,timestamp_count}
 $.projection {battlefield,history,last_turns,players,timestamp_count}
 $.projection {battlefield,history,players,timestamp_count}
 $.projection.battlefield{} {attached_to,attachment_timestamp,battlefield_entry_timestamp,battlefield_entry_turn,completion_costs,control_upkeeps,counters,keyword_rank,keyword_timestamp,loyalty_counters,loyalty_used_turn,plus_one_counters,suspected_at}
@@ -328,9 +328,6 @@ $.projection.battlefield{}.marks[].name: string
 $.projection.battlefield{}.marks[].number: number
 $.projection.battlefield{}.plus_one_counters: string
 $.projection.battlefield{}.suspected_at: null
-$.projection.graveyard_grants{} {rank,timestamp}
-$.projection.graveyard_grants{}.rank: number
-$.projection.graveyard_grants{}.timestamp: number
 $.projection.history[] {combat,fact,player,turn}
 $.projection.history[] {fact,player,turn}
 $.projection.history[].combat: number
@@ -527,4 +524,9 @@ $.projection.players[].mana[].kind.rule.permit[].battlefield: bool
 $.projection.players[].mana[].kind.rule.permit[].purchase: string
 $.projection.players[].mana[].kind.rule.permit[].source: []
 $.projection.players[].steps[]: number
+$.projection.public_grants{} {rank,timestamp,zone}
+$.projection.public_grants{}.rank: number
+$.projection.public_grants{}.timestamp: number
+$.projection.public_grants{}.zone {zone}
+$.projection.public_grants{}.zone.zone: string
 $.projection.timestamp_count: number

@@ -150,6 +150,17 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
   }
   // Check each move, even when a batch returns the same card to the battlefield.
   const f = session.frame;
+  // CR 702.95e. A later change back cannot restore the pair.
+  for (const id of f.zones.battlefield) {
+    const obj = f.objects[id]!, links = obj.links;
+    if (!links) continue;
+    links.rows = links.rows.filter(({ kind, other }) => {
+      const partner = f.objects[other];
+      return kind !== "paired" || (partner && f.zones.battlefield.includes(other) && !partner.phased_out && !obj.phased_out
+        && partner.controller === links.controller && obj.controller === links.controller);
+    });
+    if (!links.known && !links.rows.length) delete obj.links;
+  }
   for (const holder of [f.player, ...f.opponents])
     if (holder.ring_bearer && !f.zones.battlefield.includes(holder.ring_bearer)) delete holder.ring_bearer;
 }

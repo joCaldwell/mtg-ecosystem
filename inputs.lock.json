@@ -31,10 +31,10 @@
       "captured": "2026-12-08",
       "usedBy": "R7 archive writer and rules citations"
     },
-    "oracle-ast-m1-parser-wordings.jsonl": {
-      "sha256": "61ea22fb99846ea449924cb337640efa6f92000febd4600d1a49703390d215e2",
-      "bytes": 436570548,
-      "origin": "Frozen parser cut with header SHA-256 559a12faf6bdf9ad03c1dd2c9f775e5b277fc64125809aecb5b82d7b1a20bd72",
+    "oracle-ast-amb32b-links.jsonl": {
+      "sha256": "eaa7e587cf2d8b54187e6a3e1c6936ea606301e0e47ada48a33a991afa61139d",
+      "bytes": 436578989,
+      "origin": "Frozen parser cut with header SHA-256 ee909c2450a4e7aa77f948c55b85b3262b274b552b962e8eb6099094ec907078",
       "captured": "2026-12-26",
       "usedBy": "Registered archive admission, witnesses and cut comparisons"
     },

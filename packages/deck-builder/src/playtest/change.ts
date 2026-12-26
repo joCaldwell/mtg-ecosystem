@@ -33,17 +33,6 @@ export function applyChange(s: PlaytestSession, action: PlaytestAction, tokenCar
   // The same count seats no one (the service still remembers the choice).
   if (action.type === "opponents" && action.count === s.frame.opponents.length) return false;
   applyAction(s, action, tokenCard, deck, next);
-  // CR 702.95e. A later change back cannot restore the pair.
-  for (const id of s.frame.zones.battlefield) {
-    const obj = s.frame.objects[id]!, links = obj.links;
-    if (!links) continue;
-    links.rows = links.rows.filter(({ kind, other }) => {
-      const partner = s.frame.objects[other];
-      return kind !== "paired" || (partner && s.frame.zones.battlefield.includes(other) && !partner.phased_out && !obj.phased_out
-        && partner.controller === links.controller && obj.controller === links.controller);
-    });
-    if (!links.known && !links.rows.length) delete obj.links;
-  }
   const under = new Set(Object.values(s.frame.objects).flatMap((o) => o.covered ?? []));
   s.ui.selected = s.ui.selected.filter((id) => !!s.frame.objects[id] && !under.has(id));
   if (s.ui.pinned && !s.frame.objects[s.ui.pinned]) s.ui.pinned = null;

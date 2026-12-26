@@ -258,7 +258,7 @@ fn capture_shape_fingerprint_is_pinned_to_capture_version() {
         .unwrap();
     let handle = participant["object"].as_str().unwrap().to_owned();
     participant["copy"] = json!({"kind":"face_down", "origin":FaceDown::Listed(0)});
-    projection["graveyard_grants"] = json!({"0": {"timestamp": 1, "rank": 2}});
+    projection["public_grants"] = json!({"0": {"zone": Zone::Exile, "timestamp": 1, "rank": 2}});
     projection["battlefield"][handle]["copy"] = json!({
         "kind":"card", "key":{"card":"origin","face":"back"},
         "gained":[{"key":{"card":"grantor"},"location":{"kind":"activated","index":0}}],
@@ -1970,8 +1970,14 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         out.push(jstr(&s));
     }
     let mut lr = base;
-    let link = json!({"source": obj, "link": 0, "kept": {"Exiled": mid.obj(1)}, "movement": {"batch": 1, "path": []}});
-    lr["state"]["linked_exile"] = json!([link, {"source":obj,"link":1,"kept":{"Player":1}}]);
+    let group =
+        |link: u32| json!({"source": obj, "link": link, "origin": "Printed", "lenders": []});
+    let link = json!({"row": "exile", "group": group(0), "card": mid.obj(1), "movement": {"batch": 1, "path": []}, "until_leaves": true});
+    lr["state"]["linked_exile"] = json!([
+        link, {"row": "player", "group": group(1), "player": 1},
+        {"row": "pair", "a": obj, "b": mid.obj(2), "controller": 0},
+        {"row": "on", "kind": "encoded", "card": mid.obj(1), "host": obj}
+    ]);
     out.push(jstr(&lr));
     lr["state"].as_object_mut().unwrap().remove("linked_exile");
     lr["state"]["linked_returns"] = json!([[link]]);
