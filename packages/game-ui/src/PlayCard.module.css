@@ -467,8 +467,8 @@
 .slot[data-attacking] > .badges { --game-lane-shift: var(--game-attacker-shift, 0px); --game-lane-wide: var(--game-attacker-wide, 0px); }
 /* No card covers the last one. */
 [data-overlap] > .slot:last-child > .badges { --game-lane-shift: 0px; --game-lane-wide: 0px; }
-/* A block line already identifies the pair. Hide its redundant mark whole
-   when it is wider than the exposed strip (100% here is the badge width). */
+/* Show "Blocks" and "Blocked" whole or leave them to the preview when
+   wider than the exposed strip (100% here is the badge width). */
 [data-overlap] .badges [data-lined] { clip-path: inset(0 clamp(0%, (100% - var(--game-mark-room)) * 9999, 100%) 0 0); }
 .badgeNamed {
   display: inline-block;
@@ -685,7 +685,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 [data-compact-mat] .slot[data-tapped]:has(> .stats) > .badges { --game-badge-lift: 1rem; }
 /* A small attacker's mark pads less, so its seat's name still shows. */
 [data-compact-mat] .badges .attack { --game-mark-frame: .8em; padding-inline: .1875rem; }
-/* So does any mark where the next card covers part of this one: "Blocked" keeps to its own. */
+/* So does any mark where the next card covers part of this one. */
 [data-compact-mat] [data-overlap] .badges .badgeBody { padding-inline: .25em; }
 /* An ability of it is switched off (PlayCard.off): a disc in the free corner under
    standing art's text, above power/toughness that take that corner; among the badges, one of them. */
