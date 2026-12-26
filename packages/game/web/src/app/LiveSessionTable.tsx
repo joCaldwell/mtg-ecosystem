@@ -523,7 +523,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       const pending = restore.current?.scope === coinScope && !restore.current.done ? restore.current.promise : null;
       return pending ? Promise.race([pending, new Promise<void>(resolve => setTimeout(resolve, 800))]).then(() => archive(true)) : archive(true);
     };
-    if (way?.keep) way.keep.current = keepOwn.current;
+    if (way?.keep) {
+      way.keep.current = keepOwn.current;
+      way.keep.restoring = restore.current?.scope === coinScope && !restore.current.done ? restore.current.promise : undefined;
+    }
   });
   // Set once shown: a kept log that cannot be drawn is not kept again.
   // It is kept whole, whatever the table still has to show.
