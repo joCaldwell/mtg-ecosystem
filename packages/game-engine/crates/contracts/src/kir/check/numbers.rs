@@ -224,6 +224,7 @@ impl Counting<'_, '_, '_> {
             }
             // The event object's or the paid object's facts are recorded.
             (OfThing::Stat(_), Ref::EventObject { .. }) => Ok(()),
+            (OfThing::Stat(_), Ref::AttachedTo) => self.open(step),
             (OfThing::Stat(_), Ref::Target { slot, .. }) => self.open(match self.read {
                 Read::Size | Read::Base => walk.target_has_facts(*slot),
                 _ => step,

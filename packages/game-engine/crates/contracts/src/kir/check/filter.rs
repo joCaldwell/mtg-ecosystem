@@ -25,63 +25,16 @@ impl<'w, 'a, 'e> Reading<'w, 'a, 'e> {
         }
     }
 
-    /// CR 107.3, 608.2h: fixed, X, a count, the source's counters, a stat of
-    /// an object, or the greatest or least among permanents or graveyard cards, combined by sums
-    /// and differences.
-    fn measures(&self, value: &Amount) -> bool {
-        match value {
-            Amount::Fixed { .. } => true,
-            value if value.is_announced_x() => true,
-            // CR 608.2h: a number an earlier step read or came to.
-            Amount::Var {
-                of:
-                    Ref::Past {
-                        of: Past::Step { .. },
-                        role: StepRole::Amount,
-                        ..
-                    },
-            } => true,
-            Amount::Count { set } => set.parts().iter().all(|part| match part {
-                SetExpr::Matching { zone, filter } => match zone {
-                    ZoneExpr::Hand { .. } => filter.is_empty(),
-                    ZoneExpr::Battlefield
-                    | ZoneExpr::Graveyards
-                    | ZoneExpr::Graveyard { .. }
-                    | ZoneExpr::Exile => self.walk.reads(zone, filter).is_ok(),
-                    _ => false,
-                },
-                _ => true,
-            }),
-            Amount::CountersOn {
-                object: Ref::Source,
-                counter,
-            } => counter.as_ref().is_none_or(CounterKind::valid),
-            Amount::StatOf { object, .. } => self.measured(object),
-            Amount::Sum { terms } => terms.iter().all(|term| self.measures(term)),
-            Amount::Difference {
-                minuend,
-                subtrahend,
-            } => self.measures(minuend) && self.measures(subtrahend),
-            // CR 608.2h, 701.39a: measured once before this set is read.
-            value => value.extremum_stat().is_some_and(|(_, set, _)| {
-                matches!(set, SetExpr::Matching {
-                    zone: zone @ (ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. }),
-                    filter,
-                } if self.walk.reads(zone, filter).is_ok())
-            }),
-        }
-    }
-
-    /// CR 608.2h: an object read as it is or as it last was.
-    fn measured(&self, object: &Ref) -> bool {
-        match object {
-            Ref::Source | Ref::AttachedTo | Ref::EventObject { .. } | Ref::BoundVar { .. } => true,
-            Ref::Target { slot, .. } => self.walk.target_has_facts(*slot),
-            Ref::Past {
-                role: StepRole::Objects,
-                ..
-            } => true,
-            _ => false,
+    /// Comparisons are signed, and a test of a bound member keeps its scope.
+    fn counting(&self) -> Counting<'_, 'a, 'e> {
+        let read = if self.thing.is_some() {
+            Read::Question(Members::NONE)
+        } else {
+            Read::Step
+        };
+        Counting {
+            walk: self.walk,
+            read,
         }
     }
 }
@@ -114,7 +67,7 @@ impl Knows for Reading<'_, '_, '_> {
         }
     }
     fn number(&self, value: &Amount) -> bool {
-        self.measures(value)
+        numbered(&self.counting(), value).is_ok()
     }
     fn object(&self, object: &Ref, names: Compared) -> bool {
         match (names, object) {
@@ -142,7 +95,13 @@ impl Knows for Reading<'_, '_, '_> {
     }
     fn shares(&self, _: SharedCharacteristic, set: &SetExpr) -> bool {
         match set {
-            SetExpr::One { object } => self.measured(object),
+            SetExpr::One { object } => self
+                .counting()
+                .measures(Ask::Thing {
+                    object,
+                    fact: OfThing::Stat(Stat::ManaValue),
+                })
+                .is_ok(),
             SetExpr::Matching {
                 zone:
                     zone @ (ZoneExpr::Battlefield

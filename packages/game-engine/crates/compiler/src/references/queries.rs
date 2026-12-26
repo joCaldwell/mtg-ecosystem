@@ -305,9 +305,18 @@ pub(crate) fn removed_as_cost(
     BLOCK.with(|block| {
         let block = block.borrow();
         let table = block.as_ref()?;
-        let mut own = (table.removals.iter())
-            .filter(|(at, kind)| at.starts_with("/costs/") != quoted && kind == counter);
-        let (at, _) = own.next().filter(|_| own.next().is_none())?;
+        // The paid amount is aggregate. A second removal cannot be
+        // partitioned by kind, even when only one kind was requested.
+        let mut own = table
+            .removals
+            .iter()
+            .filter(|(at, _)| at.starts_with("/costs/") != quoted);
+        let (at, kind) = own.next().filter(|_| own.next().is_none())?;
+        if !matches!(counter, ast::ObjectFilterCounterConstraintsItemCounter::Any)
+            && kind != counter
+        {
+            return None;
+        }
         table.paid_at(at)
     })
 }

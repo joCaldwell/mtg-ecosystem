@@ -543,7 +543,7 @@ pub(super) fn verify(
         // CR 608.2h: a set's controller and a counted zone's owner
         // both require the same announced player in this scope and mode.
         let named_player = paths.count_owner(path)
-            || matches!(paths.player(path), Some(ast::PlayerRef::ChosenPlayer(_)))
+            || matches!(paths.player(path), Some(ast::PlayerRef::ChosenPlayer(_) | ast::PlayerRef::ThePlayer(_)))
             || path.strip_suffix("/to/owner").is_some_and(|step| {
                 matches!(paths.effect(step), Some(ast::Effect::MoveZone(movement))
                     if matches!(movement.to.owner.as_deref(), Some(ast::ZoneRefOwner::ThatPlayer)))

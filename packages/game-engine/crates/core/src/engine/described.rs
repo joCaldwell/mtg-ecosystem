@@ -107,15 +107,27 @@ impl<'a> Binder<'a> {
         }
     }
 
-    fn targeting(by: &'a Targeting<'a>, pick: Option<PlayerId>) -> Self {
-        Self {
+    fn targeting(
+        txn: &'a RulesTxn,
+        by: &'a Targeting<'a>,
+        pick: Option<PlayerId>,
+    ) -> Result<Self, String> {
+        let trigger = match by.entry.and_then(|entry| entry.trigger_instance()) {
+            Some(instance) => {
+                txn.trigger_ctx(&instance, condition::TriggerStage::Resolution)?
+                    .trigger
+            }
+            None => None,
+        };
+        Ok(Self {
+            trigger,
             source: by.source,
             owner: by.owner,
             entry: by.entry,
             pick,
             x: by.characteristics.as_deref().map(|c| (by.x, c)),
             ..Self::you(by.controller)
-        }
+        })
     }
 
     /// A description an instruction of `frame` reads as it is performed;
@@ -427,7 +439,7 @@ impl RulesTxn {
         let Some(source) = by.characteristics.as_deref() else {
             return Ok(false);
         };
-        let binder = Binder::targeting(by, pick);
+        let binder = Binder::targeting(self, by, pick)?;
         let targeted = effects::TargetedBy {
             spell: by.spell,
             controller: by.controller,
@@ -475,7 +487,7 @@ impl RulesTxn {
         if by.characteristics.is_none() {
             return Ok(false);
         }
-        let binder = Binder::targeting(by, pick);
+        let binder = Binder::targeting(self, by, pick)?;
         for kind in &spec.things {
             if let Place::Stack { holds } = &kind.place
                 && binder.is_stack_object(self, entry, holds, &kind.is)?

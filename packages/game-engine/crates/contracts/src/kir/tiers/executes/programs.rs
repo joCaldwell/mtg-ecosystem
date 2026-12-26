@@ -113,9 +113,10 @@ pub(super) fn validate_program(
             format!("{}:announcement:{}", t.slot, name(&context)),
         );
     }
-    // CR 107.3a, 107.3m: a trigger reading an earlier cast's X has
-    // no announcement of its own for these comparisons.
-    if !announced_x || context == Context::Triggered {
+    // CR 107.3m: only an entrant's own trigger can recover the spell's X
+    // at both target checks without an announcement of its own.
+    let entry_x = event.is_some_and(|event| *event == kir::EventPattern::self_enters());
+    if !announced_x || context == Context::Triggered && !entry_x {
         let bound = |target: &TargetSpec| {
             target.has_announced_x_bound()
                 || matches!(&target.together, Some(Together::TotalAtMost { amount, .. })
