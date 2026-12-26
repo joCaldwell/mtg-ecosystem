@@ -157,7 +157,14 @@ fn exile_what(
     who: Option<&ast::PlayerRef>,
 ) -> Result<Instruction, Failure> {
     let cards = crate::operands::chosen_cards_of(what);
-    if let (None, Some((what, _))) = (who, cards) {
+    if let Some((what, _)) = cards {
+        // CR 608.2c: "each opponent chooses two cards in their graveyard and
+        // exiles the rest": the players who chose are the ones who exile.
+        if let Some(who) = who
+            && crate::operands::choosers() != Some(cx.doer(who)?)
+        {
+            return Err(step("exile", "mover"));
+        }
         let to = Destination::exile();
         return Ok(cx.act(Verb::Move { what, to }));
     }

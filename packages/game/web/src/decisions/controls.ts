@@ -585,11 +585,11 @@ export function pickedWeight(weights: readonly string[], picks: readonly (readon
   return sum;
 }
 
-/** Whether the picks in a rule's slots all share one key, or all differ. */
+/** Whether the picks in a rule's slots all share a key, or no two of them do. */
 export function keysHold(rule: Extract<PickShape['rules'][number], { rule: 'keys' }>, picks: readonly (readonly number[])[]): boolean {
-  const keys = rule.slots.flatMap((slot) => picks[slot] ?? []).map((id) => rule.keys[id]);
-  const kinds = new Set(keys).size;
-  return rule.same ? kinds <= 1 : kinds === keys.length;
+  const keys = rule.slots.flatMap((slot) => picks[slot] ?? []).map((id) => rule.keys[id] ?? []);
+  if (!rule.same) return new Set(keys.flat()).size === keys.flat().length;
+  return keys.length < 2 || keys[0]!.some((key) => keys.every((own) => own.includes(key)));
 }
 
 export type PickShape = Extract<Decision['shape'], { shape: 'pick' }>;

@@ -166,6 +166,8 @@ pub(super) fn terms(
         relation,
         from_among,
     } = filter;
+    // "From among permanents your opponents control" describes it too.
+    let among = from_among.as_deref().and_then(super::group_filter);
     // Said of an ability, of where a thing isn't, or of an earlier step:
     // whoever reads those takes them first.
     for (term, said) in [
@@ -194,7 +196,7 @@ pub(super) fn terms(
         ("or_opponent", or_opponent.is_some() && !taken.first),
         ("has_abilities", has_abilities.is_some()),
         ("relation", relation.is_some()),
-        ("from_among", from_among.is_some()),
+        ("from_among", from_among.is_some() && among.is_none()),
         ("depth", depth > 8),
         ("zone", zone.as_deref().is_some_and(|zone| !of.is_in(zone))),
     ] {
@@ -470,6 +472,9 @@ pub(super) fn terms(
             1 => is.append(&mut arms[0].0),
             _ => is.push(one_of(arms)),
         }
+    }
+    if let Some(among) = among {
+        is.extend(terms(among, of, at, depth + 1, Taken::default())?.0);
     }
     if let Some(parts) = none_of {
         for part in parts {

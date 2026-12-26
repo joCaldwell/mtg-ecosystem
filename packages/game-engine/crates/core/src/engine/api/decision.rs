@@ -115,7 +115,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         Frame::TriggerTargets { .. } if txn.unbound_modes(txn.top()?)? => {
             return txn.mode_decision();
         }
-        Frame::TriggerTargets { .. } | Frame::Targets { .. } => txn.target_decision()?,
+        Frame::TriggerTargets { .. } | Frame::Targets { .. } => return txn.target_decision(),
         Frame::Divide { .. } | Frame::TriggerDivide { .. } => txn.division_decision()?,
         Frame::ChooseModes { .. } => return txn.mode_decision(),
         Frame::AdditionalCosts { .. } => {

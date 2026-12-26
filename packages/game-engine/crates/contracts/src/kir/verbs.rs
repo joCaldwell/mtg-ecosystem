@@ -737,6 +737,11 @@ impl Verb {
             // CR 608.2g: the legal members are cast one at a time.
             => whole(what),
             Self::Play { permit } => permit.uses.is_none() && whole(&permit.cards),
+            Self::Mark {
+                on: MarkHolder::Objects(on),
+                change: MarkChange::Give,
+                ..
+            } => whole(on),
             Self::AddExistingCounters {
                 on: Some(on),
                 players: None,

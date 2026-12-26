@@ -125,6 +125,52 @@ fn an_instruction_acts_on_the_chosen_objects_or_the_rest() {
     }
 }
 
+/// CR 101.4, 608.2c-d: every player picks in turn, from what all of them see
+/// or from their own, and then one instruction reads all the picks.
+#[test]
+fn everyone_picks_and_then_it_happens_together() {
+    mtg_witness::run_cases(&[
+        (
+            "two players choose the same artifact and two choose none",
+            &[record!("5bb32efd-9e58-4021-bbda-4ffccfa1d601")],
+            "any; 0H Druid of Purification; 0B Forest*4; 1B Sol Ring; 2B Sol Ring; 0B Sol Ring; libs Forest*4",
+            "play 0 pay=1..=4 prio; to_choice; chk offer_objs=5,6; pickc 5; to_choice; chk offer_objs=5,6; pickc 5; to_choice; pick -; to_choice; pick -; settle",
+            "zone 5=G1; zone 6=B; zone 7=B",
+        ),
+        (
+            "\"all other permanents\" are the ones nobody chose",
+            &[record!("fb4d99c2-daec-430a-9ca2-5a178a96618b")],
+            "any; 0B Urza's Sylex; 0B Plains*7; 1B Forest; 1B Grizzly Bears; 0B Grizzly Bears; libs Forest*4",
+            "act 0; pay 1..=4; to_choice; flag n; to_choice; pickc 1..=6; settle",
+            "zone 0=E; zone 1=B; zone 6=B; zone 7=G0; zone 8=B; zone 9=G1; zone 10=G0",
+        ),
+        (
+            "each opponent exiles the rest of their own graveyard",
+            &[record!("9ac46f46-3099-4ad9-ae58-bf25d7270e87")],
+            "any; 0B Watchers of the Dead; 0G Grizzly Bears; 1G Grizzly Bears*3; 2G Forest; libs Forest*4",
+            "act 0; to_choice; pickc 2,3; settle",
+            "zone 1=G0; zone 2=G1; zone 3=G1; zone 4=E; zone 5=G2",
+        ),
+        (
+            "you gain control of what each opponent chose",
+            &[record!("c2c66419-c2ca-4259-afc6-eaec6d3bb897")],
+            "any; 0G Rags; 0B Island*7; 1B Grizzly Bears*2; 2B Grizzly Bears; libs Forest*4",
+            "cast_back 0; pay 1..=7; to_choice; pickc 9; settle",
+            "ctrl 8=1; ctrl 9=0; ctrl 10=0; zone 0=E",
+        ),
+        (
+            "\"from among permanents your opponents control\" leaves yours out",
+            &[
+                record!("521a63cf-5e83-4649-9800-c62b2fc474d6"),
+                record!("b26c91d9-87de-45f7-a24c-bbe0cef3a35c"),
+            ],
+            "any; 0H The Legend of Yangchen; 0B Plains*5; 1>2B Silumgar, the Drifting Death; 0B Silumgar, the Drifting Death; 1B Grizzly Bears; libs Forest*4",
+            "play 0 pay=1..=5 prio; to_choice; chk offer_objs=6; pick -; to_choice; pickc 6; to_choice; pick -; to_choice; pick -; settle",
+            "zone 6=E; zone 7=B; zone 8=B",
+        ),
+    ]);
+}
+
 /// Agitator Ant: each player who puts counters on their creature is the one
 /// who puts them (CR 122.6), so another player's do not draw for Generous
 /// Patron, and only a creature that got counters is goaded.

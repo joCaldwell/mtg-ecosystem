@@ -592,7 +592,8 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_actions_state()?;
 
     // CR 608.2h, 702.26b: a retained row is an earlier incarnation's or a
-    // phased-out permanent's, last seen on the battlefield.
+    // phased-out permanent's, last seen on the battlefield, or a targeted
+    // card's that left a graveyard.
     let ledger = &s.rules.departed_facts;
     if !ledger
         .windows(2)
@@ -602,7 +603,7 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     }
     for fact in ledger {
         let object = fact.object;
-        if fact.zone != Zone::Battlefield
+        if !matches!(fact.zone, Zone::Battlefield | Zone::Graveyard { .. })
             || s.rules
                 .objects
                 .get(&object.card)
@@ -679,6 +680,12 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
         // locks, so a locked entry keeps them even when the game ends unpaid.
         if !incomplete_top || stack.payment.lock.is_some() || !stack.targets.unannounced() {
             txn.validate_targets(stack)?;
+        }
+        // CR 700.2e: named only until the modes or targets are chosen.
+        if stack.declaration.named.is_some()
+            && (!incomplete_top || stack.payment.lock.is_some() || txn.targets_announced(stack)?)
+        {
+            return Err("snapshot of a player still to choose targets or modes".into());
         }
         if !txn.division_valid(program, stack)? {
             return Err("snapshot division invariant".into());
@@ -819,16 +826,16 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
                 txn.mana_due(top, cast)?;
             }
             let target_stage = matches!(stage, Frame::Targets { .. });
-            if (target_stage
-                || matches!(
-                    stage,
-                    Frame::ChooseModes { .. }
-                        | Frame::AdditionalCosts { .. }
-                        | Frame::HybridCost { .. }
-                        | Frame::AnnounceX { .. }
-                        | Frame::AnnounceCounterRemoval { .. }
-                ))
-                && !top.targets.unannounced()
+            let before_targets = matches!(
+                stage,
+                Frame::ChooseModes { .. }
+                    | Frame::AdditionalCosts { .. }
+                    | Frame::HybridCost { .. }
+                    | Frame::AnnounceX { .. }
+                    | Frame::AnnounceCounterRemoval { .. }
+            );
+            if before_targets && !top.targets.unannounced()
+                || target_stage && txn.targets_announced(top)?
             {
                 return Err("snapshot announcement target invariant".into());
             }

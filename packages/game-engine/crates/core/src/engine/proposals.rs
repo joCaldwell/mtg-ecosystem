@@ -1031,7 +1031,7 @@ pub(super) fn timing_stands(txn: &RulesTxn, entry: &StackInstance) -> Result<boo
     let Some(test) = timing_test(txn.stack_definition(entry)?) else {
         return Ok(false);
     };
-    if entry.targets.unannounced() {
+    if !txn.targets_announced(entry)? {
         return Ok(true);
     }
     Ok(txn.target_measure(

@@ -1,6 +1,6 @@
 use super::*;
-use mtg_contracts::Together;
 use mtg_contracts::kir::TargetKind;
+use mtg_contracts::{Picker, Together};
 
 /// CR 115.10a, 608.2d: only printed targets announce slots. A set
 /// selected during resolution acts as a single operand of the verb.
@@ -58,6 +58,23 @@ pub(super) fn occurrence_number(
         _ => None,
     };
     crate::operands::target_number(count, up_to, x)
+}
+
+/// CR 601.2c, 603.3d: who chooses the targets of a printed occurrence.
+pub(super) fn picker(
+    cx: &mut StepCx<'_>,
+    occurrence: crate::operands::Occurrence<'_>,
+) -> Result<Picker, Failure> {
+    use crate::operands::PickedBy;
+    Ok(match occurrence.picker {
+        PickedBy::You => Picker::You,
+        PickedBy::Chance => Picker::Chance,
+        PickedBy::Of(ast::PlayerRef::AnOpponent(_)) => Picker::Opponent,
+        PickedBy::Of(who) => match cx.doer(who)? {
+            you if you.is_you() => Picker::You,
+            who => Picker::Player { who },
+        },
+    })
 }
 
 /// [`target_number`] of an operand that holds one target.
@@ -207,10 +224,23 @@ pub(super) fn aimed_at(
     what: &ast::ObjectRef,
     owner: Option<PlayerExpr>,
 ) -> Result<Vec<TargetKind>, Failure> {
-    crate::operands::target_occurrence(what)?;
+    let occurrence = crate::operands::target_occurrence(what)?;
     let distinct = crate::operands::distinct_slot(what, cx.slots)?.is_some();
     match what {
-        ast::ObjectRef::Target(target) => aimed(cx, &target.filter, distinct, owner),
+        ast::ObjectRef::Target(target) => {
+            // "Of an opponent's choice they control": "they" are the picker.
+            let picker = match occurrence.picker {
+                crate::operands::PickedBy::Of(who) => crate::references::player_path(who),
+                _ => None,
+            };
+            let vars = cx.vars;
+            let picker = picker.map(|path| vars.bind_named(&path));
+            let outer = cx.pick_player;
+            cx.pick_player = picker.as_ref().map(|picker| picker.id()).or(outer);
+            let things = aimed(cx, &target.filter, distinct, owner);
+            cx.pick_player = outer;
+            things
+        }
         ast::ObjectRef::AnyTarget(target) => {
             let mut kinds = TargetKind::any_target();
             let mut at = Aiming {
@@ -317,6 +347,7 @@ pub(super) fn bind(
     let occurrence = crate::operands::target_occurrence(what)?;
     let mut target = TargetSpec::new(0, occurrence.id, things);
     target.number = occurrence_number(cx, occurrence)?;
+    target.picker = picker(cx, occurrence)?;
     target.together = crate::operands::target_together(what, cx.x.is_none())?;
     crate::operands::share_graveyard(&mut target, what)?;
     if let Some(player) = owner {
@@ -339,7 +370,7 @@ pub(super) fn bind(
             Some((at, player.target_slot()?))
         })
     {
-        if target.together.is_some() || !target.number.is_one() {
+        if target.together.is_some() {
             return Err(operand("target", "group_constraints"));
         }
         kind.is.0.remove(at);

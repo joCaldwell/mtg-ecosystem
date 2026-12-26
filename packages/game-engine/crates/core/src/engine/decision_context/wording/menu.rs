@@ -143,7 +143,7 @@ fn set_size(
         SetExpr::One {
             object: Ref::Target { slot, .. },
         } => {
-            let named = nouns::target_noun(targets.get(*slot as usize)?)
+            let named = nouns::target_noun(targets.get(*slot as usize)?, &nouns::asked)
                 .map(|noun| title(&format!("{} becomes {becomes}", noun.target())));
             let short = format!("Make it {becomes}");
             named.into_iter().chain([short]).find(fits)
@@ -200,7 +200,7 @@ fn player_action(
             if !target.number.is_one() || !target.is_player() {
                 return None;
             }
-            let noun = nouns::target_noun(target)?;
+            let noun = nouns::target_noun(target, &nouns::asked)?;
             return Some(title(&format!("{} {verb}", noun.target())));
         }
         _ => return None,
@@ -290,7 +290,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         let spec = targets.get(slot as usize)?;
         [nouns::target_noun, nouns::target_short, nouns::target_type]
             .into_iter()
-            .filter_map(|noun| Some(format!("{action} {}", noun(spec)?.target())))
+            .filter_map(|noun| Some(format!("{action} {}", noun(spec, &nouns::asked)?.target())))
             .find(fits)
     };
     let named = |action: &str, what: &SetExpr| match what {

@@ -14,56 +14,32 @@ mod counted;
 mod per_player;
 
 pub(super) use counted::lower;
-pub(super) use per_player::per_player;
+pub(super) use per_player::{declare_each, per_player};
 
 use super::*;
 
-/// The one object operand of a step that may hold a counted occurrence.
-/// Up-to tap and untap bind their exact filter in the tap lowerer.
-pub(super) fn field(step: &mut ast::Effect) -> Option<&mut ast::ObjectRef> {
-    Some(match step {
-        ast::Effect::Destroy(destroy) => &mut destroy.what,
-        ast::Effect::Pump(pump) => &mut pump.what,
-        ast::Effect::SwitchPt(switch) => &mut switch.what,
-        ast::Effect::GainAbilities(grant) => match grant.what.as_mut() {
-            ast::EffectGainAbilitiesWhat::ObjectRef(what) => what,
-            ast::EffectGainAbilitiesWhat::Recipient(_) => return None,
-        },
-        ast::Effect::Regenerate(regenerate) => &mut regenerate.what,
-        ast::Effect::Variant104(tap) => &mut tap.what,
-        ast::Effect::Variant37(phase) if phase.effect == ast::EffectVariant37Effect::PhaseOut => {
-            &mut phase.what
-        }
-        ast::Effect::RemoveFromCombat(removal) => &mut removal.what,
-        ast::Effect::PutCounters(counters) => &mut counters.on,
-        ast::Effect::DistributeCounters(d) if plain_distribution(d) => &mut d.among,
-        ast::Effect::Exile(exile) => &mut exile.what,
-        ast::Effect::ReturnToHand(movement) => &mut movement.what,
-        ast::Effect::MoveZone(movement) => &mut movement.what,
-        ast::Effect::ShuffleIntoLibrary(action)
-            if matches!(&*action.who, ast::PlayerRef::You(_)) =>
+/// The objects `step` names itself, without those of the instructions and
+/// abilities it holds.
+pub(super) fn own_objects(step: &ast::Effect) -> Vec<&ast::ObjectRef> {
+    let mut objects = vec![];
+    step.visit_operands(|path, node| {
+        if let ast::AbilityNode::Object(object) = node
+            && !path.contains("/steps/")
+            && !path.contains("/abilit")
         {
-            match action.what.as_mut_slice() {
-                [what] => what,
-                _ => return None,
-            }
+            objects.push(object);
         }
-        ast::Effect::Damage(damage) => match damage.to.as_mut() {
-            ast::DamageTarget::Object(to) => &mut to.r#ref,
-            ast::DamageTarget::Divided(to) if to.evenly.is_none() => &mut to.among,
-            _ => return None,
-        },
-        ast::Effect::Cant(cant) => &mut cant.what,
-        ast::Effect::Detain(detain) => &mut detain.what,
-        ast::Effect::Become(becoming) => &mut becoming.what,
-        ast::Effect::GainControl(control) => &mut control.what,
-        ast::Effect::ExchangeControl(exchange) => match exchange.what.as_mut_slice() {
-            [what] => what,
-            _ => return None,
-        },
-        ast::Effect::ModifyCharacteristics(modify) => &mut modify.what,
-        _ => return None,
-    })
+    });
+    objects
+}
+
+/// The one occurrence of `step` that announces other than one target.
+pub(super) fn announced(step: &ast::Effect) -> Option<&ast::ObjectRef> {
+    let mut groups = own_objects(step).into_iter().filter(|object| {
+        printed_count(object)
+            .is_some_and(|(count, ..)| !matches!(count, ast::Amount::Fixed(one) if one.value == 1))
+    });
+    groups.next().filter(|_| groups.next().is_none())
 }
 
 /// An operand's printed target count, its "up to" and its selection

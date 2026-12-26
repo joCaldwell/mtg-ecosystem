@@ -144,18 +144,31 @@ fn admitted_ability(ability: &ast::Ability) -> bool {
         || matches!(ability, A::ExertOnAttack(exert) if exert.reflexive.is_none())
 }
 
-/// CR 608.2d: "choose an opponent", a public choice of yours that the
-/// following instructions name as "that player"
-/// (`rules::verbs::choose_object::decide`). Every other choice of a player
-/// stays unadmitted.
-pub(super) fn opponent_choice(effect: &ast::Effect) -> bool {
-    matches!(effect, ast::Effect::ChooseObject(choice)
-        if matches!(choice.who.as_ref(), ast::PlayerRef::You(_))
-            && matches!(choice.what.as_ref(), ast::ConditionTargetsTarget::PlayerRef(who)
-                if matches!(**who, ast::PlayerRef::AnOpponent(_)))
-            && choice.r#for.is_none()
-            && choice.optional.is_none()
-            && choice.per_permanent_type.is_none())
+/// CR 608.2d: whom "choose an opponent" or "choose a player at random"
+/// chooses from: a public choice of yours that the following instructions
+/// name as "that player" (`rules::verbs::StepCx::chosen_player`). Every other
+/// choice of a player stays unadmitted.
+pub(super) fn player_choice(effect: &ast::Effect) -> Option<&ast::PlayerRef> {
+    let (what, random) = match effect {
+        ast::Effect::ChooseObject(choice)
+            if matches!(choice.who.as_ref(), ast::PlayerRef::You(_))
+                && choice.r#for.is_none()
+                && choice.optional.is_none()
+                && choice.per_permanent_type.is_none() =>
+        {
+            (&choice.what, false)
+        }
+        ast::Effect::ChooseRandom(choice) => (&choice.what, true),
+        _ => return None,
+    };
+    match what.as_ref() {
+        ast::ConditionTargetsTarget::PlayerRef(who) => match **who {
+            ast::PlayerRef::AnOpponent(_) => Some(who),
+            ast::PlayerRef::APlayer(_) if random => Some(who),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// CR 700.3a: the separation whose pile, or other pile, the mention at `path`
