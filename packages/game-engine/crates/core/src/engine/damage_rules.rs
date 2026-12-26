@@ -11,8 +11,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    DamageEvent, DamageKindFilter, EventChange, EventRecipients, GameRule, PlayerExpr, Pred,
-    PreventionAmount, Ref, ReplacedEvent, Replacement, ReplacementUses, Rule, Scope,
+    DamageEvent, DamageKindFilter, DestinationOfHit, EventChange, EventRecipients, GameRule,
+    HitRole, PlayerExpr, Pred, PreventionAmount, Ref, ReplacedEvent, Replacement, ReplacementUses,
+    Rule, Scope,
 };
 use replacement::{Bindings, Bound, Reader, unnamed_rest};
 
@@ -26,18 +27,6 @@ fn kind_matches(filter: DamageKindFilter, kind: DamageKind) -> bool {
 
 fn same_incarnation(left: ObjectId, right: ObjectId) -> bool {
     left.card == right.card && left.incarnation == right.incarnation
-}
-
-/// CR 615.1, 615.10: the damage a static prevention prevents from one event.
-pub(super) fn static_prevented(
-    prevent: &PreventionAmount,
-    before: &Quantity,
-) -> Result<Quantity, String> {
-    Ok(match prevent {
-        PreventionAmount::All => before.clone(),
-        PreventionAmount::UpTo { amount } => before.clone().min(amount.clone()),
-        PreventionAmount::Half { round_up } => before.divided(2, *round_up),
-    })
 }
 
 impl RulesTxn {
@@ -342,7 +331,7 @@ impl Reader<'_> {
                 let holder = maker.object()?;
                 redirect_recipient(to, holder.id, holder.attached_to)
             }
-            Self::Installed { bound, .. } => bound_destination(to, bound),
+            Self::Installed { bound, .. } => captured_recipient(to, bound),
         }
     }
 }
@@ -356,7 +345,12 @@ fn damage_event_matches(
     kind: DamageKind,
     d: &PreparedDamage,
 ) -> Result<bool, String> {
-    if !kind_matches(event.kind, kind) {
+    if !kind_matches(event.kind, kind)
+        || event
+            .incoming
+            .as_ref()
+            .is_some_and(|(cmp, n)| !condition::compare(&d.amount, *cmp, n))
+    {
         return Ok(false);
     }
     if let Some(by) = &event.by
@@ -416,7 +410,30 @@ fn damage_unpreventable(
 }
 /// The new amount of one damage event, how much of it was prevented, and its
 /// new recipient if that changes.
-pub(super) type DamageChange = (Quantity, Quantity, Option<DamageRecipient>);
+pub(super) struct DamageChange {
+    pub after: Quantity,
+    pub prevented: Quantity,
+    pub recipient: Option<DamageRecipient>,
+    pub limit: Option<Quantity>,
+    pub relative: Option<Box<ObjectBefore>>,
+}
+
+/// CR 614.9, 608.2h: project only facts of the exact incoming role.
+pub(super) fn project(
+    to: &DestinationOfHit,
+    fact: Option<&ObjectBefore>,
+    bound: impl FnOnce(&Ref) -> Option<DamageRecipient>,
+) -> Option<DamageRecipient> {
+    match to {
+        DestinationOfHit::Bound(name) => bound(name),
+        DestinationOfHit::Controller(_) => Some(DamageRecipient::Player {
+            player: fact?.controller,
+        }),
+        DestinationOfHit::Object(_) => Some(DamageRecipient::Permanent {
+            object: fact?.object,
+        }),
+    }
+}
 
 /// CR 614.1a, 614.9, 615.1: what `replacement` makes of `d`; None when it
 /// doesn't apply. `left` is what remains of a shield (CR 615.7).
@@ -438,7 +455,21 @@ fn damage_change(
         EventChange::Redirect { to } => {
             // CR 614.9: an impossible redirect has no effect and is not
             // offered.
-            let Some(recipient) = reader.destination(to) else {
+            let relative = match to {
+                DestinationOfHit::Bound(_) => None,
+                DestinationOfHit::Controller(HitRole::Source)
+                | DestinationOfHit::Object(HitRole::Source) => {
+                    Some(Box::new(txn.damage_source_appearance(d)?))
+                }
+                _ => {
+                    let DamageRecipient::Permanent { object } = d.recipient else {
+                        return Ok(None);
+                    };
+                    Some(Box::new(txn.object_before(object)?))
+                }
+            };
+            let Some(recipient) = project(to, relative.as_deref(), |name| reader.destination(name))
+            else {
                 return Ok(None);
             };
             if recipient == d.recipient
@@ -448,18 +479,46 @@ fn damage_change(
             {
                 return Ok(None);
             }
-            Ok(Some((d.amount.clone(), Quantity::zero(), Some(recipient))))
+            Ok(Some(DamageChange {
+                after: d.amount.clone(),
+                prevented: Quantity::zero(),
+                recipient: Some(recipient),
+                relative,
+                limit: None,
+            }))
         }
         change => {
-            let Some((after, prevented)) = changed_amounts(change, &d.amount, left)? else {
+            let limit = match change {
+                EventChange::Prevent {
+                    amount: PreventionAmount::UpTo { amount },
+                } => {
+                    let Reader::Static(maker) = reader else {
+                        return Err("installed per-hit maximum".into());
+                    };
+                    Some(Binder::holding(maker, effects::ReadAt::Now).amount(txn, amount)?)
+                }
+                _ => None,
+            };
+            let Some((mut after, mut prevented)) =
+                changed_amounts(change, &d.amount, left, limit.as_ref())?
+            else {
                 return Ok(None);
             };
             // CR 615.12: only what else a prevention does happens.
             if prevented > Quantity::zero() && txn.damage_unpreventable(kind, d)? {
-                let applies = replacement.then.is_some();
-                return Ok(applies.then(|| (d.amount.clone(), Quantity::zero(), None)));
+                if replacement.then.is_none() {
+                    return Ok(None);
+                }
+                after = d.amount.clone();
+                prevented = Quantity::zero();
             }
-            Ok(Some((after, prevented, None)))
+            Ok(Some(DamageChange {
+                after,
+                prevented,
+                recipient: None,
+                limit,
+                relative: None,
+            }))
         }
     }
 }
@@ -470,10 +529,17 @@ pub(super) fn changed_amounts(
     change: &EventChange,
     before: &Quantity,
     left: Option<Quantity>,
+    limit: Option<&Quantity>,
 ) -> Result<Option<(Quantity, Quantity)>, String> {
     match change {
         EventChange::Prevent { amount } => {
-            let mut prevented = static_prevented(amount, before)?;
+            let mut prevented = match amount {
+                PreventionAmount::All => before.clone(),
+                PreventionAmount::UpTo { .. } => {
+                    before.min(limit.ok_or("missing prevention limit")?).clone()
+                }
+                PreventionAmount::Half { round_up } => before.divided(2, *round_up),
+            };
             if let Some(left) = left {
                 prevented = prevented.min(left);
             }
@@ -493,7 +559,7 @@ pub(super) fn changed_amounts(
 }
 
 /// CR 614.9: whom an installed redirection names.
-pub(super) fn bound_destination(to: &Ref, bound: &Bindings) -> Option<DamageRecipient> {
+pub(super) fn captured_recipient(to: &Ref, bound: &Bindings) -> Option<DamageRecipient> {
     match bound.get(to)? {
         Bound::One {
             entity: TargetEntity::Object { object },
@@ -550,6 +616,7 @@ fn installed_damage_application(
         replacement,
         bound,
         remaining,
+        ..
     } = &effect.kind
     else {
         return Err("not a damage effect".into());

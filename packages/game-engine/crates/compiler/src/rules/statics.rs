@@ -54,8 +54,8 @@ pub(super) use numbers::number;
 use permissions::{
     exile_cast_spells, granted_graveyard_cost, library_top_look, look_permission, play_rules,
 };
-pub(super) use prevention::read_apart;
 use prevention::*;
+pub(super) use prevention::{prevention_rule, redirect_rule};
 pub(super) use prohibitions::{
     activate_prohibition, banned_abilities, cast_prohibition, restricted_action,
 };
@@ -486,8 +486,20 @@ pub(crate) fn lower_static(
         S::AsTurnedFaceUp(x) => return as_turned_up(x),
         S::AsTransforms(_) => return Err(gap("as-transforms")),
         S::EntryChoice(x) => entry_payment_choice(x)?,
-        S::PreventDamage(x) => static_prevention(&x.prevention, site)?,
-        S::RedirectDamage(x) => static_redirect(&x.redirection, site)?,
+        S::PreventDamage(x) => rule(
+            Battlefield,
+            Rule::Replacement {
+                replacement: prevention_rule(&x.prevention, &mut &*site)?,
+            },
+            None,
+        ),
+        S::RedirectDamage(x) => rule(
+            Battlefield,
+            Rule::Replacement {
+                replacement: redirect_rule(&x.redirection, &mut &*site)?,
+            },
+            None,
+        ),
         S::Prohibit(x) => game_prohibition(&x.prohibition, site)?,
         S::CastLimit(x) => prohibitions::cast_limit(&x.limit)?,
         S::LegendRuleExemption(x) => rule(

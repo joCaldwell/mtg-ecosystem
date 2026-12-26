@@ -279,6 +279,27 @@ impl Replacing for StepCx<'_> {
         Some(prevention::each_or_next(occurrence))
     }
 
+    fn dealer(&mut self, by: &ast::DamagePreventionBy) -> Result<Scope, Failure> {
+        prevention::source(self, by)
+    }
+
+    fn destination(&mut self, to: &ast::ConditionTargetsTarget) -> Result<kir::Ref, Failure> {
+        match to {
+            ast::ConditionTargetsTarget::PlayerRef(who)
+                if matches!(**who, ast::PlayerRef::You(_)) =>
+            {
+                Ok(kir::Ref::controller(self.context))
+            }
+            ast::ConditionTargetsTarget::ObjectRef(what) => {
+                match prevention::any_target(self, what)? {
+                    Some(slot) => Ok(kir::Ref::Target { slot, member: None }),
+                    None => prevention::object(self, what),
+                }
+            }
+            _ => Err(step("redirect-damage", "destination")),
+        }
+    }
+
     fn people(&mut self) -> Box<dyn crate::operands::Place + '_> {
         Box::new(self.at(None))
     }

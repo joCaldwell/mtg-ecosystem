@@ -31,7 +31,9 @@ pub(crate) use amounts::{
     per_count, printed_x, signed_fixed,
 };
 use compare::comparison;
-pub(crate) use compare::{bound, characteristic, held_keyword, lower_counter_comparison};
+pub(crate) use compare::{
+    bound, characteristic, fixed_comparison, held_keyword, lower_counter_comparison,
+};
 pub(crate) use defenders::{attacked_planeswalker, attacked_player};
 use describe::{Taken, aims, everywhere, one_of, terms};
 pub(crate) use describe::{Thing, describe, printed_controller};

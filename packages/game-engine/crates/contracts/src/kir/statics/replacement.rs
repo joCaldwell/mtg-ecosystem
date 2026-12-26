@@ -271,7 +271,8 @@ pub(in crate::kir) fn counted_change(
             Acting::Recipe.reads(&Pred(tokens.clone()))
         }
         (event, EventChange::Amount { change }) => {
-            change.validate().is_ok()
+            !matches!(change, Q::Set { .. })
+                && change.validate().is_ok()
                 && match event {
                     ReplacedEvent::DrawCard { .. } | ReplacedEvent::ProduceMana => {
                         matches!(change, Q::Multiply { .. })

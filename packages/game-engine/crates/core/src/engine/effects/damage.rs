@@ -264,6 +264,8 @@ fn damage_application(
         return Ok(None);
     }
     let mut qualification = None;
+    let mut relative = None;
+    let mut limit = None;
     let mut recipient_after = None;
     let (after, prevented) = match &pair.effect {
         EffectKey::Delayed { .. } | EffectKey::Emblem { .. } => {
@@ -370,13 +372,12 @@ fn damage_application(
                 .ok_or("missing resolved effect")?;
             match &effect.kind {
                 ResolvedEffectKind::Replacement { .. } => {
-                    let Some((after, prevented, recipient)) =
-                        txn.installed_damage_application(tx, d, effect)?
-                    else {
+                    let Some(read) = txn.installed_damage_application(tx, d, effect)? else {
                         return Ok(None);
                     };
-                    recipient_after = recipient;
-                    (after, prevented)
+                    recipient_after = read.recipient;
+                    relative = read.relative;
+                    (read.after, read.prevented)
                 }
 
                 ResolvedEffectKind::Rule { .. } if protects_hit(txn, d, pair.effect)? => {
@@ -425,13 +426,13 @@ fn damage_application(
             {
                 (Quantity::zero(), d.amount.clone())
             } else {
-                let Some((after, prevented, recipient)) =
-                    txn.static_damage_application(tx.kind, d, *ability)?
-                else {
+                let Some(read) = txn.static_damage_application(tx.kind, d, *ability)? else {
                     return Ok(None);
                 };
-                recipient_after = recipient;
-                (after, prevented)
+                recipient_after = read.recipient;
+                relative = read.relative;
+                limit = read.limit;
+                (read.after, read.prevented)
             }
         }
     };
@@ -442,6 +443,8 @@ fn damage_application(
     }
     Ok(Some(DamageApplication {
         qualification,
+        relative,
+        limit,
         damage: d.id,
         effect: pair.effect,
         before: d.amount.clone(),
@@ -455,22 +458,9 @@ fn damage_offer(
     txn: &RulesTxn,
     tx: &DamageGroup,
 ) -> Result<Option<(PlayerId, TargetEntity, Vec<DamageEffectCandidate>)>, String> {
-    // CR 616.1f, 616.2: finish the choices for the affected recipient
-    // that just applied an effect before selecting another in APNAP order.
-    // A redirect can expose a new shield (CR 615.7) while other simultaneous
-    // hits still need the original recipient's choices. The application
-    // prefix identifies that recipient even after its hit has moved.
-    let continuing = tx.applications.split_last().and_then(|(last, prior)| {
-        let hit = tx.entries.get(last.damage.0 as usize)?;
-        Some(
-            prior
-                .iter()
-                .rev()
-                .filter(|application| application.damage == last.damage)
-                .find_map(|application| application.recipient_after)
-                .unwrap_or(hit.original_recipient),
-        )
-    });
+    // CR 615.7, 616.1: a simultaneous redirect can add another
+    // source to the same controller's shield. Resolve that recipient's
+    // competing choices before spending a shield at its destination.
     let mut recipients: Vec<_> = vec![];
     for d in &tx.entries {
         if let Some(p) = txn.recipient_chooser(&d.recipient)? {
@@ -479,7 +469,6 @@ fn damage_offer(
     }
     recipients.sort_by_key(|(p, r)| {
         (
-            continuing != Some(*r),
             txn.apnap_rank(*p),
             match r {
                 DamageRecipient::Player { player } => (0, u32::from(player.0), 0),
@@ -490,7 +479,12 @@ fn damage_offer(
     recipients.dedup();
     let mut keys = txn.live_effect_keys();
     keys.extend(txn.static_damage_keys()?);
+    let mut pending = None;
     for (player, recipient) in recipients {
+        if pending.as_ref().is_some_and(|(who, _, _)| *who != player) {
+            break;
+        }
+        let mut redirects = false;
         let intrinsic = txn.intrinsic_protection_keys(&recipient)?;
         let mut pairs = vec![];
         for d in tx.entries.iter().filter(|d| d.recipient == recipient) {
@@ -499,7 +493,8 @@ fn damage_offer(
                     effect: *effect,
                     damage: d.id,
                 };
-                if txn.damage_application(tx, &pair)?.is_some() {
+                if let Some(application) = txn.damage_application(tx, &pair)? {
+                    redirects |= application.recipient_after.is_some();
                     pairs.push(pair);
                 }
             }
@@ -515,10 +510,62 @@ fn damage_offer(
                 }
             }
             pairs = whole;
-            return Ok(Some((player, recipient.entity(), pairs)));
+            let offer = (player, recipient.entity(), pairs);
+            if redirects {
+                return Ok(Some(offer));
+            }
+            pending.get_or_insert(offer);
         }
     }
-    Ok(None)
+    Ok(pending)
+}
+
+impl DamageGroup {
+    /// CR 614.5, 614.9, 615.10: after redirection a source deals one
+    /// simultaneous amount to that recipient. Retain the original rows for
+    /// assignment, named excess and replay, and carry every used key forward.
+    pub(in crate::engine) fn apply_hit(
+        &mut self,
+        application: DamageApplication,
+    ) -> Result<(), String> {
+        let index = application.damage.0 as usize;
+        let hit = self
+            .entries
+            .get_mut(index)
+            .ok_or("missing damage occurrence")?;
+        if hit.amount != application.before || hit.applied.contains(&application.effect) {
+            return Err("repeated/out-of-order damage effect".into());
+        }
+        hit.amount = application.after.clone();
+        hit.applied.push(application.effect);
+        if let Some(recipient) = application.recipient_after {
+            hit.recipient = recipient;
+            let source = hit.source.object;
+            let unpreventable = hit.unpreventable;
+            let other = self.entries.iter().position(|d| {
+                d.id != application.damage
+                    && d.source.object == source
+                    && d.recipient == recipient
+                    && d.unpreventable == unpreventable
+                    && d.amount.is_positive()
+            });
+            if let Some(other) = other {
+                let [hit, prior] = self
+                    .entries
+                    .get_disjoint_mut([index, other])
+                    .map_err(|_| "invalid damage join")?;
+                hit.amount.add(&prior.amount);
+                prior.amount = Quantity::zero();
+                for key in &prior.applied {
+                    if !hit.applied.contains(key) {
+                        hit.applied.push(*key);
+                    }
+                }
+            }
+        }
+        self.applications.push(application);
+        Ok(())
+    }
 }
 
 /// CR 616.1: the pairs among `pairs` that leave their player a choice. An

@@ -284,3 +284,60 @@ fn one_effect_applies_to_the_whole_damage_event() {
         ),
     ]);
 }
+
+#[test]
+fn redirects_before_spending_a_shield() {
+    run_cases(&[(
+        "CR 615.7, 616.1: redirect the deathtouch damage before allocating the shield",
+        &[
+            BEARS,
+            record!("f38fe1e9-8997-4b63-9109-7513034bac88"),
+            record!("2f5bf099-2e01-4e1c-9ebf-0ce0ac66939e"),
+            record!("d6ee6cc1-902d-4f56-afa5-6fa4813bfbbc"),
+            record!("4ed55e9c-84ea-42a3-a32f-469da56b3eb5"),
+        ],
+        "any; 1B Palisade Giant; 1B Grizzly Bears; 0B Centaur Courser; 0B Typhoid Rats; 0H Shieldmate's Blessing; 0B Plains; libs Forest*8",
+        "play 4 t=0 pay=5 check; atk 2->1,3->1; blk 0->2,1->3; to_choice; chk reason=1:Replacement; restore; pick 1; to Main2; recover",
+        "zone 0=B; dmg 0=1; zone 1=B",
+    )]);
+}
+
+#[test]
+fn redirected_damage_from_one_source() {
+    run_cases(&[(
+        "CR 615.10: four simultaneous damage from one source loses one point",
+        &[
+            record!("618f29e1-0ea0-4457-91a6-7210f7619c9a"),
+            record!("62879f3d-ed6d-4004-8196-f3fd7f614695"),
+            record!("2c5c8250-1860-42a1-a335-071f54830d37"),
+        ],
+        "any; 0B Daunting Defender; 0H Pariah; 0B Plains*3; 0H Cone of Flame; 0B Mountain*5; libs Forest*8",
+        "play 1 t=0 pay=2..=4 check; play 5 t=p0,p1,0 pay=6..=10 check; recover",
+        "zone 0=G0; life 0=40; life 1=38",
+    )]);
+}
+
+#[test]
+fn live_damage_reads() {
+    const OX: &str = record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8");
+    run_cases(&[
+        ("CR 616.1: set five damage to three, then subtract one",
+         &[record!("ff9a5529-83bd-46a8-b20b-235a5fd26d93"),record!("7e529372-cec7-40d7-a1ac-1dce1764f8b2"),record!("711eea87-0fa3-46e0-a42b-fa5a86455f04")],
+         "any; 0B Divine Presence; 1B Lashknife Barrier; 0B Shivan Dragon; 1B Shivan Dragon; libs Forest*8",
+         "atk 2->1; blk 3->2; to_choice; chk reason=1:Replacement; restore; pickc 0; to Main2; recover",
+         "dmg 3=2; dmg 2=3"),
+        ("CR 615.7: the budget survives its maker",
+         &[record!("a600af0b-ea04-4813-b700-f51820868c86"),BOLT,OX],
+         "any; 0B Battlefield Medic; 0B Yoked Ox; 0H Lightning Bolt*2; 0B Mountain*2; libs Forest*8",
+         "use 0 t=1 check; play 2 t=0 pay=4 check; restore; play 3 t=1 pay=5 check",
+         "zone 0=G0; dmg 1=2"),
+        ("CR 614.9: the recipient supplies the controller",
+         &[record!("b7902113-9ddf-4d81-a76a-b54b8a36c154"), BOLT, BEARS],
+         "any; 0H Treacherous Link; 1B Grizzly Bears; 0B Swamp*2; 0H Lightning Bolt; 0B Mountain; libs Forest*8",
+         "play 0 t=1 pay=2,3 check; play 4 t=1 pay=5 check", "zone 1=B; life 1=37"),
+        ("CR 614.9: the spell supplies the controller",
+         &[record!("ea93acc8-0c1f-42a2-bed3-f385d210d58f"), BOLT],
+         "any; 0B Aegis of Honor; 0B Plains; 1H Lightning Bolt; 1B Mountain; libs Forest*8",
+         "use 0 pay=1 check; pass; play 2 t=p0 pay=3 check", "life 0=40; life 1=37"),
+    ]);
+}

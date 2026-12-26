@@ -53,6 +53,8 @@ impl DamageDealer {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DamageEvent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incoming: Option<(Cmp, Quantity)>,
     pub kind: DamageKindFilter,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<Scope>,
@@ -74,6 +76,7 @@ impl DamageEvent {
     pub fn new(kind: DamageKindFilter) -> Self {
         Self {
             kind,
+            incoming: None,
             by: None,
             to: None,
             involving: None,
@@ -169,8 +172,55 @@ impl EventRecipients {
 #[serde(tag = "prevent", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PreventionAmount {
     All,
-    UpTo { amount: Quantity },
+    UpTo { amount: Amount },
     Half { round_up: bool },
+}
+
+/// CR 614.9: a named destination is bound when the rule is made.
+/// A relative destination is read only when the damage would happen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DestinationOfHit {
+    Bound(Ref),
+    Object(HitRole),
+    Controller(HitRole),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HitRole {
+    Source,
+    Recipient,
+}
+
+impl DamageEvent {
+    pub(in crate::kir) fn admits_change(&self, replacement: &Replacement) -> bool {
+        if self
+            .incoming
+            .as_ref()
+            .is_some_and(|(_, n)| n.is_negative() || replacement.then.is_some())
+        {
+            return false;
+        }
+        match &replacement.change {
+            EventChange::Amount { change } => {
+                replacement.then.is_none() && change.validate().is_ok()
+            }
+            EventChange::Redirect { to } => {
+                replacement.then.is_none()
+                    && self.to.as_ref().is_some_and(|on| match to {
+                        DestinationOfHit::Controller(HitRole::Recipient) => {
+                            on.players.is_none() && on.permanents.is_some()
+                        }
+                        DestinationOfHit::Object(HitRole::Recipient) => false,
+                        _ => true,
+                    })
+            }
+            EventChange::Prevent { .. } => true,
+            EventChange::Nothing => replacement.then.is_some() && self.each_recipient,
+            _ => false,
+        }
+    }
 }
 
 fn damage_scope_valid(scope: &Scope, d: &crate::Definition) -> bool {
@@ -210,8 +260,11 @@ pub(super) fn validate_damage_replacement(
 ) -> Result<bool, String> {
     let change = &replacement.change;
     if !damage_event_valid(event, definition)
+        || !event.admits_change(replacement)
         || !match change {
-            EventChange::Redirect { to } => match to {
+            EventChange::Redirect {
+                to: DestinationOfHit::Bound(to),
+            } => match to {
                 Ref::Source => event.to.is_some(),
                 Ref::AttachedTo => {
                     event.to.is_some() && host_bound(&Scope::attached(Pred(vec![])), definition)
@@ -220,15 +273,9 @@ pub(super) fn validate_damage_replacement(
             },
             EventChange::Prevent { amount } => match amount {
                 PreventionAmount::All | PreventionAmount::Half { .. } => true,
-                PreventionAmount::UpTo { amount } => *amount > Quantity::zero(),
+                PreventionAmount::UpTo { amount } => Counting::cost().supplies(amount),
             },
-            EventChange::Amount { change } => {
-                !matches!(change, crate::QuantityModification::Subtract { .. })
-                    && change.validate().is_ok()
-            }
-            // CR 614.6: what happens instead, for each recipient.
-            EventChange::Nothing => replacement.then.is_some() && event.each_recipient,
-            _ => false,
+            _ => true,
         }
     {
         return Ok(false);
@@ -236,7 +283,10 @@ pub(super) fn validate_damage_replacement(
     // CR 614.6, 615.5: only a prevention or what replaces the damage
     // entirely says what else happens, and only that reads its damage apart.
     if replacement.then.is_none() {
-        return Ok(!event.each_source && !event.each_recipient);
+        return Ok(
+            (!event.each_source || matches!(change, EventChange::Redirect { .. }))
+                && !event.each_recipient,
+        );
     }
     if !matches!(change, EventChange::Prevent { .. } | EventChange::Nothing) {
         return Ok(false);

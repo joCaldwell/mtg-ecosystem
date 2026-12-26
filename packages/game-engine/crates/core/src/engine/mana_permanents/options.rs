@@ -426,8 +426,12 @@ fn dealt_amount(
                 if hit.amount <= Quantity::zero() {
                     break;
                 }
-                let Some((after, prevented, moved)) =
-                    txn.static_damage_application(kind, &hit, ability)?
+                let Some(crate::engine::damage_rules::DamageChange {
+                    after,
+                    prevented,
+                    recipient: moved,
+                    ..
+                }) = txn.static_damage_application(kind, &hit, ability)?
                 else {
                     continue;
                 };

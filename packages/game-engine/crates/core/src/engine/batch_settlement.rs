@@ -637,16 +637,7 @@ fn settle_pending_batch(txn: &mut RulesTxn, mut batch: PendingBatch) -> Result<(
                 return Err("offered damage effect no longer applies".into());
             }
             for application in hits {
-                let hit = damage
-                    .entries
-                    .get_mut(application.damage.0 as usize)
-                    .ok_or("missing damage occurrence")?;
-                hit.amount = application.after.clone();
-                if let Some(recipient) = application.recipient_after {
-                    hit.recipient = recipient;
-                }
-                hit.applied.push(pair.effect);
-                damage.applications.push(application);
+                damage.apply_hit(application)?;
             }
         }
         txn.rules_mut().frame = Frame::SettleBatch {

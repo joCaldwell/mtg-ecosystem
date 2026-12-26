@@ -43,105 +43,153 @@ pub(in crate::rules) fn read_apart(
     event
 }
 
-/// CR 614.9, 616.1: a mandatory whole-event redirect to the named
-/// permanent. The printed account supplies its source or attached host.
-pub(super) fn static_redirect(
-    r: &ast::DamageRedirection,
-    site: &StaticSite<'_>,
-) -> Result<StaticAbility, Failure> {
-    use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
-    use ast::DamagePreventionEventScopeSources::Simultaneous;
-    if r.optional.is_some()
-        || r.event_scope.sources != Simultaneous
-        || r.event_scope.recipients != Simultaneous
-        || !matches!(r.shield.as_ref(), ast::DamageRedirectionShield::Events(events)
-            if events.occurrence == ast::EffectCreateDelayedTriggerOccurrence::Each)
-    {
-        return Err(gap("redirect-damage:whole-event"));
-    }
-    let by = match r.by.as_deref() {
-        None => None,
-        Some(ast::DamagePreventionBy::ObjectRef(what)) => Some(&**what),
-        Some(_) => return Err(gap("redirect-damage:source-choice")),
-    };
-    let ast::ConditionTargetsTarget::ObjectRef(destination) = r.redirect_to.as_ref() else {
-        return Err(gap("redirect-damage:destination"));
-    };
-    let to = if crate::references::names_source(destination) {
-        kir::Ref::Source
-    } else if crate::references::object(destination).is_some_and(|resolved| {
-        matches!(resolved.entry, RefEntry::Ref(entry)
-            if entry.scope.is_none() && matches!(*entry.r#ref, ResolvedRef::AttachedTo(_)))
-    }) && scope(destination, false)?.attachment().is_some()
-    {
-        kir::Ref::AttachedTo
-    } else {
-        return Err(gap("redirect-damage:destination"));
-    };
-    let recipients = (r.to.as_deref()).ok_or_else(|| gap("redirect-damage:any-recipient"))?;
-    Ok(replacement_rule(
-        kir::ReplacedEvent::Damage(damage_event(r.kind, by, Some(recipients), None, site)?),
-        kir::EventChange::Redirect { to },
-    ))
+pub(super) fn threshold(
+    test: Option<&ast::Comparison>,
+) -> Result<Option<(kir::Cmp, Quantity)>, Failure> {
+    test.map(|test| {
+        let (cmp, n) = crate::operands::fixed_comparison(test, "damage", "incoming")?;
+        Ok((cmp, Quantity::from(n)))
+    })
+    .transpose()
 }
 
-/// CR 615.1, 615.10: "Prevent all [combat] damage that would be dealt
-/// [to/by/to and by X]", "prevent N of that damage" and "prevent half that
-/// damage", with what else the effect does (CR 615.5). Conditions, incoming
-/// amounts and source choices reject.
-pub(super) fn static_prevention(
+/// CR 615.7, 615.10: a budget is evaluated when created. A limit
+/// on each event is evaluated at that event, with the rule's holder.
+pub(in crate::rules) fn prevention_rule(
     p: &ast::DamagePrevention,
-    site: &StaticSite<'_>,
-) -> Result<StaticAbility, Failure> {
-    if p.incoming_amount.is_some()
-        || p.condition.is_some()
-        || p.optional.is_some()
-        || p.bindings.is_some()
-    {
-        return Err(gap("prevent-damage:qualifier"));
-    }
+    by: &mut dyn Replacing,
+) -> Result<kir::Replacement, Failure> {
+    use ast::DamagePreventionBindingsItemWhen as When;
     use ast::DamagePreventionEventScopeSources::Each;
-    let ast::DamagePreventionShield::Events(events) = &*p.shield else {
-        return Err(gap("prevent-damage:shield"));
-    };
-    if events.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each {
-        return Err(gap("prevent-damage:occurrence"));
+    use kir::{PreventionAmount as Limit, ReplacementUses as Uses};
+    if p.condition.is_some() || p.optional.is_some() {
+        return Err(gap("damage:conditional-prevention"));
     }
-    // CR 615.10: an amount applies separately to each damage event.
-    let separate = p.event_scope.sources == Each && p.event_scope.recipients == Each;
-    let prevent = match &*events.prevent {
-        ast::PreventionQuantity::All(_) => kir::PreventionAmount::All,
-        ast::PreventionQuantity::Amount(x)
-            if separate && x.prevent == ast::PreventionQuantityAmountPrevent::UpTo =>
-        {
-            kir::PreventionAmount::UpTo {
-                amount: fixed_positive_amount(&x.amount)?,
+    let mut amount = |value: &ast::Amount, when| {
+        let n = match p.bindings.as_deref() {
+            Some([binding]) if binding.when == when && matches!(value, ast::Amount::X(_)) => {
+                binding.value.as_ref()
             }
+            None => value,
+            _ => return Err(gap("damage:binding")),
+        };
+        crate::operands::lower_number(&mut *by.people(), n)
+    };
+    let (uses, prevent) = match &*p.shield {
+        ast::DamagePreventionShield::DamageBudget(budget) if budget.allocation.is_none() => (
+            Uses::Amount {
+                amount: amount(&budget.amount, When::EffectCreated)?,
+            },
+            Limit::All,
+        ),
+        ast::DamagePreventionShield::Events(events) => {
+            let separate = p.event_scope.sources == Each
+                && (p.event_scope.recipients == Each
+                    || matches!(p.to.as_deref(), Some([ast::ConditionTargetsTarget::PlayerRef(who)]) if matches!(**who, ast::PlayerRef::You(_))));
+            let prevent = match &*events.prevent {
+                ast::PreventionQuantity::All(_) if p.bindings.is_none() => Limit::All,
+                ast::PreventionQuantity::Amount(x)
+                    if separate && x.prevent == ast::PreventionQuantityAmountPrevent::UpTo =>
+                {
+                    Limit::UpTo {
+                        amount: amount(&x.amount, When::EventApplication)?,
+                    }
+                }
+                ast::PreventionQuantity::Half(x) if separate && p.bindings.is_none() => {
+                    Limit::Half {
+                        round_up: x.round == ast::EffectTurnFaceFace::Up,
+                    }
+                }
+                _ => return Err(gap("damage:prevention-amount")),
+            };
+            (
+                by.uses(events.occurrence)
+                    .ok_or_else(|| gap("damage:occurrence"))?,
+                prevent,
+            )
         }
-        ast::PreventionQuantity::Half(x) if separate => kir::PreventionAmount::Half {
-            round_up: x.round == ast::EffectTurnFaceFace::Up,
-        },
-        _ => return Err(gap("prevent-damage:amount")),
+        _ => return Err(gap("damage:allocation")),
     };
-    let by = match p.by.as_deref() {
-        None => None,
-        Some(ast::DamagePreventionBy::ObjectRef(what)) => Some(&**what),
-        Some(_) => return Err(gap("prevent-damage:source-choice")),
+    let mut event = kir::DamageEvent {
+        incoming: threshold(p.incoming_amount.as_deref())?,
+        to: p.to.as_deref().map(|on| by.recipients(on)).transpose()?,
+        involving: p.involving.as_deref().map(|on| by.source(on)).transpose()?,
+        by: p
+            .by
+            .as_deref()
+            .map(|source| by.dealer(source))
+            .transpose()?,
+        ..kir::DamageEvent::new(super::verbs::damage_kind(p.kind))
     };
-    let event = damage_event(p.kind, by, p.to.as_deref(), p.involving.as_deref(), site)?;
-    let mut replacement = kir::Replacement::each(
-        kir::ReplacedEvent::Damage(match &p.after {
-            Some(_) => read_apart(event, &p.event_scope),
-            None => event,
-        }),
-        kir::EventChange::Prevent { amount: prevent },
-    );
-    if let Some(after) = &p.after {
-        replacement = with_body(replacement, after, site.block, site.vars, false)?;
+    if event.incoming.is_some()
+        && (p.event_scope.sources != Each || p.event_scope.recipients != Each)
+    {
+        return Err(gap("damage:group-threshold"));
     }
-    Ok(rule(
-        FunctioningZone::Battlefield,
-        Rule::Replacement { replacement },
-        None,
-    ))
+    if p.after.is_some() && uses != Uses::Next {
+        event = read_apart(event, &p.event_scope);
+    }
+    let replacement = kir::Replacement {
+        uses,
+        ..kir::Replacement::each(
+            kir::ReplacedEvent::Damage(event),
+            kir::EventChange::Prevent { amount: prevent },
+        )
+    };
+    match &p.after {
+        Some(after) => by.body(replacement, after),
+        None => Ok(replacement),
+    }
+}
+
+/// CR 614.9: distinguish the effect's source from a role of the incoming hit.
+pub(in crate::rules) fn redirect_rule(
+    r: &ast::DamageRedirection,
+    by: &mut dyn Replacing,
+) -> Result<kir::Replacement, Failure> {
+    use kir::{DestinationOfHit as Destination, EventObjectRole as Role, HitRole};
+    let ast::DamageRedirectionShield::Events(events) = &*r.shield else {
+        return Err(gap("redirect:allocation"));
+    };
+    let uses = by
+        .uses(events.occurrence)
+        .ok_or_else(|| gap("redirect:occurrence"))?;
+    if r.optional.is_some() {
+        return Err(gap("redirect:optional"));
+    }
+    let on =
+        r.to.as_deref()
+            .ok_or_else(|| gap("redirect:any-recipient"))?;
+    let mut event = kir::DamageEvent {
+        to: Some(by.recipients(on)?),
+        ..kir::DamageEvent::new(super::verbs::damage_kind(r.kind))
+    };
+    let role = |what: &ast::ObjectRef| match crate::references::object(what)?.event_object_role()? {
+        Role::DealtDamage => Some(HitRole::Source),
+        Role::Damaged => Some(HitRole::Recipient),
+        _ => None,
+    };
+    let to = match &*r.redirect_to {
+        ast::ConditionTargetsTarget::PlayerRef(who)
+            if let ast::PlayerRef::Controller(c) = &**who =>
+        {
+            Destination::Controller(role(&c.of).ok_or_else(|| gap("redirect:controller"))?)
+        }
+        ast::ConditionTargetsTarget::ObjectRef(object) if let Some(role) = role(object) => {
+            Destination::Object(role)
+        }
+        to => Destination::Bound(by.destination(to)?),
+    };
+    event.by =
+        r.by.as_deref()
+            .map(|source| by.dealer(source))
+            .transpose()?;
+    event.each_source = r.event_scope.sources == ast::DamagePreventionEventScopeSources::Each;
+    Ok(kir::Replacement {
+        uses,
+        ..kir::Replacement::each(
+            kir::ReplacedEvent::Damage(event),
+            kir::EventChange::Redirect { to },
+        )
+    })
 }

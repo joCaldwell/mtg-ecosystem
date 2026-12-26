@@ -511,6 +511,8 @@ pub enum ResolvedEffectKind {
         bound: replacement::Bindings,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remaining: Option<Quantity>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        initial: Option<Quantity>,
     },
     /// CR 611.2a-d, 613.1: one resolved continuous effect. Its changes
     /// apply to the incarnations captured as it began, in the KIR verb's
@@ -595,6 +597,12 @@ pub struct DamageApplication {
     pub prevented: Quantity,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recipient_after: Option<DamageRecipient>,
+    /// CR 615.10: the per-event maximum at application, before clamping.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<Quantity>,
+    /// CR 614.9: the role as it was when a relative redirect applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relative: Option<Box<ObjectBefore>>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

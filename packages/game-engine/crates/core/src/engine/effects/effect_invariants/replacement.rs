@@ -14,7 +14,7 @@ pub(super) fn validate_replacement_effect(
     until: &Until,
     saved: &Replacement,
     bound: &replacement::Bindings,
-    remaining: Option<&Quantity>,
+    budget: (Option<&Quantity>, Option<&Quantity>),
 ) -> bool {
     once && e.duration.until == *until
         && if replacement.each_destroyed().is_some() {
@@ -22,11 +22,13 @@ pub(super) fn validate_replacement_effect(
         } else {
             *saved == *replacement
         }
-        && match (&saved.uses, remaining) {
-            (ReplacementUses::Amount { amount }, Some(left)) => {
-                *left > Quantity::zero() && left <= amount
+        && match (&saved.uses, budget) {
+            (ReplacementUses::Amount { amount }, (Some(initial), Some(left))) => {
+                *left > Quantity::zero()
+                    && left <= initial
+                    && amount.as_fixed().is_none_or(|n| n == initial)
             }
-            (ReplacementUses::Each | ReplacementUses::Next, None) => true,
+            (ReplacementUses::Each | ReplacementUses::Next, (None, None)) => true,
             _ => false,
         }
         && valid_bindings(txn, e, &saved.event, &saved.named(), bound)

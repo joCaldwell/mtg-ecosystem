@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::rules::statics::Replacing;
-use kir::{DamageEvent, DamageKindFilter, ReplacementUses, Scope};
+use kir::{DamageKindFilter, ReplacementUses, Scope};
 
 /// The archived damage kind of a prevention or damage event.
 pub(crate) fn damage_kind(kind: ast::ReplacementEventDamageKind) -> DamageKindFilter {
@@ -39,64 +39,8 @@ pub(super) fn lower(
     p: &ast::DamagePrevention,
     duration: &ast::Duration,
 ) -> Result<Instruction, Failure> {
-    let reject = |detail: &str| step("prevent-damage", detail);
     let until = until(cx, duration)?;
-    if p.incoming_amount.is_some()
-        || p.condition.is_some()
-        || p.optional.is_some()
-        || p.bindings.is_some()
-    {
-        return Err(reject("qualifier"));
-    }
-    let uses = match &*p.shield {
-        ast::DamagePreventionShield::Events(events)
-            if matches!(*events.prevent, ast::PreventionQuantity::All(_)) =>
-        {
-            each_or_next(events.occurrence)
-        }
-        // CR 615.7, 107.3: a shield of the next X damage needs a budget
-        // fixed when it is created; the shield holds a fixed quantity.
-        ast::DamagePreventionShield::DamageBudget(budget)
-            if matches!(*budget.amount, ast::Amount::X(_)) =>
-        {
-            return Err(reject("shield:x_budget"));
-        }
-        ast::DamagePreventionShield::DamageBudget(budget) if budget.allocation.is_none() => {
-            ReplacementUses::Amount {
-                amount: fixed_positive_amount(&budget.amount)?,
-            }
-        }
-        _ => return Err(reject("shield")),
-    };
-    let mut event = DamageEvent {
-        to: p.to.as_deref().map(|to| cx.recipients(to)).transpose()?,
-        involving: (p.involving.as_deref())
-            .map(|what| cx.source(what))
-            .transpose()?,
-        ..DamageEvent::new(damage_kind(p.kind))
-    };
-    event.by = p.by.as_deref().map(|by| source(cx, by)).transpose()?;
-    if p.after.is_some() && uses != ReplacementUses::Next {
-        event = crate::rules::statics::read_apart(event, &p.event_scope);
-    }
-    let mut replacement = kir::Replacement {
-        uses,
-        ..kir::Replacement::each(
-            kir::ReplacedEvent::Damage(event),
-            kir::EventChange::Prevent {
-                amount: kir::PreventionAmount::All,
-            },
-        )
-    };
-    if let Some(after) = &p.after {
-        replacement = crate::rules::statics::with_body(
-            replacement,
-            after,
-            cx.source_block,
-            cx.vars,
-            cx.spell_source,
-        )?;
-    }
+    let replacement = crate::rules::statics::prevention_rule(p, cx)?;
     Ok(cx.act(Verb::InstallReplacement { replacement, until }))
 }
 
@@ -107,41 +51,9 @@ pub(super) fn redirect(
     r: &ast::DamageRedirection,
     duration: &ast::Duration,
 ) -> Result<Instruction, Failure> {
-    let reject = |detail: &str| step("redirect-damage", detail);
     let until = until(cx, duration)?;
-    if r.optional.is_some() {
-        return Err(reject("chosen"));
-    }
-    let uses = match &*r.shield {
-        ast::DamageRedirectionShield::Events(events) => each_or_next(events.occurrence),
-        ast::DamageRedirectionShield::DamageBudget(_) => return Err(reject("shield")),
-    };
-    let watched = r.to.as_deref().ok_or_else(|| reject("any-recipient"))?;
-    let mut event = DamageEvent {
-        to: Some(cx.recipients(watched)?),
-        ..DamageEvent::new(damage_kind(r.kind))
-    };
-    let to = match &*r.redirect_to {
-        ast::ConditionTargetsTarget::PlayerRef(who) if matches!(**who, ast::PlayerRef::You(_)) => {
-            kir::Ref::controller(cx.context)
-        }
-        ast::ConditionTargetsTarget::ObjectRef(what) => match any_target(cx, what)? {
-            Some(slot) => kir::Ref::Target { slot, member: None },
-            None => object(cx, what)?,
-        },
-        _ => return Err(reject("destination")),
-    };
-    event.by = r.by.as_deref().map(|by| source(cx, by)).transpose()?;
-    Ok(cx.act(Verb::InstallReplacement {
-        replacement: kir::Replacement {
-            uses,
-            ..kir::Replacement::each(
-                kir::ReplacedEvent::Damage(event),
-                kir::EventChange::Redirect { to },
-            )
-        },
-        until,
-    }))
+    let replacement = crate::rules::statics::redirect_rule(r, cx)?;
+    Ok(cx.act(Verb::InstallReplacement { replacement, until }))
 }
 
 /// CR 115.4: the slot of an unqualified "any target".
@@ -193,7 +105,7 @@ pub(super) fn object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<kir::
 /// CR 609.7a: a source chosen as the effect is created, or the sources it
 /// names. The shield checks a chosen source's description again as it would
 /// deal damage (CR 609.7b).
-fn source(cx: &mut StepCx<'_>, by: &ast::DamagePreventionBy) -> Result<Scope, Failure> {
+pub(super) fn source(cx: &mut StepCx<'_>, by: &ast::DamagePreventionBy) -> Result<Scope, Failure> {
     let choice = match by {
         ast::DamagePreventionBy::ObjectRef(what) => {
             return match &**what {

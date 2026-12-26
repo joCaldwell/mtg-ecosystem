@@ -24,7 +24,10 @@ pub use combat::{
 };
 use continuous::{validate_continuous, validate_define_power_toughness};
 use damage::damage_event_valid;
-pub use damage::{DamageDealer, DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount};
+pub use damage::{
+    DamageDealer, DamageEvent, DamageKindFilter, DestinationOfHit, EventRecipients, HitRole,
+    PreventionAmount,
+};
 use entry::validate_entry;
 pub(super) use entry::{answers_linked, entry_keywords, words_linked};
 pub(super) use grants::{
@@ -707,6 +710,7 @@ fn validate_rule(
             on_battlefield
                 && !event.each_source
                 && !event.each_recipient
+                && event.incoming.is_none()
                 && damage_event_valid(event, definition)
         }
         Rule::Replacement { replacement } => {
