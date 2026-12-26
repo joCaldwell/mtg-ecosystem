@@ -222,6 +222,7 @@ function parseFilterNominalStep(
   const start = c.pos;
   const list = parseNounList(c, nominal, {
     before: c.tokens[filterStart - 1], plain: Object.keys(f).every(key => key === "other"), predicate,
+    legendary: Object.entries(f).every(([key, words]) => key === "other" || key === "supertypes" && String(words) === "legendary"),
   });
   if (list === "unclear") { c.fail("unambiguous compound nominal alternatives"); return "fail"; }
   if (!list.union && list.nouns.every(noun => noun.cls === "player")) { c.pos = start; return "break"; }
@@ -418,7 +419,9 @@ export function parseFilterExpression(c: Cursor, { predicate = false, part }: {
     const qualified = parseFilterPostfixQualifiers(c, f, state.creatureTail);
     if (part) return f;
     // Do not interpret general AND as intersection: it can enumerate sets.
-    const listed = parseAlternatives(c, f, { own: state.independentAlternative, open: qualified || predicate, predicate });
+    const opener = c.tokens[filterStart - 1];
+    const listed = parseAlternatives(c, f, { own: state.independentAlternative, open: qualified || predicate, predicate,
+      each: opener?.kind === "word" && opener.value === "each" });
     return listed === "unclear" ? c.fail("explicit scope for alternative descriptions") : listed ?? f;
   });
 }

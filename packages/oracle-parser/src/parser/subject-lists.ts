@@ -15,6 +15,10 @@ export function unionSubjects(c: Cursor, objects: ObjectRef[], simultaneous = fa
   if (objects.every((object): object is Extract<ObjectRef, { ref: "each" }> => object.ref === "each"))
     return [{ ref: "each", filter: { anyOf: objects.map(object => object.filter) } }];
   if (simultaneous) return objects;
+  // "~ and land creatures you control": the source is already named, so the
+  // group after it holds the others and each object is modified once.
+  const [source, group] = objects;
+  if (objects.length === 2 && ["self", "this"].includes(source.ref) && group.ref === "each") group.filter.other = true;
   const single = (ref: ObjectRef): boolean => ["self", "this", "it", "enchanted", "equipped"].includes(ref.ref)
     || (ref.ref === "that" && !ref.plural)
     || (ref.ref === "target" && !ref.upTo && ref.count.amount === "fixed" && ref.count.value === 1);
