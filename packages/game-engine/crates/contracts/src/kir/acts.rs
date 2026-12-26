@@ -253,7 +253,7 @@ pub struct ActRow {
     pub names_what: bool,
     pub seen: Seen,
     /// CR 110.1: whether that thing is then a permanent on the battlefield.
-    pub(super) stands: bool,
+    pub stands: bool,
     pub(super) asks: Asks,
     /// The other thing: the host, the creature on the other side of a block,
     /// the damaged permanent, the source of an ability.
@@ -270,7 +270,7 @@ pub struct ActRow {
     pub(super) successor: bool,
     /// CR 603.2c: the "one or more" readings it allows.
     pub(super) together: &'static [EventGroupBy],
-    pub(super) in_combat: bool,
+    pub in_combat: bool,
     pub(super) carries: Carries,
 }
 

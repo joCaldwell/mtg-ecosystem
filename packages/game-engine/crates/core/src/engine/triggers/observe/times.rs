@@ -2,10 +2,9 @@
 //! additional-triggers static, and never when the event "doesn't cause
 //! abilities to trigger".
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::super::matching::*;
 use super::super::*;
-use super::pattern::pattern_holds;
-use super::{EventReads, EventSeen, Observer};
+use super::Shown;
+use crate::engine::deeds::{Bundle, Reader};
 use mtg_contracts::kir::Rule;
 
 /// The statics that change what events make trigger, as one game holds them:
@@ -28,12 +27,12 @@ impl<'a> TriggerStatics<'a> {
 
     /// How many additional times `ability` of `object` triggers. A static
     /// counts when its scope holds `object` and its cause, if it names one,
-    /// holds for the witness of `event`.
+    /// holds for what matched of `event`.
     pub(in crate::engine::triggers) fn extra(
         &self,
         object: &Object,
         ability: EffectiveTriggerAbility,
-        event: Option<(&EventSeen<'_>, &TriggerEventWitness)>,
+        event: Option<(Shown<'_>, &[&Bundle])>,
     ) -> Result<u32, String> {
         // CR 110.1: only a permanent's ability; a spell's own (storm,
         // cascade) is not one, and an emblem or a created trigger never is.
@@ -62,13 +61,8 @@ impl<'a> TriggerStatics<'a> {
             let caused = match (cause, event) {
                 (None, _) => true,
                 (Some(_), None) => false,
-                (Some(cause), Some((seen, matched))) => {
-                    let mut caused = false;
-                    for witness in occurred(matched) {
-                        caused |= causes(seen, maker, cause, witness)?;
-                    }
-                    caused
-                }
+                (Some(cause), Some((shown, matched))) => (matched.iter())
+                    .any(|bundle| causes(shown, maker, cause, bundle)),
             };
             if caused && self.txn.declaration_scope(affects, maker, object.id)? {
                 extra = extra
@@ -85,8 +79,8 @@ impl<'a> TriggerStatics<'a> {
     pub(super) fn stops(
         &self,
         object: Option<&Object>,
-        seen: &EventSeen<'_>,
-        matched: &TriggerEventWitness,
+        shown: Shown<'_>,
+        matched: &[&Bundle],
     ) -> Result<bool, String> {
         let mut stopping = vec![];
         for &HeldRule { maker, rule, .. } in &self.rules {
@@ -105,89 +99,29 @@ impl<'a> TriggerStatics<'a> {
                 stopping.push((maker, cause));
             }
         }
-        if stopping.is_empty() {
-            return Ok(false);
-        }
-        for witness in occurred(matched) {
-            let mut stopped = false;
-            for &(maker, cause) in &stopping {
-                stopped |= causes(seen, maker, cause, witness)?;
-            }
-            if !stopped {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-}
-
-/// What occurred: each member of a grouped occurrence, or the one event.
-fn occurred(matched: &TriggerEventWitness) -> Vec<&TriggerEventWitness> {
-    match matched {
-        TriggerEventWitness::Grouped { members, .. } => {
-            members.iter().map(|member| &member.witness).collect()
-        }
-        single => vec![single],
-    }
-}
-
-/// Whether `witness` is what `cause` of a static of `maker` describes, read
-/// by the one matcher with the static's controller as "you". A cause names no
-/// source (`kir::check_trigger_cause`).
-fn causes(
-    seen: &EventSeen<'_>,
-    maker: Maker<'_>,
-    cause: &EventPattern,
-    witness: &TriggerEventWitness,
-) -> Result<bool, String> {
-    let subject = witness.subject();
-    let dying = if witness.dies() || witness.leaves() {
-        (seen.dying.filter(|dying| Some(dying.id) == subject))
-            .or_else(|| seen.observers.current(subject?).ok())
-    } else {
-        None
-    };
-    let one = EventSeen {
-        // CR 603.6a: one move can both leave a graveyard and enter.
-        observers: if witness.enters() {
-            seen.after
-        } else {
-            seen.observers
-        },
-        after: seen.after,
-        witness,
-        look_back: seen.look_back,
-        enters: witness.enters(),
-        subject,
-        dying,
-    };
-    let observer = Observer {
-        object: maker.object(),
-        players: maker.you().into(),
-        entered_role: false,
-    };
-    let mut reads = EventReads::default();
-    for alternative in cause.alternatives() {
-        let caused = match (alternative, witness) {
-            // CR 508.3a, 508.3d: attacking creatures cause "whenever you
-            // attack" too.
-            (
-                EventPattern::Attacks { attacker, .. },
-                TriggerEventWitness::AttackDeclared {
-                    attackers,
-                    unblocked: false,
-                    ..
-                },
-            ) => attackers.iter().any(|row| {
-                let facts = seen.observers.frozen_event_fact(&row.attacker);
-                let object = row.attacker.object;
-                holds(attacker, Some(&facts), observer.players, object, &|_| None)
-            }),
-            _ => pattern_holds(&one, &mut reads, None, alternative, &observer, &|_| None)?.0,
+        let stopped = |bundle: &&Bundle| {
+            (stopping.iter()).any(|&(maker, cause)| causes(shown, maker, cause, bundle))
         };
-        if caused {
-            return Ok(true);
-        }
+        Ok(!stopping.is_empty() && matched.iter().all(stopped))
     }
-    Ok(false)
+}
+
+/// Whether what happened to one member is what `cause` of a static of `maker`
+/// describes, under any name it goes by, with the static's controller as
+/// "you". A cause names no source (`kir::check_trigger_cause`).
+fn causes(shown: Shown<'_>, maker: Maker<'_>, cause: &EventPattern, member: &Bundle) -> bool {
+    cause.happenings().any(|one| {
+        let reader = Reader {
+            game: if one.act.looks_back() {
+                shown.before
+            } else {
+                shown.after
+            },
+            players: maker.you().into(),
+            turn: None,
+            restored: false,
+            identity: &|_, _| None,
+        };
+        (member.deeds.iter()).any(|deed| reader.causes(one, deed))
+    })
 }

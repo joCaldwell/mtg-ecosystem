@@ -284,12 +284,12 @@ fn continuous_kind(
             ..
         } => {
             let StackKind::Triggered {
-                witness, binding, ..
+                deed, binding, ..
             } = &entry.kind
             else {
                 return Err("event members outside a triggered ability".into());
             };
-            witness.live_event_members(binding, txn, *role)?
+            deed.live_members(binding, txn, *role)?
         }
         _ => return Err("unexpected continuous effect operand".into()),
     };

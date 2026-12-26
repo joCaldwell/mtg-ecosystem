@@ -1,50 +1,45 @@
-//! Event witnesses identify what happened. The trigger invocation's event
-//! binding owns the captured objects, their frozen facts and their seat handles.
+//! Triggered abilities: what each event triggers, the invocations that wait
+//! or are on the stack, and what they keep of it. The event itself is a
+//! [`Deed`]; the invocation's binding owns the captured objects, their
+//! frozen facts and their seat handles.
 //!
 //! Modules:
-//! - `binding`: `EventBinding`, captured object bindings, and reflexive payment costs.
-//! - `collect`: trigger witness collection from committed batches and stack announcements.
-//! - `events`: `TriggerEventWitness` and its role/fact projections.
-//! - `grouping`: simultaneous-event trigger grouping and damage matching.
+//! - `binding`: `EventBinding` and captured object bindings.
+//! - `collect`: the events of committed batches and stack announcements.
 //! - `invariants`: restore validation and placement target binding for triggers.
-//! - `matching`: `Frozen` facts, `CreatureTypeSet`, and event-pattern matchers.
+//! - `matching`: `Frozen` facts, `CreatureTypeSet`, and predicate evaluation.
+//! - `observe`: observer passes and trigger enqueuing.
 //! - `order_reads`: trigger ordering reads captured across pending and stack entries.
 //! - `placement`: APNAP trigger ordering and stack placement frames.
 //! - `state_triggers`: CR 603.8 state-triggered ability checks.
 //! - `targeting`: spell/ability target-trigger drafts and collection.
-//! - `witness`: observer passes, pattern dispatch, and trigger enqueuing.
 use super::*;
 mod binding;
 pub mod collect;
-mod events;
-mod grouping;
 mod invariants;
 mod matching;
 mod order_reads;
 pub(in crate::engine) use order_reads::TriggerReads;
+pub(super) mod observe;
 mod placement;
 mod state_triggers;
 pub(super) mod targeting;
 pub(super) use targeting::TargetTriggerDraft;
-pub(super) mod witness;
 
 use crate::query::{PlayerView, player_in};
 pub use binding::EventBinding;
-use binding::EventObjectEvidence;
-use events::AttackDefenderKey;
-pub use events::{AttackDestination, DeclaredAttacker, GroupMember, TriggerEventWitness};
+use deeds::{Deed, DeedKey, Proof};
 use history_query::HistoryFact;
+pub(in crate::engine) use invariants::Referents;
 pub use matching::CreatureTypeSet;
 pub(in crate::engine) use matching::{
-    Frozen, SharedValues, all_hold, cast_facts_hold, cast_spell_holds, cast_zone_holds,
-    frozen_role, holds, most, most_alike, names, step_begins, step_pattern_holds,
+    Frozen, SharedValues, all_hold, cast_as_holds, cast_facts, cast_facts_hold, cast_zone_holds,
+    holds, most, most_alike, names, spell_facts_hold, spent_on, step_begins, type_comparison_sets,
 };
-use matching::{
-    attack_declaration_holds, combatant_holds, copy_spell_holds, counted_attackers,
-    counter_pattern_holds, identity_holds, in_turn_window, produced_type_holds, spent_on,
-    tap_payment_holds, type_comparison_sets,
+use mtg_contracts::kir::{
+    self, EventAct, EventAmountRole, EventObjectRole, EventPattern, Pred, Ref, Turned,
 };
-use mtg_contracts::kir::{self, EventAmountRole, EventObjectRole, EventPattern, Pred, Ref};
+pub(in crate::engine) use observe::holder_cards;
 
 /// CR 113.6k, 702.29c: whether a card in `zone` can trigger `ability`. "When
 /// you discard (or cycle) this card" triggers from whatever public zone a
@@ -85,8 +80,6 @@ pub struct PendingTrigger {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_key: Option<copiable_identity::ValuesKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    death_controller: Option<PlayerId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub match_condition: Option<ConditionEvidence>,
     pub id: TriggerId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -97,7 +90,7 @@ pub struct PendingTrigger {
     pub source_facts: Option<ObjectBefore>,
     pub(super) source_handles: Vec<publish::StoredObjectHandle>,
     event: TriggerOccurrenceId,
-    pub witness: TriggerEventWitness,
+    pub deed: Deed,
     pub(super) binding: EventBinding,
     #[serde(default, skip_serializing_if = "order_reads::OrderReads::is_empty")]
     order_reads: order_reads::OrderReads,
@@ -123,7 +116,7 @@ impl PendingTrigger {
             key: self.source_key,
             controller: self.controller,
             source_facts: self.source_facts.as_ref(),
-            witness: &self.witness,
+            deed: &self.deed,
             binding: &self.binding,
         }
     }
@@ -167,18 +160,14 @@ impl TriggerInstance<'_> {
         }) {
             return Err("invalid enchanted player evidence".into());
         }
-        let definition = if matches!(
-            self.witness,
-            TriggerEventWitness::Grouped { .. } | TriggerEventWitness::AttackDeclared { .. }
-        ) || self.witness.shared_counter_change().is_some()
-        {
-            Some(txn.effective_trigger(self.key, self.ability)?)
-        } else {
-            None
-        };
+        // Which attackers or shared counters matched is its own text's.
+        let counted = !self.deed.attackers().is_empty() || self.deed.shared_placement().is_some();
+        let definition = counted
+            .then(|| txn.effective_trigger(self.key, self.ability))
+            .transpose()?;
         self.binding.validate(
             txn,
-            self.witness,
+            self.deed,
             definition.as_ref().and_then(|row| row.condition.event()),
             PlayerView {
                 you: self.controller,
@@ -273,75 +262,41 @@ pub struct TargetOccurrenceId {
     pub(super) update: Option<spell_copy::TargetUpdateId>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum TriggerMovement {
-    Entry,
-    Death,
+/// Which triggers a restored game holds already, by what triggered them.
+#[derive(Default)]
+struct TriggerOccurrences {
+    committed: BTreeSet<CommittedTrigger>,
 }
 
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-enum TriggerSubject {
-    Object(ObjectId),
-    Counter(ObjectId, kir::CounterKind, Option<u32>),
-    BlockPair(BlockPair),
-    Prevention(u32),
-}
-
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-struct TriggerMember<'a> {
-    source: Option<ObjectId>,
-    key: Option<copiable_identity::ValuesKey>,
-    ability: EffectiveTriggerAbility,
-    event: &'a TriggerOccurrenceId,
-    history_member: Option<u32>,
-    subject: Option<TriggerSubject>,
-    damage: Option<DamageId>,
-    group_player: Option<PlayerId>,
-    group_source: Option<ObjectId>,
-    attack_defender: Option<AttackDefenderKey>,
-    repeat: u32,
-}
-
-/// A committed trigger instance: occurrence, source, ability, member and
+/// A committed trigger instance: source, ability, what it triggered on and
 /// its additional-trigger repeat (CR 603.2d).
-type CommittedTrigger<'a> = (
-    Option<&'a TriggerOccurrenceId>,
+type CommittedTrigger = (
     Option<ObjectId>,
     Option<copiable_identity::ValuesKey>,
     EffectiveTriggerAbility,
-    WitnessMember,
+    TriggeredOn,
     u32,
 );
 
-#[derive(Default)]
-struct TriggerOccurrences<'a> {
-    members: BTreeSet<TriggerMember<'a>>,
-    committed: BTreeSet<CommittedTrigger<'a>>,
-    movements: BTreeSet<(
-        ObjectId,
-        Option<copiable_identity::ValuesKey>,
-        EffectiveTriggerAbility,
-        ObjectId,
-        TriggerMovement,
-        u32,
-    )>,
-}
-
-impl<'a> TriggerOccurrences<'a> {
-    fn insert_committed(
-        &mut self,
-        event: &'a TriggerOccurrenceId,
-        (source, key): (Option<ObjectId>, Option<copiable_identity::ValuesKey>),
-        ability: EffectiveTriggerAbility,
-        member: WitnessMember,
-        repeat: u32,
-    ) -> bool {
-        // Actual members already name their exact occurrence, even when
-        // their group starts at a different member of the same publication.
-        let occurrence = matches!(member, WitnessMember::BlockPair(_)).then_some(event);
-        self.committed
-            .insert((occurrence, source, key, ability, member, repeat))
-    }
+/// CR 603.2c: what one trigger instance is distinct by.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum TriggeredOn {
+    /// One committed member, however it is called: anywhere, once.
+    Member(DeedKey),
+    /// What an occurrence did with no member of its own: to what, to whom,
+    /// where it was attacked and which of several effects it was.
+    Part {
+        event: TriggerOccurrenceId,
+        act: Option<EventAct>,
+        subject: Option<ObjectId>,
+        whom: Option<PlayerId>,
+        defender: Option<deeds::AttackDefenderKey>,
+        key: Option<DeedKey>,
+        ordinal: Option<u32>,
+    },
+    /// CR 400.7: a particular incarnation enters once and dies once, even if
+    /// a saved trigger gives it a second occurrence ID.
+    Moved { object: ObjectId, dies: bool },
 }
 
 /// Semantic per-turn player ledger, independent of observers and tracing:
@@ -397,13 +352,10 @@ testkit_fields! {
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct CastOccurrence {
-        pub x: Option<Quantity>,
         pub stack_id: StackId,
-        pub caster: PlayerId,
         pub cast_from: Zone,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pub(crate) priority_paid_exile: bool,
-        pub spell: ObjectBefore,
         /// CR 707.10c: the exact target and its handles survive removal
         /// of the original spell, and even removal of the target.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -423,48 +375,16 @@ testkit_fields! {
     }
 }
 
-testkit_fields! {
-    /// CR 602.2, 605.1a: a completed activation of a non-mana ability. The
-    /// source is as announced, or last known once a cost moved it
-    /// (CR 602.2b, 608.2h); `from` is the zone it was activated from.
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct ActivationOccurrence {
-        pub stack_id: StackId,
-        pub player: PlayerId,
-        pub source: ObjectBefore,
-        pub from: Zone,
-        /// CR 606.1, 702: what it is told by, as it was activated.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        pub loyalty: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub keyword: Option<mtg_contracts::KeywordAbility>,
-    }
-}
-
-impl ActivationOccurrence {
-    pub(super) fn is(&self, sort: Option<kir::AbilitySort>) -> bool {
-        match sort {
-            None => true,
-            Some(kir::AbilitySort::Loyalty) => self.loyalty,
-            Some(kir::AbilitySort::Keyword(family)) => self
-                .keyword
-                .is_some_and(|keyword| keyword.counts_as(family)),
-        }
-    }
-}
-
-testkit_fields! {
-    /// CR 707.10: a spell copy as it was put onto the stack. A copy isn't
-    /// cast; it copies the original's choices, including the value of X.
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct CopyOccurrence {
-        pub x: Option<Quantity>,
-        pub stack_id: StackId,
-        pub copier: PlayerId,
-        pub spell: ObjectBefore,
-    }
+/// CR 602.2, 605.1a: a completed activation of a non-mana ability.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActivationOccurrence {
+    pub stack_id: StackId,
+    /// CR 606.1, 702: what it is told by, as it was activated.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub loyalty: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyword: Option<mtg_contracts::KeywordAbility>,
 }
 
 /// CR 603.7e: the producer a unit's delayed trigger names.
@@ -501,42 +421,8 @@ pub(crate) fn pools_mana_from(rules: &state::RulesTables, object: ObjectId) -> b
     })
 }
 
-/// Multiple witness views can describe one committed occurrence (CR 603.2c).
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum WitnessMember {
-    Actual(EventId),
-    CounterUnit { member: EventId, ordinal: u32 },
-    Part { member: EventId, object: ObjectId },
-    BlockPair(BlockPair),
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct BlockPair {
-    blocker: ObjectId,
-    attacker: ObjectId,
-}
-
-struct ActualTriggerContext<'a> {
-    prior: &'a RulesTxn,
-    occurrence: &'a OccurrenceResult,
-    members: &'a [Actual],
-    all: &'a [Vec<Actual>],
-    public_order: &'a [ObjectId],
-    member: Option<WitnessMember>,
-    seen: &'a mut BTreeSet<(WitnessMember, Option<ObjectId>, EffectiveTriggerAbility)>,
-}
-
-/// CR 603.10a: a trigger on an opponent's creature dying freezes that
-/// creature's last controller with the invocation.
-pub(crate) fn binds_death_controller(ability: &TriggeredAbility) -> bool {
-    ability.condition.event() == Some(&EventPattern::opponent_creature_dies())
-}
-
 /// A resolving modifier can name a public object from the event (CR 603.10).
-fn event_object_handle_roles(
-    ability: &TriggeredAbility,
-    witness: &TriggerEventWitness,
-) -> BTreeSet<EventObjectRole> {
+fn event_object_handle_roles(ability: &TriggeredAbility) -> BTreeSet<EventObjectRole> {
     ability
         .programs()
         .flat_map(|program| {
@@ -554,7 +440,7 @@ fn event_object_handle_roles(
                                 ..
                             },
                         ..
-                    })) => Some(witness.own_role(*role)),
+                    })) => Some(*role),
                     _ => None,
                 })
         })
@@ -567,18 +453,11 @@ impl StackKind {
     /// copy, its copied X (CR 707.10). That record is also its last known
     /// value once the spell has left the stack.
     pub(super) fn cast_mana_value(&self) -> Result<Quantity, String> {
-        let (spell, x) = match self {
-            Self::Triggered {
-                witness: TriggerEventWitness::SpellCast { cast },
-                ..
-            } => (&cast.spell, &cast.x),
-            Self::Triggered {
-                witness: TriggerEventWitness::SpellCopied { copy },
-                ..
-            } => (&copy.spell, &copy.x),
-            _ => return Err("cast mana value outside a spell-cast trigger".into()),
+        let Self::Triggered { deed, .. } = self else {
+            return Err("cast mana value outside a trigger".into());
         };
-        Ok(spell.characteristics.stack_mana_value(x.as_ref()))
+        let spell = deed.spell().ok_or("cast mana value outside a spell-cast trigger")?;
+        Ok(spell.characteristics.stack_mana_value(deed.x.as_ref()))
     }
 
     pub(super) fn event_binding(&self) -> Result<&EventBinding, String> {
@@ -587,24 +466,6 @@ impl StackKind {
             _ => Err("event binding outside an event's invocation".into()),
         }
     }
-}
-
-fn entry_witness(
-    entrant: &ObjectBefore,
-    witness: &TriggerEventWitness,
-) -> Result<TriggerEventWitness, String> {
-    let movement = match witness {
-        TriggerEventWitness::ZoneChange { change, .. } => Some(change.clone()),
-        TriggerEventWitness::TokenEntered { .. } => None,
-        // A matched or grouped entry, read again by an additional-triggers
-        // cause (CR 603.2d), is already its entrant's witness.
-        TriggerEventWitness::Entered { .. } => return Ok(witness.clone()),
-        _ => return Err("missing actual entry movement".into()),
-    };
-    Ok(TriggerEventWitness::Entered {
-        movement,
-        entrant: Box::new(entrant.clone()),
-    })
 }
 
 #[mtg_de::via_value]
@@ -677,11 +538,9 @@ pub fn entry_history_charge(entry: &StackInstance) -> usize {
         .as_ref()
         .map_or(0, stored_history::payload_charge);
     match &entry.kind {
-        StackKind::Triggered {
-            binding, witness, ..
-        } => charge
+        StackKind::Triggered { binding, deed, .. } => charge
             .saturating_add(stored_history::payload_charge(binding))
-            .saturating_add(witness.frozen_bound_charge()),
+            .saturating_add(deed.frozen_charge()),
         _ => charge,
     }
 }

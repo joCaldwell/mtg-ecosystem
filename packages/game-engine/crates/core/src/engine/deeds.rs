@@ -164,6 +164,9 @@ pub enum Proof {
     /// creator's event, whom the text may still name.
     Resolved {
         paid: bool,
+        /// What that event was, by which those players are told.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<EventAct>,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         named: BTreeMap<EventPlayerRole, PlayerId>,
     },
@@ -471,6 +474,17 @@ impl Deed {
         }
     }
 
+    /// What tells its objects and players apart, unless its members differ.
+    pub(in crate::engine) fn told(&self) -> Option<EventAct> {
+        match &self.proof {
+            Proof::Resolved { of, .. } => *of,
+            Proof::Together(members) => {
+                self.act.filter(|act| members.iter().all(|member| member.is(*act)))
+            }
+            _ => self.act,
+        }
+    }
+
     /// Where the turn's history keeps it.
     pub(in crate::engine) fn history_id(&self) -> Option<HistoryId> {
         use EventAct as Act;
@@ -568,15 +582,37 @@ impl Deed {
             EventPlayerRole::Other => self.whom,
             EventPlayerRole::ActivePlayer => self.who.filter(|_| act == Act::StepBegins),
             EventPlayerRole::ControllerOfEventObject => {
-                let thing = match act {
-                    _ if !self.members().is_empty() => None,
-                    Act::Activates | Act::BlocksCreature | Act::BecomesBlockedByCreature => {
-                        self.other.as_ref()
-                    }
-                    _ => self.what.as_ref().filter(|_| row.names_what),
-                };
-                thing?.facts().map(|facts| facts.controller)
+                self.controlled()?.facts().map(|facts| facts.controller)
             }
+        }
+    }
+
+    /// The thing whose controller it names.
+    fn controlled(&self) -> Option<&Thing> {
+        use EventAct as Act;
+        match self.act? {
+            _ if !self.members().is_empty() => None,
+            Act::Activates | Act::BlocksCreature | Act::BecomesBlockedByCreature => {
+                self.other.as_ref()
+            }
+            act => self.what.as_ref().filter(|_| act.row().names_what),
+        }
+    }
+
+    pub(in crate::engine) fn controlled_object(&self) -> Option<ObjectId> {
+        self.controlled().map(Thing::id)
+    }
+
+    /// CR 603.10a, 701.54a: whether a condition reads its object in `role` as
+    /// the appearance it froze; other objects are measured at each check.
+    pub(in crate::engine) fn keeps(&self, role: EventObjectRole) -> bool {
+        match role {
+            EventObjectRole::Chosen => true,
+            EventObjectRole::Subject => matches!(
+                self.act,
+                Some(EventAct::Dies | EventAct::Leaves | EventAct::LeavesWithoutDying)
+            ),
+            _ => false,
         }
     }
 

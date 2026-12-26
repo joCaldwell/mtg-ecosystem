@@ -233,7 +233,7 @@ impl TotalPowerPayment {
                 || occurrence.batch >= txn.state.rules.next_batch_id
                 || *batch.get_or_insert(occurrence.batch) != occurrence.batch
                 || occurrence.path != [0, u32::try_from(i).map_err(|_| "payment length")?]
-                || before.object == self.source.object
+                || before.object == source.object
                 || !seen.insert(before.object.card)
                 || before.controller != payer
                 || before.zone != Zone::Battlefield
@@ -312,16 +312,14 @@ pub(super) fn validate_receipt(
 #[serde(deny_unknown_fields)]
 pub struct TapWitness {
     activation: StackId,
-    pub(in crate::engine) member: EventId,
     pub(in crate::engine) keyword: KeywordAbility,
-    pub(in crate::engine) source: ObjectBefore,
 }
 impl Contribution {
     pub(in crate::engine) fn witness(
         &self,
         txn: &RulesTxn,
         member: &EventId,
-    ) -> Result<Option<TapWitness>, String> {
+    ) -> Result<Option<(TapWitness, ObjectBefore)>, String> {
         if member != &self.member {
             return Err("wrong tap member".into());
         }
@@ -330,28 +328,27 @@ impl Contribution {
         let Some(keyword) = txn.entry_activated(entry)?.keyword else {
             return Ok(None);
         };
-        Ok(Some(TapWitness {
+        let paid = TapWitness {
             activation: self.activation,
-            member: member.clone(),
             keyword,
-            source: txn.object_before(entry.source_id()?)?,
-        }))
+        };
+        Ok(Some((paid, txn.object_before(entry.source_id()?)?)))
     }
 }
 impl TapWitness {
     pub(in crate::engine) fn valid(
         &self,
         txn: &RulesTxn,
-        id: &OccurrenceId,
+        member: &EventId,
+        source: &ObjectBefore,
         object: &ObjectBefore,
     ) -> bool {
-        self.member.occurrence == *id
-            && retained(txn, self.activation, object.controller).is_some_and(|payment| {
-                payment.source.object == self.source.object
+        retained(txn, self.activation, object.controller).is_some_and(|payment| {
+                payment.source.object == source.object
                     && payment.label == Some(self.keyword)
                     && payment.members.iter().any(|paid| {
                         paid.before.object == object.object
-                            && evidence(paid).is_some_and(|proof| proof.member == self.member)
+                            && evidence(paid).is_some_and(|proof| proof.member == *member)
                     })
             })
     }

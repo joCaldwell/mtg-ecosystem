@@ -6,7 +6,7 @@ use crate::engine::history_query;
 use crate::engine::kir::control;
 use crate::engine::{
     Binder, CastOptionKey, Object, ObjectBefore, Quantity, RulesTxn, TargetUse,
-    TriggerEventWitness, Zone,
+    Zone, deeds::Deed,
 };
 use mtg_contracts::kir::{Atom, Cond, Past, Pred, Ref, SetExpr};
 use std::borrow::Cow;
@@ -278,8 +278,11 @@ pub(in crate::engine) fn entry_paid_cost(
 ) -> Result<Quantity, String> {
     // CR 603.10a: a dying permanent's ability looks back at it. Another
     // object's move says nothing of the source; a step's beginning does.
-    if matches!(read.witness, TriggerEventWitness::ZoneChange { change, .. }
-        if ![change.successor, change.previous].contains(&read.source))
+    let plays = |act| matches!(act, EventAct::Discards | EventAct::PlaysLand);
+    if let Some(change) = read.deed.change()
+        && !read.deed.enters()
+        && !read.deed.act.is_some_and(plays)
+        && ![change.successor, change.previous].contains(&read.source)
     {
         return Ok(Quantity::zero());
     }

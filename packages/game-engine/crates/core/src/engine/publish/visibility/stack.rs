@@ -418,9 +418,9 @@ pub(in crate::engine::publish) fn event_reads<
         (
             Some(publish::StackBound::Trigger(reads)),
             StackKind::Triggered {
-                witness, binding, ..
+                deed, binding, ..
             },
-        ) => reads.project(txn, viewer, witness, binding),
+        ) => reads.project(txn, viewer, deed, binding),
         _ => vec![],
     }
 }

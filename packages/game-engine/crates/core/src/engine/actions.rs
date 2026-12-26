@@ -15,7 +15,7 @@ pub enum StackKind {
         source_handles: Vec<publish::StoredObjectHandle>,
         trigger_id: TriggerId,
         event: TriggerOccurrenceId,
-        witness: TriggerEventWitness,
+        deed: Deed,
         binding: triggers::EventBinding,
         /// CR 113.7a, 113.10a: a granted trigger's grantor as it
         /// triggered. Its face is the one `ability` names.
@@ -85,7 +85,7 @@ pub enum BodyCause {
 impl StackKind {
     pub(super) fn frozen_cast(&self) -> Option<StackId> {
         match self {
-            Self::Triggered { witness, .. } => RulesTxn::frozen_cast_id(witness),
+            Self::Triggered { deed, .. } => RulesTxn::frozen_cast_id(deed),
             _ => None,
         }
     }

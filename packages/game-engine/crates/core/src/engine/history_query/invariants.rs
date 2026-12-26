@@ -10,7 +10,7 @@ use crate::engine::{
     RulesTxn, StackId, StackInstance, TurnStep, Zone, day_night, optional_costs,
     resolution_triggers, spell_copy, tokens,
 };
-use mtg_contracts::kir::{HistoryCombatRole, KeywordAction, Ref};
+use mtg_contracts::kir::{HistoryCombatRole, EventAct, Ref};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn validate_history_appearance(
@@ -715,7 +715,7 @@ pub(super) fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                     HistoryFact::Drew {} => 3,
                     HistoryFact::Discarded { .. } => 4,
                     HistoryFact::CreatedToken {} => 5,
-                    HistoryFact::KeywordAction { action, completion } => {
+                    HistoryFact::Did { action, completion } => {
                         validate_keyword_action_fact(
                             txn,
                             record,

@@ -4,9 +4,10 @@ use super::{
     keyed_rows, taken,
 };
 use crate::engine::{
-    ObjectId, PlayerId, RulesTxn, StackId, TriggerEventWitness, TriggerId, TriggerOccurrenceId,
+    ObjectId, PlayerId, RulesTxn, StackId, TriggerId, TriggerOccurrenceId,
     Zone,
 };
+use crate::engine::deeds::{Deed, Proof};
 use mtg_contracts::kir::{NamedTurn, Node, WaitTimes};
 use std::collections::BTreeSet;
 
@@ -17,7 +18,7 @@ pub(super) fn validate_resolution_trigger_invocation(
     controller: PlayerId,
     id: TriggerId,
     occurrence: &TriggerOccurrenceId,
-    witness: &TriggerEventWitness,
+    deed: &Deed,
 ) -> Result<(), String> {
     let row = txn
         .resolution_trigger_row(key)
@@ -25,9 +26,9 @@ pub(super) fn validate_resolution_trigger_invocation(
     let fired = match (txn.resolution_trigger_node(row)?, &row.firing) {
         // The evidence is proved as any other trigger's is.
         (Node::Delayed { waits, .. }, None) => {
-            row.observes(waits, occurrence, witness) && (waits.times == WaitTimes::Each || row.used)
+            row.observes(waits, occurrence, Some(deed)) && (waits.times == WaitTimes::Each || row.used)
         }
-        (_, Some(f)) => f.trigger == id && &f.occurrence == occurrence && &f.witness == witness,
+        (_, Some(f)) => f.trigger == id && &f.occurrence == occurrence && &f.deed == deed,
         (_, None) => false,
     };
     if row.retired || row.source() != source || row.controller != controller || !fired {
@@ -132,11 +133,12 @@ fn validate_reflexive_did(
         return match &row.firing {
             Some(Firing {
                 occurrence: TriggerOccurrenceId::Batch(event),
-                witness: TriggerEventWitness::ResolutionPaid { player, x, .. },
+                deed,
                 ..
             }) if event.batch.checked_add(1) == Some(row.first_batch)
-                && *player == row.controller
-                && x.is_some() == pay.has_number() =>
+                && deed.resolved() == Some(true)
+                && deed.who == Some(row.controller)
+                && deed.x.is_some() == pay.has_number() =>
             {
                 Ok(())
             }
@@ -145,12 +147,13 @@ fn validate_reflexive_did(
     }
     let Some(Firing {
         occurrence: TriggerOccurrenceId::Batch(event),
-        witness: TriggerEventWitness::ResolutionPerformed { movement, .. },
+        deed,
         ..
-    }) = &row.firing
+    }) = (row.firing.as_ref()).filter(|firing| firing.deed.resolved() == Some(false))
     else {
         return Err("reflexive trigger is missing performed evidence".into());
     };
+    let movement = deed.change();
     use mtg_contracts::kir::{Atom, EventObjectRole, EventPattern, Ref, SetExpr, Verb};
     // CR 603.12: the producer is the step just before the
     // trigger, so its last batch is the one just before the
@@ -316,14 +319,10 @@ pub(super) fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String>
             Node::Reflexive { when, .. } => validate_reflexive_did(txn, row, &when.of)?,
             _ => return Err("invalid resolution trigger origin node".into()),
         }
-        if let Some(Firing {
-            witness:
-                TriggerEventWitness::ResolutionPaid { named, .. }
-                | TriggerEventWitness::ResolutionPerformed { named, .. },
-            ..
-        }) = &row.firing
+        if let Some(Firing { deed, .. }) = &row.firing
+            && let Proof::Resolved { paid, .. } = deed.proof
             && txn.entry(creator).is_ok()
-            && *named != super::lifecycle::event_players(txn, creator)?
+            && deed.proof != super::lifecycle::resolved(txn, creator, paid)?
         {
             return Err("reflexive trigger names other players".into());
         }

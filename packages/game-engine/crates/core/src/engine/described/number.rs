@@ -374,7 +374,7 @@ impl<'a> Binder<'a> {
             });
         }
         match (self.trigger, self.entry) {
-            (Some(read), _) => kir::entry_x(txn, read.source, read.witness),
+            (Some(read), _) => kir::entry_x(txn, read.source, read.deed),
             (None, Some(entry)) => txn.announced_x(entry),
             (None, None) => Ok(None),
         }
@@ -744,21 +744,21 @@ impl<'a> Binder<'a> {
         }
         let cast = match self.trigger {
             Some(read) if query.window == HistoryWindow::CommittedCast => {
-                if !matches!(read.witness, TriggerEventWitness::SpellCast { .. })
+                if read.deed.cast().is_none()
                     && let Some(PaidOptions::Own(options)) = query.paid_options()
                 {
                     return condition::entry_paid_cost(txn, &read, options);
                 }
                 match query.named_cast() {
-                    Some(_) => condition::entrant_cast(txn, read.witness),
-                    None => condition::witnessed_cast(txn, read.source, read.witness),
+                    Some(_) => condition::entrant_cast(txn, read.deed),
+                    None => condition::witnessed_cast(txn, read.source, read.deed),
                 }
             }
             _ => None,
         };
         // CR 603.2: a trigger reads history up to its own event, whose
         // player is the event's ("your second spell each turn").
-        let event = self.trigger.and_then(|read| read.witness.history_id());
+        let event = self.trigger.and_then(|read| read.deed.history_id());
         txn.read_history(
             query,
             HistoryContext {
@@ -766,7 +766,7 @@ impl<'a> Binder<'a> {
                 spell: self.spell,
                 cast,
                 event: event.as_ref(),
-                event_player: self.trigger.and_then(|read| read.witness.event_player()),
+                event_player: self.trigger.and_then(|read| read.deed.event_player()),
                 bound_player,
                 ..HistoryContext::for_controller(self.you)
             },
@@ -780,11 +780,9 @@ impl<'a> Binder<'a> {
         }
         let entry = self.entry.ok_or("payments outside a spell or its source")?;
         // CR 702.56a: the spell's own cast; any other source reads its own.
-        if let StackKind::Triggered {
-            witness: TriggerEventWitness::SpellCast { cast },
-            ..
-        } = &entry.kind
-            && entry.source == Some(cast.spell.object)
+        if let StackKind::Triggered { deed, .. } = &entry.kind
+            && let Some(cast) = deed.cast()
+            && entry.source == deed.subject()
         {
             if *options == [CastOptionKey::Given] {
                 let origin = entry.kind.granted_origin().ok_or("no gift to count")?;

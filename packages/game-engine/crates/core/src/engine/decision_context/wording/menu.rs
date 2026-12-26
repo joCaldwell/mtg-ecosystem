@@ -6,7 +6,7 @@ use crate::engine::{CreatureRestriction, Quantity, TargetSpec};
 use mtg_contracts::kir::{
     Amount, Atom, CardPick, Change, ChoiceDomain, ClearedStatus, Cmp, CombatAct, CombatObstacle,
     CombatOther, CombatRule, CombatSays, Cond, CostChange, CounterKind, CounterPick, DayNight,
-    Deed, Domain, EventChange, Fixed, InspectSource, InspectVisibility, KeywordAction, Lasting,
+    Deed, Domain, EventChange, Fixed, InspectSource, InspectVisibility, EventAct, Lasting,
     LibraryPartitionDestination, ManaChange, MarkChange, MarkHolder, MarkName, Node, PlayAction,
     PlayerCounterKind, PlayerExpr, PlayerResult, Ref, ReplacedEvent, Rule, SearchZone, SetExpr,
     SpellRuleGift, Subject, SubtypeFamily, SubtypesValue, TokenPart, TokenSpec, TurnPart,

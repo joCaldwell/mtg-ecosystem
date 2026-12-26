@@ -17,10 +17,11 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn validate_frozen_announcement(
         &self,
+        deed: &Deed,
         cast: &CastOccurrence,
         needed: bool,
     ) -> Result<bool, String> {
-        validate_frozen_announcement(self, cast, needed)
+        validate_frozen_announcement(self, deed, cast, needed)
     }
 }
 
@@ -56,6 +57,7 @@ pub fn freeze_spell_announcement(
 
 fn validate_frozen_announcement(
     txn: &RulesTxn,
+    deed: &Deed,
     cast: &CastOccurrence,
     needed: bool,
 ) -> Result<bool, String> {
@@ -63,7 +65,7 @@ fn validate_frozen_announcement(
         return Ok(!needed);
     };
     let declared = &announcement.declaration;
-    if !needed || declared.x != cast.x {
+    if !needed || declared.x != deed.x {
         return Ok(false);
     }
     let Some(receipt) = txn.state.rules.history.cast(cast.stack_id) else {
@@ -83,7 +85,7 @@ fn validate_frozen_announcement(
             .next()
             .map(|(_, update)| Ok(update.before.clone()))
             .unwrap_or_else(|| txn.freeze_spell_announcement(live))?;
-        return Ok(live.source == Some(cast.spell.object) && original == *announcement);
+        return Ok(live.source == deed.subject() && original == *announcement);
     }
     let definition = txn.fact_definition(&cast.spell)?;
     let program = state::spell_program(definition, declared.modes, declared.chosen())?;

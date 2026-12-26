@@ -158,15 +158,15 @@ fn reduce_history<'a>(
         {
             push(*player, HistoryFact::Drew {});
         }
-        if let Some(Facet::KeywordAction {
+        if let Some(Facet::Did {
             player,
             action,
             completion,
-        }) = actual.facet(FacetKind::KeywordAction)
+        }) = actual.facet(FacetKind::Did)
         {
             push(
                 *player,
-                HistoryFact::KeywordAction {
+                HistoryFact::Did {
                     action: *action,
                     completion: completion.clone(),
                 },

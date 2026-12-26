@@ -1,11 +1,11 @@
 //! Tap-damage prediction for mana-production triggers.
-use crate::engine::triggers::{TriggerEventWitness, holds};
+use crate::engine::triggers::{Deed, holds};
 use crate::engine::{
     AttachmentHost, Binder, Color, FunctioningZone, Instruction, ManaEffect, Object, ObjectId,
     PlayerId, Quantity, RulesTxn, StackKind, mana_permanents,
 };
 use crate::query::player_in;
-use mtg_contracts::kir::{self, EventObjectRole, EventPattern, Ref};
+use mtg_contracts::kir::{self, Detail, EventAct, EventObjectRole, EventPattern, Ref};
 
 /// Whom the damage of a `tap_hit` is dealt to.
 #[derive(Clone, Copy)]
@@ -24,18 +24,22 @@ struct TapHit<'a> {
     by_tapped: bool,
 }
 
+fn on_tap(act: EventAct) -> bool {
+    matches!(act, EventAct::BecomesTapped | EventAct::TapsForMana)
+}
+
 /// What a trigger on a tap deals, when it has no limit or choice and does
 /// nothing else but add mana.
 fn tap_hit(ability: &mtg_contracts::TriggeredAbility) -> Option<TapHit<'_>> {
     let condition = &ability.condition;
     let plain = condition.match_if().is_none()
-        && condition.turn().is_none()
         && !condition.once_each_turn()
         && !condition.action_once_each_turn()
         && ability.functioning_zone == FunctioningZone::Battlefield
         && ability.program.targets.is_empty()
-        && (condition.event_alternatives())
-            .all(|e| matches!(e, EventPattern::BecomesTapped { .. }));
+        && (condition.event_alternatives()).all(|event| {
+            (event.happening()).is_some_and(|one| on_tap(one.act) && one.when.is_none())
+        });
     let steps = match ability.immediate_steps() {
         [] => ability.program.instructions.as_slice(),
         steps => steps,
@@ -55,7 +59,7 @@ fn tap_hit(ability: &mtg_contracts::TriggeredAbility) -> Option<TapHit<'_>> {
     let by_tapped = match source {
         Ref::Source => false,
         Ref::EventObject {
-            role: EventObjectRole::Subject | EventObjectRole::ManaProducer,
+            role: EventObjectRole::Subject,
         } => true,
         _ => return None,
     };
@@ -64,7 +68,7 @@ fn tap_hit(ability: &mtg_contracts::TriggeredAbility) -> Option<TapHit<'_>> {
             kir::DamageTo::Ref {
                 who:
                     Ref::EventPlayer {
-                        role: kir::EventPlayerRole::ActivatingPlayer,
+                        role: kir::EventPlayerRole::Actor,
                     },
             },
         ] => TapStruck::Activator,
@@ -82,7 +86,7 @@ fn tap_hit(ability: &mtg_contracts::TriggeredAbility) -> Option<TapHit<'_>> {
                     kir::PlayerExpr::ControllerOf {
                         object:
                             Ref::EventObject {
-                                role: EventObjectRole::Subject | EventObjectRole::ManaProducer,
+                                role: EventObjectRole::Subject,
                             },
                     },
             },
@@ -141,24 +145,26 @@ pub(in crate::engine) fn tap_effects(
             _ => None,
         };
         let kept = txn.kept(object);
-        let fires = |event: &EventPattern| match event.with_kept(&|link| kept.value(link).cloned())
-        {
-            EventPattern::BecomesTapped {
-                object: pred,
-                activator,
-                produced,
-                any_ability: _,
-                payment: None,
-                untapped: false,
-            } => {
-                let facts = txn.frozen_event_fact(&facts);
-                (activator.as_ref()).is_none_or(|who| player_in(who, Some(player), players))
-                    && (outputs.is_empty()
-                        || produced
-                            .is_none_or(|kind| kind.among(outputs.iter().flatten().copied())))
-                    && holds(&pred, Some(&facts), players, facts.facts.object, &identity)
-            }
-            _ => false,
+        let fires = |event: &EventPattern| {
+            let event = event.with_kept(&|link| kept.value(link).cloned());
+            let Some(one) = event.happening().filter(|one| on_tap(one.act)) else {
+                return false;
+            };
+            let produced = match &one.detail {
+                Some(Detail::Tap { paid: Some(_), .. }) => return false,
+                Some(Detail::Tap { produced, .. }) => *produced,
+                _ => None,
+            };
+            (one.who.as_ref()).is_none_or(|who| player_in(who, Some(player), players))
+                && (outputs.is_empty()
+                    || produced.is_none_or(|kind| kind.among(outputs.iter().flatten().copied())))
+                && holds(
+                    one.thing(),
+                    Some(&txn.frozen_event_fact(&facts)),
+                    players,
+                    facts.object,
+                    &identity,
+                )
         };
         for held in txn.object_triggered_abilities(holder)? {
             let ability = held.definition;
@@ -207,31 +213,24 @@ pub(in crate::engine) fn tap_damage_due(
 ) -> Result<Option<ManaEffect>, String> {
     let rules = &txn.state.rules;
     let waiting = (rules.pending_triggers.iter())
-        .map(|t| (t.source, t.source_key, t.ability, t.controller, &t.witness));
+        .map(|t| (t.source, t.source_key, t.ability, t.controller, &t.deed));
     let stacked = rules.stack.iter().filter_map(|entry| match &entry.kind {
         StackKind::Triggered {
-            ability, witness, ..
+            ability, deed, ..
         } => Some((
             entry.source,
             entry.source_key,
             *ability,
             entry.controller,
-            witness,
+            deed,
         )),
         _ => None,
     });
     let mut hits = vec![];
-    for (source, key, ability, controller, witness) in waiting.chain(stacked) {
-        // Delayed and rule triggers have no definition to read, and never
-        // carry these witnesses.
-        let (
-            Some(source),
-            TriggerEventWitness::ManaProduced { .. }
-            | TriggerEventWitness::Tapped {
-                untapped: false, ..
-            },
-        ) = (source, witness)
-        else {
+    for (source, key, ability, controller, deed) in waiting.chain(stacked) {
+        // Delayed and rule triggers have no definition to read, and are never
+        // on these events.
+        let Some(source) = source.filter(|_| deed.act.is_some_and(on_tap)) else {
             continue;
         };
         let ability = txn.effective_trigger(key, ability)?;
@@ -245,20 +244,16 @@ pub(in crate::engine) fn tap_damage_due(
         };
         let hurt = match who {
             TapStruck::Activator => {
-                witness.player_for_role(kir::EventPlayerRole::ActivatingPlayer, None)
+                deed.player(kir::EventPlayerRole::Actor)
             }
             TapStruck::You => Some(controller),
             // CR 608.2h: as it is now, or as it was tapped.
             TapStruck::Controller => {
-                let (id, was) = match witness {
-                    TriggerEventWitness::Tapped { object, .. } => (object.object, Some(object)),
-                    TriggerEventWitness::ManaProduced { production, .. } => {
-                        (production.source, production.producer.as_ref())
-                    }
-                    _ => continue,
+                let Some(id) = deed.subject() else {
+                    continue;
                 };
                 let now = txn.current_opt(id).map(|object| object.controller);
-                now.or(was.map(|was| was.controller))
+                now.or(deed.facts().map(|was| was.controller))
             }
         };
         if hurt == Some(player) {

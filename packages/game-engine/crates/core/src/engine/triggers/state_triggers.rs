@@ -109,12 +109,11 @@ fn collect_state_triggers_impl(txn: &mut RulesTxn) -> Result<(), String> {
                 Some(facts),
                 granted_by,
                 None,
-                None,
                 (
                     TriggerOccurrenceId::State(StateOccurrenceId {
                         state_source: source,
                     }),
-                    TriggerEventWitness::State,
+                    Deed::default(),
                     EventBinding::default(),
                     0,
                 ),

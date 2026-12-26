@@ -207,6 +207,10 @@ impl RulesState {
         &self.layers.get().intrinsic_trigger_cards
     }
     #[inline]
+    pub(in crate::engine) fn watched_acts_cache(&self) -> &std::sync::OnceLock<u64> {
+        &self.layers.get().watched_acts
+    }
+    #[inline]
     pub(in crate::engine) fn tap_damage_cache(&self) -> &std::sync::OnceLock<Arc<[ObjectId]>> {
         &self.layers.get().tap_damage_sources
     }
@@ -338,6 +342,8 @@ struct LayerCacheData {
     state_trigger_sources: std::sync::OnceLock<Arc<[ObjectId]>>,
     /// Battlefield/graveyard/exile cards with intrinsic/gained triggered abilities.
     intrinsic_trigger_cards: std::sync::OnceLock<Arc<[CardId]>>,
+    /// The acts those abilities watch for ([`deeds::Watched`]).
+    watched_acts: std::sync::OnceLock<u64>,
     /// The battlefield objects with a trigger `tap_damage` may list.
     tap_damage_sources: std::sync::OnceLock<Arc<[ObjectId]>>,
     min_token_id: std::sync::OnceLock<u32>,

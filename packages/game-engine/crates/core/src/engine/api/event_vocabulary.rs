@@ -513,7 +513,7 @@ pub enum Event {
         player: PlayerId,
         ability: EffectiveTriggerAbility,
         occurrence: TriggerOccurrenceId,
-        witness: TriggerEventWitness,
+        deed: Deed,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source_facts: Option<Box<ObjectBefore>>,
     },

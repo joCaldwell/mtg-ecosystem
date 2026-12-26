@@ -54,7 +54,7 @@ pub enum FacetKind {
     ManaProduced,
     ZoneAction,
     Mill,
-    KeywordAction,
+    Did,
     DrawInstruction,
     Draw,
     Damage,
@@ -321,7 +321,7 @@ pub enum Facet {
         count: usize,
     },
     /// CR 701.25c-d: one completed keyword action.
-    KeywordAction {
+    Did {
         player: PlayerId,
         action: mtg_contracts::kir::EventAct,
         completion: Option<Box<CompletedAction>>,
@@ -368,7 +368,7 @@ impl Facet {
             Self::ManaProduced { .. } => FacetKind::ManaProduced,
             Self::ZoneAction(_) => FacetKind::ZoneAction,
             Self::Mill { .. } => FacetKind::Mill,
-            Self::KeywordAction { .. } => FacetKind::KeywordAction,
+            Self::Did { .. } => FacetKind::Did,
             Self::DrawInstruction { .. } => FacetKind::DrawInstruction,
             Self::Draw { .. } => FacetKind::Draw,
             Self::Damage { .. } => FacetKind::Damage,

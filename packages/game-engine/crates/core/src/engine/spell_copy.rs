@@ -321,7 +321,6 @@ fn place_spell_copies(
 /// triggered or was activated for (`copy_of`). It pays nothing.
 fn ability_copy(original: &StackInstance, copier: PlayerId) -> StackInstance {
     StackInstance {
-        death_controller: original.death_controller,
         effect_source_handles: original.effect_source_handles.clone(),
         source_facts: original.source_facts.clone(),
         source_key: original.source_key,

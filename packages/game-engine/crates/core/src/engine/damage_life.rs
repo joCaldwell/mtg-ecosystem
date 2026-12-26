@@ -12,10 +12,10 @@ fn update_entry(entry: &mut StackInstance, fact: &ObjectBefore) {
         target.refresh_source(fact);
     }
     if let StackKind::Triggered {
-        witness, binding, ..
+        deed, binding, ..
     } = &mut entry.kind
     {
-        binding.refresh(witness, fact);
+        binding.refresh(deed, fact);
     }
     if let StackKind::Body { binding, .. } = &mut entry.kind {
         binding.refresh_replaced(fact);
@@ -59,8 +59,8 @@ fn reads_last_known(entry: &StackInstance, fact: &ObjectBefore) -> bool {
             .kind
             .grantor()
             .is_some_and(|record| record.facts.object == fact.object)
-        || matches!(&entry.kind, StackKind::Triggered { witness, binding, .. }
-            if binding.reads_departure(witness, fact))
+        || matches!(&entry.kind, StackKind::Triggered { deed, binding, .. }
+            if binding.reads_departure(deed, fact))
         || matches!(&entry.kind, StackKind::Body { binding, .. }
             if binding.reads_replaced(fact))
 }
@@ -290,7 +290,7 @@ fn retain_source_facts(txn: &mut RulesTxn, fact: &ObjectBefore, departs: bool) {
         }
     }
     for trigger in &mut rules.pending_triggers {
-        trigger.binding.refresh(&trigger.witness, fact);
+        trigger.binding.refresh(&trigger.deed, fact);
         if trigger.source == Some(object) {
             trigger.source_facts = Some(fact.clone());
         }

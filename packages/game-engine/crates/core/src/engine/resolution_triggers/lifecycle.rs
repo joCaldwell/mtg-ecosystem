@@ -5,9 +5,10 @@ use super::{
 };
 use crate::engine::effects::Lasts;
 use crate::engine::kir::Taken;
+use crate::engine::deeds::{Deed, Moved, Proof, Thing};
 use crate::engine::{
     EffectiveTriggerAbility, MoveOutcome, ObjectBefore, ObjectId, OccurrenceId, PlayerId,
-    Resolving, RulesTxn, StackId, StackKind, TriggerEventWitness, TriggerId, TriggerOccurrenceId,
+    Resolving, RulesTxn, StackId, StackKind, TriggerId, TriggerOccurrenceId,
     Zone, copiable_identity, publish, stored_history, triggers,
 };
 use mtg_contracts::Quantity;
@@ -231,16 +232,19 @@ pub(super) fn collect_reflexive_paid(
     x: Option<Quantity>,
 ) -> Result<(), String> {
     let creator = txn.kernel_root()?.stack_id;
-    let witness = TriggerEventWitness::ResolutionPaid {
-        player: txn.entry(creator)?.controller,
-        gone: gone.as_ref().map(|gone| gone.object),
+    let deed = Deed {
+        who: Some(txn.entry(creator)?.controller),
+        what: gone.as_ref().map(|gone| Thing::Named {
+            object: gone.object,
+            zone: Zone::Battlefield,
+        }),
         x,
-        named: event_players(txn, creator)?,
+        proof: resolved(txn, creator, true)?,
+        ..Deed::default()
     };
     let departed = gone.map(|gone| *gone);
-    let binding =
-        triggers::EventBinding::from_witness(&witness, None, txn, txn, departed.as_slice())?;
-    fire_reflexive(txn, task, event, witness, binding)
+    let binding = triggers::EventBinding::of(&deed, txn, txn, departed.as_slice())?;
+    fire_reflexive(txn, task, event, deed, binding)
 }
 
 /// CR 603.12, 603.12a: the controller's action, whose first occurrence is
@@ -251,19 +255,20 @@ pub(super) fn collect_reflexive_performed(
     event: OccurrenceId,
     movement: Option<MoveOutcome>,
 ) -> Result<(), String> {
-    let witness = TriggerEventWitness::ResolutionPerformed {
-        movement,
-        named: event_players(txn, txn.kernel_root()?.stack_id)?,
+    let deed = Deed {
+        moved: movement.map(|change| Box::new(Moved { change, part: None })),
+        proof: resolved(txn, txn.kernel_root()?.stack_id, false)?,
+        ..Deed::default()
     };
-    let binding = txn.followup_event_binding(&witness)?;
-    fire_reflexive(txn, task, event, witness, binding)
+    let binding = triggers::EventBinding::of(&deed, txn, txn, &[])?;
+    fire_reflexive(txn, task, event, deed, binding)
 }
 
 fn fire_reflexive(
     txn: &mut RulesTxn,
     task: &crate::engine::kir::Task,
     event: OccurrenceId,
-    witness: TriggerEventWitness,
+    deed: Deed,
     binding: triggers::EventBinding,
 ) -> Result<(), String> {
     let frame = txn.kernel_root()?.clone();
@@ -280,24 +285,27 @@ fn fire_reflexive(
             .checked_add(1)
             .ok_or("batch ID resource limit")?;
     }
-    txn.fire_resolution_trigger(key, TriggerOccurrenceId::Batch(event), witness, binding)
+    txn.fire_resolution_trigger(key, TriggerOccurrenceId::Batch(event), deed, binding)
 }
 
-/// The players the event of `creator` names, whom the text of a trigger it
-/// creates may still mean ("that player", CR 508.5: "defending player").
-pub(super) fn event_players(
-    txn: &RulesTxn,
-    creator: StackId,
-) -> Result<BTreeMap<EventPlayerRole, PlayerId>, String> {
-    let binding = txn.entry(creator)?.kind.event_binding();
-    Ok(binding.map_or_else(|_| BTreeMap::new(), |binding| binding.players().clone()))
+/// What `creator` did, with the players its own event names, whom the text of
+/// a trigger it creates may still mean ("that player", CR 508.5: "defending
+/// player").
+pub(super) fn resolved(txn: &RulesTxn, creator: StackId, paid: bool) -> Result<Proof, String> {
+    let entry = txn.entry(creator)?;
+    let binding = entry.kind.event_binding();
+    Ok(Proof::Resolved {
+        paid,
+        of: entry.trigger_deed().and_then(Deed::told),
+        named: binding.map_or_else(|_| BTreeMap::new(), |binding| binding.players().clone()),
+    })
 }
 
 pub(super) fn fire_resolution_trigger(
     txn: &mut RulesTxn,
     key: ResolutionTriggerKey,
     occurrence: TriggerOccurrenceId,
-    witness: TriggerEventWitness,
+    deed: Deed,
     binding: triggers::EventBinding,
 ) -> Result<(), String> {
     let row = txn
@@ -320,15 +328,14 @@ pub(super) fn fire_resolution_trigger(
         source_facts,
         None,
         None,
-        None,
-        (occurrence.clone(), witness.clone(), binding, 0),
+        (occurrence.clone(), deed.clone(), binding, 0),
     )?;
     row_mut(&mut txn.rules_mut().resolution_triggers, key)
         .ok_or("missing resolution trigger")?
         .firing = Some(Firing {
         trigger: id,
         occurrence,
-        witness,
+        deed,
     });
     txn.check_history_capacity()?;
     Ok(())

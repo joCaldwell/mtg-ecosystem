@@ -1065,7 +1065,7 @@ fn payment_decision(
     };
     let life = life.filter(|n| *n > Quantity::zero());
     let damage_due = match source {
-        None if produce => triggers::witness::tap_damage_due(txn, player)?,
+        None if produce => triggers::observe::tap_damage_due(txn, player)?,
         _ => None,
     };
     Ok(txn.decision(

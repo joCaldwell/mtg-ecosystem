@@ -8,7 +8,7 @@
 //! - `fight`: the two fighters and the damage they deal each other.
 //! - `tokens`: token creation, card copies, and token-group validation.
 
-use mtg_contracts::kir::{Distribution, Evaluated, KeywordAction, VerbSignature};
+use mtg_contracts::kir::{Distribution, Evaluated, EventAct, VerbSignature};
 
 use super::hidden::any_number;
 use super::{StepResult, Task};

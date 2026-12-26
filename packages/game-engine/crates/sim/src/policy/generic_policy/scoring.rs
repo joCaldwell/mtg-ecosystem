@@ -101,7 +101,7 @@ fn attacked_target(
             .current
             .as_ref()?,
         kir::Ref::EventObject { role } => {
-            let expected_role = mtg_core::event_object_role_display(*role).0;
+            let expected_role = mtg_core::event_object_role_display(*role, None).0;
             let mut objects = entry.event_reads.iter().filter_map(|read| match read {
                 mtg_core::TriggerEventRead::Object {
                     role: read_role,

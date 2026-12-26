@@ -189,7 +189,7 @@ pub enum HistoryFact {
         appearance: Box<HistoryAppearance>,
     },
     /// CR 701.25c-d: the record's player completed this keyword action.
-    KeywordAction {
+    Did {
         action: mtg_contracts::kir::EventAct,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         completion: Option<Box<CompletedAction>>,

@@ -100,7 +100,7 @@ fn take_mana_children(
     let mut children = BTreeSet::new();
     for trigger in &txn.state.rules.pending_triggers {
         if trigger.caused_by(parent)
-            && matches!(trigger.witness, TriggerEventWitness::ManaProduced { .. })
+            && trigger.deed.is(EventAct::TapsForMana)
             && (txn.effective_trigger(trigger.source_key, trigger.ability)?)
                 .immediate_mana_output()
                 .is_some()
@@ -135,10 +135,7 @@ fn take_mana_children(
     Ok(output)
 }
 fn mana_child(txn: &RulesTxn, trigger: &PendingTrigger) -> Result<Option<Child>, String> {
-    let TriggerEventWitness::ManaProduced {
-        production: parent, ..
-    } = &trigger.witness
-    else {
+    let Proof::Mana(parent) = &trigger.deed.proof else {
         return Ok(None);
     };
     let ability = txn.effective_trigger(trigger.source_key, trigger.ability)?;
@@ -350,16 +347,9 @@ fn validate_mana_children_choice(txn: &RulesTxn, mana: &ManaChildren) -> Result<
         // committed parent, including restrictions and final amounts.
         || mana.ordered.iter().any(|trigger| {
             !trigger.caused_by(&parent.occurrence)
-                || !matches!(
-                    &trigger.witness,
-                    TriggerEventWitness::ManaProduced {
-                        member,
-                        recipient,
-                        production,
-                    } if member.occurrence == parent.occurrence
-                        && *recipient == parent.player
-                        && production.units == parent.units
-                )
+                || trigger.deed.who != Some(parent.player)
+                || !matches!(&trigger.deed.proof, Proof::Mana(production)
+                    if production.units == parent.units)
         })
         || !mana.receipt.credits[1..].iter().all(|credit| {
             mana.ordered[..mana.next + usize::from(mana.steps)]

@@ -960,7 +960,7 @@ fn mana_tap(event: &EventPattern, charge: &mut impl FnMut(usize) -> Option<()>) 
         | EventPattern::Mills { .. }
         | EventPattern::CoinFlip { .. }
         | EventPattern::LinkedStaticApplied { .. }
-        | EventPattern::KeywordAction { .. }
+        | EventPattern::Did { .. }
         | EventPattern::MarkGained { .. }
         | EventPattern::LandPlayed { .. }
         | EventPattern::Moves { .. }

@@ -75,7 +75,7 @@ pub use engine::{
     SetupOutcome, SetupPhase, Shape, Slot, SlotRole, Snapshot, SnapshotVerifier, SnapshotWriteInfo,
     Space, StackBefore, StackHandle, StackId, StaticAt, StaticKey, StaticOrigin, StaticSource,
     StepRef, TableKeywordAction, TargetEntity, TraceEvidence, TraceMode, TraceRecord,
-    TraceVerification, TriggerEventRead, TriggerEventWitness, TriggerHandle, TriggerId,
+    TraceVerification, TriggerEventRead, TriggerHandle, TriggerId,
     TriggerOccurrenceId, TriggerPlacementFailure, TriggerSourceRef, TurnAdvance, TurnBefore,
     TurnState, TurnStep, ValidatedPod, ValidatedResponse, Viewer, VisibleAbility, VisibleAttacker,
     VisibleBatchCause, VisibleBound, VisibleChoosing, VisibleCommander,

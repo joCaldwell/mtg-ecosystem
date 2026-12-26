@@ -9,7 +9,7 @@
 //! - `stack`: assembling, stepping, ordering, and completing stack activation and spell payments.
 use super::*;
 use activation_life::{ActivationLife, LifeNumber, LifeQuote};
-use mtg_contracts::kir::{CounterKind, KeywordAction, Ref};
+use mtg_contracts::kir::{CounterKind, EventAct, Ref};
 use seat_sample::SeatSampleProgress;
 use std::borrow::Cow;
 
@@ -371,7 +371,7 @@ pub(in crate::engine) fn object_cost_event(
 fn paid_action(
     txn: &RulesTxn,
     object: ObjectId,
-    action: KeywordAction,
+    action: EventAct,
 ) -> Result<ProposedEvent, String> {
     Ok(ProposedEvent::CompleteAction {
         completion: Box::new(CompletedAction::Paid {

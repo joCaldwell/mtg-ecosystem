@@ -56,7 +56,7 @@ pub struct VisibleBlock {
     pub attacker: ObjectHandle,
 }
 
-/// The keyword action a [`VisibleTableEvent::KeywordAction`] completed
+/// The keyword action a [`VisibleTableEvent::Did`] completed
 /// (CR 701.1).
 #[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -87,22 +87,14 @@ impl TableKeywordAction {
     pub fn of(action: mtg_contracts::kir::EventAct) -> Option<Self> {
         use mtg_contracts::kir::EventAct as Kir;
         Some(match action {
-            Kir::Surveil => Self::Surveil,
-            Kir::Explore => Self::Explore,
-            Kir::Connive => Self::Connive,
-            Kir::Tempt => Self::Tempt,
-            Kir::ManifestDread => Self::ManifestDread,
-            Kir::Exert => Self::Exert,
-            Kir::WinClash => Self::WinClash,
-            Kir::Scry
-            | Kir::Shuffle
-            | Kir::Search
-            | Kir::Proliferate
-            | Kir::CommitCrime
-            | Kir::Behold
-            | Kir::Venture
-            | Kir::CompleteDungeon
-            | Kir::Exploit => return None,
+            Kir::Surveils => Self::Surveil,
+            Kir::Explores => Self::Explore,
+            Kir::Connives => Self::Connive,
+            Kir::Tempts => Self::Tempt,
+            Kir::ManifestsDread => Self::ManifestDread,
+            Kir::Exerts => Self::Exert,
+            Kir::WinsClash => Self::WinClash,
+            _ => return None,
         })
     }
 }
@@ -576,7 +568,7 @@ pub enum VisibleTableEvent {
     /// receipt handle after departure), or the chosen Ring-bearer. One
     /// without a handle for this seat is dropped, so a mill's `count` can
     /// exceed them. A mill that moved no card is not sent.
-    KeywordAction {
+    Did {
         player: PlayerId,
         action: TableKeywordAction,
         objects: Vec<ObjectHandle>,

@@ -83,13 +83,13 @@ impl RulesTxn {
                         .filter(|facts| facts.object == id)
                         .or_else(|| {
                             let StackKind::Triggered {
-                                binding, witness, ..
+                                binding, deed, ..
                             } = &entry.kind
                             else {
                                 return None;
                             };
                             binding
-                                .named_sources(witness)
+                                .named_sources(deed)
                                 .find_map(|(object, facts)| facts.filter(|_| object == id))
                         })
                 })
@@ -261,10 +261,10 @@ fn damage_sources(txn: &RulesTxn, filter: &Pred, you: PlayerId) -> Result<Vec<Ob
         named.extend(entry.targets.objects());
         named.extend(entry.source);
         if let StackKind::Triggered {
-            binding, witness, ..
+            binding, deed, ..
         } = &entry.kind
         {
-            named.extend(binding.named_sources(witness).map(|(id, _)| id));
+            named.extend(binding.named_sources(deed).map(|(id, _)| id));
         }
     }
     for effect in &rules.effects {

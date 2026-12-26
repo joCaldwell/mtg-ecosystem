@@ -1,7 +1,7 @@
 //! Control-flow stepping, loops, optionals, inspections, and performability.
 
 use mtg_contracts::kir::{
-    Amount, Domain, InspectSource, InspectVisibility, KeywordAction, Node, PlayerExpr, Resolved,
+    Amount, Domain, InspectSource, InspectVisibility, EventAct, Node, PlayerExpr, Resolved,
     SetExpr, Verb, ZoneExpr,
 };
 
@@ -125,7 +125,7 @@ pub(super) fn step_perform_node(
     txn: &mut RulesTxn,
     mut task: Task,
     actor: u32,
-    action: KeywordAction,
+    action: EventAct,
 ) -> Result<(), String> {
     let (player, finish) = if let Some(player) = task.acting_player(txn)? {
         (

@@ -347,7 +347,7 @@ fn draw_and_action_members(
             }),
             _ => None,
         };
-        let action = Facet::KeywordAction {
+        let action = Facet::Did {
             player: *player,
             action: *action,
             completion,

@@ -80,49 +80,43 @@ fn event_stack_operand<'a>(
     _txn: &RulesTxn,
     entry: &'a StackInstance,
 ) -> Result<StackOperand<'a>, String> {
-    if let StackKind::Triggered { event, witness, .. } = &entry.kind {
-        return trigger_stack_operand(event, witness);
+    if let StackKind::Triggered { event, deed, .. } = &entry.kind {
+        return trigger_stack_operand(event, deed);
     }
     Err("invocation has no event stack object".into())
 }
 
 pub(super) fn trigger_stack_operand<'a>(
     event: &TriggerOccurrenceId,
-    witness: &'a TriggerEventWitness,
+    deed: &'a Deed,
 ) -> Result<StackOperand<'a>, String> {
-    match (event, witness) {
+    match (event, &deed.proof) {
         (
             TriggerOccurrenceId::Cast(CastOccurrenceId { cast: id })
             | TriggerOccurrenceId::ManaSpent(triggers::ManaSpentOccurrenceId { cast: id, .. }),
-            TriggerEventWitness::SpellCast { cast },
+            Proof::Cast(cast),
         ) if *id == cast.stack_id => Ok(StackOperand {
             id: cast.stack_id,
             holds: StackPlace::SPELLS,
             legal: true,
-            appearance: Some(cast.spell.object),
+            appearance: deed.subject(),
             event_cast: Some(cast),
-            actor: Some(cast.caster),
+            actor: deed.who,
         }),
-        (
-            TriggerOccurrenceId::Target(occurrence),
-            TriggerEventWitness::BecameTarget {
-                actor, is_spell, ..
-            }
-            | TriggerEventWitness::PlayerBecameTarget {
-                actor, is_spell, ..
-            },
-        ) => Ok(StackOperand {
-            id: occurrence.targeting,
-            holds: if *is_spell {
-                StackPlace::SPELLS
-            } else {
-                StackPlace::ABILITIES
-            },
-            legal: true,
-            appearance: None,
-            event_cast: None,
-            actor: Some(*actor),
-        }),
+        (TriggerOccurrenceId::Target(occurrence), Proof::Target { is_spell, .. }) => {
+            Ok(StackOperand {
+                id: occurrence.targeting,
+                holds: if *is_spell {
+                    StackPlace::SPELLS
+                } else {
+                    StackPlace::ABILITIES
+                },
+                legal: true,
+                appearance: None,
+                event_cast: None,
+                actor: deed.who,
+            })
+        }
         _ => Err("invocation has no event stack object".into()),
     }
 }
