@@ -437,6 +437,26 @@ impl Definition {
         }
     }
 
+    /// CR 400.11: include alternate parts and the text a card can grant or create.
+    pub fn inspects_outside(&self) -> bool {
+        [Some(self), self.back_face.as_deref(), self.fused.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|part| {
+                let mut outside = false;
+                part.each_text_node(&mut |node| {
+                    outside |= matches!(
+                        node,
+                        kir::Node::Inspect {
+                            source: kir::InspectSource::Outside { .. },
+                            ..
+                        }
+                    );
+                });
+                outside
+            })
+    }
+
     /// Every token recipe in the text of this card's faces: what it creates
     /// and what it makes other creations into, not what those tokens create.
     pub fn token_recipes(&self) -> Vec<&TokenRecipe> {

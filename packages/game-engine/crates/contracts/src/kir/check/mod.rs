@@ -330,6 +330,8 @@ struct CardPool {
 struct InspectedZone {
     var: u32,
     player: PlayerExpr,
+    /// CR 400.11: the private supply and its selected card.
+    outside: bool,
     /// Their hand, not their library.
     hand: bool,
     /// CR 701.23a: every card of the zones, in no order.

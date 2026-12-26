@@ -190,7 +190,7 @@ export function createMatches(ctx: MatchContext) {
     const server = row.server ?? undefined;
     await sql(() => owns(actor, server));
     const { admission } = await admissions.check(formatOf(row.format), decks, server, false, true);
-    if (admission.state === "unsupported" && admission.code === "deck") {
+    if (admission.state === "unsupported" && admission.code === "deck" && !admission.deck_issues?.includes("outside_with_sideboard")) {
       // The match began with these very cards, so the rules or the release have changed since.
       // Another request may have started the game meanwhile, which `plan` refuses.
       await sql(() => transaction(() => { plan(actor, id, request); closeMatch(db, id, "refused"); }));

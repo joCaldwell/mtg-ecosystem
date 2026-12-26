@@ -85,8 +85,8 @@ pub use engine::{
     VisibleStackEntry, VisibleStackOutcome, VisibleStackTarget, VisibleTableEvent, VisibleTarget,
     VisibleToken, VisibleTriggerAbility, VisibleTriggered, Vote, Work, WorldProposal, Zone,
     ZoneAction, ZoneRedirect, admit_dynamic_pod, distinct_payment_choices, granted_triggered,
-    inspect_dynamic_deck, json_integers_js_safe, match_profile, playable_oracle_ids, policy_digest,
-    validate_pod,
+    inspect_dynamic_deck, json_integers_js_safe, match_profile, outside_with_sideboard,
+    playable_oracle_ids, policy_digest, validate_pod,
 };
 pub use engine::{
     AttachmentChange, DamageSettlement, LandPlayChange, LibraryChange, LibraryEnd, LibraryOrdering,

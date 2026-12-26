@@ -448,6 +448,8 @@ pub enum InspectSource {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<RevealUntil>,
     },
+    /// CR 400.11: registered cards outside the game are not a zone.
+    Outside { owner: PlayerExpr },
     /// The whole hand of one player.
     Hand { player: PlayerExpr },
     /// Cards an enclosing inspection already bound ("reveal it").

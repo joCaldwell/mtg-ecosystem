@@ -38,6 +38,20 @@ fn card_movement_eternal_witness_self_exile_and_ponder_scenarios() {
     let exile_board = "any; profile=r4-card-movement; seed=29; empty; 0H Treasured Find; 0B Swamp; 0B Forest; 0H Calamity's Wake; 0B Plains*2; 0H Flood of Recollection; 0B Island*2; 0G Lightning Bolt; 1G Grizzly Bears";
     run_cases(&[
         (
+            "CR 701.48a: the first draw is available to discard after recovery",
+            &[record!("dda9ac6c-1ab2-4f77-b499-f03d587163d8")],
+            "any; empty; 0H Pop Quiz; 0B Island*3; 0L Forest; 0L Mountain",
+            "cast 0; pay 1..=3; choice; chk hand 0=1; recover; pickc 4; settle",
+            "zone 4=G0; zone 5=H0; hand 0=1",
+        ),
+        (
+            "CR 608.2n: the unavailable outside choice leaves self-exile intact",
+            &[record!("13a884b5-8970-4d71-9082-a8b6c8db9a01")],
+            "any; empty; 0H Burning Wish; 0B Mountain*2",
+            "play 0 pay=1,2",
+            "zone 0=E; hand 0=0",
+        ),
+        (
             "eternal witness accept moves target with new incarnation",
             &[ETERNAL_WITNESS],
             "any; profile=r4-card-movement; seed=29; 0H Eternal Witness; 0B Forest*3; 0G Grizzly Bears; 1G Island; empty",

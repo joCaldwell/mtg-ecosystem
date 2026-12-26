@@ -256,7 +256,8 @@ pub(super) fn exile_object(
     // CR 608.2n: "Exile [this spell]" moves the resolving spell itself; the
     // checker admits it only as the spell's final instruction.
     if cx.context == Context::Spell
-        && matches!(what, ast::ObjectRef::This(this) if this.noun == "spell")
+        && (matches!(what, ast::ObjectRef::This(this) if this.noun == "spell")
+            || matches!(what, ast::ObjectRef::SelfObject(_)))
     {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::source(),

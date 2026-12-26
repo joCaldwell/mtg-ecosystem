@@ -38,6 +38,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Variant27(_)
         | E::ManifestDread(_)
         | E::Reveal(_)
+        | E::OptionalGroup(_)
         | E::ChooseObject(_)
         | E::Draw(_)
         | E::Mill(_)
@@ -162,7 +163,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Flip(_)
         | E::Variant32(_)
         | E::BecomeStatus(_)
-        | E::OptionalGroup(_)
         | E::RepeatProcess(_)
         | E::VillainousChoice(_)
         | E::AssembleContraption(_)
@@ -471,6 +471,7 @@ fn dispatch_zones_and_cards(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Inst
         E::Variant27(_) => manifest::lower(cx, s),
         E::ManifestDread(_) => manifest::dread(cx, s),
         E::Reveal(_) => reveal::inspect(cx, s),
+        E::OptionalGroup(group) => reveal::outside(cx, s, group),
         // CR 608.2d: a choice among the cards of an inspected hand.
         E::ChooseObject(_) => choose_object::lower(cx, s),
         E::Draw(draw) => draw::lower(cx, draw),
@@ -871,7 +872,10 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
             let name = match e.effect {
                 ast::EffectVariant53Effect::BecomeMonarch => kir::MarkName::Monarch,
                 ast::EffectVariant53Effect::TakeInitiative => kir::MarkName::Initiative,
-                _ => return Err(step(name, "designation_holder")),
+                ast::EffectVariant53Effect::Learn if matches!(&*e.who, ast::PlayerRef::You(_)) => {
+                    return Ok(reveal::learn(cx));
+                }
+                _ => return Err(step(name, "unsupported_action_or_actor")),
             };
             let holder = cx.doer(&e.who)?;
             Ok(cx.act(Verb::Mark {
