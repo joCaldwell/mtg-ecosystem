@@ -257,19 +257,13 @@ impl Definition {
         };
         // CR 107.3a: "when this is turned face up" or "when you cycle this"
         // reads the X announced for that cost.
-        let turned = kir::EventPattern::BecomesStatus {
-            object: kir::Pred::source(),
-            status: kir::ObjectStatus::FaceUp,
-        };
-        let paid_x = match pattern {
-            kir::EventPattern::Discards {
-                card, cycled: true, ..
-            } if *card == kir::Pred::source() => (self.activated.iter())
-                .any(|a| a.counts_as(crate::KeywordAbility::Cycling) && a.cost().announces_x()),
-            pattern if *pattern == turned => {
-                (self.face_down.as_ref()).is_some_and(|cast| cast.cost.xs() > 0)
-            }
-            _ => false,
+        let paid_x = if pattern.is_own(kir::EventAct::Discards) {
+            pattern.happening().is_some_and(kir::Happening::cycled)
+                && (self.activated.iter())
+                    .any(|a| a.counts_as(crate::KeywordAbility::Cycling) && a.cost().announces_x())
+        } else {
+            pattern.is_own(kir::EventAct::TurnedFaceUp)
+                && (self.face_down.as_ref()).is_some_and(|cast| cast.cost.xs() > 0)
         };
         paid_x
             || self.entry_trigger_reads_x(ability)
@@ -285,7 +279,7 @@ impl Definition {
     pub fn entry_trigger_reads_x(&self, ability: &TriggeredAbility) -> bool {
         self.cost_announces_x()
             && ability.functioning_zone == FunctioningZone::Battlefield
-            && ability.condition.event() == Some(&kir::EventPattern::self_enters())
+            && (ability.condition.event()).is_some_and(kir::EventPattern::enters_itself)
     }
 
     pub fn can_cast_from_graveyard(&self) -> bool {

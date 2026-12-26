@@ -164,10 +164,16 @@ pub(in crate::rules) fn redirect_rule(
         to: Some(by.recipients(on)?),
         ..kir::DamageEvent::new(super::verbs::damage_kind(r.kind))
     };
-    let role = |what: &ast::ObjectRef| match crate::references::object(what)?.event_object_role()? {
-        Role::DealtDamage => Some(HitRole::Source),
-        Role::Damaged => Some(HitRole::Recipient),
-        _ => None,
+    // "It" of an enclosing trigger isn't a part of the hit.
+    let role = |what: &ast::ObjectRef| {
+        if !matches!(what, ast::ObjectRef::ReplacementEventObject(_)) {
+            return None;
+        }
+        match crate::references::object(what)?.event_object_role()? {
+            Role::Subject => Some(HitRole::Source),
+            Role::Other => Some(HitRole::Recipient),
+            _ => None,
+        }
     };
     let to = match &*r.redirect_to {
         ast::ConditionTargetsTarget::PlayerRef(who)

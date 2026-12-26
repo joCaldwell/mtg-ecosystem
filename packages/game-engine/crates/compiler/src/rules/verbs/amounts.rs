@@ -131,13 +131,10 @@ impl crate::operands::Place for Step<'_, '_> {
         }
     }
     fn another(&self, of: &crate::operands::Who) -> PlayerExpr {
-        use kir::EventPlayerRole::DamagedPlayer;
         let opponents = PlayerExpr::opponents_of(self.you());
-        match *of == crate::operands::Who::Each(opponents) && self.cx.event.supplies(DamagedPlayer)
-        {
-            true => PlayerExpr::event(DamagedPlayer),
-            false => self.you(),
-        }
+        (self.cx.event.damaged_player())
+            .filter(|_| *of == crate::operands::Who::Each(opponents))
+            .unwrap_or_else(|| self.you())
     }
     fn vars(&self) -> Option<&crate::compose::vars::VarIds<'_>> {
         Some(self.cx.vars)
@@ -241,10 +238,11 @@ impl crate::operands::Place for Step<'_, '_> {
             ast::Amount::X(_) => cx.bound_x()?.unwrap_or_else(Amount::announced_x),
             ast::Amount::KickerCount(count)
                 if cx.event_is_source
+                    && cx.event.enters()
                     && matches!(
                         pilot_object(cx, &count.of)?,
                         Ref::EventObject {
-                            role: kir::EventObjectRole::Entered
+                            role: kir::EventObjectRole::Subject
                         }
                     ) =>
             {
@@ -296,9 +294,9 @@ impl crate::operands::Place for Step<'_, '_> {
                 if let Some(object) = crate::compose::turn_facts::command_casts_of(&said.of) =>
             {
                 match pilot_object(cx, object)? {
-                    Ref::EventObject {
-                        role: kir::EventObjectRole::CastSpell,
-                    } => kir::HistoryQuery::event_command_casts().amount(),
+                    Ref::EventObject { role } if cx.event.names_spell(role) => {
+                        kir::HistoryQuery::event_command_casts().amount()
+                    }
                     _ => return Err(operand("amount", "times_cast:object")),
                 }
             }

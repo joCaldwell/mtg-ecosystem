@@ -28,7 +28,7 @@ fn enchanted_player() {
         (
             &[PREY],
             "0H Curse of Stalked Prey; 0B Mountain*2; 0B Grizzly Bears*2",
-            "play 0 t=p1 pay=1,2; atk 3->1,4->2; to CombatDamage; req; chk reads 1=dealt_damage:3; to EndCombat",
+            "play 0 t=p1 pay=1,2; atk 3->1,4->2; to CombatDamage; req; chk reads 1=subject:3; to EndCombat",
             "ctr 3:+1=1; ctr 4:+1=0",
         ),
         (

@@ -4,8 +4,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Atom, Cmp, Context, EventObjectRole, EventPlayerRole, MarkChange, MarkHolder, Node,
-    Past, PlayerCounterKind, PlayerExpr, Pred, Ref, Rule, SetExpr, Verb,
+    Amount, Atom, Cmp, Context, EventAct, EventObjectRole, EventPlayerRole, MarkChange, MarkHolder,
+    Node, Past, PlayerCounterKind, PlayerExpr, Pred, Ref, Rule, SetExpr, Verb,
 };
 use mtg_contracts::marks::{MAX_SPEED, MarkShare};
 use std::sync::LazyLock;
@@ -82,7 +82,7 @@ impl RuleTriggeredAbility {
                 MarkName::Monarch,
                 PlayerExpr::ControllerOf {
                     object: Ref::EventObject {
-                        role: EventObjectRole::DealtDamage,
+                        role: EventObjectRole::Subject,
                     },
                 },
             )
@@ -104,8 +104,7 @@ impl RuleTriggeredAbility {
         }
         static UPKEEP: LazyLock<SpellProgram> =
             LazyLock::new(|| venture(EventPlayerRole::ActivePlayer));
-        static TAKEN: LazyLock<SpellProgram> =
-            LazyLock::new(|| venture(EventPlayerRole::ActingPlayer));
+        static TAKEN: LazyLock<SpellProgram> = LazyLock::new(|| venture(EventPlayerRole::Actor));
         // CR 603.4, 608.2h, 729.1: without rad counters as it resolves, the
         // player mills nothing and every later number is zero.
         static RADIATION: LazyLock<SpellProgram> = LazyLock::new(|| {
@@ -362,40 +361,34 @@ pub(super) fn pass_on(txn: &mut RulesTxn, left: PlayerId) -> Result<(), String> 
 /// CR 726.2, 727.2, 729.1. Read designations at the event. A player can
 /// hold both, so a single hit may trigger both transfers.
 fn rule_triggered(
-    witness: &TriggerEventWitness,
+    deed: &Deed,
     holds: impl Fn(PlayerId, MarkName) -> bool,
 ) -> Vec<(RuleTriggeredAbility, PlayerId)> {
     use RuleTriggeredAbility::*;
-    match witness {
-        TriggerEventWitness::StepBegan {
-            turn,
-            active: Some(active),
-            owner,
-        } if active == owner => match turn.step {
-            TurnStep::End if holds(*active, MarkName::Monarch) => vec![(MonarchDraws, *active)],
-            TurnStep::Upkeep if holds(*active, MarkName::Initiative) => {
-                vec![(InitiativeUpkeep, *active)]
+    match (&deed.proof, deed.who, deed.whom) {
+        (Proof::Step { turn, owner }, Some(active), _) if active == *owner => match turn.step {
+            TurnStep::End if holds(active, MarkName::Monarch) => vec![(MonarchDraws, active)],
+            TurnStep::Upkeep if holds(active, MarkName::Initiative) => {
+                vec![(InitiativeUpkeep, active)]
             }
-            TurnStep::PrecombatMain => vec![(Radiation, *active)],
+            TurnStep::PrecombatMain => vec![(Radiation, active)],
             _ => vec![],
         },
-        TriggerEventWitness::MarkGained {
-            player: Some(player),
-            mark,
-            ..
-        } if mark.name == MarkName::Initiative => vec![(InitiativeTaken, *player)],
-        TriggerEventWitness::DamageDealt {
-            kind: DamageKind::Combat,
-            damage,
-            match_source,
-            ..
-        } if let DamageRecipient::Player { player } = damage.recipient
-            && damage.amount > Quantity::zero()
-            && match_source
-                .as_deref()
-                .unwrap_or(&damage.source)
-                .characteristics
-                .has_type(CardKind::Creature) =>
+        (Proof::Mark(mark), Some(player), _)
+            if deed.what.is_none() && mark.name == MarkName::Initiative =>
+        {
+            vec![(InitiativeTaken, player)]
+        }
+        (
+            Proof::Hit {
+                kind: DamageKind::Combat,
+                ..
+            },
+            _,
+            Some(player),
+        ) if deed.much.as_ref().is_some_and(Quantity::is_positive)
+            && (deed.facts())
+                .is_some_and(|dealer| dealer.characteristics.has_type(CardKind::Creature)) =>
         {
             [
                 (MarkName::Monarch, MonarchIsDealtDamage),
@@ -409,93 +402,48 @@ fn rule_triggered(
     }
 }
 /// CR 702.179d: whose speed a loss of life can raise.
-fn speeding(txn: &RulesTxn, witness: &TriggerEventWitness) -> Option<PlayerId> {
-    let TriggerEventWitness::LifeChanged {
-        player,
-        gain: false,
-        ..
-    } = witness
-    else {
-        return None;
-    };
-    (txn.state.rules.active).filter(|active| active != player && txn.is_live(*active))
+fn speeding(txn: &RulesTxn, deed: &Deed) -> Option<PlayerId> {
+    let loser = deed.who.filter(|_| deed.is(EventAct::LosesLife))?;
+    (txn.state.rules.active).filter(|active| *active != loser && txn.is_live(*active))
 }
 fn validate_rule_trigger(
     txn: &RulesTxn,
     ability: RuleTriggeredAbility,
     controller: PlayerId,
-    witness: &TriggerEventWitness,
+    deed: &Deed,
 ) -> Result<(), String> {
     // The counters or the crown it triggered on may have gone since (CR 603.4).
     let matches = match ability {
-        RuleTriggeredAbility::SpeedRises => matches!(
-            witness,
-            TriggerEventWitness::LifeChanged { player, gain: false, .. } if *player != controller
-        ),
-        _ => rule_triggered(witness, |player, _| player == controller)
-            .contains(&(ability, controller)),
+        RuleTriggeredAbility::SpeedRises => {
+            deed.is(EventAct::LosesLife) && deed.who != Some(controller)
+        }
+        _ => {
+            rule_triggered(deed, |player, _| player == controller).contains(&(ability, controller))
+        }
     };
-    if !txn.seating().has(controller) || !matches {
+    if !txn.seating().has(controller) || !matches || !txn.possible_deed(deed)? {
         return Err("rule trigger does not match its occurrence".into());
     }
-    match witness {
-        TriggerEventWitness::LifeChanged { .. } | TriggerEventWitness::MarkGained { .. } => Ok(()),
-        TriggerEventWitness::StepBegan { turn, .. }
-            if turn.number <= txn.state.rules.turn.number =>
-        {
-            Ok(())
-        }
-        TriggerEventWitness::DamageDealt {
-            damage,
-            match_source,
-            ..
-        } if match_source
-            .as_ref()
-            .is_none_or(|facts| facts.object == damage.source.object) =>
-        {
-            txn.validate_fact_identity(&damage.source)
-        }
-        _ => Err("rule trigger has an invalid event witness".into()),
-    }
+    Ok(())
 }
 fn collect_rule_trigger(
     txn: &mut RulesTxn,
     occurrence: &OccurrenceId,
-    witness: &TriggerEventWitness,
+    deed: &Deed,
     hits: &mut BTreeSet<PlayerId>,
 ) -> Result<(), String> {
-    if let Some(player) = speeding(txn, witness) {
+    if let Some(player) = speeding(txn, deed) {
         let turn = txn.state.rules.turn.number;
         let row = txn.player(player);
         let speed = row.marks.number(MarkName::Speed);
         if (1..MAX_SPEED).contains(&speed) && row.speed_rose != Some(turn) {
             txn.player_mut(player).speed_rose = Some(turn);
             let ability = RuleTriggeredAbility::SpeedRises;
-            return enqueue_rule_trigger(txn, occurrence, ability, player, witness.clone());
+            return enqueue_rule_trigger(txn, occurrence, ability, player, deed);
         }
         return Ok(());
     }
-    let mut observed;
-    let mut witness = witness;
-    if let TriggerEventWitness::DamageDealt {
-        kind: DamageKind::Combat,
-        damage,
-        ..
-    } = witness
-        && let DamageRecipient::Player { player } = damage.recipient
-        && (txn.holds_mark(player, MarkName::Monarch)
-            || txn.holds_mark(player, MarkName::Initiative))
-        && txn
-            .current(damage.source.object)
-            .is_ok_and(|o| o.present_on_battlefield())
-    {
-        observed = witness.clone();
-        if let TriggerEventWitness::DamageDealt { match_source, .. } = &mut observed {
-            *match_source = Some(Box::new(txn.object_before(damage.source.object)?));
-        }
-        witness = &observed;
-    }
-    for (ability, player) in rule_triggered(witness, |p, name| txn.holds_mark(p, name)) {
+    for (ability, player) in rule_triggered(deed, |p, name| txn.holds_mark(p, name)) {
         if ability == RuleTriggeredAbility::Radiation
             && !txn
                 .player_counter_total(player, Some(PlayerCounterKind::Rad))
@@ -506,16 +454,11 @@ fn collect_rule_trigger(
         // CR 727.2: "one or more creatures a player controls", once per
         // controller within this simultaneous damage batch.
         if ability == RuleTriggeredAbility::InitiativeIsDealtDamage
-            && let TriggerEventWitness::DamageDealt {
-                damage,
-                match_source,
-                ..
-            } = witness
-            && !hits.insert(match_source.as_deref().unwrap_or(&damage.source).controller)
+            && (deed.facts()).is_some_and(|dealer| !hits.insert(dealer.controller))
         {
             continue;
         }
-        enqueue_rule_trigger(txn, occurrence, ability, player, witness.clone())?;
+        enqueue_rule_trigger(txn, occurrence, ability, player, deed)?;
     }
     Ok(())
 }
@@ -524,19 +467,18 @@ fn enqueue_rule_trigger(
     occurrence: &OccurrenceId,
     ability: RuleTriggeredAbility,
     controller: PlayerId,
-    witness: TriggerEventWitness,
+    deed: &Deed,
 ) -> Result<(), String> {
-    let binding = txn.followup_event_binding(&witness)?;
+    let binding = triggers::EventBinding::of(deed, txn, txn, &[])?;
     txn.enqueue_trigger(
         (EffectiveTriggerAbility::Rule { ability }, None),
         controller.into(),
         None,
         None,
         None,
-        None,
         (
             TriggerOccurrenceId::Batch(occurrence.clone()),
-            witness,
+            deed.clone(),
             binding,
             0,
         ),
@@ -555,19 +497,19 @@ impl RulesTxn {
         &self,
         ability: RuleTriggeredAbility,
         controller: PlayerId,
-        witness: &TriggerEventWitness,
+        deed: &Deed,
     ) -> Result<(), String> {
-        validate_rule_trigger(self, ability, controller, witness)
+        validate_rule_trigger(self, ability, controller, deed)
     }
 
     #[inline]
     pub(super) fn collect_rule_trigger(
         &mut self,
         occurrence: &OccurrenceId,
-        witness: &TriggerEventWitness,
+        deed: &Deed,
         hits: &mut BTreeSet<PlayerId>,
     ) -> Result<(), String> {
-        collect_rule_trigger(self, occurrence, witness, hits)
+        collect_rule_trigger(self, occurrence, deed, hits)
     }
 
     /// What `object` is now, also through a static ability.

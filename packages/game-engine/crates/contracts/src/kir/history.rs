@@ -155,8 +155,8 @@ pub enum HistoryEvent {
         object: Pred,
     },
     /// CR 701.25c-d: the player completed the keyword action.
-    KeywordAction {
-        action: KeywordAction,
+    Acted {
+        act: EventAct,
     },
 }
 
@@ -372,7 +372,7 @@ impl HistoryEvent {
             | Self::CreateToken {}
             | Self::PlayLand {}
             | Self::BecomeTarget { .. }
-            | Self::KeywordAction { .. } => (None, None),
+            | Self::Acted { .. } => (None, None),
         };
         one.into_iter().chain(other)
     }
@@ -442,21 +442,44 @@ impl HistoryQuery {
                 }
         };
         let mut window = HistoryWindow::EventPrefix;
-        let event = match pattern {
-            EventPattern::BecomesTarget {
-                player: None,
-                object,
-                by,
-                kind,
-                spell,
-            } if *object == Pred::source() && spell.is_empty() && counts(by) => {
+        let one = pattern.happening()?;
+        let is_source = *one.thing() == Pred::source();
+        let grouped = one.together == Some(EventGroupBy::Event);
+        if one.together.is_some() != grouped {
+            return None;
+        }
+        let who = one.who.as_ref();
+        let acting = player == HistoryPlayer::EventPlayer;
+        let event = match one.act {
+            _ if grouped => match one.act {
+                EventAct::Discards if who.is_some_and(counts) => HistoryEvent::Discard {
+                    cycled: false,
+                    card: one.thing().clone(),
+                },
+                // CR 111.2: a token's creator is its owner.
+                EventAct::IsCreated
+                    if matches!(&one.thing().0[..], [Atom::Token, Atom::OwnedBy { player: who }]
+                    if counts(who)) =>
+                {
+                    HistoryEvent::CreateToken {}
+                }
+                _ => return None,
+            },
+            EventAct::BecomesTarget
+                if let Some(EventCause::Targeting { kind, spell }) = &one.by
+                    && is_source
+                    && spell.is_empty()
+                    && who.is_some_and(counts) =>
+            {
                 window = HistoryWindow::Turn;
                 HistoryEvent::BecomeTarget { of: *kind }
             }
-            EventPattern::Attacks {
-                attacker,
-                defender: None,
-            } if *attacker == Pred::source() && player == HistoryPlayer::Any => {
+            EventAct::Attacks
+                if is_source
+                    && one.other.attacked.is_none()
+                    && one.detail.is_none()
+                    && player == HistoryPlayer::Any =>
+            {
                 window = HistoryWindow::Turn;
                 HistoryEvent::CombatDeclaration {
                     role: HistoryCombatRole::Attacker,
@@ -467,13 +490,12 @@ impl HistoryQuery {
                 }
             }
             // CR 510.1b: a creature deals its combat damage to one player.
-            EventPattern::DealsDamage {
-                source,
-                kind: DamageKindFilter::Combat,
-                recipient: Some(recipient),
-                permanent_recipient: None,
-                ..
-            } if *source == Pred::source() && counts(recipient) => {
+            EventAct::DealsDamage
+                if is_source
+                    && one.damage_kind() == DamageKindFilter::Combat
+                    && one.other.thing.is_none()
+                    && one.other.player.as_ref().is_some_and(counts) =>
+            {
                 window = HistoryWindow::Turn;
                 HistoryEvent::Damage {
                     source: Pred::source(),
@@ -481,87 +503,50 @@ impl HistoryQuery {
                     candidate: false,
                 }
             }
-            EventPattern::CountersChanged {
-                object,
-                counter,
-                removed: false,
-                by: None,
-                occurs: CounterOccurrence::Together,
-            } if *object == Pred::source() && player == HistoryPlayer::Any => {
+            EventAct::CountersPut
+                if let Some((which, false)) = one.counters()
+                    && is_source
+                    && who.is_none()
+                    && one.much.is_none()
+                    && player == HistoryPlayer::Any =>
+            {
                 HistoryEvent::CountersChanged {
                     holder: Pred::source(),
-                    counter: counter.named().cloned(),
+                    counter: which.named().cloned(),
                 }
             }
-            EventPattern::Grouped {
-                pattern,
-                by: EventGroupBy::Event,
-            } => match &**pattern {
-                EventPattern::Discards {
-                    player: who,
-                    card,
-                    cycled: false,
-                    cause: None,
-                } if counts(who) => HistoryEvent::Discard {
-                    cycled: false,
-                    card: card.clone(),
-                },
-                // CR 111.2: a token's creator is its owner.
-                EventPattern::Enters {
-                    object,
-                    from: None,
-                    created: true,
-                } if matches!(&object.0[..], [Atom::Token, Atom::OwnedBy { player: who }]
-                    if counts(who)) =>
-                {
-                    HistoryEvent::CreateToken {}
-                }
-                _ => return None,
-            },
             // `HistoryCast.from` has no negation.
-            EventPattern::Cast {
-                caster,
-                spell,
-                from,
-                not_from: None,
-            } if !spell.reads_targets()
-                && (player == HistoryPlayer::EventPlayer
-                    || player == HistoryPlayer::Any && *caster == PlayerExpr::EachPlayer) =>
+            EventAct::Casts
+                if one.not_from.is_none()
+                    && !one.thing().reads_targets()
+                    && (acting
+                        || player == HistoryPlayer::Any
+                            && who == Some(&PlayerExpr::EachPlayer)) =>
             {
                 HistoryEvent::Cast {
                     filter: HistoryCast {
-                        from: *from,
-                        spell: spell.clone(),
+                        from: one.from,
+                        spell: one.thing().clone(),
                         ..HistoryCast::default()
                     },
                 }
             }
-            EventPattern::Draws { .. } if player == HistoryPlayer::EventPlayer => {
-                HistoryEvent::Draw {}
-            }
-            EventPattern::GainsLife { .. } if player == HistoryPlayer::EventPlayer => {
-                HistoryEvent::Life { gain: true }
-            }
-            EventPattern::LosesLife { .. } if player == HistoryPlayer::EventPlayer => {
-                HistoryEvent::Life { gain: false }
-            }
-            EventPattern::Discards {
-                cycled: true,
-                card,
-                cause: None,
-                ..
-            } if player == HistoryPlayer::EventPlayer
-                && !card.reads_characteristics()
-                && !card.is_ref(Ref::Source) =>
+            EventAct::Draws if acting => HistoryEvent::Draw {},
+            EventAct::GainsLife if acting => HistoryEvent::Life { gain: true },
+            EventAct::LosesLife if acting => HistoryEvent::Life { gain: false },
+            EventAct::Discards
+                if acting
+                    && one.cycled()
+                    && one.by.is_none()
+                    && !one.thing().reads_characteristics()
+                    && !one.thing().is_ref(Ref::Source) =>
             {
                 HistoryEvent::Discard {
                     cycled: true,
                     card: Pred::default(),
                 }
             }
-            EventPattern::KeywordAction { action, .. } if player == HistoryPlayer::EventPlayer => {
-                HistoryEvent::KeywordAction { action: *action }
-            }
+            act if act.is_action() && acting => HistoryEvent::Acted { act },
             _ => return None,
         };
         let query = Self::count(window, event, player);
@@ -581,14 +566,9 @@ impl HistoryQuery {
         let Some((query, cmp, value)) = Self::compared(condition) else {
             return false;
         };
-        let rows = matches!(
-            pattern,
-            EventPattern::Grouped { .. }
-                | EventPattern::CountersChanged {
-                    occurs: CounterOccurrence::Together | CounterOccurrence::Each,
-                    ..
-                }
-        );
+        let rows = pattern.any(|one| {
+            one.together.is_some() || one.counters().is_some() && one.reaches().is_none()
+        });
         value.to_u32().is_some_and(|nth| match cmp {
             Cmp::Exactly => (1..=if rows { 1 } else { 4 }).contains(&nth),
             Cmp::AtLeast => nth == 2 && !rows,
@@ -723,7 +703,7 @@ impl HistoryQuery {
                 phase: filter.phase,
                 own_turn: filter.own_turn,
                 of: Some(super::Ref::EventObject {
-                    role: super::EventObjectRole::Entered,
+                    role: super::EventObjectRole::Subject,
                 }),
                 ..HistoryCast::default()
             })
@@ -802,8 +782,8 @@ impl HistoryQuery {
     pub fn temptations() -> Self {
         Self::count(
             HistoryWindow::Game,
-            HistoryEvent::KeywordAction {
-                action: KeywordAction::Tempt,
+            HistoryEvent::Acted {
+                act: EventAct::Tempts,
             },
             HistoryPlayer::Controller,
         )
@@ -825,7 +805,7 @@ impl HistoryQuery {
 
     /// The spell [`Self::event_command_casts`] reads.
     pub const EVENT_SPELL: super::Ref = super::Ref::EventObject {
-        role: super::EventObjectRole::CastSpell,
+        role: super::EventObjectRole::Subject,
     };
 
     fn command_casts_of(object: super::Ref) -> Self {
@@ -892,11 +872,10 @@ impl HistoryQuery {
                 self.entry_cast() && who.event.is_some_and(EventPattern::enters)
                     || self.named_cast().is_none()
                         && (who.event.is_some_and(|event| {
-                            matches!(event, EventPattern::Cast { .. })
-                                || *event == EventPattern::self_enters()
+                            event.is(EventAct::Casts)
+                                || event.enters_itself()
                                 || own()
-                                    && (event.reads_own_payment()
-                                        || matches!(event, EventPattern::StepBegins { .. }))
+                                    && (event.reads_own_payment() || event.is(EventAct::StepBegins))
                         }) || who.paid && own()
                             || who.entering && self.cast_number())
             }
@@ -1167,7 +1146,7 @@ impl HistoryQuery {
             | CreateToken {}
             | PlayLand {}
             | BecomeTarget { .. }
-            | KeywordAction { .. } => None,
+            | Acted { .. } => None,
         };
         let kept = Kept {
             source: who.source || who.announced,

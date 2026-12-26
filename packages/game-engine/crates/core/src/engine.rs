@@ -170,16 +170,16 @@ use std::{
 };
 // Reviewed canonical definition digests, independent of compiler success.
 pub mod damage_life;
+pub mod deeds;
 mod kir;
 pub use damage_life::TargetEntity;
+pub use deeds::{Deed, Proof};
 
 pub use triggers::EffectiveTriggerAbility;
 mod resolution_triggers;
 use resolution_triggers::ResolutionTriggerKey;
 pub mod triggers;
-pub use triggers::{
-    CastOccurrence, CastOccurrenceId, TriggerEventWitness, TriggerId, TriggerOccurrenceId,
-};
+pub use triggers::{CastOccurrence, CastOccurrenceId, TriggerId, TriggerOccurrenceId};
 pub use triggers::{PendingTrigger, TriggerPlacement};
 pub mod history;
 pub mod history_query;

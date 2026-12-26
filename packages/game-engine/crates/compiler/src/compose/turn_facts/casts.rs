@@ -9,7 +9,7 @@ use mtg_contracts::{CardKind, CastKeyword, Color, ManaTest, PaidOptions, SourceM
 
 use super::{Check, fixed_comparison, happened};
 use crate::compose::{Pred, cast_options, condition, present_fields};
-use crate::resolution::{RefEntry, ResolvedRef, object_role_label};
+use crate::resolution::{RefEntry, ResolvedRef, object_role_label, printed_events};
 use crate::{Failure, ast, unsupported};
 
 // Restrict large object filters to the fields the ledger can distinguish.
@@ -326,8 +326,10 @@ pub(in super::super) fn trigger_reads_cast(
     };
     match reference(refs, at) {
         Some(ResolvedRef::EventObject(object)) => {
-            object.role == object_role_label(kir::EventObjectRole::CastSpell)
-                || object.role == object_role_label(kir::EventObjectRole::Entered) && own()
+            object.role == object_role_label(kir::EventObjectRole::Subject)
+                && trigger.is_some_and(|event| {
+                    printed_events::of_spell(event) || printed_events::enters(event) && own()
+                })
         }
         Some(ResolvedRef::Source(_)) => matches!(trigger, Some(Enters(_) | Cast(_))) && own(),
         _ => false,
@@ -438,7 +440,7 @@ fn entered_own(refs: &[RefEntry], at: &str) -> bool {
     ) && match reference(refs, at) {
         Some(ResolvedRef::Source(_)) => true,
         Some(ResolvedRef::EventObject(object)) => {
-            object.role == object_role_label(kir::EventObjectRole::Entered)
+            object.role == object_role_label(kir::EventObjectRole::Subject)
         }
         _ => false,
     }
@@ -482,10 +484,10 @@ pub(in super::super) fn trigger_cast(
             )))
         }
         ast::Condition::Kicked(kicked)
-            if matches!(pattern, kir::EventPattern::Cast { .. })
+            if pattern.is(kir::EventAct::Casts)
                 && !pattern.casts_source()
                 && matches!(reference(refs, &format!("{path}/what")), Some(ResolvedRef::EventObject(object))
-                    if object.role == object_role_label(kir::EventObjectRole::CastSpell))
+                    if object.role == object_role_label(kir::EventObjectRole::Subject))
                 && kicked.kicker_cost.is_none()
                 && is_kicked(kicked) =>
         {
@@ -686,10 +688,8 @@ pub(crate) fn reader_spent(spent: &ast::AmountManaSpent) -> Result<HistoryQuery,
     let what = &*spent.what;
     let own = matches!(what, ast::ObjectRef::This(_))
         || crate::references::names_source(what)
-        || matches!(
-            condition::event_role(what),
-            Some(kir::EventObjectRole::CastSpell | kir::EventObjectRole::Entered)
-        );
+        || condition::event_role(what) == Some(kir::EventObjectRole::Subject)
+            && crate::references::event_was_cast(what);
     if own {
         spent_amount(spent)
     } else {

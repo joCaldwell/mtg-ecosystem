@@ -162,16 +162,15 @@ impl Takes {
     }
 
     /// CR 400.7e: the role an object of the creator's event has for the
-    /// created trigger: the permanent itself, or for one that `departed` the
+    /// created trigger: the permanent itself, or for one that departed the
     /// `card` it became.
     pub(crate) fn event(
         &self,
         role: kir::EventObjectRole,
-        departed: bool,
         card: bool,
     ) -> Option<kir::EventObjectRole> {
         let event = self.creator.as_ref()?.event;
-        if departed {
+        if event.departs(role) {
             let next = kir::EventObjectRole::ZoneChangeSuccessor;
             return (card && event.supplies_object(next)).then_some(next);
         }

@@ -284,29 +284,26 @@ fn announced_x(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quantity>
         // checker admits only triggers whose cast announced an X; a granted
         // trigger has its own X (CR 107.3j).
         StackKind::Triggered {
-            ability: EffectiveTriggerAbility::Intrinsic { .. },
-            event: TriggerOccurrenceId::Cast(id),
-            witness: TriggerEventWitness::SpellCast { cast },
+            ability,
+            event,
+            deed,
             ..
-        } if id.cast == cast.stack_id => Ok(cast.x.clone()),
-        // CR 107.3f, 603.12: "When you do" reads the X its payment chose.
-        StackKind::Triggered {
-            witness: TriggerEventWitness::ResolutionPaid { x, .. },
-            ..
-        } => Ok(x.clone()),
-        // CR 107.3a: the X of the cost that turned its source face up or
-        // cycled it.
-        StackKind::Triggered {
-            ability: EffectiveTriggerAbility::Intrinsic { .. },
-            witness:
-                TriggerEventWitness::BecameStatus { x: Some(x), .. }
-                | TriggerEventWitness::Discarded { x: Some(x), .. },
-            ..
-        } => Ok(Some(x.clone())),
-        StackKind::Triggered { witness, .. } => match entry.source {
-            Some(source) => entry_x(txn, source, witness),
-            None => Ok(None),
-        },
+        } => {
+            let printed = matches!(ability, EffectiveTriggerAbility::Intrinsic { .. });
+            match (&deed.proof, entry.source) {
+                (Proof::Cast(_), _) => Ok((deed.x.clone())
+                    .filter(|_| printed && matches!(event, TriggerOccurrenceId::Cast(_)))),
+                (Proof::Copy(_), _) => Ok(None),
+                // CR 107.3f, 603.12: "When you do" reads the X its payment
+                // chose.
+                (Proof::Resolved { .. }, _) => Ok(deed.x.clone()),
+                // CR 107.3a: the X of the cost that turned its source face up
+                // or cycled it.
+                _ if printed && deed.x.is_some() => Ok(deed.x.clone()),
+                (_, Some(source)) => entry_x(txn, source, deed),
+                (_, None) => Ok(None),
+            }
+        }
         _ => Ok(entry.declaration.x.clone()),
     }
 }
@@ -317,34 +314,29 @@ fn announced_x(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quantity>
 pub(super) fn entry_x(
     txn: &RulesTxn,
     source: ObjectId,
-    witness: &TriggerEventWitness,
+    deed: &Deed,
 ) -> Result<Option<Quantity>, String> {
-    match witness {
-        TriggerEventWitness::ZoneChange { member, change, .. } if change.successor == source => {
-            txn.state.rules.history.entry_x(member, change).map(Some)
-        }
-        TriggerEventWitness::TokenEntered { object } if *object == source => {
-            Ok(Some(Quantity::zero()))
-        }
-        _ => Ok(None),
+    if !deed.enters() || deed.subject() != Some(source) {
+        return Ok(None);
+    }
+    match (&deed.member, deed.change()) {
+        (Some(member), Some(change)) => (txn.state.rules.history.entry_x(member, change)).map(Some),
+        // CR 111.1: a token's.
+        _ => Ok(Some(Quantity::zero())),
     }
 }
 
 /// CR 400.7d, 702.51c: the creatures that convoked the spell whose permanent
 /// entered as `source`; none for any other entry.
-fn entry_convoked(
-    txn: &RulesTxn,
-    source: ObjectId,
-    witness: &TriggerEventWitness,
-) -> Result<Vec<ObjectId>, String> {
-    match witness {
-        TriggerEventWitness::ZoneChange { member, change, .. } if change.successor == source => {
-            let spell = txn.state.rules.history.entry_completion(member, change)?;
-            Ok(spell.map_or_else(Vec::new, |spell| spell.convoked_by.clone()))
-        }
-        TriggerEventWitness::TokenEntered { object } if *object == source => Ok(vec![]),
-        _ => Err("a convoked permanent's own entry is missing".into()),
+fn entry_convoked(txn: &RulesTxn, source: ObjectId, deed: &Deed) -> Result<Vec<ObjectId>, String> {
+    if !deed.enters() || deed.subject() != Some(source) {
+        return Err("a convoked permanent's own entry is missing".into());
     }
+    let (Some(member), Some(change)) = (&deed.member, deed.change()) else {
+        return Ok(vec![]);
+    };
+    let spell = txn.state.rules.history.entry_completion(member, change)?;
+    Ok(spell.map_or_else(Vec::new, |spell| spell.convoked_by.clone()))
 }
 
 /// CR 608.2h: a history amount the resolving invocation reads, for the
@@ -357,21 +349,18 @@ pub(super) fn frame_history(
 ) -> Result<Quantity, String> {
     let entry = txn.entry(frame.stack_id)?;
     let event_spell = match &entry.kind {
-        StackKind::Triggered {
-            witness: TriggerEventWitness::SpellCast { cast },
-            ..
-        } => Some(cast.spell.object),
+        StackKind::Triggered { deed, .. } => deed.cast().and(deed.subject()),
         _ => None,
     };
     let (event, event_player, mut cast) = match &entry.kind {
         StackKind::Spell => (None, None, Some(entry.id)),
-        StackKind::Triggered { witness, .. } => (
-            witness.history_id(),
-            witness.event_player(),
+        StackKind::Triggered { deed, .. } => (
+            deed.history_id(),
+            deed.event_player(),
             entry
                 .source
                 .filter(|_| query.window == mtg_contracts::kir::HistoryWindow::CommittedCast)
-                .and_then(|source| super::condition::witnessed_cast(txn, source, witness)),
+                .and_then(|source| super::condition::witnessed_cast(txn, source, deed)),
         ),
         StackKind::Activated { .. } | StackKind::Body { .. } => (None, None, None),
     };
@@ -379,9 +368,7 @@ pub(super) fn frame_history(
     if let Some(object) = query.named_cast() {
         cast = match (object, &entry.kind) {
             (Ref::Target { slot, member }, _) => entry.targets.stack(TargetUse { slot, member }),
-            (_, StackKind::Triggered { witness, .. }) => {
-                super::condition::entrant_cast(txn, witness)
-            }
+            (_, StackKind::Triggered { deed, .. }) => super::condition::entrant_cast(txn, deed),
             _ => return Err("a named cast is an announced spell's".into()),
         };
     }

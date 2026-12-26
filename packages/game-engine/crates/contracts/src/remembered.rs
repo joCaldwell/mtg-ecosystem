@@ -5,14 +5,11 @@ use crate::kir::Past;
 use crate::{
     Definition, FunctioningZone, TriggeredAbility,
     kir::{
-        Amount, Destination, EventPattern, HistoryAggregate, HistoryField, HistoryQuery,
-        HistoryWindow, Ref, Rule, SetExpr, TapCost, Until, Verb,
+        Amount, Destination, EventAct, HistoryAggregate, HistoryField, HistoryQuery, HistoryWindow,
+        Ref, Rule, SetExpr, TapCost, Until, Verb,
     },
 };
-use crate::{
-    ManaTest, SourceMarks, StaticEffect,
-    kir::{EntryChoice, Pred},
-};
+use crate::{ManaTest, SourceMarks, StaticEffect, kir::EntryChoice};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -132,11 +129,10 @@ impl Definition {
 /// A trigger on this permanent entering, or on a spell being cast, reads
 /// that event's own spell.
 fn reads_its_own_event(ability: &TriggeredAbility) -> bool {
-    match ability.condition.event() {
-        Some(EventPattern::Enters { object, .. }) => *object == Pred::source(),
-        Some(EventPattern::Cast { .. }) => true,
-        _ => false,
-    }
+    ability
+        .condition
+        .event()
+        .is_some_and(|event| event.is_own(EventAct::Enters) || event.is(EventAct::Casts))
 }
 
 /// CR 601.2h, 702.44a: what a rule in `value`, an ability or a whole card,

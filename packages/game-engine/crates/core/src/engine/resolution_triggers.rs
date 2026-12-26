@@ -1,7 +1,7 @@
 //! Triggered abilities owned by a resolving invocation.
 //!
 //! A waiting row (CR 603.7) holds an ordinary triggered ability with no card:
-//! `triggers::witness` matches its event with every other ability's, and its
+//! `triggers::observe` matches its event with every other ability's, and its
 //! pending trigger and stack entry carry the evidence. Reflexive rows fire on
 //! the invocation's actual payment or on what the step just before did, and
 //! keep that evidence themselves. A permanent
@@ -156,7 +156,7 @@ enum CreatorProgram {
 struct Firing {
     trigger: TriggerId,
     occurrence: TriggerOccurrenceId,
-    witness: TriggerEventWitness,
+    deed: Deed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -425,18 +425,13 @@ impl ResolutionTrigger {
 
     /// CR 603.7a-b: whether this waiting row sees `event` at all: one after
     /// its creation, while it waits, in the turn it names.
-    fn observes(
-        &self,
-        waits: &Waits,
-        event: &TriggerOccurrenceId,
-        witness: &TriggerEventWitness,
-    ) -> bool {
+    fn observes(&self, waits: &Waits, event: &TriggerOccurrenceId, deed: Option<&Deed>) -> bool {
         (match event {
             TriggerOccurrenceId::Batch(id) => id.batch >= self.first_batch,
             // Collected as they happen, when the row exists or doesn't.
             _ => true,
         }) && waits.turn.is_none_or(|named| {
-            matches!(witness, TriggerEventWitness::StepBegan { turn, .. }
+            matches!(deed.map(|deed| &deed.proof), Some(Proof::Step { turn, .. })
                 if self.turn_is_named(named, turn))
         })
     }
@@ -469,15 +464,18 @@ impl ResolutionTrigger {
         let Node::Delayed { ability, waits, .. } = txn.resolution_trigger_node(self)? else {
             return Ok(None);
         };
-        let Some(EventPattern::StepBegins { step, active }) = ability.condition.event() else {
+        let Some((one, step)) = (ability.condition.event())
+            .and_then(EventPattern::happening)
+            .and_then(|one| Some((one, one.step()?)))
+        else {
             return Ok(None);
         };
         let rules = &txn.state.rules;
         if (waits.turn).is_some_and(|named| !self.turn_is_named(named, &rules.turn)) {
             return Ok(None);
         }
-        let begun = |player: &state::Player| player.steps.of(*step);
-        Ok(Some(if *active == PlayerExpr::EachPlayer {
+        let begun = |player: &state::Player| player.steps.of(step);
+        Ok(Some(if one.who == Some(PlayerExpr::EachPlayer) {
             rules.players.iter().map(begun).sum()
         } else {
             begun(&rules.players[usize::from(self.controller.0)])
@@ -485,9 +483,9 @@ impl ResolutionTrigger {
     }
 
     /// The event a live reflexive row fired on.
-    pub(super) fn live_witness(&self) -> Option<&TriggerEventWitness> {
+    pub(super) fn live_deed(&self) -> Option<&Deed> {
         let firing = self.firing.as_ref().filter(|_| !self.retired)?;
-        Some(&firing.witness)
+        Some(&firing.deed)
     }
 
     pub(super) fn refresh_source(&mut self, facts: &ObjectBefore) {
@@ -685,9 +683,9 @@ impl RulesTxn {
     pub(super) fn waiting_rows<'a>(
         &'a self,
         event: &'a TriggerOccurrenceId,
-        witness: &'a TriggerEventWitness,
+        bundle: &'a deeds::Bundle,
     ) -> impl Iterator<Item = Result<WaitingRow<'a>, String>> + 'a {
-        waiting_rows(self, event, witness)
+        waiting_rows(self, event, bundle)
     }
 
     /// CR 603.7b, 514.2: end each waiting row whose stated duration `ends`,
@@ -723,10 +721,10 @@ impl RulesTxn {
         &mut self,
         key: ResolutionTriggerKey,
         occurrence: TriggerOccurrenceId,
-        witness: TriggerEventWitness,
+        deed: Deed,
         binding: triggers::EventBinding,
     ) -> Result<(), String> {
-        fire_resolution_trigger(self, key, occurrence, witness, binding)
+        fire_resolution_trigger(self, key, occurrence, deed, binding)
     }
 }
 
@@ -776,7 +774,7 @@ fn waiting_trigger(
 fn waiting_rows<'a>(
     txn: &'a RulesTxn,
     event: &'a TriggerOccurrenceId,
-    witness: &'a TriggerEventWitness,
+    bundle: &'a deeds::Bundle,
 ) -> impl Iterator<Item = Result<WaitingRow<'a>, String>> + 'a {
     let rows = keyed_rows(&txn.state.rules.resolution_triggers);
     let rows = rows.filter(|(_, row)| !row.retired && !row.is_spent());
@@ -788,7 +786,7 @@ fn waiting_rows<'a>(
         let Node::Delayed { ability, waits, .. } = node else {
             return None;
         };
-        (row.observes(waits, event, witness) && !row.is_over(txn)).then(|| {
+        (row.observes(waits, event, bundle.first()) && !row.is_over(txn)).then(|| {
             Ok(WaitingRow {
                 key,
                 row,
@@ -1008,11 +1006,9 @@ impl RulesTxn {
         controller: PlayerId,
         id: TriggerId,
         occurrence: &TriggerOccurrenceId,
-        witness: &TriggerEventWitness,
+        deed: &Deed,
     ) -> Result<(), String> {
-        validate_resolution_trigger_invocation(
-            self, key, source, controller, id, occurrence, witness,
-        )
+        validate_resolution_trigger_invocation(self, key, source, controller, id, occurrence, deed)
     }
 
     #[inline]

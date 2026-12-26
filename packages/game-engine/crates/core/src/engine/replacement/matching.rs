@@ -2,7 +2,7 @@
 //! kind of event reads its static and installed effects here.
 use super::*;
 use mtg_contracts::kir::{
-    PlayerExpr, Pred, Ref, ReplacedKind, Replacement, ReplacementUses, Rule, Scope,
+    EventAct, PlayerExpr, Pred, Ref, Replacement, ReplacementUses, Rule, Scope,
 };
 
 /// One functioning static replacement.
@@ -134,7 +134,7 @@ impl ActiveReplacement<'_> {
 /// in instance order, then the installed effects by age.
 pub(in crate::engine) fn active_replacements<'t>(
     txn: &'t RulesTxn,
-    kinds: &[ReplacedKind],
+    kinds: &[EventAct],
 ) -> Result<Vec<ActiveReplacement<'t>>, String> {
     let printed = live_replacements(txn, kinds)?
         .into_iter()
@@ -145,7 +145,7 @@ pub(in crate::engine) fn active_replacements<'t>(
             replacement: live.replacement,
         });
     let installed = installed_replacements(txn)
-        .filter(|(_, replacement, _)| kinds.contains(&replacement.event.kind()))
+        .filter(|(_, replacement, _)| kinds.contains(&replacement.event.act()))
         .filter_map(|(effect, replacement, bound)| {
             Some(ActiveReplacement {
                 key: ReplacementKey::Effect {
@@ -188,17 +188,17 @@ pub(in crate::engine) fn live_rule(
 /// instance order.
 pub(in crate::engine) fn live_replacements<'t>(
     txn: &'t RulesTxn,
-    kinds: &[ReplacedKind],
+    kinds: &[EventAct],
 ) -> Result<Vec<LiveReplacement<'t>>, String> {
     // Most boards replace none of them, and most events ask.
     let summary = txn.static_summary();
-    let watched = |kind: &ReplacedKind| summary.replaced_events & (1 << *kind as u16) != 0;
+    let watched = |act: &EventAct| summary.replaced_events & deeds::act_bit(*act) != 0;
     if !summary.unresolved && !kinds.iter().any(watched) {
         return Ok(vec![]);
     }
     let rules = live_rules(
         txn,
-        |rule| matches!(rule, Rule::Replacement { replacement } if kinds.contains(&replacement.event.kind())),
+        |rule| matches!(rule, Rule::Replacement { replacement } if kinds.contains(&replacement.event.act())),
     )?;
     Ok(rules.into_iter().filter_map(LiveReplacement::of).collect())
 }

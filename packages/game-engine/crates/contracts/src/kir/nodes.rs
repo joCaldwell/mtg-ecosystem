@@ -518,7 +518,7 @@ pub enum Node {
     Perform {
         actor: u32,
         participant: Ref,
-        action: KeywordAction,
+        action: EventAct,
         body: Box<Node>,
     },
     If {

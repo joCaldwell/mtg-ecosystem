@@ -233,7 +233,7 @@ export function turned(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
  * Surveil and manifest dread say no more than the moves this seat saw. */
 export function keyworded(lines: Lines, before: View, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
-    if (e.kind !== 'keyword_action') continue;
+    if (e.kind !== 'did') continue;
     const { player, action } = e, cards = e.objects.flatMap((h) => now.get(h) ?? was.get(h) ?? []), [object] = cards;
     lines.at = i;
     if (action.keyword === 'mill') {

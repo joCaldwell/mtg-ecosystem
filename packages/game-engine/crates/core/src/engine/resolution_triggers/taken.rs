@@ -92,7 +92,7 @@ fn event_entry(
     binding: &triggers::EventBinding,
     role: EventObjectRole,
 ) -> Option<Taken> {
-    let controller = binding.controller_at_match(role)?;
+    let controller = binding.controller_then(role)?;
     let objects = binding.captured_objects_at_match(role);
     let objects = objects.into_iter().map(|object| (object, controller));
     let taken = Taken::objects(id, objects).remember(|object| {
@@ -239,12 +239,8 @@ fn recorded_movement<'a>(
     else {
         return None;
     };
-    match &row.firing.as_ref()?.witness {
-        TriggerEventWitness::ResolutionPerformed { movement, .. } => movement
-            .as_ref()
-            .filter(|_| performed.kept_id() == Some(of)),
-        _ => None,
-    }
+    let deed = &row.firing.as_ref()?.deed;
+    (deed.change()).filter(|_| deed.resolved() == Some(false) && performed.kept_id() == Some(of))
 }
 
 /// CR 400.7j, 603.7c: authenticate membership by the producer's committed

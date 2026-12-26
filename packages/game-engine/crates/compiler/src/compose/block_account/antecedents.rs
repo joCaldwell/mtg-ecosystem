@@ -164,127 +164,97 @@ pub(super) fn trigger_object_mentions(
             .enumerate()
             .map(|(index, event)| trigger_object_mentions(event, &format!("{at}/events/{index}")))
             .collect();
-        // CR 700.4: a death is a leave, so beside a leave ("dies or is put
-        // into exile") the dying object is the one that left.
-        let leaves = branches
-            .iter()
-            .flatten()
-            .any(|(_, role)| *role == Role::LeftBattlefield);
-        let branches: Vec<Vec<_>> = branches
-            .into_iter()
-            .map(|branch| {
-                branch
-                    .into_iter()
-                    .map(|(at, role)| match role {
-                        Role::Died if leaves => (at, Role::LeftBattlefield),
-                        role => (at, role),
-                    })
-                    .collect()
-            })
-            .collect();
-        // CR 603.2c: the object that "attacks or blocks" is one thing, which
-        // each event calls something else.
-        let subjects: Option<Vec<_>> = (branches.iter().zip(&any.events))
-            .map(|(branch, event)| {
-                let (at, role) = branch.first()?;
-                let own = *role != Role::Host
-                    && ["/what", "/with", "/abilitySource"]
-                        .iter()
-                        .any(|field| at.ends_with(field));
-                let mut named = own;
+        // CR 603.2c: the object that "attacks or blocks" is one thing. The
+        // source, named in events of several kinds, stays the source.
+        let alike = printed_events::leaves(trigger)
+            || (any.events.windows(2))
+                .all(|two| std::mem::discriminant(&two[0]) == std::mem::discriminant(&two[1]));
+        let source = !alike
+            && any.events.iter().zip(&branches).any(|(event, branch)| {
+                let mut source = false;
                 event.visit_operands(|operand, node| {
-                    if let ast::AbilityNode::Object(object) = node {
-                        named &= !(at.ends_with(operand) && is_source(object));
-                    }
+                    source |= matches!(node, ast::AbilityNode::Object(object) if is_source(object))
+                        && branch
+                            .iter()
+                            .any(|(at, role)| *role == Role::Subject && at.ends_with(operand));
                 });
-                named.then(|| at.clone())
-            })
-            .collect();
+                source
+            });
         let common = |role| {
-            branches
-                .iter()
-                .all(|branch| branch.iter().any(|(_, candidate)| *candidate == role))
+            !(source && role == Role::Subject)
+                && branches
+                    .iter()
+                    .all(|branch| branch.iter().any(|(_, candidate)| *candidate == role))
         };
-        let mut named: Vec<_> = branches
+        return branches
             .iter()
             .flatten()
             .filter(|(_, role)| common(*role))
             .cloned()
             .collect();
-        for at in subjects.into_iter().flatten() {
-            if !named.iter().any(|(other, _)| *other == at) {
-                named.push((at, Role::Subject));
-            }
-        }
-        return named;
     }
     let fields: &[(&str, Role)] = match trigger {
-        T::Enters(_) => &[("what", Role::Entered)],
-        T::Dies(_) => &[("what", Role::Died)],
+        T::Enters(_) => &[("what", Role::Subject)],
+        T::Dies(_) => &[("what", Role::Subject)],
         T::PutIntoGraveyard(put)
             if matches!(
                 *put.from,
                 ast::TriggerPutIntoGraveyardFrom::Zone(ast::Zone::Battlefield)
             ) =>
         {
-            &[("what", Role::Died)]
+            &[("what", Role::Subject)]
         }
-        T::Leaves(_) => &[("what", Role::LeftBattlefield)],
+        T::Leaves(_) => &[("what", Role::Subject)],
         T::PutIntoZone(put) if super::super::events::leave_destination(put).is_some() => {
-            &[("what", Role::LeftBattlefield)]
+            &[("what", Role::Subject)]
         }
-        T::Sacrifices(_) => &[("what", Role::Sacrificed)],
-        T::Exploits(_) => &[("exploited", Role::Sacrificed)],
-        T::Cast(_) | T::Copy(_) => &[("what", Role::CastSpell)],
-        T::TapsForMana(_) => &[("what", Role::ManaProducer)],
-        T::AddsManaFromAbility(_) => &[("abilitySource", Role::ManaProducer)],
-        T::Recipient(t) if super::super::events::card_crews(t) => {
-            &[("recipient", Role::AbilitySource)]
-        }
-        T::Attacks(_) => &[("what", Role::Attacked)],
-        T::PlayerAttacks(attack) if attack.with.is_some() => &[("with", Role::Attacked)],
+        T::Sacrifices(_) => &[("what", Role::Subject)],
+        T::Exploits(_) => &[("exploited", Role::Subject)],
+        T::Cast(_) | T::Copy(_) => &[("what", Role::Subject)],
+        T::TapsForMana(_) => &[("what", Role::Subject)],
+        T::AddsManaFromAbility(_) => &[("abilitySource", Role::Subject)],
+        T::Recipient(t) if super::super::events::card_crews(t) => &[("recipient", Role::Other)],
+        T::Attacks(_) => &[("what", Role::Subject)],
+        T::PlayerAttacks(attack) if attack.with.is_some() => &[("with", Role::Subject)],
         T::Activate(event)
             if !trigger.grouped()
                 && (event.what.ability_source.as_deref()).is_some_and(|of| !is_source(of)) =>
         {
-            &[("what/abilitySource", Role::AbilitySource)]
+            &[("what/abilitySource", Role::Other)]
         }
-        T::IsDealtDamage(_) => &[("what", Role::Damaged)],
+        T::IsDealtDamage(_) => &[("what", Role::Subject)],
         // The source named as either stays the source.
         T::BecomesAttached(event) => match (is_source(&event.what), is_source(&event.to)) {
-            (true, _) => &[("to", Role::Host)],
+            (true, _) => &[("to", Role::Other)],
             (_, true) => &[("what", Role::Subject)],
-            _ => &[("what", Role::Subject), ("to", Role::Host)],
+            _ => &[("what", Role::Subject), ("to", Role::Other)],
         },
-        T::BecomesUnattached(event) if !is_source(&event.from) => &[("from", Role::Host)],
+        T::BecomesUnattached(event) if !is_source(&event.from) => &[("from", Role::Other)],
         T::Variant33(turn) if turn.trigger == ast::TriggerVariant33Trigger::TurnedFaceUp => {
-            &[("what", Role::TurnedFaceUp)]
+            &[("what", Role::Subject)]
         }
         // The source named as the subject stays the source.
-        T::Transforms(turn) if !is_source(&turn.what) => &[("what", Role::Transformed)],
+        T::Transforms(turn) if !is_source(&turn.what) => &[("what", Role::Subject)],
         T::Blocks(event) if event.blocking.is_some() && event.blocking_grouping.is_none() => {
             if is_source(&event.what) {
-                &[("blocking", Role::CombatCounterpart)]
+                &[("blocking", Role::Other)]
             } else {
-                &[
-                    ("what", Role::Subject),
-                    ("blocking", Role::CombatCounterpart),
-                ]
+                &[("what", Role::Subject), ("blocking", Role::Other)]
             }
         }
         T::BecomesBlocked(event) if event.by.is_some() && event.by_grouping.is_none() => {
             if is_source(&event.what) {
-                &[("by", Role::CombatCounterpart)]
+                &[("by", Role::Other)]
             } else {
-                &[("what", Role::Subject), ("by", Role::CombatCounterpart)]
+                &[("what", Role::Subject), ("by", Role::Other)]
             }
         }
         // The source named as the subject stays the source.
         T::BecomesBlocked(event) if event.grouping.is_none() && !is_source(&event.what) => {
-            &[("what", Role::Attacked)]
+            &[("what", Role::Subject)]
         }
         T::AttacksAndIsntBlocked(event) if event.grouping.is_none() && !is_source(&event.what) => {
-            &[("what", Role::Attacked)]
+            &[("what", Role::Subject)]
         }
         T::DealsDamage(event)
             if matches!(
@@ -293,9 +263,9 @@ pub(super) fn trigger_object_mentions(
             ) && event.grouping.is_none()
                 && event.recipients.is_none() =>
         {
-            &[("what", Role::DealtDamage), ("to", Role::Damaged)]
+            &[("what", Role::Subject), ("to", Role::Other)]
         }
-        T::DealsDamage(_) => &[("what", Role::DealtDamage)],
+        T::DealsDamage(_) => &[("what", Role::Subject)],
         // CR 603.2: the permanent the event happened to. A group has no one
         // such object, and the source named as the subject stays the source.
         T::Blocks(_) | T::BecomesTarget(_) | T::Variant25(_) | T::Variant34(_) | T::Exerts(_)
@@ -429,15 +399,15 @@ pub(super) fn affected_move(
     if let Some(ast::ReplacementEvent::Damage(event)) = static_body(ability, path) {
         use mtg_contracts::kir::EventObjectRole as Role;
         let role = match affected.role {
-            Part::Recipient => Role::Damaged,
-            Part::Source => Role::DealtDamage,
+            Part::Recipient => Role::Other,
+            Part::Source => Role::Subject,
             Part::Affected => return None,
         };
         let permanents = (event.to.as_deref()).is_some_and(|to| {
             to.iter()
                 .all(|to| matches!(to, ast::ConditionTargetsTarget::ObjectRef(_)))
         });
-        return (role == Role::DealtDamage || permanents).then(|| event_object(role));
+        return (role == Role::Subject || permanents).then(|| event_object(role));
     }
     if affected.role != Part::Affected {
         return None;
@@ -467,7 +437,7 @@ pub(super) fn affected_move(
             // last existed on the battlefield.
             matches!(event.from.as_deref(), Some(From::ZoneRef(from))
                 if from.zone == ast::Zone::Battlefield)
-            .then(|| event_object(mtg_contracts::kir::EventObjectRole::LeftBattlefield))
+            .then(|| event_object(EventObjectRole::Subject))
         }
         _ => None,
     }
@@ -490,14 +460,14 @@ pub(super) fn affected_player(
                         .all(|to| matches!(to, ast::ConditionTargetsTarget::PlayerRef(_)))
                 }) =>
         {
-            Role::DamagedPlayer
+            Role::Other
         }
         _ if affected.role != Part::Actor => return None,
-        ast::ReplacementEvent::Draw(_) => Role::DrawingPlayer,
+        ast::ReplacementEvent::Draw(_) => Role::Actor,
         ast::ReplacementEvent::Variant4(event)
             if event.event == ast::ReplacementEventVariant4Event::GainLife =>
         {
-            Role::ActingPlayer
+            Role::Actor
         }
         _ => return None,
     };
@@ -843,7 +813,7 @@ impl Walker<'_> {
             (self.trigger, &self.event_objects)
         };
         matches!(trigger, Some(ast::Trigger::Cast(_)))
-            && Self::subject_role(mentions) == Some(EventObjectRole::CastSpell)
+            && Self::subject_role(mentions) == Some(EventObjectRole::Subject)
     }
 
     pub(super) fn source_event_role(&self) -> Option<EventObjectRole> {

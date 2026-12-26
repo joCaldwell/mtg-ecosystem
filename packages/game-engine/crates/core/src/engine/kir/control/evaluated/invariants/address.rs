@@ -423,7 +423,7 @@ fn validate_ancestor_binding(
         | Node::Perform {
             actor,
             participant: Ref::Target { .. },
-            action: kir::KeywordAction::ManifestDread,
+            action: kir::EventAct::ManifestsDread,
             ..
         } => {
             // CR 701.62a: the actor is the player the action measured

@@ -27,7 +27,7 @@ import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
 import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../session/effects/priority-stops.ts';
 import { keepChoices, keepHand, keepLog, keepPasses, resumeRecording, takeCards, takeHand, takeLog, takePasses, type HeldPasses } from '../session/effects/kept-table.ts';
-import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadMats, saveMats, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards, loadResolutionSpeed, saveResolutionSpeed, loadGallery, saveGallery } from '../session/effects/table-display.ts';
+import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadMats, saveMats, loadRows, loadTextCards, loadCastsFolded, saveCastsFolded, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards, loadResolutionSpeed, saveResolutionSpeed, loadGallery, saveGallery } from '../session/effects/table-display.ts';
 import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
 import { turnOf, ZONE_NAMES } from '../presentation/live-log-drafts.ts';
 import { liveLogPanel, oracleCard } from '../presentation/live-log-panel.ts';
@@ -346,6 +346,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const [rows, setRows] = useState(() => loadRows(account));
   const [cardMarks, setCardMarks] = useState(() => loadCardMarks(account));
   const [textCards, setTextCards] = useState(() => loadTextCards(account));
+  const [castsFolded, setCastsFolded] = useState(() => loadCastsFolded(account));
   const [gallery, setGallery] = useState(() => galleryDisplay(loadGallery(account)));
   const [speed, setSpeed] = useState(() => loadResolutionSpeed(account));
   // Always pass rules: every game's, and this game's by its match id. A
@@ -629,6 +630,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     rows, onRowsChange: (next) => { setRows(next); saveRows(account, next); },
     cardMarks, onCardMarksChange: (next) => { setCardMarks(next); saveCardMarks(account, next); },
     textCards, onTextCardsChange: (next) => { setTextCards(next); saveTextCards(account, next); },
+    castsFolded, onCastsFoldedChange: (next) => { setCastsFolded(next); saveCastsFolded(account, next); },
     gallery, onGalleryChange: (next) => { setGallery(next); saveGallery(account, next); },
   } satisfies Partial<React.ComponentProps<typeof LivePlayTable>>;
   // A replay has no session actions, pass pilot, command binding or live draft.

@@ -32,10 +32,10 @@ fn grouped_damage_source_visions_and_guilty_conscience() {
         reject_forged(
             &g,
             |s| {
-                s["stack"][0]["kind"]["witness"]["members"][1]["witness"]["match_source"]["characteristics"]
+                s["stack"][0]["kind"]["deed"]["proof"]["together"][1]["what"]["seen"]["characteristics"]
                     ["power"] = "9".into()
             },
-            "inconsistent grouped damage source facts",
+            "snapshot trigger event witness invariant",
         );
 
         exec(&mut g, "recover; pass; play 5 t=0 pay=6,7,8,9 prio");

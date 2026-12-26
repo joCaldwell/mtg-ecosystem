@@ -121,7 +121,7 @@ impl<'a> Reader<'a> {
                 .get(member.unwrap_or(0) as usize)?
                 .current_object(),
             Ref::EventObject { role } => {
-                let (key, ..) = mtg_core::event_object_role_display(*role);
+                let (key, ..) = mtg_core::event_object_role_display(*role, None);
                 let mut named = entry.event_reads.iter().filter_map(|read| match read {
                     TriggerEventRead::Object { role, object, .. } if *role == key => Some(object),
                     _ => None,
@@ -150,7 +150,7 @@ impl<'a> Reader<'a> {
             PlayerExpr::Is {
                 who: Ref::EventPlayer { role },
             } => {
-                let (key, _) = mtg_core::event_player_role_display(*role);
+                let (key, _) = mtg_core::event_player_role_display(*role, None);
                 self.entry.event_reads.iter().find_map(|read| match read {
                     TriggerEventRead::Player { role, player, .. } if *role == key => {
                         Some(*player == viewer)

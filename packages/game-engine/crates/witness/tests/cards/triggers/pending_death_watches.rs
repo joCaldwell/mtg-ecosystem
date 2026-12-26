@@ -33,8 +33,8 @@ fn death_firing(g: &Game, source: u32, subject: ObjectId) {
             && e.controller == PlayerId(0)
             && matches!(&e.kind, StackKind::Triggered {
         ability: EffectiveTriggerAbility::Followup { .. },
-        witness: TriggerEventWitness::ZoneChange { change, .. }, ..
-    } if change.previous == subject && change.from == Zone::Battlefield && matches!(change.destination, Zone::Graveyard { .. }))
+        deed, ..
+    } if deed.is(mtg_contracts::kir::EventAct::Dies) && deed.subject() == Some(subject))
     );
     g.checked_recoverable();
 }
@@ -58,7 +58,7 @@ fn pending_death_watches_lifecycle_and_forgeries() {
     drive(&mut g, &[], triggered);
     death_firing(&g, 0, bears);
     assert_forged_watch_rejected(&g, |state| {
-        let change = state["stack"][0]["kind"]["witness"]["change"].as_object_mut();
+        let change = state["stack"][0]["kind"]["deed"]["moved"]["change"].as_object_mut();
         *change.unwrap().get_mut("successor").unwrap() = serde_json::to_value(bears).unwrap()
     });
     g = restore_snapshot(&g, &g.snapshot().unwrap());

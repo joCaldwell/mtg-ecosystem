@@ -1,5 +1,5 @@
 use super::*;
-use mtg_contracts::TurnWindow;
+use mtg_contracts::kir::EventAct;
 
 pub(super) fn activation(
     costs: &[ast::Cost],
@@ -132,8 +132,8 @@ pub(super) fn trigger(
     }
     let mut turn = match modifiers.during {
         None => None,
-        Some(ast::TurnOwner::Your) => Some(TurnWindow::Controller),
-        Some(ast::TurnOwner::EachOpponent) => Some(TurnWindow::Opponent),
+        Some(ast::TurnOwner::Your) => Some(PlayerExpr::you(Context::Triggered)),
+        Some(ast::TurnOwner::EachOpponent) => Some(PlayerExpr::opponents(Context::Triggered)),
         Some(_) => return Err(unsupported("compose.block", "trigger:window:during")),
     };
     let reject =
@@ -161,10 +161,7 @@ pub(super) fn trigger(
         .transpose()?;
     let mut ability = trigger_event(card, event, effects, condition, block, vars)?;
     let TriggerCondition::Event {
-        turn: window,
-        pattern,
-        match_if,
-        ..
+        pattern, match_if, ..
     } = &mut ability.condition
     else {
         return Err(invalid(
@@ -172,35 +169,41 @@ pub(super) fn trigger(
             "event trigger lowered without its event",
         ));
     };
-    if let (Some(TurnWindow::Opponent), EventPattern::StepBegins { active, .. }) =
-        (turn, &mut *pattern)
+    if modifiers.during == Some(ast::TurnOwner::EachOpponent)
+        && let EventPattern::Happens(step) = &mut *pattern
+        && step.act == EventAct::StepBegins
     {
-        if *active != PlayerExpr::EachPlayer {
+        if step.who != Some(PlayerExpr::EachPlayer) {
             return Err(unsupported("compose.block", "trigger:window:during:step"));
         }
-        *active = PlayerExpr::opponents(Context::Triggered);
-        turn = None;
+        step.who = turn.take();
     }
-    *window = turn;
+    if let Some(whose) = turn {
+        pattern.each_happening(&mut |one| {
+            one.when = Some(Box::new(kir::Happening::turn_of(whose.clone())));
+        });
+    }
     let Some((nth, per_player, cmp)) = occurrence else {
         return Ok(ability);
     };
     if match_if.is_some() {
         return Err(reject("event_gated"));
     }
-    let cast = matches!(pattern, EventPattern::Cast { .. });
-    let player = match pattern {
-        EventPattern::Cast { caster, .. } => Some(caster),
-        EventPattern::Draws { player }
-        | EventPattern::GainsLife { player }
-        | EventPattern::LosesLife { player }
-        | EventPattern::Discards { player, .. }
-        | EventPattern::KeywordAction {
-            subject: mtg_contracts::kir::ActionSubject::Player(player),
-            ..
-        } => Some(player),
-        _ => None,
-    };
+    let cast = pattern.is(EventAct::Casts);
+    let player = (pattern.happening())
+        .filter(|one| one.together.is_none())
+        .filter(|one| {
+            one.act.is_action()
+                || matches!(
+                    one.act,
+                    EventAct::Casts
+                        | EventAct::Draws
+                        | EventAct::GainsLife
+                        | EventAct::LosesLife
+                        | EventAct::Discards
+                )
+        })
+        .and_then(|one| one.who.as_ref());
     // "The Nth spell of a turn" includes every caster. Per-player
     // wording names the event player, even when a different seat observes.
     use kir::HistoryPlayer::{Any, Controller, EventPlayer, Opponents};
@@ -310,7 +313,7 @@ fn trigger_event(
         return Err(trigger_field("cast", "source_read"));
     }
     // CR 601.2h: this trigger's cast is another spell's, not its source's.
-    if matches!(pattern, EventPattern::Cast { .. })
+    if pattern.is(EventAct::Casts)
         && !pattern.casts_source()
         && crate::references::measures_own_cast()
     {
@@ -362,7 +365,6 @@ fn trigger_event(
         match_if,
         once_each_turn: false,
         action_once_each_turn: false,
-        turn: None,
     };
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     if let Some(pump) = object_effect {

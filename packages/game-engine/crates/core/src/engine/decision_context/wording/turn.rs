@@ -229,7 +229,7 @@ pub(super) fn describe(
                 ctx.detail = discard_reward(txn, task);
                 // A player action (e.g. Tempt) has no object binding.
                 if let Some(binding) = task.action_parent(txn).ok().flatten()
-                    && binding.action == mtg_contracts::kir::KeywordAction::Connive
+                    && binding.action == mtg_contracts::kir::EventAct::Connives
                 {
                     let id = binding.participant.object;
                     if txn.current(id).is_err() {

@@ -158,15 +158,15 @@ fn reduce_history<'a>(
         {
             push(*player, HistoryFact::Drew {});
         }
-        if let Some(Facet::KeywordAction {
+        if let Some(Facet::Did {
             player,
             action,
             completion,
-        }) = actual.facet(FacetKind::KeywordAction)
+        }) = actual.facet(FacetKind::Did)
         {
             push(
                 *player,
-                HistoryFact::KeywordAction {
+                HistoryFact::Did {
                     action: *action,
                     completion: completion.clone(),
                 },
@@ -179,8 +179,8 @@ fn reduce_history<'a>(
             ..
         }) = actual.facet(FacetKind::Damage)
         {
-            let source = txn.settled_damage_source(hit, resolving_source.as_deref())?;
-            let source = Box::new(source.as_deref().unwrap_or(&hit.source).into());
+            let source = txn.damage_dealer(hit, resolving_source.as_deref())?;
+            let source = Box::new((&source).into());
             let combat = *kind == DamageKind::Combat;
             let amount = hit.amount.clone();
             match hit.recipient {

@@ -75,7 +75,7 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
   // What a trigger saw starts its line with a capital; its own source, named already, is left out, and an amount is said.
   const saw = (object: string) => ({ ...twin(1), source: { ...twin(1).source, object }, event_reads: [{ kind: 'object' as const, label: 'It', object: 'copy-a', saw: 'saw {} enter' }, { kind: 'amount', amount: '3' }] });
   assert.deepEqual(['src', 'copy-a'].map((object) => candidateOption(replacement, labels, { ...words, candidates: [saw(object)] } as never, 0).detail), ['Amount: 3 · Saw Same label enter: Trigger', 'Amount: 3 · Trigger']);
-  const died = ['gone', 'copy-a'].map((object, i) => ({ kind: 'object' as const, label: 'Died', object, saw: 'saw {} die', role: ['died', 'zone_change_successor'][i] }));
+  const died = ['gone', 'copy-a'].map((object, i) => ({ kind: 'object' as const, label: 'Died', object, saw: 'saw {} die', role: ['subject', 'zone_change_successor'][i] }));
   const diedWas = (...was: (object | null)[]) => candidateOption(replacement, labels, { ...words, candidates: [{ ...twin(1), source: { ...twin(1).source, object: 'src' }, event_reads: died.map((read, i) => ({ ...read, was: was[i] })) }] } as never, 0).detail;
   // CR 608.2h: a creature that left goes by its last name and size, once, though the card it became is named or left too.
   const bear = (size: string) => ({ name: 'Bear', power: size, toughness: size });
