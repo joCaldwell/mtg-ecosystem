@@ -49,11 +49,11 @@ pub(super) fn grants<'a>(
     let mut held = apply(txn, object, own, pending)?;
     cache.get_or_init(|| {
         held.iter()
-            .filter_map(|(&id, rows)| {
+            .filter(|(_, rows)| {
                 rows.iter()
                     .any(|(k, _)| matches!(k, GrantKey::Borrowed { .. }))
-                    .then(|| (id, rows.iter().map(|r| r.0).collect()))
             })
+            .map(|(&id, rows)| (id, rows.iter().map(|r| r.0).collect()))
             .collect()
     });
     Ok(held.remove(&object).unwrap_or_default())

@@ -227,9 +227,9 @@ fn abilities_of_public_objects() {
                 record!(witness_only "4993e373-4b76-4582-a789-6a3123e7ca89"),
                 OOZE,
             ],
-            "any; 0B Necrotic Ooze; 1G Bane Alley Broker; 0H Island; 0B Island; 0B Swamp; libs Forest*12",
-            "act_grant 0; choice; pickc 2; settle; to_main 0; recover; chk seen 0,E=0; act_grant 0.1; pay 3,4; recover; settle",
-            "zone 2=H0",
+            "any; 0B Necrotic Ooze; 1G Bane Alley Broker*2; 0H Island; 0B Island; 0B Swamp; libs Forest*12",
+            "act_grant 0; choice; pickc 3; settle; to_main 0; recover; chk seen 0,E=0; act_grant 0.3; pay 4,5; settle; chk zone 3=E; to_main 0; act_grant 0.1; pay 4,5; recover; settle",
+            "zone 3=H0",
         ),
         (
             "CR 606.3: a borrowed loyalty activation uses the permanent’s turn allowance",
