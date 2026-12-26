@@ -7,6 +7,11 @@
 !packages/deck-builder/scripts/check-runtime.mjs
 !packages/game/scripts/check-sdk-runtime.mjs
 !packages/deck-builder/src/**
+!packages/oracle-parser/src/deck-limit.ts
+!packages/oracle-parser/src/lexer.ts
+!packages/oracle-parser/src/vocab.ts
+!packages/oracle-parser/src/parser/cursor.ts
+!packages/oracle-parser/src/printed/capture.ts
 !packages/multiverse/package.json
 !packages/multiverse/tsconfig.json
 !packages/multiverse/vite.config.ts

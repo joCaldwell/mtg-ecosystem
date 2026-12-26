@@ -29,6 +29,8 @@ FROM dependencies AS build
 COPY tsconfig.base.json ./
 COPY packages/game-engine/crates/contracts/formats.json packages/game-engine/crates/contracts/formats.json
 COPY packages/deck-builder/src packages/deck-builder/src
+# The build context includes just the shared deck-limit reader and its runtime imports.
+COPY packages/oracle-parser/src packages/oracle-parser/src
 COPY packages/multiverse/web packages/multiverse/web
 COPY packages/multiverse/tsconfig.json packages/multiverse/vite.config.ts packages/multiverse/
 COPY packages/game-ui/src packages/game-ui/src
@@ -69,6 +71,11 @@ COPY --from=production-dependencies /app/package.json ./package.json
 COPY --from=build /app/packages/deck-builder/package.json ./packages/deck-builder/package.json
 COPY --from=build /app/packages/game-engine/crates/contracts/formats.json ./packages/game-engine/crates/contracts/formats.json
 COPY --from=build /app/packages/deck-builder/src ./packages/deck-builder/src
+COPY --from=build /app/packages/oracle-parser/src/deck-limit.ts ./packages/oracle-parser/src/deck-limit.ts
+COPY --from=build /app/packages/oracle-parser/src/lexer.ts ./packages/oracle-parser/src/lexer.ts
+COPY --from=build /app/packages/oracle-parser/src/vocab.ts ./packages/oracle-parser/src/vocab.ts
+COPY --from=build /app/packages/oracle-parser/src/parser/cursor.ts ./packages/oracle-parser/src/parser/cursor.ts
+COPY --from=build /app/packages/oracle-parser/src/printed/capture.ts ./packages/oracle-parser/src/printed/capture.ts
 COPY --from=build /app/packages/deck-builder/runtime-imports.json ./packages/deck-builder/runtime-imports.json
 COPY --from=build /app/packages/multiverse/package.json ./packages/multiverse/package.json
 COPY --from=build /app/packages/multiverse/src ./packages/multiverse/src
