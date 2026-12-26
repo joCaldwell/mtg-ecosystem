@@ -98,8 +98,6 @@ export interface PlayTableProps {
   revealNotice?: { reveal: PlayReveal; onDone: (id: number) => void } | null | undefined;
   /** What other players cast, listed beside the hand. */
   casts?: PlayCasts | null | undefined;
-  /** The viewer puts that list away. */
-  onCastsDismiss?: (() => void) | undefined;
   /** A right-click on empty table space (not a card, pile, seat or
    * control): the host opens its table menu at the pointer. */
   onTableMenu?: ((x: number, y: number) => void) | undefined;
@@ -129,7 +127,7 @@ export interface PlayStage {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, choosing = false, alternate = false, renderText,
-  label = 'Table', stackSlot, stackOrder, stackAction, stackDots, stackFlight = 320, answering = false, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, panorama, focus, onFocusChange, keepFocus = false, highlight, rollNotice, revealNotice, casts, onCastsDismiss, onTableMenu, stage: given_stage = null }: PlayTableProps) {
+  label = 'Table', stackSlot, stackOrder, stackAction, stackDots, stackFlight = 320, answering = false, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, panorama, focus, onFocusChange, keepFocus = false, highlight, rollNotice, revealNotice, casts, onTableMenu, stage: given_stage = null }: PlayTableProps) {
   const root = useRef<HTMLDivElement>(null), stageRef = useRef<HTMLDivElement>(null), listedRef = useRef<PlayZone | null>(null);
   const [draggedSeat, setDraggedSeat] = useState<string | null>(null);
   const [peek, setPeek] = useState<StackPeek | null>(null);
@@ -274,7 +272,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
             rollAnchor={rollAnchor} rollSeat={rollSeat} landedDiceId={landedDiceId} setLandedDiceId={setLandedDiceId}
             rollAnnouncement={rollAnnouncement} announceRoll={announceRoll} setRevealRoom={setRevealRoom} />
         </TableLookContext.Provider>
-        {casts && !opening && <PlayCastsView casts={casts} layout={layout} onDismiss={onCastsDismiss} />}
+        {casts && !opening && <PlayCastsView casts={casts} layout={layout} />}
         {stage && <div className={styles.veil} aria-hidden="true" />}
         {stage && <div ref={stageRef} className={styles.stage} data-open={stage.open || undefined} data-from={origin ? '' : undefined} inert={!stage.open} aria-hidden={!stage.open || undefined}
           style={stageBox ?? { opacity: 0 }}>{stage.content}</div>}

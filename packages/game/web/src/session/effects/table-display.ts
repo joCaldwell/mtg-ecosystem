@@ -75,6 +75,13 @@ export function loadTextCards(account: string | undefined, storage: DisplayStora
 export function saveTextCards(account: string | undefined, on: boolean, storage: DisplayStorage | undefined = browserStorage()): void {
   save(account && `${TEXT_CARDS_KEY}:${account}`, on ? 'text' : 'images', storage);
 }
+/** The list of others' actions folded to its title line: open by default. */
+export function loadCastsFolded(account: string | undefined): boolean {
+  return load(account && `multiverse.game.casts:${account}`, browserStorage()) === 'folded';
+}
+export function saveCastsFolded(account: string | undefined, folded: boolean): void {
+  save(account && `multiverse.game.casts:${account}`, folded ? 'folded' : 'open', browserStorage());
+}
 /** The Gallery's grid or list and card size as stored, for game-ui's
  * `galleryDisplay` to read; null when absent or unreadable. */
 export function loadGallery(account: string | undefined, storage: DisplayStorage | undefined = browserStorage()): unknown {

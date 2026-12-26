@@ -427,15 +427,15 @@ test('the bots\' turns show once and in order: each cast on the stack, then the 
   assert.deepEqual(listed(trail), []);
   // An own turn without an action ends the list too, in a replay as well; an answer on another's turn does not.
   const rounds = story([view(theirs)], [on('old')], [view(theirs), ended('old')], [view({ turn_owner: 0 })], [view({ ...theirs, turn: 6 })], [on('new', { turn: 6 })], [view({ ...theirs, turn: 6 }), ended('new')]);
-  const names = (upTo: number) => [listed(rounds.slice(0, upTo + 1)), replayCasts(rounds, upTo, [2, 5], -1, castCards).groups.map((g) => [g.name, ...g.casts.map((c) => `${c.name} ${c.count} resolved`)])];
+  const names = (upTo: number) => [listed(rounds.slice(0, upTo + 1)), replayCasts(rounds, upTo, [2, 5], castCards).groups.map((g) => [g.name, ...g.casts.map((c) => `${c.name} ${c.count} resolved`)])];
   assert.deepEqual([names(3), names(6)], [[[['Seat 2', 'old 1 resolved']], [['Seat 2', 'old 1 resolved']]], [[['Seat 2', 'new 1 resolved']], [['Seat 2', 'new 1 resolved']]]]);
   // A pass in the own upkeep keeps it (CR 503).
   const upkeep = story([view(theirs)], [on('old')], [view(theirs), ended('old')], [view({ turn_owner: 0, step: 'upkeep' })], [view({ turn_owner: 0 })]);
-  assert.deepEqual(replayCasts(upkeep, 4, [3], -1, castCards).groups.map((g) => g.name), ['Seat 2']);
+  assert.deepEqual(replayCasts(upkeep, 4, [3], castCards).groups.map((g) => g.name), ['Seat 2']);
   const late = { ...theirs, round: 2, turn: 6, players: out };
   const replay = story([view({ players: out })], [view({ ...late, stack: on('last').stack })], [view(late), ended('last', failed('countered'))]);
-  assert.equal(replayCasts(replay, 2, [], -1, castCards).groups[0]?.casts[0]?.failed, 'countered');
-  const earlier = replayCasts(replay, 1, [], -1, castCards).groups[0]?.casts[0];
+  assert.equal(replayCasts(replay, 2, [], castCards).groups[0]?.casts[0]?.failed, 'countered');
+  const earlier = replayCasts(replay, 1, [], castCards).groups[0]?.casts[0];
   assert.deepEqual([earlier?.name, earlier?.failed], ['last', null]);
   // A skip goes to the attack on you, also one still to come, and shows no cast on the way.
   const pacing = { now: 0, speed: 'normal' as const }, kinds = (from: Playback) => shows(from).map(({ kind }) => kind), early = skip(advance(live(trail[0]), trail.slice(0, 3), pacing), pacing);

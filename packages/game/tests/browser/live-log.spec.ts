@@ -179,14 +179,7 @@ test('a round of bot spells stands on the stack one by one, and is listed until 
   const { publish, last } = await host(page);
   await expect(page.getByText('Round 3', { exact: false }).first()).toBeVisible();
   const list = page.getByRole('region', { name: 'Actions since your last turn' });
-  // What the game's start listed goes with a click.
-  await list.getByRole('button').first().click();
-  await expect(list).toHaveCount(0);
   const act = (edit: (next: Observation) => void, ...events: Step['events']) => { const next = structuredClone(last().observation); edit(next); publish(next, events); };
-  for (const [card, handle, result] of [['g-j2', 'one', 'resolved'], ['g-i2', 'two', 'resolved'], ['g-y2', 'three', 'countered']] as const) {
-    act(({ view }) => { view.active = view.turn_owner = 1; cast(view, card, handle, 1); }, { kind: 'pushed', handle, controller: 1, spell: handle });
-    act(({ view }) => resolve(view, handle, `${handle}-done`), { kind: 'departed', handle, outcome: result === 'countered' ? { result, by: 'x' } : { result }, destination: { zone: 'battlefield' }, successor: `${handle}-done` });
-  }
   const ask = (token: string, owner: number) => act((next) => {
     next.view.priority = 0;
     next.view.active = next.view.turn_owner = owner;
@@ -194,15 +187,31 @@ test('a round of bot spells stands on the stack one by one, and is listed until 
       shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0], min: 1, max: 1, repeat: false }], rules: [] } };
     next.decision_context = { name: 'Test', prompt: 'Choose', candidates: [{ text: 'pass', verb: 'Choose' }] } as never;
   });
-  ask('asked', 1);
   const pass = page.getByRole('button', { name: 'Pass', exact: true });
+  // A click leaves the list; what the game's start listed goes with the first action of the own turn.
+  await list.getByRole('group').getByRole('button').first().click();
+  ask('first', 0);
+  await pass.click();
+  await expect(list).toHaveCount(0);
+  act((next) => { next.decision = null; next.decision_context = null; });
+  for (const [card, handle, result] of [['g-j2', 'one', 'resolved'], ['g-i2', 'two', 'resolved'], ['g-y2', 'three', 'countered']] as const) {
+    act(({ view }) => { view.active = view.turn_owner = 1; cast(view, card, handle, 1); }, { kind: 'pushed', handle, controller: 1, spell: handle });
+    act(({ view }) => resolve(view, handle, `${handle}-done`), { kind: 'departed', handle, outcome: result === 'countered' ? { result, by: 'x' } : { result }, destination: { zone: 'battlefield' }, successor: `${handle}-done` });
+  }
+  ask('asked', 1);
   // Each stands on the stack as its line joins the list, though the next step already resolved it. No question meanwhile.
   const stack = page.getByRole('button', { name: /^Stack, / });
   await expect(stack).toHaveAccessibleName(/^Stack, 1 object: Isamaru/);
   await expect(list.getByRole('button', { name: 'Isamaru, Hound of Konda', exact: true })).toBeVisible();
+  // Folded, it counts what still comes and stays folded.
+  const title = list.getByRole('button', { name: /^Since your turn/ });
   await expect(pass).toHaveCount(0);
+  await title.click();
   await expect(pass).toBeVisible();
   await expect(stack).toHaveAccessibleName('Stack, empty');
+  await expect(title).toHaveAccessibleName('Since your turn 3');
+  await expect(list.getByRole('button')).toHaveCount(1);
+  await title.click();
   await expect(list.getByRole('group', { name: 'Seat 2' }).getByRole('button')).toHaveCount(2);
   await expect(list.getByRole('button', { name: 'Isamaru, Hound of Konda, ×2' })).toBeVisible();
   await list.getByRole('button', { name: 'Yargle and Multani, Countered' }).focus();
@@ -210,9 +219,9 @@ test('a round of bot spells stands on the stack one by one, and is listed until 
   // A pass on a bot's turn keeps it, one on your own turn puts it away.
   await pass.click();
   await expect(pass).toHaveCount(0);
-  await expect(list.getByRole('button')).toHaveCount(2);
+  await expect(list.getByRole('group').getByRole('button')).toHaveCount(2);
   ask('own', 0);
-  await expect(list.getByRole('button')).toHaveCount(2);
+  await expect(list.getByRole('group').getByRole('button')).toHaveCount(2);
   await pass.click();
   await expect(list).toHaveCount(0);
 });
