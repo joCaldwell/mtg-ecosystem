@@ -181,6 +181,7 @@ export class Recording {
   private trimmed = false;
   /** Index up to which quiet steps have already been scanned/thinned. */
   private thinnedTo = 1;
+  pendingChoice: { commandId: string; token: string; summary: string | null } | null = null;
   private choices = new Map<string, string | undefined>();
   private checkpoints = new Map<string, LiveLog>();
   private revision = 0;
@@ -214,7 +215,7 @@ export class Recording {
     return total > MAX_REPLAY_WEIGHT;
   }
 
-  private thinQuiet(pendingToken?: string) {
+  private thinQuiet() {
     if (this.steps.length <= 2 || !this.overBudget()) return;
     const start = Math.max(1, Math.min(this.thinnedTo, this.steps.length - 1));
     const lastIndex = this.steps.length - 1;
@@ -226,7 +227,7 @@ export class Recording {
       const step = this.steps[i]!;
       const prev = kept[kept.length - 1]!;
       const token = step.observation.decision?.token;
-      const pending = token !== undefined && token === pendingToken;
+      const pending = token !== undefined && token === this.pendingChoice?.token;
       const keepChoice = pending || (token !== undefined && this.choices.has(token));
       if (!this.overBudget()) {
         nextScan = kept.length;
@@ -249,7 +250,7 @@ export class Recording {
     }
   }
 
-  append(trail: readonly LogStep[], pendingToken?: string) {
+  append(trail: readonly LogStep[]) {
     const last = this.steps.at(-1);
     if (last && last.cursor === trail.at(-1)?.cursor) return;
     let added = false;
@@ -259,7 +260,7 @@ export class Recording {
       // may still be awaiting confirmation when its successor arrives.
       const prior = this.steps.at(-2), tail = this.steps.at(-1);
       const token = tail?.observation.decision?.token;
-      if (prior && tail && (!token || (token !== pendingToken && !this.choices.has(token))) && quietStep(prior, tail)) {
+      if (prior && tail && (!token || (token !== this.pendingChoice?.token && !this.choices.has(token))) && quietStep(prior, tail)) {
         this.release(this.steps.pop()!);
       }
       const { observation } = step, { view } = observation;
@@ -273,7 +274,7 @@ export class Recording {
       this.weight += cost(step);
       added = true;
     }
-    if (this.steps.length > 2 && this.overBudget()) this.thinQuiet(pendingToken);
+    if (this.steps.length > 2 && this.overBudget()) this.thinQuiet();
     while (this.steps.length > 1 && this.overBudget()) {
       const removed = this.steps.shift()!;
       this.trimmed = true;
@@ -288,7 +289,7 @@ export class Recording {
   /** Merge restored/backfilled earlier steps and choices into an active recording
    * without losing steps or decisions already observed since mount. When a cursor
    * appears in both, prefer the copy that carries `events` (bridging a resume). */
-  merge(earlier: readonly LogStep[], choices: readonly (readonly [string, string | null])[], partial: boolean, pendingToken?: string): boolean {
+  merge(earlier: readonly LogStep[], choices: readonly (readonly [string, string | null])[], partial: boolean): boolean {
     if (!earlier.length && !choices.length && !partial) return false;
     const byCursor = new Map<bigint, LogStep>();
     for (const step of earlier) byCursor.set(BigInt(step.cursor), step);
@@ -326,29 +327,34 @@ export class Recording {
     this.trimmed = false;
     this.thinnedTo = 1;
     this.checkpoints.clear();
-    this.append(merged, pendingToken);
+    this.append(merged);
     this.trimmed ||= wasTrimmed;
     return true;
   }
 
   /** Once ring backfill proves every entry through `cursor` arrived without eviction,
    * a resumed step at a non-view cursor (e.g. lifecycle hand-over) has no missing plays. */
-  resolveGap(cursor: string, pendingToken?: string): boolean {
+  resolveGap(cursor: string): boolean {
     const step = this.steps.find(s => s.cursor === cursor);
     if (!step || step.events !== undefined) return false;
-    return this.merge([{ ...step, events: [] }], [], false, pendingToken);
+    return this.merge([{ ...step, events: [] }], [], false);
   }
 
-  /** Remember only the visible summary of a consumed choice, never raw answers. */
-  mark(observation: Observation, answer: Answer, prints: Printings): boolean {
+  /** Keep just the visible caption until this exact command is consumed, even across a reload. */
+  submitChoice(commandId: string, observation: Observation, answer: Answer, prints: Printings) {
     const decision = observation.decision;
     if (!decision || decision.shape.shape === 'pay' || paymentReasons.has(decision.reason.reason)
-      || answer.answer === 'pay' || answer.answer === 'back' || answer.answer === 'cancel') return false;
-    const summary = summarizeDecision(observation, answer, prints)?.trim().slice(0, MAX_CHOICE_SUMMARY_CHARS) || undefined;
-    if (this.choices.has(decision.token) && this.choices.get(decision.token) === summary) return false;
-    this.choices.set(decision.token, summary);
+      || answer.answer === 'pay' || answer.answer === 'back' || answer.answer === 'cancel') return;
+    const summary = summarizeDecision(observation, answer, prints)?.trim().slice(0, MAX_CHOICE_SUMMARY_CHARS) || null;
+    this.pendingChoice = { commandId, token: decision.token, summary };
+  }
+
+  settleChoice(consumedId: string | null) {
+    const pending = this.pendingChoice;
+    this.pendingChoice = null;
+    if (!pending || pending.commandId !== consumedId) return;
+    this.choices.set(pending.token, pending.summary ?? undefined);
     this.revision++;
-    return true;
   }
 
   /** Pack this recording into a viewer-only, object-pooled payload for server storage.

@@ -12,7 +12,7 @@ import { outWords } from '../web/src/presentation/out-words.ts';
 import { liveLogPanel, voteProgress } from '../web/src/presentation/live-log-panel.ts';
 import { Recording, unpackReplay } from '../web/src/presentation/replay.ts';
 import { observeLog, restoreSeatEntries, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
-import { keepLog, takeLog } from '../web/src/session/effects/kept-table.ts';
+import { keepChoices, keepLog, takeChoices, takeLog } from '../web/src/session/effects/kept-table.ts';
 import opening from './current-opening.ts';
 
 // Synthetic structural samples: handles, Oracle ids and names are placeholders,
@@ -75,6 +75,19 @@ test('a reload keeps the lines this tab read, and the log goes on', () => {
     const held = view({ objects: [card('h', 'land', hand())] }), played = view({ lands: 1, objects: [card('l', 'land', field)] });
     const before = read(held, played);
     keepLog(before, []);
+    const [start, next, resume] = steps(held, played, view());
+    const choice = { ...next!.observation, decision: { ...next!.observation.decision!, token: 'next' } };
+    const replay = new Recording(), prints = printedCards(metadata);
+    replay.submitChoice('first', start!.observation, { answer: 'pick', picks: [[0]] }, prints);
+    replay.settleChoice('first');
+    replay.submitChoice('second', choice, { answer: 'pick', picks: [[1]] }, prints);
+    keepChoices('match', replay);
+    const restored = takeChoices('match');
+    restored.append([{ ...resume!, observation: { ...resume!.observation, decision: null } }]);
+    restored.settleChoice('second');
+    restored.merge([start!, { ...next!, observation: choice }], [], false);
+    const { decisions, summaries } = restored.timeline();
+    assert.deepEqual(decisions.map(i => summaries.get(i)), choice.decision_context!.candidates!.slice(0, 2).map(c => c.text));
     const after = observeLog(takeLog('match'), 'match', steps(played, view({ lands: 1, objects: [card('l', 'land', field)], players: [seat(0, { life: '38' }), seat(1)] })));
     assert.ok(lines(before).length);
     assert.deepEqual(lines(after), [...lines(before), 'You: Lost 2 life (38)']);
@@ -1047,8 +1060,10 @@ test('replay marks confirmed choices once and skips cancelled answers', () => {
   const replay = new Recording();
   replay.append([a!, b!, { ...c!, observation: cancelled }]);
   const prints = printedCards(metadata);
-  replay.mark(a!.observation, { answer: 'pick', picks: [[0]] }, prints);
-  replay.mark(cancelled, { answer: 'cancel' }, prints);
+  replay.submitChoice('pick', a!.observation, { answer: 'pick', picks: [[0]] }, prints);
+  replay.settleChoice('pick');
+  replay.submitChoice('cancel', cancelled, { answer: 'cancel' }, prints);
+  replay.settleChoice('cancel');
   const { decisions, summaries } = replay.timeline();
   assert.deepEqual(decisions, [1]);
   assert.equal(summaries.get(1), a!.observation.decision_context!.candidates![0]!.text);
