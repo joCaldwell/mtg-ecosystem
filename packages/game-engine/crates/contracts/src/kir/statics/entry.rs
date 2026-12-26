@@ -86,7 +86,7 @@ fn entry_choice_valid(
         // One value the game can list or count.
         ChoiceDomain::Value { kind }
             if kind.offers()
-                && !matches!(kind, ValueDomain::CounterKind)
+                && !matches!(kind, ValueDomain::CounterKind { .. })
                 && !matches!(kind, ValueDomain::Colors { maximum, .. } if *maximum != 1) => {}
         domain @ ChoiceDomain::Players { players, .. }
             if domain.answer() == Some(RefKind::Player)

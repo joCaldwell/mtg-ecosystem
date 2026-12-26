@@ -66,3 +66,47 @@ fn predefined_and_recipe_tokens() {
         ),
     ]);
 }
+
+/// CR 701.71a, 306.5b-c, 606.3, 704.5i: the token has no loyalty of its own,
+/// and is a planeswalker like any other once it has counters.
+#[test]
+fn an_empowered_jace() {
+    const OCULUS: &str = record!("aa9547b3-e4e4-4557-9dd1-3aa9a7cb9937");
+    run_cases(&[
+        (
+            "its loyalty abilities work once a turn, and a save keeps it",
+            &[OCULUS],
+            "any; 0H Mindseeker Oculus; 0B Island*3; libs Island*9",
+            "play 0 pay=1..=3 check; chk tok 0:Jace Token=1; chk ctr T0:loyalty=4; use T0.1 check; restore; chk hand 0=1; chk ctr T0:loyalty=1; chk can_act T0.0=n; to_main 1; to_main 0; chk can_act T0.1=n; act T0.0; to_choice; pick 0; settle",
+            "tok 0=0; gy 0=1",
+        ),
+        (
+            "a Jace card is no token, and the next time adds to the one there",
+            &[OCULUS, super::super::planeswalker::JACE],
+            "any; 0H Mindseeker Oculus*2; 0B Jace Beleren; 0B Island*6; libs Island*9",
+            "play 0 pay=3..=5 check; play 1 pay=6..=8 check",
+            "tok 0=1; ctr T0:loyalty=8; ctr 2:loyalty=3",
+        ),
+        (
+            "of two made at once, the one not chosen has no loyalty",
+            &[OCULUS, record!("84dc94b2-95fb-4d53-aaa2-191cb645639f")],
+            "any; 0H Mindseeker Oculus; 0B Parallel Lives; 0B Island*3; libs Island*9",
+            "play 0 pay=2..=4 prio; to_choice; pick 0; settle",
+            "tok 0=1; ctr T0:loyalty=4",
+        ),
+        (
+            "empowered by zero",
+            &[record!("d0372cde-bf30-4a1b-93bb-9ff4ac1c116d")],
+            "any; 0H Overwrite the Multiverse; 0B Swamp*6",
+            "play 0 pay=1..=6 check",
+            "tok 0=0; zone 0=G0",
+        ),
+        (
+            "CR 113.10a: a loyalty ability it is given is one more to choose from",
+            &[record!("68d3f547-674a-4d8a-b02f-01bc2f161916")],
+            "any; 0H Way of the Pyromancer; 0B Mountain*2; libs Island*9",
+            "play 0 pay=1,2 check; act_grant T0; restore; settle_stack; chk can_act T0.0=n",
+            "ctr T0:loyalty=3; mana 0=R:1",
+        ),
+    ]);
+}

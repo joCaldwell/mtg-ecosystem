@@ -89,6 +89,7 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         Atom::Power { value, .. }
         | Atom::Toughness { value, .. }
         | Atom::ManaValue { value, .. } => amount_names(value, named),
+        Atom::Related { source, .. } => source.as_ref() == Some(&named),
         Atom::Is { object } | Atom::IsNot { object } | Atom::AttachedTo { host: object } => {
             *object == named
         }
@@ -131,11 +132,11 @@ fn amount_names(amount: &Amount, named: Ref) -> bool {
     match amount {
         Amount::Var { of }
         | Amount::StatOf { object: of, .. }
-        | Amount::CountersOn { object: of, .. }
         | Amount::BlockersOf { object: of, .. } => *of == named,
         Amount::Count { set }
         | Amount::Distinct { set, .. }
         | Amount::MostAlike { set, .. }
+        | Amount::CountersOn { on: set, .. }
         | Amount::Total { set, .. } => set_names(set, named),
         // CR 608.2h: the set read and the value read of each member.
         Amount::Greatest { over, of, .. } | Amount::Least { over, of, .. } => {

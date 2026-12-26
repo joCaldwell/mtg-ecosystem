@@ -71,7 +71,7 @@ pub use catalog::{
 };
 pub(crate) use catalog::{UniqueJson, UniqueJsonVisitor};
 pub use characteristics::{
-    BeginningStep, CardKind, Characteristics, Chooser, Color, CreatureRestriction, Duration,
+    BeginningStep, CardKind, Characteristics, Color, CreatureRestriction, Duration,
     EvaluationStage, FunctioningZone, ManaCost, ManaPart, PickFate, QuantityModification,
     SpendOnly, TapStatus, basic_land_color, unsupported_rules_subtype, x_part,
 };
@@ -105,15 +105,15 @@ pub use quantity::Quantity;
 pub use remembered::{RememberedFact, names_spent_mana_of_casts, spent_mana_read};
 pub(crate) use spell::modal_programs;
 pub use spell::{
-    ConditionalModeCount, ModalCountCondition, ModalSpell, ModeChooser, ModeCost, SpellProgram,
-    SpellResolution, SpellTiming, Unchosen,
+    ConditionalModeCount, ModalCountCondition, ModalSpell, ModeCost, SpellProgram, SpellResolution,
+    SpellTiming, Unchosen,
 };
 pub use spent_mana::{SpentGoal, SpentMeasure, SpentRead, SpentReader, spent_reads};
 pub use strict_io::{
     BUFFER as STRICT_IO_BUFFER, JsonByteProof, strict_read_seekable,
     strict_read_seekable_for_build, strict_read_seekable_verified,
 };
-pub use targets::{Compared, TargetNumber, TargetRoute, TargetSpec, TargetZones, Together};
+pub use targets::{Compared, Picker, TargetNumber, TargetRoute, TargetSpec, TargetZones, Together};
 pub use typed_land_search::BasicLandType;
 
 pub(crate) use kir::{Context, PlayerExpr, Verb};

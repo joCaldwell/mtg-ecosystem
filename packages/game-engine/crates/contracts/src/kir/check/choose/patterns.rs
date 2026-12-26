@@ -21,7 +21,7 @@ impl Node {
         match self {
             Node::Choose {
                 var,
-                chooser: ChoiceBy::Decision { .. },
+                chooser: ChoiceBy::Decision { .. } | ChoiceBy::Random { .. },
                 domain:
                     ChoiceDomain::Players {
                         minimum, maximum, ..
@@ -57,6 +57,7 @@ impl Node {
                 labels: _,
                 // Its characteristics are fixed (`TokenRecipe::validate`).
                 back: _,
+                loyalty: _,
             }) = token
             else {
                 return false;

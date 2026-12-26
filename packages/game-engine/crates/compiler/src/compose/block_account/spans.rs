@@ -24,19 +24,23 @@ fn dice_table(
     ))
 }
 
-/// A row's printed results ("1—9", "20", "15+") are exactly its range.
+/// A row's printed results ("1—9", "20", "15+", "9 or less") are exactly its
+/// range.
 fn printed_dice_range(printed: &str, range: &ast::DiceRange) -> bool {
     let number = |text: &str| text.parse::<i64>().ok();
     match range {
         ast::DiceRange::Exact(exact) => number(printed) == Some(exact.value),
-        ast::DiceRange::Closed(closed) => printed.split_once('—').is_some_and(|(low, high)| {
-            number(low) == Some(closed.minimum) && number(high) == Some(closed.maximum)
-        }),
+        ast::DiceRange::Closed(closed) => {
+            printed.split_once(['—', '-']).is_some_and(|(low, high)| {
+                number(low) == Some(closed.minimum) && number(high) == Some(closed.maximum)
+            })
+        }
         ast::DiceRange::Variant2(open) => {
-            open.range == ast::DiceRangeVariant2Range::AtLeast
-                && printed
-                    .strip_suffix('+')
-                    .is_some_and(|low| number(low) == Some(open.value))
+            let bound = match open.range {
+                ast::DiceRangeVariant2Range::AtLeast => printed.strip_suffix('+'),
+                ast::DiceRangeVariant2Range::AtMost => printed.strip_suffix(" or less"),
+            };
+            bound.and_then(number) == Some(open.value)
         }
         ast::DiceRange::AnyOf(_) => false,
     }
@@ -333,28 +337,43 @@ pub(super) fn spans(
     if let Some((roll, pointer, rows)) = fields.block.effects.and_then(dice_table)
         && !options.is_empty()
     {
-        // CR 706.3a: one printed "<results> | <instruction>" line per row;
+        // CR 706.3a: one printed "<results> | <instruction>" line per row,
+        // or "<results> — <instruction>", its label before the instruction;
         // the results are the roll's table, checked here, and the
-        // instruction the row's one sentence.
-        if options.len() != rows.len() || rows.iter().any(|row| row.effects.len() != 1) {
+        // instruction all of the row's sentences.
+        if options.len() != rows.len() || rows.iter().any(|row| row.effects.is_empty()) {
             return Err(no("spans:table"));
         }
         let mut base = header.len() + 1;
         for (index, (line, row)) in options.iter().zip(rows).enumerate() {
-            let (range, body) = line.split_once(" | ").ok_or_else(|| no("spans:table"))?;
+            let (range, body) = line
+                .split_once(" | ")
+                .or_else(|| line.split_once(" — "))
+                .ok_or_else(|| no("spans:table"))?;
+            let labelled = (row.label.as_deref()).is_none_or(|label| {
+                (body.strip_prefix(label)).is_some_and(|b| b.starts_with(" — "))
+            });
+            if !labelled {
+                return Err(no("spans:table"));
+            }
+            let separator = line.len() - range.len() - body.len();
             if !printed_dice_range(range, &row.range) {
                 return Err(no("spans:table-range"));
             }
             add(
                 base,
-                base + range.len() + " |".len(),
+                base + range.len() + separator - 1,
                 Owner::Fields(vec![roll.clone()]),
             );
-            let start = base + range.len() + " | ".len();
+            let start = base + range.len() + separator;
             add(
                 start,
                 start + body.trim_end().len(),
-                Owner::Fields(vec![format!("{pointer}/{index}/effects/0")]),
+                Owner::Fields(
+                    (0..row.effects.len())
+                        .map(|sentence| format!("{pointer}/{index}/effects/{sentence}"))
+                        .collect(),
+                ),
             );
             base += line.len() + 1;
         }

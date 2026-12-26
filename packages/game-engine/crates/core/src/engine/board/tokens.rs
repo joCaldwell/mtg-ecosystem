@@ -319,6 +319,7 @@ impl Facts<'_> {
             colors: token.colors.clone(),
             power: size(&token.power),
             toughness: size(&token.toughness),
+            loyalty: None,
             enchant: None,
             abilities: PrintedAbilities::of_keywords(self.keywords.iter().copied()),
             labels: None,

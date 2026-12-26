@@ -36,8 +36,17 @@ pub(super) fn lower(
     else {
         return Err(step("for_each", "conditional_body"));
     };
-    let [body] = steps.as_slice() else {
-        return Err(step("for_each", "instructions"));
+    let body = match (steps.as_slice(), each) {
+        ([body], _) => body,
+        (_, ast::ConditionTargetsTarget::PlayerRef(who)) => {
+            let players = cx.doer(who)?;
+            let picks = match crate::references::player_path(who) {
+                Some(path) => target_group::per_player(cx, &path, &players, steps)?,
+                None => None,
+            };
+            return picks.ok_or_else(|| step("for_each", "instructions"));
+        }
+        _ => return Err(step("for_each", "instructions")),
     };
     let object = match each {
         ast::ConditionTargetsTarget::PlayerRef(who) => return player_body(cx, who, body),
@@ -239,6 +248,36 @@ pub(super) fn by_member(e: &ast::EffectForEach) -> Option<&ast::ObjectRef> {
     (matches!(**each, ast::ObjectRef::Each(_)) && !at_once).then_some(each)
 }
 
+/// Lowers the sentences an instruction holds at `at`, each with its own "if",
+/// "unless" and "you may", and says where they start.
+pub(super) fn controlled(
+    program: &mut SpellProgram,
+    slots: &mut BTreeMap<String, u32>,
+    (vars, context): (&compose::vars::VarIds<'_>, Context),
+    effects: &[ast::Sentence],
+    at: &str,
+    lower: impl Fn(
+        &mut SpellProgram,
+        &mut BTreeMap<String, u32>,
+        &[ast::Sentence],
+    ) -> Result<(), Failure>,
+) -> Result<usize, Failure> {
+    use crate::compose::control;
+    let (resolution, index, typed) = (vars.block).ok_or_else(|| step("for_each", "block"))?;
+    let peeled = control::peel_at(effects, at)?;
+    let site = control::Site {
+        resolution,
+        index,
+        typed,
+        context,
+        optional_sentence: false,
+        vars,
+        trigger: None,
+        targets: &[],
+    };
+    crate::compose::lower_controlled(program, slots, &peeled, &site, lower)
+}
+
 /// CR 608.2c, 608.2f: "for each [object], [sentences]", performed for one
 /// object after the other. The body keeps its own "unless" and "you may".
 pub(super) fn members(
@@ -251,24 +290,19 @@ pub(super) fn members(
         &[ast::Sentence],
     ) -> Result<(), Failure>,
 ) -> Result<Instruction, Failure> {
-    use crate::compose::control;
     let path = crate::references::path(each).ok_or_else(|| step("for_each", "member_reference"))?;
     let step_path = path.strip_suffix("/each").expect("a loop's objects");
-    let (resolution, index, typed) = (cx.vars.block).ok_or_else(|| step("for_each", "block"))?;
     let set = referent::board_set(cx, each)?;
     let member = cx.vars.bind_named(&path);
-    let peeled = control::peel_at(effects, step_path)?;
-    let site = control::Site {
-        resolution,
-        index,
-        typed,
-        context: cx.context,
-        optional_sentence: false,
-        vars: cx.vars,
-        trigger: None,
-        targets: &[],
-    };
-    let from = crate::compose::lower_controlled(cx.program, cx.slots, &peeled, &site, lower)?;
+    let (vars, context) = (cx.vars, cx.context);
+    let from = controlled(
+        cx.program,
+        cx.slots,
+        (vars, context),
+        effects,
+        step_path,
+        lower,
+    )?;
     let mut body: Vec<_> = (cx.program.instructions.drain(from..))
         .map(|Instruction::Kernel { node, .. }| node)
         .collect();
@@ -344,7 +378,8 @@ fn player_body(
     }
     let path = crate::references::player_path(who);
     if let Some(path) = &path
-        && let Some(instruction) = target_group::per_player(cx, path, &players, body)?
+        && let Some(instruction) =
+            target_group::per_player(cx, path, &players, std::slice::from_ref(body))?
     {
         return Ok(instruction);
     }
@@ -401,8 +436,9 @@ pub(super) fn member_loop(
 /// and each creature they control", "each player draws a card for each
 /// creature card in their graveyard". Without the binding such a mention
 /// has no member to read and rejects (`referent::bound_ref`). The verbs
-/// whose amounts or recipients may read the member are damage, life loss,
-/// a set life total, draw and the creation of tokens; any other instruction, and a group whose member is already bound
+/// whose amounts or recipients may read the member are damage, life changes,
+/// a set life total, draw, mill, discard, sacrifice and the creation of
+/// tokens; any other instruction, and a group whose member is already bound
 /// (an enclosing "for each player"), lowers as before.
 pub(super) fn named_member<'s>(
     cx: &StepCx<'_>,
@@ -422,13 +458,12 @@ pub(super) fn named_member<'s>(
                 .collect(),
             _ => vec![],
         },
-        ast::Effect::Variant98(life)
-            if life.effect == ast::ReplacementEventVariant4Event::LoseLife =>
-        {
-            vec![life.who.as_ref()]
-        }
+        ast::Effect::Variant98(life) => vec![life.who.as_ref()],
         ast::Effect::SetLifeTotal(set) => vec![set.who.as_ref()],
         ast::Effect::Draw(draw) => vec![draw.who.as_ref()],
+        ast::Effect::Mill(mill) => vec![mill.who.as_ref()],
+        ast::Effect::Discard(discard) => vec![discard.who.as_ref()],
+        ast::Effect::Sacrifice(sacrifice) => vec![sacrifice.who.as_ref()],
         ast::Effect::CreateToken(token) => token.who.as_deref().into_iter().collect(),
         _ => vec![],
     };
@@ -448,7 +483,7 @@ fn names_member(cx: &StepCx<'_>, step: &ast::Effect, path: &str) -> bool {
         resolved.is_some_and(|resolved| resolved.names_member(path))
     };
     let mut named = false;
-    step.visit_operands(|_, node| {
+    let mut see = |_: &str, node: N<'_>| {
         named |= match node {
             N::Player(player) => member(crate::references::player(player)),
             N::Filter(filter) => {
@@ -458,7 +493,31 @@ fn names_member(cx: &StepCx<'_>, step: &ast::Effect, path: &str) -> bool {
             N::Amount(amount) => card_result::reads_part(cx, amount),
             _ => false,
         };
-    });
+    };
+    // A player discards and sacrifices only what is theirs, so "their hand"
+    // and "they control" say that much of the whole group. Only the number,
+    // or "the greatest" among what each has, differs.
+    let (what, for_each) = match step {
+        ast::Effect::Sacrifice(e) => (Some(e.what.as_ref()), &e.for_each),
+        ast::Effect::Discard(e) => match e.what.as_ref() {
+            ast::CostDiscardWhat::ObjectRef(what) => (Some(what.as_ref()), &e.for_each),
+            _ => (None, &e.for_each),
+        },
+        _ => {
+            step.visit_operands(see);
+            return named;
+        }
+    };
+    if let Some(ast::ObjectRef::Filter(chosen)) = what {
+        chosen.count.visit_operands(&mut see);
+        if crate::operands::names_extreme(&chosen.filter) {
+            chosen.filter.visit_operands(&mut see);
+        }
+    }
+    if let Some(each) = for_each {
+        see("", N::Filter(each));
+        each.visit_operands(&mut see);
+    }
     named
 }
 

@@ -62,8 +62,11 @@ fn back_to(txn: &RulesTxn) -> Result<Option<BackTo>, String> {
         _ => return Ok(None),
     };
     let entry = txn.top()?;
+    // Nobody is asked twice for a choice the controller didn't make.
+    let own = |spec: &TargetSpec| spec.picker.is_you();
     if cast.stack_id != entry.id
         || entry.payment.paid.is_some()
+        || !txn.program_for(entry)?.targets.iter().all(own)
         || !txn.cancellable(entry.controller)?
     {
         return Ok(None);
@@ -183,8 +186,13 @@ fn cancellable(txn: &RulesTxn, player: PlayerId) -> Result<bool, String> {
     Ok(match mana_root(txn)? {
         Frame::Priority => !matches!(txn.state.rules.frame, Frame::Priority),
         Frame::Paying { payment } => payment::paying::cancellable(txn, payment)?,
-        // CR 700.2e: an opponent who chooses the modes only chooses them.
+        // CR 700.2e: another player who chooses modes or targets only
+        // chooses them.
         Frame::ChooseModes { .. } => txn.top()?.controller == player,
+        Frame::Targets { .. } => {
+            let entry = txn.top()?;
+            entry.controller == player && !txn.chance_announced(entry)?
+        }
         root => root.announcement().is_some(),
     })
 }

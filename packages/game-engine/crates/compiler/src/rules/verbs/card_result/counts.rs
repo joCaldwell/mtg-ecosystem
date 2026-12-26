@@ -597,7 +597,7 @@ pub(in super::super) fn counters_removed(
     cx: &mut StepCx<'_>,
     removed: &ast::AmountVariantCounterRemoval,
 ) -> Result<Amount, Failure> {
-    use ast::ObjectFilterCounterConstraintsItemCounter as Counter;
+    use ast::ObjectRelationCountersPutCounter as Counter;
     let refuse = || operand("result", "counter removal evidence");
     if removed.scope != ast::ObjectRelationEventResultScope::ThisWay {
         return Err(refuse());

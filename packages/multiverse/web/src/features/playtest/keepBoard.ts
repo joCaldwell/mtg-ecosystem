@@ -259,7 +259,7 @@ export function keepBoard({ session, started, kept: { board, seats: left, droppe
   const bearers = new Map<number, string>();
   for (const [n, p] of inPlay.entries()) {
     const { handle, kind, owner: outOwner, controller: outController, entered_this_turn: _entered, ready: _ready, tapped, damage, counters, attached_to, marks, unknown_marks: _unknown,
-      back_face, face_down: _down, phased_out, remembered, nothing_chosen, no_effect_running: _quiet, exiled_with, merged, unexplained: _none, ...rest } = p;
+      back_face, face_down: _down, phased_out, remembered, nothing_chosen, no_effect_running: _quiet, links = [], nothing_exiled, merged, unexplained: _none, ...rest } = p;
     nothingLeft(rest);
     const at = { card: handle }, id = idOf(handle), owner = seatOf(outOwner), controller = seatOf(outController), was = f.objects[id];
     const card = cardOf(p), down = faceDown(p), face = faceNow(handle, back_face), hurt = amount(damage, at);
@@ -288,7 +288,11 @@ export function keepBoard({ session, started, kept: { board, seats: left, droppe
     });
     if (answer) objects[id]!.remembered = { answer, shown: shownBy({ objects }, id) };
     // One that also exiled a card the board can't link, or may have exiled one left out, is asked about again.
-    if (exiled_with && !leftInExile && !unlinked.has(cardIds(kind)[0] ?? "")) objects[id]!.exiled_with = { cards: exiled_with.filter((card) => !added(card)).map(idOf), shown: shownBy({ objects }, id) };
+    if (links.length || nothing_exiled) {
+      const known = (!!nothing_exiled || links.some(l => l.kind === "exiled")) && !leftInExile && !unlinked.has(cardIds(kind)[0] ?? "");
+      const rows = links.filter(l => (known || l.kind !== "exiled") && !added(l.other)).map(l => ({ ...l, other: idOf(l.other) }));
+      if (known || rows.length) objects[id]!.links = { rows, known, controller: objects[id]!.controller, shown: shownBy({ objects }, id) };
+    }
     if (has("ring_bearer")) bearers.set(controller, id);
   }
 
@@ -365,8 +369,8 @@ export function keepBoard({ session, started, kept: { board, seats: left, droppe
     .map((e) => e.source?.id && !present.has(e.source.id) ? { ...e, source: { ...e.source, id: null } } : e);
   const zone = (name: Zone) => Array.from({ length: opponents.length + 1 }, (_, seat) => listOf(name, seat)).flat(), exile = zone("exile");
   for (const { id } of tops) {
-    const link = objects[id]!.exiled_with;
-    if (link) objects[id]!.exiled_with = { ...link, cards: link.cards.filter((card) => exile.includes(card)) };
+    const links = objects[id]!.links;
+    if (links) links.rows = links.rows.filter(l => l.kind === "paired" ? present.has(l.other) : exile.includes(l.other));
   }
 
   const phase = step === "postcombat_main" ? "second main phase" : "first main phase";

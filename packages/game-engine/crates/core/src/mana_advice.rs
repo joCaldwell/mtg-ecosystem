@@ -14,7 +14,7 @@ use self::planner::{Flow, Makes, Planner, Saved, Source, add_mana};
 use self::quote::{Departures, departure_stable, plan_quote, stable_departures};
 use crate::query;
 use crate::query::mana_made::ManaMade;
-use mtg_contracts::kir::{Amount, Past, PickedValue, Pred, Ref, SetExpr, ZoneExpr};
+use mtg_contracts::kir::{Amount, CounterPick, Past, PickedValue, Pred, Ref, SetExpr, ZoneExpr};
 use mtg_contracts::{
     Act, CardKind, Catalog, Color, CostTerm, ManaAbility, ManaColors, ManaCost, ManaProduction, On,
     Quantity,
@@ -102,8 +102,10 @@ pub fn repeated_amount(
             set: SetExpr::Matching { zone, filter },
         } => Quantity::from(i64::try_from(count(zone, filter)).expect("bounded visible objects")),
         Amount::CountersOn {
-            object: Ref::Source,
-            counter: Some(counter),
+            on: SetExpr::One {
+                object: Ref::Source,
+            },
+            counter: CounterPick::Named(counter),
         } => source.map_or_else(Quantity::zero, |object| object.counter_count(counter)),
         Amount::Times { factor, of } => {
             let mut value = repeated_amount(of, source, count);
@@ -252,8 +254,11 @@ fn view_condition(
                         .filter(|o| {
                             o.zone == Zone::Exile
                                 && !o.face_down
-                                && !o.exiled_until_it_leaves
-                                && o.exiled_by.as_ref() == Some(source)
+                                && view.links.iter().any(|l| {
+                                    l.kind == mtg_view::VisibleLinkKind::LinkedExile
+                                        && l.from == o.handle
+                                        && &l.to == source
+                                })
                         })
                         .count(),
                 )
@@ -280,8 +285,11 @@ fn view_condition(
             let actual = match left {
                 Amount::Count { set } => Quantity::from(count(set)?),
                 Amount::CountersOn {
-                    object: Ref::Source,
-                    counter: Some(counter),
+                    on:
+                        SetExpr::One {
+                            object: Ref::Source,
+                        },
+                    counter: CounterPick::Named(counter),
                 } => source?.counter_count(counter),
                 _ => return None,
             };

@@ -1,6 +1,6 @@
 use crate::kir::{Act, Cost, CostTerm, LockedCost};
 use crate::{
-    CastOptionKey, Color, FunctioningZone, Instruction, ManaCost, Quantity, TargetSpec, kir,
+    CastOptionKey, Color, FunctioningZone, Instruction, ManaCost, Picker, Quantity, TargetSpec, kir,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -86,32 +86,12 @@ pub struct ModalSpell {
     /// its controller paid.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub up_to_x: bool,
-    #[serde(default, skip_serializing_if = "ModeChooser::is_you")]
-    pub chooser: ModeChooser,
+    #[serde(default, skip_serializing_if = "Picker::is_you")]
+    pub picker: Picker,
     /// "Choose one that hasn't been chosen."
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unchosen: Option<Unchosen>,
     pub selections: BTreeMap<u8, SpellProgram>,
-}
-
-/// CR 700.2a-b, 700.2e: who chooses the modes.
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ModeChooser {
-    /// The controller of the spell or ability.
-    #[default]
-    You,
-    /// An opponent the controller decides on.
-    Opponent,
-    /// "Choose one at random."
-    Random,
-}
-
-impl ModeChooser {
-    fn is_you(&self) -> bool {
-        *self == Self::You
-    }
 }
 
 /// CR 607.2d: the modes this ability of the permanent already chose are out,

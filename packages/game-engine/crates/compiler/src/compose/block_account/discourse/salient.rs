@@ -24,7 +24,7 @@ impl Walker<'_> {
         ranked: &'r [Referent],
         tier: Tier,
     ) -> Option<&'r Referent> {
-        if tier != Tier::Acted {
+        if tier != Tier::Acted || self.declared_apart(ranked) {
             return None;
         }
         let index = |c: &Referent| {
@@ -71,6 +71,19 @@ impl Walker<'_> {
         Some(pick)
     }
 
+    /// CR 608.2c: whether `candidates` hold two targets that "choose target
+    /// ..." declared. Neither is nearer than the other: only words tell them
+    /// apart.
+    fn declared_apart<'r>(&self, candidates: impl IntoIterator<Item = &'r Referent>) -> bool {
+        let declared = |c: &&Referent| matches!(&c.named, Ok(ResolvedRef::Target(target)) if self.declared(target.slot));
+        candidates.into_iter().filter(declared).count() > 1
+    }
+
+    /// Whether "choose target ..." declared the target `slot`.
+    fn declared(&self, slot: i64) -> bool {
+        (self.mentions.iter()).any(|(named, at)| *named == Named::Target(slot) && self.declares(at))
+    }
+
     /// CR 608.2c: the one object an instruction's "it" has its own sentence
     /// mention before it, in printed order: a leading condition's source
     /// ("If this spell was kicked, it ..."; the AST marks a trailing one),
@@ -78,20 +91,25 @@ impl Walker<'_> {
     /// `true` when the mention is the leading condition's. Players are not
     /// objects; a condition's other reference, an object an earlier
     /// instruction introduces, or two objects leave salience to the tiers.
+    /// Between two declared targets, a leading condition's object counts
+    /// whatever it is, and a trailing condition's "it" is what its sentence's
+    /// instructions name.
     fn sentence_mention(&self, anaphor: &Anaphor<'_>) -> Option<(ResolvedRef, bool)> {
         let path = anaphor.path;
         let sentence = sentence_of(path);
         let instructions = format!("{sentence}/steps/");
-        if !anaphor.it || !path.starts_with(&instructions) {
+        let condition = format!("{sentence}/condition");
+        let printed = self.paths.sentence(&sentence)?;
+        let two = (self.mentions.iter())
+            .filter(|(named, at)| matches!(named, Named::Target(_)) && self.declares(at))
+            .nth(1)
+            .is_some();
+        let trailing = two && printed.condition_position.is_some() && within(&condition, path);
+        if !anaphor.it || !trailing && !path.starts_with(&instructions) {
             return None;
         }
         let mut mentions: Vec<(ResolvedRef, bool)> = vec![];
-        let leading = self
-            .paths
-            .sentence(&sentence)
-            .is_some_and(|s| s.condition.is_some() && s.condition_position.is_none());
-        if leading {
-            let condition = format!("{sentence}/condition");
+        if printed.condition.is_some() && printed.condition_position.is_none() {
             for object in &self.tree.objects {
                 let within = object
                     .path
@@ -106,6 +124,10 @@ impl Walker<'_> {
                     Some(steps::Reference::Source) if !self.source_event => {
                         mentions.push((source(), true));
                     }
+                    Some(steps::Reference::Object(named)) if two => {
+                        let of = Anaphor::printed(&object.path, named)?;
+                        mentions.push((self.antecedent(&of).ok()?, true));
+                    }
                     Some(_) => return None,
                     None => {}
                 }
@@ -119,7 +141,7 @@ impl Walker<'_> {
                 .and_then(|rest| rest.split('/').next())
                 .and_then(|i| i.parse::<usize>().ok())
         };
-        let own = index(path)?;
+        let own = if trailing { usize::MAX } else { index(path)? };
         let earlier = |p: &str| index(p).is_some_and(|i| i < own);
         // An object an earlier instruction introduces ("search for a
         // card", "create a token") is a mention no reference records.
@@ -467,7 +489,7 @@ impl Walker<'_> {
         // "That creature" is one the text introduced, not one it calls
         // "enchanted creature" or by its own name.
         let introduced = |c: &Referent| {
-            !matches!(self.paths.object(&c.at), Some(ast::ObjectRef::Variant29(_)))
+            !matches!(self.paths.object(&c.at), Some(ast::ObjectRef::Variant28(_)))
                 && !self.prints_source(&c.at)
         };
         // CR 400.7: what an instruction put elsewhere is not in play.
@@ -506,7 +528,8 @@ impl Walker<'_> {
             .filter(|c| c.tier == Tier::Acted && order(&c.at) < order(anaphor.path))
             .map(|c| order(&c.at))
             .max();
-        let near = |c: &Referent| Some(order(&c.at)) == nearest;
+        let apart = self.declared_apart(ranked);
+        let near = |c: &Referent| !apart && Some(order(&c.at)) == nearest;
         let that = anaphor.described && !anaphor.it;
         let introduced = |c: &Referent| !that || introduced(c);
         let steps: [&dyn Fn(&Referent) -> bool; 9] = [

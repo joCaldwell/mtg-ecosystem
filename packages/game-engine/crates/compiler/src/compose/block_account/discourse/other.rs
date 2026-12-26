@@ -5,7 +5,8 @@ use super::{Anaphor, Named};
 use crate::ast;
 use crate::compose::block_account::{
     EventObjectRole, Proof, RefEntry, ResolvedRef, ResolvedRefAttachedTo, Walker, after,
-    alternative, event_mention, event_object, in_scope, no, source, steps, target_ref,
+    alternative, event_mention, event_object, in_scope, no, object_choice, source, steps,
+    target_ref,
 };
 use crate::resolution::{self, printed_events};
 
@@ -85,7 +86,7 @@ impl Walker<'_> {
         if self.kind == "triggered"
             && path.starts_with("/effects/")
             && matches!(self.paths.trigger("/trigger"), Some(ast::Trigger::Attacks(attack))
-                if attack.grouping.is_none() && matches!(*attack.what, ast::ObjectRef::Variant29(_)))
+                if attack.grouping.is_none() && matches!(*attack.what, ast::ObjectRef::Variant28(_)))
             && parent
                 .strip_suffix("/filter")
                 .and_then(|object| self.paths.object(object))
@@ -123,10 +124,32 @@ impl Walker<'_> {
                 crate::operands::group_filter(self.paths.object(object)?)?,
             ))
         });
+        // CR 608.2c: "each player chooses six lands. Destroy all other
+        // permanents": other than the chosen ones, whatever the source is.
+        if set.is_some()
+            && self.kind != "spell"
+            && let Some(chosen) = object_choice::left_out(self.paths, path)
+        {
+            self.refer(path.to_owned(), chosen);
+            return Ok(());
+        }
         if let Some((object, filter)) = set
             && self.source_is_only_set_antecedent(object, filter)
         {
             self.refer(path.to_owned(), source());
+            return Ok(());
+        }
+        // CR 608.2c: "choose a kind of counter on a creature you control. Put
+        // a counter of that kind on each other creature": other than it.
+        if let Some(step) = parent.strip_suffix("/on/filter")
+            && let Some(ast::Effect::PutCountersOf(put)) = self.paths.effect(step)
+            && let ast::EffectPutCountersOfCounters::Select(existing) = put.counters.as_ref()
+            && matches!(*existing.of, ast::ObjectRef::Filter(_))
+        {
+            self.refer(
+                path.to_owned(),
+                ResolvedRef::Past(resolution::Past::Picked(step.into())),
+            );
             return Ok(());
         }
         if self.kind == "spell"

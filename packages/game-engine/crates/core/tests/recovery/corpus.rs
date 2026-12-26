@@ -12,7 +12,7 @@ fn mana_payment_and_priority_over_stack() {
         let req = g.req();
         if inp.decision_id == 4 {
             assert!(matches!(req.reason, Reason::SpendMana { .. }));
-            assert_recoverable((&g).into());
+            assert_recoverable_matrix((&g).into());
         }
         g.respond(inp.player, inp.decision_id, inp.answer).unwrap();
     }
@@ -20,7 +20,7 @@ fn mana_payment_and_priority_over_stack() {
         (g.req().reason, g.state.rules.stack.len()),
         (Reason::Priority, 1)
     );
-    assert_recoverable((&g).into());
+    assert_recoverable_matrix((&g).into());
 }
 
 #[test]
@@ -28,7 +28,7 @@ fn combat_declaration() {
     let mut g = game(FixtureCatalog::Base, ScenarioConfig::combat_interactions());
     for _ in 0..32 {
         match g.req().reason {
-            Reason::Attackers => return assert_recoverable((&g).into()),
+            Reason::Attackers => return assert_recoverable_matrix((&g).into()),
             Reason::Priority => Driver::pass(&mut g),
             o => panic!("unexpected {o:?}"),
         }
@@ -48,7 +48,7 @@ fn simultaneous_trigger_ordering() {
         Driver::pass(&mut g);
     }
     assert_eq!(g.req().reason, Reason::OrderTriggers);
-    assert_recoverable((&g).into());
+    assert_recoverable_matrix((&g).into());
 }
 
 #[test]
@@ -64,5 +64,5 @@ fn terminal() {
             winner: PlayerId(0)
         }
     );
-    assert_recoverable((&g).into());
+    assert_recoverable_matrix((&g).into());
 }

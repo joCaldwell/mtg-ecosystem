@@ -402,8 +402,9 @@ pub(super) fn validate_row_times(txn: &RulesTxn, o: &Object) -> Result<(), Strin
         return Err("snapshot timestamp rank invariant".into());
     }
     let needs_timestamp = o.zone == Zone::Battlefield
-        || matches!(o.zone, Zone::Graveyard { .. })
-            && ability_layers::graveyard_grantor(txn.physical_definition(o.id.card)?);
+        || ability_layers::public_zone(o.zone).is_some()
+            && o.exiled_face_down.is_none()
+            && ability_layers::public_grantor(txn.physical_definition(o.id.card)?, o.zone);
     if o.keyword_timestamp.is_some() != needs_timestamp
         || (o.zone != Zone::Battlefield && o.battlefield_entry_timestamp.is_some())
         || o.keyword_timestamp.is_some_and(|t| !timestamps.contains(t))

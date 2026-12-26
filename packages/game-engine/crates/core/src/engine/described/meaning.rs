@@ -136,6 +136,14 @@ impl<'a> Meaning<'a> {
         thing: Thing,
         atom: &Atom,
     ) -> Result<Option<Tri>, String> {
+        if let Atom::Related {
+            source: None,
+            kind: mtg_contracts::kir::LinkKind::Paired,
+            ..
+        } = atom
+        {
+            return Ok(Some(txn.partner(thing.id).is_some().into()));
+        }
         if let Atom::History { query, cmp, value } = atom {
             let observed = (facts.did(query, self.players.you, self.source))
                 .ok_or("a history nothing here holds")?;

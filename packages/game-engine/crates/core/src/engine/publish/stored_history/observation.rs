@@ -436,6 +436,7 @@ fn write_view_field_changes<W: Write>(
     let StoredViewBody {
         active: n_active,
         combat: n_combat,
+        links: n_links,
         commanders: n_commanders,
         effects: n_effects,
         emblems: n_emblems,
@@ -522,6 +523,14 @@ fn write_view_field_changes<W: Write>(
             write_canonical_field(writer, n_known_hand)?;
         } else {
             view_remove.push("known_searched_hand");
+        }
+    }
+    if !same_body && pb.links != *n_links {
+        if n_links.is_empty() {
+            view_remove.push("links");
+        } else {
+            start_vs(writer, wrote_section, &mut view_set_started, "links")?;
+            write_canonical_field(writer, n_links)?;
         }
     }
     if !same_body && pb.live_turn_order != *n_live_order {

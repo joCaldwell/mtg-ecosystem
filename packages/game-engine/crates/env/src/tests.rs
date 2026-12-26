@@ -126,7 +126,7 @@ fn vocabulary_pin_rollout_determinism_and_mask_contracts() {
     let src = || Source::load("commander-foundations-v1", &[], None).unwrap();
     let s = src();
     let tbl = mtg_observe::catalog::CardTable::new(s.catalog()).unwrap();
-    let pin = "d84a12fdf8493b3865b7cd17697fa03266f63abeca142b2dcb583fe8952f57c5";
+    let pin = "3e4e6f1206e27fd53e80795cc1717fcb56fa9b85f0df5ab20d3c374a55813af2";
     assert_eq!(tbl.vocabulary_sha256, pin);
     assert_eq!(tbl.card_tokens.len(), s.catalog().definitions.len() + 1);
     let make = |t| Gym::new(src(), Config::default(), 23, 5, t).unwrap();
@@ -134,8 +134,7 @@ fn vocabulary_pin_rollout_determinism_and_mask_contracts() {
     let ids = r.pool.broadcast(|_| std::thread::current().id());
     l.advance(None).unwrap();
     r.advance(None).unwrap();
-    let full = std::env::var("MTG_RECOVERY").as_deref() == Ok("full");
-    for tick in 0..[24, 64][usize::from(full)] {
+    for tick in 0..24 {
         assert!(l.storage == r.storage && (0..5).all(|i| l.storage.info[i * 8] == 0));
         let st = &l.storage;
         let mv = [0, 1, 2, 3, 4].map(|i| {

@@ -179,6 +179,7 @@ impl RulesTxn {
     pub(super) fn apply_phase_out(&mut self, objects: &[ObjectId]) -> Result<EventFacts, String> {
         let phased = self.phase_out_members(objects)?;
         apply_members(self, &phased, &[])?;
+        self.settle_relations()?;
         Ok(EventFacts {
             phased,
             ..Default::default()
@@ -222,6 +223,7 @@ pub(super) fn at_untap(
     }
     if !facts.phased.is_empty() || !returning.is_empty() {
         apply_members(txn, &facts.phased, &returning)?;
+        txn.settle_relations()?;
     }
     Ok(returning)
 }

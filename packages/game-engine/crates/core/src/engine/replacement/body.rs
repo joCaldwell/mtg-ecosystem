@@ -5,7 +5,7 @@
 //! state-based action is checked until they are done. The work they interrupt
 //! waits in [`BodyLevel`]s, so its own saved frames keep their links.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::matching::{AppliedReplacement, applied_replacement};
+use super::matching::{AppliedReplacement, applied_replacement, damage_replacement};
 use crate::engine::*;
 use copiable_identity::ValuesKey;
 use mtg_contracts::kir::{
@@ -126,12 +126,23 @@ pub(in crate::engine) fn descent(txn: &RulesTxn, before: &[ReplacementKey]) -> V
 pub(in crate::engine) fn of_effect(
     txn: &RulesTxn,
     key: &ReplacementKey,
+    spent: Vec<ReplacementKey>,
+    bind: impl FnOnce(&AppliedReplacement<'_>) -> Result<triggers::EventBinding, String>,
+) -> Result<Option<StackInstance>, String> {
+    match applied_replacement(txn, key)? {
+        Some(effect) => of_applied(txn, key, &effect, spent, bind),
+        None => Ok(None),
+    }
+}
+
+/// [`of_effect`] for an effect already read.
+fn of_applied(
+    txn: &RulesTxn,
+    key: &ReplacementKey,
+    effect: &AppliedReplacement<'_>,
     mut spent: Vec<ReplacementKey>,
     bind: impl FnOnce(&AppliedReplacement<'_>) -> Result<triggers::EventBinding, String>,
 ) -> Result<Option<StackInstance>, String> {
-    let Some(effect) = applied_replacement(txn, key)? else {
-        return Ok(None);
-    };
     let Some(then) = &effect.replacement.then else {
         return Ok(None);
     };
@@ -140,7 +151,7 @@ pub(in crate::engine) fn of_effect(
     spent.push(*key);
     let kind = StackKind::Body {
         program: Box::new(SpellProgram::body(Node::clone(then), effect.source_block)),
-        binding: bind(&effect)?,
+        binding: bind(effect)?,
         by: BodyCause::Replacement { applied: spent },
     };
     let values = effect.values;
@@ -225,6 +236,7 @@ pub(in crate::engine) fn of_mana_trigger(
 /// much of them it prevented or replaced.
 struct Averted<'a> {
     effect: EffectKey,
+    applied: AppliedReplacement<'a>,
     hits: Vec<(&'a effects::PreparedDamage, DamageRecipient)>,
     amount: Quantity,
 }
@@ -233,15 +245,19 @@ struct Averted<'a> {
 /// replaced damage of one event, each once for each event it reads, with all
 /// the damage it prevented or replaced there, in the order the effects were applied (CR 616.1). CR
 /// 615.12: one that could prevent nothing still does what else it says.
-/// Read before the event uses the effects up.
+/// Read before the event uses the effects up. CR 800.4a: damage whose
+/// recipient has left is neither dealt nor prevented.
 pub(in crate::engine) fn damage_bodies(
     txn: &RulesTxn,
     group: &effects::DamageGroup,
 ) -> Result<Vec<StackInstance>, String> {
     let mut events: Vec<Averted> = Vec::new();
     for (hit, to, a) in group.received() {
-        let key = ReplacementKey::Effect { effect: a.effect };
-        let Some(applied) = applied_replacement(txn, &key)? else {
+        if txn.recipient_chooser(&to)?.is_none() || txn.recipient_chooser(&hit.recipient)?.is_none()
+        {
+            continue;
+        }
+        let Some(applied) = damage_replacement(txn, a)? else {
             continue;
         };
         let ReplacedEvent::Damage(event) = &applied.replacement.event else {
@@ -268,6 +284,7 @@ pub(in crate::engine) fn damage_bodies(
             }
             None => events.push(Averted {
                 effect: a.effect,
+                applied,
                 hits: vec![(hit, to)],
                 amount: averted.clone(),
             }),
@@ -276,6 +293,7 @@ pub(in crate::engine) fn damage_bodies(
     let mut bodies = Vec::new();
     for Averted {
         effect,
+        applied,
         hits,
         amount,
     } in events
@@ -300,7 +318,7 @@ pub(in crate::engine) fn damage_bodies(
             }
         }
         let key = ReplacementKey::Effect { effect };
-        bodies.extend(of_effect(txn, &key, vec![], |_| {
+        bodies.extend(of_applied(txn, &key, &applied, vec![], |_| {
             Ok(triggers::EventBinding::replaced(
                 player,
                 objects,

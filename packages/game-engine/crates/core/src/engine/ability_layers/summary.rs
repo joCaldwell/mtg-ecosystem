@@ -9,10 +9,17 @@ use mtg_contracts::kir::{
     SubtypeFamily, Whom, ZoneExpr,
 };
 
-/// CR 113.6: graveyard rules and continuous effects share the source index.
-pub(in crate::engine) fn graveyard_static(definition: &Definition) -> bool {
+/// CR 113.6b, 702.99a: public sources outside the battlefield.
+pub(in crate::engine) fn public_zone(zone: Zone) -> Option<FunctioningZone> {
+    match zone {
+        Zone::Graveyard { .. } => Some(FunctioningZone::Graveyard),
+        Zone::Exile => Some(FunctioningZone::Exile),
+        _ => None,
+    }
+}
+pub(in crate::engine) fn public_static(definition: &Definition, zone: FunctioningZone) -> bool {
     definition.static_abilities.iter().any(|a| {
-        a.functioning_zone == FunctioningZone::Graveyard
+        a.functioning_zone == zone
             && matches!(
                 a.effect,
                 StaticEffect::Rule { .. } | StaticEffect::Continuous(_)
@@ -20,11 +27,10 @@ pub(in crate::engine) fn graveyard_static(definition: &Definition) -> bool {
     })
 }
 
-/// CR 113.6b, 613.7a: the printed grant needs a timestamp even when
-/// its remaining condition is false. Other graveyard rules do not.
-pub(in crate::engine) fn graveyard_grantor(definition: &Definition) -> bool {
+/// CR 613.7a. An inactive grant still needs its arrival time.
+pub(in crate::engine) fn public_grantor(definition: &Definition, zone: Zone) -> bool {
     definition.static_abilities.iter().any(|a| {
-        a.functioning_zone == FunctioningZone::Graveyard
+        Some(a.functioning_zone) == public_zone(zone)
             && matches!(a.effect, StaticEffect::Continuous(_))
     })
 }
@@ -240,9 +246,11 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
                     continue;
                 }
             }
-        } else if matches!(source.zone, Zone::Graveyard { .. }) {
+        } else if let Some(zone) = public_zone(source.zone)
+            && source.exiled_face_down.is_none()
+        {
             match txn.physical_definition(*id) {
-                Ok(def) => (FunctioningZone::Graveyard, def),
+                Ok(def) => (zone, def),
                 Err(_) => {
                     unresolved = true;
                     continue;

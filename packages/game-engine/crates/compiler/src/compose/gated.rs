@@ -365,10 +365,7 @@ impl Gated {
             return Ok(None);
         };
         let bound = |counter, cmp, n: i64| kir::Cond::Compare {
-            left: kir::Amount::CountersOn {
-                object: Ref::Source,
-                counter: Some(counter),
-            },
+            left: kir::Amount::counters_on(Ref::Source, counter),
             cmp,
             right: kir::Amount::fixed(n),
         };

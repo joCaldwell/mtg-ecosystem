@@ -123,3 +123,9 @@
 .tipLines { margin: 0; padding-inline-start: .875rem; color: var(--game-soft); }
 .tipEnds { margin: .375rem 0 0; color: var(--game-muted); font-size: .6875rem; }
 .empty { margin: 0; padding: .5rem; color: var(--game-muted); }
+
+.relation { display: grid; gap: .375rem; overflow-wrap: anywhere; }
+.relationKind { display: flex; align-items: center; gap: .375rem; color: var(--game-muted); font-size: var(--game-text-small); }
+.relationKind svg { width: 1em; height: 1em; rotate: -45deg; }
+.linkedEnd { display: grid; gap: .125rem; font-weight: 600; color: var(--game-text); }
+.linkedEnd > span:last-child { font-size: var(--game-text-small); font-weight: 400; color: var(--game-muted); }

@@ -99,6 +99,31 @@ fn the_later_of_two_effects_wins() {
     }
 }
 
+fn paired(other: &str) -> BoardLink {
+    BoardLink {
+        kind: BoardLinkKind::Paired,
+        other: BoardHandle(other.into()),
+    }
+}
+
+/// CR 734.1: reversing just the sacrifice would leave the pair broken.
+#[test]
+fn a_mana_payment_that_breaks_a_pair_stands() {
+    let cantor = mtg_witness::record!("24472823-d33c-4d96-add1-233116f6f4f7");
+    let (cards, mut board) = on_board(
+        &[cantor, super::MURDER],
+        "2B Wild Cantor; 2B Grizzly Bears; 2H Murder; libs Island*2",
+    );
+    board.battlefield[0].links.push(paired("1"));
+    let mut g = start(&cards, &board);
+    run(
+        &mut g,
+        &cards,
+        "cast [Murder]; t [Grizzly Bears]; mana [Wild Cantor]; col B; restore; finish_undo; chk zone [Murder]=H2; chk zone [Wild Cantor]=G2; chk mana 2=B:1; recover",
+    );
+    assert!(g.observe_seat(2).view.links.is_empty());
+}
+
 #[test]
 fn a_stolen_creature_waits_to_attack_and_goes_home() {
     let cards = catalog(&[MIND_CONTROL, NATURALIZE]);
@@ -113,7 +138,12 @@ fn a_stolen_creature_waits_to_attack_and_goes_home() {
     );
     board.battlefield[0].ready = false;
     board.battlefield[1].attached_to = host("0");
+    board.battlefield[0].links.push(paired("2"));
     let mut g = start(&cards, &board);
+    assert_eq!(
+        g.observe_seat(0).view.links[0].kind,
+        VisibleLinkKind::Paired
+    );
     let bears = id(&g, &cards, 0, "Grizzly Bears");
     let [aura, dreadmaw, naturalize] =
         ["Mind Control", "Colossal Dreadmaw", "Naturalize"].map(|name| id(&g, &cards, 2, name));
@@ -130,6 +160,8 @@ fn a_stolen_creature_waits_to_attack_and_goes_home() {
             "atk -; to PostcombatMain; chk ctrl {bears}=2; play {naturalize} t={aura} check; chk ctrl {bears}=0"
         ),
     );
+    assert!(g.observe_seat(0).view.links.is_empty());
+    board.battlefield[0].links.clear();
     // CR 702.26g: phased out, it takes the Aura along and brings it back.
     board.battlefield[0].phased_out = true;
     let mut g = start(&cards, &board);
@@ -485,18 +517,27 @@ fn what_a_permanent_exiled_is_asked_for() {
         BORROWER,
         DEMON_BOLT,
     ];
-    let places = "2B Oblivion Ring*2; 2B Hostage Taker; 2B Isochron Scepter; 2B Sol Ring; \
+    let places = "2B Oblivion Ring*2; 2B Hostage Taker; 2B Isochron Scepter; 2B Colossal Dreadmaw; \
                  0E Grizzly Bears; 2E Brazen Borrower; 2E Demon Bolt; 3E Lightning Bolt; libs Island*1";
     let (cards, mut board) = on_board(&raws, places);
     player(&mut board, 0).exile[0].exiled = None;
     let exile = &mut player(&mut board, 2).exile;
     exile[0].exiled = Some(BoardExile::OnAdventure { by: None });
     exile[1].exiled = Some(BoardExile::Foretold { this_turn: false });
-    let asks = |at, ask| (card(at), RemembersExiledCard { ask });
+    let asks = |at, links: Vec<BoardLink>| {
+        (
+            card(at),
+            RemembersExiledCard {
+                ask: Some(links.into_iter().map(|l| l.other).collect()),
+            },
+        )
+    };
     let any = || exiled(&["5", "8"]);
-    board.battlefield[1].exiled_with = exiled(&["8"]);
-    board.battlefield[3].exiled_with = exiled(&["5"]);
-    board.battlefield[4].exiled_with = exiled(&[]);
+    board.battlefield[1].links = exiled(&["8"]);
+    board.battlefield[3].links = exiled(&["5"]);
+    board.battlefield[4].nothing_exiled = true;
+    // A pair leaves Hostage Taker's exile question unanswered.
+    board.battlefield[2].links.push(paired("4"));
     let expected = [
         asks("0", any()),
         (card("2"), RemembersEffect),
@@ -505,7 +546,7 @@ fn what_a_permanent_exiled_is_asked_for() {
         (card("4"), BadValue),
     ];
     assert_eq!(refused(&cards, &board), expected);
-    board.battlefield[0].exiled_with = exiled(&["8"]);
+    board.battlefield[0].links = exiled(&["8"]);
     board.battlefield.truncate(2);
     let both = [asks("0", any()), asks("1", any())];
     assert_eq!(refused(&cards, &board), both);

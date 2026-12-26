@@ -5,8 +5,8 @@ use super::{CostLock, OpenCut, Price, locked_activation_total};
 use crate::engine::cast::BasePrice;
 use crate::engine::{
     CardFace, CardId, CastRole, CastZone, Decision, Definition, FaceDownCast, Frame, ManaCost,
-    ObjectId, PlayPrice, PlayerId, Quantity, Rules, RulesTxn, Shape, StackInstance, Zone, cast,
-    casting, optional_costs, stack_costs, targets::Picks, zero_mana_cost,
+    ObjectId, PlayPrice, PlayerId, Quantity, Rules, RulesTxn, Shape, SlotRole, StackInstance, Zone,
+    cast, casting, optional_costs, stack_costs, targets::Picks, zero_mana_cost,
 };
 use mtg_contracts::SpendOnly;
 
@@ -99,10 +99,21 @@ fn target_prices(
     else {
         return Ok(vec![]);
     };
-    if slots.iter().map(|slot| slot.max).sum::<u32>() != 1 {
+    let [slot] = slots.as_slice() else {
+        return Ok(vec![]);
+    };
+    let entry = txn.top()?;
+    let (SlotRole::Target { spec }, 1) = (&slot.role, slot.max) else {
+        return Ok(vec![]);
+    };
+    // The targets chosen before count too; one still to come leaves the total
+    // open.
+    if decision.player != entry.controller
+        || *spec as usize != entry.targets.groups().len()
+        || *spec as usize + 1 != txn.program_for(entry)?.targets.len()
+    {
         return Ok(vec![]);
     }
-    let entry = txn.top()?;
     let source = entry.source_id()?;
     let spell = entry.kind.is_spell();
     if txn.targets_cut(entry)? == OpenCut::None {
@@ -110,7 +121,8 @@ fn target_prices(
     }
     (decision.candidates.iter())
         .map(|candidate| {
-            let picks = Picks::quoted(candidate)?;
+            let mut picks = entry.targets.clone();
+            picks.0.extend(Picks::quoted(candidate)?.0);
             if spell {
                 let mut quoted = entry.clone();
                 quoted.targets = picks;

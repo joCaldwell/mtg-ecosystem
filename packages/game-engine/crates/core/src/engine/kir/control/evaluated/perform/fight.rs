@@ -114,11 +114,14 @@ pub(super) fn validate(
             return Err("invalid frozen fight participant".into());
         }
         txn.validate_fact_identity(frozen)?;
+        // CR 800.4a: a player's leaving can change who controls a fighter. One
+        // that deals no damage has no prepared source to say so.
         if let Ok(current) = txn.object_before(frozen.object)
             && !txn.frozen_damage_source_matches(frozen, current.clone())
-            && !tx.entries.iter().any(|d| {
-                &d.source == frozen && txn.prepared_damage_source_matches(d, current.clone())
-            })
+            && match tx.entries.iter().find(|d| &d.source == frozen) {
+                Some(d) => !txn.prepared_damage_source_matches(d, current),
+                None => !txn.someone_left(),
+            }
         {
             return Err("changed fight participant".into());
         }
@@ -138,11 +141,13 @@ pub(super) fn validate(
                     || d.original_recipient != (DamageRecipient::Permanent { object: target })
                     || d.original_amount != amount
                     || d.controller != source.controller
-                    || d.source_handles.iter().enumerate().any(|(viewer, handle)| {
-                        txn.object_handle_id(PlayerId(viewer as u8), source.object)
-                            .ok()
-                            != Some(handle)
-                    })
+                    // CR 800.4a: a fighter that left is no longer seen.
+                    || txn.current(source.object).is_ok()
+                        && d.source_handles.iter().enumerate().any(|(viewer, handle)| {
+                            txn.object_handle_id(PlayerId(viewer as u8), source.object)
+                                .ok()
+                                != Some(handle)
+                        })
             })
     {
         return Err("unbound fight damage transaction".into());

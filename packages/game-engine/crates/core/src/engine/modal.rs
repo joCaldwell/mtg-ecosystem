@@ -12,7 +12,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use chosen_cost::{ChosenFunding, FundingVerdict};
-use mtg_contracts::{ModalSpell, ModeChooser, Things};
+use mtg_contracts::{ModalSpell, Picker, Things};
 
 /// The announced mode indexes in printed order and each mode's printed line.
 pub(super) type AnnouncedModes = (Vec<u8>, Vec<String>);
@@ -611,10 +611,10 @@ fn opponents(txn: &RulesTxn, entry: &StackInstance) -> Vec<PlayerId> {
 /// CR 700.2e: who chooses the modes of `entry`; none while its controller has
 /// several opponents to pick from.
 fn mode_chooser(txn: &RulesTxn, entry: &StackInstance, modal: &ModalSpell) -> Option<PlayerId> {
-    if modal.chooser != ModeChooser::Opponent {
+    if modal.picker != Picker::Opponent {
         return Some(entry.controller);
     }
-    let named = (entry.declaration.mode_chooser).filter(|player| txn.is_live(*player));
+    let named = (entry.declaration.named).filter(|player| txn.is_live(*player));
     named.or_else(|| match opponents(txn, entry)[..] {
         [only] => Some(only),
         _ => None,
@@ -627,7 +627,7 @@ fn mode_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         .modal_declaration(entry)?
         .ok_or("missing modal declaration")?;
     let offer = mode_offer(txn, entry, modal)?;
-    if offer.legal.len() == 1 || modal.chooser == ModeChooser::Random {
+    if offer.legal.len() == 1 || modal.picker == Picker::Chance {
         return Ok(None);
     }
     let Some(chooser) = mode_chooser(txn, entry, modal) else {
@@ -692,15 +692,15 @@ fn bind_mode_answer(txn: &mut RulesTxn, stack_id: StackId) -> Result<bool, Strin
         && let Some(player) = input.decision.picked_player(&input.answer)
     {
         let entry = (txn.rules_mut().stack.last_mut()).ok_or("missing modal occurrence")?;
-        entry.declaration.mode_chooser = Some(player);
+        entry.declaration.named = Some(player);
         return Ok(false);
     }
     let ModeOffer { evidence, legal } = mode_offer(txn, entry, modal)?;
     let unchosen = modal.unchosen;
-    let opponent = modal.chooser == ModeChooser::Opponent;
+    let opponent = modal.picker == Picker::Opponent;
     let mut answered = None;
     let activated = matches!(entry.kind, StackKind::Activated { .. });
-    let random = (modal.chooser == ModeChooser::Random && legal.len() > 1)
+    let random = (modal.picker == Picker::Chance && legal.len() > 1)
         .then_some((entry.controller, legal.len() as u32));
     let mask = if let Some((player, count)) = random {
         // CR 700.2b: the game picks among the modes that can be chosen.
@@ -731,6 +731,7 @@ fn bind_mode_answer(txn: &mut RulesTxn, stack_id: StackId) -> Result<bool, Strin
         .ok_or("missing modal occurrence")?;
     entry.declaration.modes = Some(mask);
     // The one named may have left before answering, and nobody been asked.
+    entry.declaration.named = None;
     if opponent {
         entry.declaration.mode_chooser = answered;
     }
@@ -858,7 +859,8 @@ fn validate_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
         return Err("modal trigger placement binding invariant".into());
     }
     if entry.declaration.mode_chooser.is_some()
-        && modal.is_none_or(|modal| modal.chooser != ModeChooser::Opponent)
+        && (entry.declaration.modes.is_none()
+            || modal.is_none_or(|modal| modal.picker != Picker::Opponent))
     {
         return Err("a chooser of modes nobody else chooses".into());
     }

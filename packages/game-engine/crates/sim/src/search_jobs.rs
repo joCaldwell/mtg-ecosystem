@@ -11,8 +11,6 @@ use super::{
 use mtg_contracts::{Catalog, Quantity};
 use mtg_core::{PlayerId, PlayerStatus, SearchCapture, Seating, Seats, WorldProposal};
 use serde::{Deserialize, Serialize};
-#[cfg(test)]
-use std::collections::VecDeque;
 use std::{
     collections::BTreeSet,
     fs,
@@ -744,6 +742,3 @@ fn run_worker_pool(
     });
     (pinned, worlds, worker_faults)
 }
-
-#[cfg(test)]
-mod schedule_equivalence;

@@ -233,7 +233,10 @@ fn collect_linked(value: &Value, facts: &mut BTreeSet<RememberedFact>) {
     }
     if !until && has_form(value, "past", &Past::Linked { link: 0 })
         || any_object(value, &|object| {
-            object.get("keep").is_some_and(|k| k.get("link").is_some())
+            object
+                .get("keep")
+                .and_then(|k| k.get("link"))
+                .is_some_and(|write| write.get("result").is_some())
         })
         || has_form(value, "verb", &Verb::ReturnFromLinkedExile)
         || has_form(value, "rule", &Rule::LinkedExileLook)

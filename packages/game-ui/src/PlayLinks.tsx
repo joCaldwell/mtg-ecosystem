@@ -7,7 +7,7 @@ import { PlayIcon } from './PlayIcon.tsx';
 import styles from './PlayPreview.module.css';
 
 /** Shows as many of a list's rows as `fits` allows: all, all in compact form,
- * all where `beside` puts them, else fewer and how many more. One row always
+ * all where `beside` puts them, names alone, else fewer and how many more. One row always
  * stays; false where even that does not fit. */
 export function fitLinkRows(list: HTMLElement, fits: () => boolean, beside: () => boolean = () => false) {
   const rows = [...list.querySelectorAll<HTMLElement>('[data-link-row]')];
@@ -18,11 +18,15 @@ export function fitLinkRows(list: HTMLElement, fits: () => boolean, beside: () =
   };
   list.hidden = false;
   delete list.dataset.compact;
+  delete list.dataset.names;
   rows.forEach((row) => { row.hidden = false; });
   count();
   if (fits()) return true;
   list.dataset.compact = '';
   if (fits() || beside()) return true;
+  // The whole rule remains in Effects.
+  list.dataset.names = '';
+  if (fits()) return true;
   while (rows.length > 1) {
     rows.pop()!.hidden = true;
     count();
@@ -68,20 +72,20 @@ export function PlayLinks({ links, room }: { links: readonly PlayLink[]; room: n
   return <div className={styles.links} data-links={links.length}>
     {linkGroups(links).map((group) => {
       if (left <= 0) return null;
-      const first = group[0]!, { kind, place, player, consequence } = first;
+      const first = group[0]!, { kind, place, player, owner, consequence } = first;
       const shown = group.slice(0, left);
       left -= shown.length;
       return <section key={first.id}>
         <div className={styles.linkTitle}>
           <PlayIcon name="link" />{kind}{group.length > 1 && ` · ${group.length}`}
-          <span>{player && <><span style={{ color: `var(--game-seat-${player.tone})` }}>{player.name}</span> · </>}{place}</span>
+          <span>{player && <><span style={{ color: `var(--game-seat-${player.tone})` }}>{player.name}</span> · </>}{place}{owner && <> · {owner}</>}</span>
         </div>
         {shown.map(({ id, face, faceDown }) => <div key={id} className={styles.linkRow} data-link-row="">
           {faceDown ? <span className={styles.portrait}>{player ? <span className={styles.back} /> : <TableSleeve />}</span>
             : face.image && !settings.textCards && <span className={styles.portrait}><PlayFaceView face={face} /></span>}
           <strong>{face.name}</strong>
         </div>)}
-        {consequence && <div className={styles.consequence}>{consequence}</div>}
+        {(consequence || first.duration) && <div className={styles.consequence}>{consequence || (first.duration && "Exiled " + first.duration + ".")}</div>}
       </section>;
     })}
     <div data-link-more="" hidden />

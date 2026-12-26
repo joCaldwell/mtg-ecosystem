@@ -4,7 +4,7 @@
 //! its block's ordinary lowerer.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::{ConditionalModeCount, ModalCountCondition, ModeChooser, ModeCost, Unchosen};
+use mtg_contracts::{ConditionalModeCount, ModalCountCondition, ModeCost, Picker, Unchosen};
 
 fn unsupported_modal(detail: &str) -> Failure {
     unsupported("effects.steps", format!("verb:modal:{detail}"))
@@ -46,7 +46,7 @@ struct Printed<'a> {
     up_to_x: bool,
     /// CR 601.2c, 115.3: "Each mode must target a different player."
     distinct_players: bool,
-    chooser: ModeChooser,
+    picker: Picker,
     unchosen: Option<Unchosen>,
     /// CR 700.2h: what each mode costs.
     costs: Vec<ManaCost>,
@@ -237,10 +237,10 @@ fn printed<'a>(
     if conditional_count.is_some() && matches!(header, Header::Activated | Header::Reflexive) {
         return Err(unsupported_modal("conditional-count-context"));
     }
-    let chooser = match (random, chooser.as_deref()) {
-        (None, None) => ModeChooser::You,
-        (Some(_), None) => ModeChooser::Random,
-        (None, Some(ast::PlayerRef::AnOpponent(_))) => ModeChooser::Opponent,
+    let picker = match (random, chooser.as_deref()) {
+        (None, None) => Picker::You,
+        (Some(_), None) => Picker::Chance,
+        (None, Some(ast::PlayerRef::AnOpponent(_))) => Picker::Opponent,
         _ => return Err(unsupported_modal("chooser")),
     };
     let mut costs = vec![];
@@ -294,8 +294,8 @@ fn printed<'a>(
         .map(|(_, rest)| rest),
     };
     let phrase = match (header, phrase) {
-        (Header::Spell, Some(p)) => p.strip_prefix(match chooser {
-            ModeChooser::Opponent => "An opponent chooses ",
+        (Header::Spell, Some(p)) => p.strip_prefix(match picker {
+            Picker::Opponent => "An opponent chooses ",
             _ => "Choose ",
         }),
         (_, p) => p,
@@ -314,13 +314,13 @@ fn printed<'a>(
         _ => None,
     };
     let phrase = distinct_phrase.as_deref().or(phrase);
-    let phrase = match (chooser, unchosen.as_deref()) {
-        (ModeChooser::Random, None) => match phrase {
+    let phrase = match (&picker, unchosen.as_deref()) {
+        (Picker::Chance, None) => match phrase {
             Some("one at random —") => Some("one —"),
             _ => return Err(unsupported_modal("printed_random")),
         },
         (_, None) => phrase,
-        (ModeChooser::You, Some(unchosen)) => {
+        (Picker::You, Some(unchosen)) => {
             let turn = unchosen.period == ast::EffectModalUnchosenPeriod::Turn;
             let out = match turn {
                 true => "one that hasn't been chosen this turn",
@@ -345,6 +345,10 @@ fn printed<'a>(
     let (expected, min, max) = match phrase {
         _ if alternate.is_some() => (exactly(1), 1, 1),
         Some("one —") => (exactly(1), 1, 1),
+        // CR 602.5: the ability's own restriction, printed before the modes.
+        Some("one. Activate only as a sorcery.") if matches!(header, Header::Activated) => {
+            (exactly(1), 1, 1)
+        }
         Some("up to one —") => (range(0, 1), 0, 1),
         Some("any number —") => (at_least(0), 0, len as u32),
         Some("two —") => (exactly(2), 2, 2),
@@ -437,7 +441,7 @@ fn printed<'a>(
         conditional_count: alternate,
         up_to_x: phrase == Some("up to that many —"),
         distinct_players,
-        chooser,
+        picker,
         unchosen: unchosen.as_deref().map(|unchosen| Unchosen {
             link: crate::operands::next_link(),
             this_turn: unchosen.period == ast::EffectModalUnchosenPeriod::Turn,
@@ -502,7 +506,7 @@ fn selections(
         mode_cost,
         conditional_count: declared.conditional_count.clone(),
         up_to_x: declared.up_to_x,
-        chooser: declared.chooser,
+        picker: declared.picker.clone(),
         unchosen: declared.unchosen,
         selections: BTreeMap::new(),
     };
@@ -804,7 +808,7 @@ pub(super) fn certify_reflexive(
     }
     let root = format!("{path}/effects/0");
     let declared = printed(&trigger.effects, &root, line, Header::Reflexive, site)?;
-    if declared.chooser != ModeChooser::You || declared.unchosen.is_some() {
+    if !declared.picker.is_you() || declared.unchosen.is_some() {
         return Err(unsupported_modal("chooser"));
     }
     let Printed {
@@ -880,7 +884,7 @@ pub(super) fn reflexive<T: PartialEq>(
         conditional_count: None,
         up_to_x: printed.up_to_x,
         distinct_players: false,
-        chooser: ModeChooser::You,
+        picker: Picker::You,
         unchosen: None,
         costs: vec![],
     };

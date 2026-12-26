@@ -429,8 +429,8 @@ fn quantity_replacement(
                 return Err(reject("on"));
             }
             let counter = match &*e.counter {
-                ast::ObjectFilterCounterConstraintsItemCounter::Any => None,
-                ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(spec) => {
+                ast::ObjectRelationCountersPutCounter::Any => None,
+                ast::ObjectRelationCountersPutCounter::CounterSpec(spec) => {
                     Some(object_counter_kind(&spec.r#type).map_err(|_| reject("counter_kind"))?)
                 }
             };

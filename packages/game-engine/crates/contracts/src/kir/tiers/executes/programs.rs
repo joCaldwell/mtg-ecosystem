@@ -106,7 +106,7 @@ pub(super) fn validate_program(
     if let Some(t) = p
         .targets
         .iter()
-        .find(|t| t.chooser != Chooser::Controller || t.stage != EvaluationStage::Announcement)
+        .find(|t| t.stage != EvaluationStage::Announcement)
     {
         return cell(
             "target",
@@ -160,6 +160,11 @@ pub(super) fn validate_program(
     if let Some(division) = &p.division {
         validate_division(p, division, context, own)?;
     }
+    // CR 601.2h, 733.1: a cast that can't be paid is taken back, and its
+    // random target with it.
+    if context == Context::Spell && p.targets.iter().any(|t| t.picker == Picker::Chance) {
+        return cell("target", "chance:payment");
+    }
     validate_program_targets(p, Some(context), modal, event, links)?;
     let env = kir::Env {
         cast_options: own,
@@ -167,6 +172,7 @@ pub(super) fn validate_program(
         in_combat,
         links,
         aura,
+        spell_grantor: false,
         granted: false,
         context,
         source_zone,
@@ -375,7 +381,7 @@ pub(in crate::kir) fn modal_shape(
         && modal.conditional_count.is_none()
         && modal.mode_cost.is_none();
     if (modal.unchosen.is_some() && !(ability && plain && (modal.min, modal.max) == (1, 1)))
-        || (modal.chooser != ModeChooser::You && !plain)
+        || (!modal.picker.is_you() && !plain)
     {
         return cell("modal", "announcement_shape");
     }

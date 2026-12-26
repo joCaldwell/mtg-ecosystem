@@ -602,9 +602,11 @@ fn activation_amount(a: &ManaAbility, amount: &Amount) -> Result<(), KirError> {
         }
         // CR 122.1, 208.1: "its power", "each counter on it".
         Amount::CountersOn {
-            object: Ref::Source,
+            on: SetExpr::One {
+                object: Ref::Source,
+            },
             counter,
-        } => own(counter.as_ref().is_none_or(CounterKind::valid)),
+        } => own(counter.counts()),
         Amount::StatOf {
             object: Ref::Source,
             stat: Stat::Power | Stat::Toughness,

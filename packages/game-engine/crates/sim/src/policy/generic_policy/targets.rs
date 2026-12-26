@@ -163,8 +163,10 @@ impl Strategy<'_> {
             // CR 122.1a: a -1/-1 or -0/-1 counter shrinks its recipient.
             kernel!(PutCounters { parts }) => parts.iter().any(|part| {
                 group_slot(&part.on) == Some(slot)
-                    && part.counter != kir::CounterKind::Stun
-                    && (part.counter.adds()).is_none_or(|(p, t)| p >= 0 && t >= 0)
+                    && (part.counter.named()).is_none_or(|kind| {
+                        *kind != kir::CounterKind::Stun
+                            && kind.adds().is_none_or(|(p, t)| p >= 0 && t >= 0)
+                    })
             }),
             kernel!(InstallReplacement {
                 replacement: kir::Replacement {

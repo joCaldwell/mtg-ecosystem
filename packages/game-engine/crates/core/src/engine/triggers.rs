@@ -33,8 +33,9 @@ use history_query::HistoryFact;
 pub(in crate::engine) use invariants::Referents;
 pub use matching::CreatureTypeSet;
 pub(in crate::engine) use matching::{
-    Frozen, SharedValues, all_hold, cast_as_holds, cast_facts, cast_facts_hold, cast_zone_holds,
-    holds, most, most_alike, names, spell_facts_hold, spent_on, step_begins, type_comparison_sets,
+    Frozen, SharedValues, all_hold, card_types, cast_as_holds, cast_facts, cast_facts_hold,
+    cast_zone_holds, holds, most, most_alike, names, spell_facts_hold, spent_on, step_begins,
+    type_comparison_sets,
 };
 use mtg_contracts::kir::{
     self, EventAct, EventAmountRole, EventObjectRole, EventPattern, Ref, Turned,

@@ -53,7 +53,7 @@ fn calculation<'a>(
         );
         let announces = sentence.steps.iter().any(|step| {
             matches!(target_group::divided_total(step), Some(ast::Amount::X(_)))
-                || target_group::field(&mut step.clone()).is_some_and(|object| {
+                || target_group::announced(step).is_some_and(|object| {
                     matches!(
                         target_group::printed_count(object),
                         Some((ast::Amount::X(_), _, _))
@@ -138,58 +138,29 @@ fn lower_amass(
             },
         ]),
     };
-    let army = cx.vars.bind();
-    let chosen = kir::SetExpr::Pool {
-        pool: kir::Ref::BoundVar { id: army.id() },
-    };
+    let token = TokenRecipe::creature(
+        vec![Color::B],
+        vec![subtype.name().into(), "Army".into()],
+        0.into(),
+        0.into(),
+    );
     let source_block = cx.source_block;
     Ok([
         Instruction::Kernel {
             source_block,
-            node: kir::Node::If {
-                condition: kir::Cond::Not {
-                    condition: Box::new(kir::Cond::Exists {
-                        set: armies.clone(),
-                    }),
-                },
-                then: Box::new(kir::Node::Do(Verb::CreateTokens {
-                    controller: player,
-                    parts: vec![kir::TokenPart {
-                        count: Amount::fixed(1),
-                        token: kir::TokenSpec::Recipe(TokenRecipe::creature(
-                            vec![Color::B],
-                            vec![subtype.name().into(), "Army".into()],
-                            0.into(),
-                            0.into(),
-                        )),
-                    }],
-                    tapped: false,
-                    attacking: None,
-                    counters: vec![],
-                    attached: None,
-                })),
-                otherwise: None,
-            },
+            node: keyword_actions::made_unless_any(player.clone(), armies.clone(), token),
         },
         Instruction::Kernel {
             source_block,
-            node: kir::Node::Choose {
-                var: army.id(),
-                chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
-                domain: kir::ChoiceDomain::Objects {
-                    set: armies,
-                    minimum: Amount::fixed(1),
-                    maximum: Amount::fixed(1),
-                    together: None,
-                },
-                body: Box::new(kir::Node::Seq(vec![
+            node: keyword_actions::chosen_one(cx, player, armies, |army| {
+                kir::Node::Seq(vec![
                     kir::Node::Do(Verb::put_counters(
-                        chosen.clone(),
+                        army.clone(),
                         kir::CounterKind::PlusOnePlusOne,
                         amount,
                     )),
                     kir::Node::Do(continuous::effect(
-                        chosen,
+                        army,
                         vec![kir::Change::Subtypes {
                             op: kir::ChangeOp::Add,
                             family: kir::SubtypeFamily::Creature,
@@ -197,9 +168,8 @@ fn lower_amass(
                         }],
                         kir::Until::Indefinite,
                     )),
-                ])),
-                keep: None,
-            },
+                ])
+            }),
         },
     ])
 }
@@ -252,10 +222,6 @@ pub(crate) fn append_spell_effects(
     let _inspections = vars.scope();
     let base = program.instructions.len();
     let mut sentences = effects.iter().peekable();
-    declaration::announce(
-        &mut StepCx::new(program, slots, scope, context, source_block, vars),
-        &mut sentences,
-    )?;
     while let Some(sentence) = sentences.next() {
         if sentence.condition.is_some() || sentence.condition_kind.is_some() {
             return Err(unsupported(
@@ -330,6 +296,13 @@ fn lower_sentence_steps<'a>(
         let mut cx = StepCx::new(program, slots, scope, context, source_block, vars);
         if reads(at..at + 1) {
             cx.x = bound.as_ref();
+        }
+        if declaration::declare(&mut cx, s)? {
+            if cx.x.is_some() && !cx.x_consumed {
+                return Err(unsupported("bindings", "unconsumed count binding"));
+            }
+            at += 1;
+            continue;
         }
         let taken = piles::lower(
             &mut cx,

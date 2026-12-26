@@ -2,7 +2,7 @@
 
 use super::super::targets::target_number;
 use super::super::{Failure, StepCx, operand, reads_only, sentences::lower_leaf};
-use super::{divided_total, field, paid_count, printed_count};
+use super::{announced, divided_total, paid_count, printed_count};
 use crate::ast;
 use mtg_contracts::{
     Instruction, TargetNumber, TargetRoute,
@@ -15,19 +15,18 @@ pub(in super::super) fn lower(
     cx: &mut StepCx<'_>,
     step: &ast::Effect,
 ) -> Result<Option<Vec<Instruction>>, Failure> {
-    let Some(printed) = field(&mut step.clone()).cloned() else {
+    let Some(printed) = announced(step) else {
         return Ok(None);
     };
-    let Some((_, _, Some(selection))) = printed_count(&printed) else {
+    let Some((_, _, Some(selection))) = printed_count(printed) else {
         return Ok(None);
     };
-    let announced = cx.slots.get(selection).copied();
-    let mut number = match announced {
+    let mut number = match cx.slots.get(selection).copied() {
         // The declaration announced this group and read its count.
-        Some(slot) if paid_count(&printed).is_some() => {
+        Some(slot) if paid_count(printed).is_some() => {
             cx.program.targets[slot as usize].number.clone()
         }
-        _ => match target_number(cx, &printed) {
+        _ => match target_number(cx, printed) {
             Ok(number) => number,
             Err(_) => return Ok(None),
         },

@@ -480,7 +480,10 @@ pub(super) fn effect(effect: &Effect) -> Step<'_> {
         Effect::Cant(step) => Step::on(&step.what),
         Effect::CombatRule(step) => Step::on(&step.what),
         Effect::PutCounters(step) => Step::on(&step.on),
-        Effect::DoubleCounters(step) => Step::on(&step.on),
+        Effect::DoubleCounters(step) => match step.on.as_ref() {
+            ast::ConditionTargetsTarget::ObjectRef(on) => Step::on(on),
+            _ => Step::NONE,
+        },
         Effect::PutCountersOf(step) => Step::on(&step.on),
         Effect::SkipTime(_)
         | Effect::AddTurns(_)
@@ -659,7 +662,7 @@ pub(super) fn host_departure(trigger: &Trigger) -> bool {
     };
     matches!(
         &**what,
-        ast::ObjectRef::Variant29(host) if host.r#ref == ast::ObjectRefVariant29Ref::Enchanted
+        ast::ObjectRef::Variant28(host) if host.r#ref == ast::ObjectRefVariant28Ref::Enchanted
     )
 }
 

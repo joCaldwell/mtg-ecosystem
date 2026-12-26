@@ -413,7 +413,8 @@ impl<'a> Reader<'a> {
             } if own(player) => true,
             Verb::PutCounters { parts }
                 if parts.iter().all(|part| {
-                    helps(&part.counter) && self.place(&part.on) == Some(Place::Field { own: true })
+                    part.counter.named().is_some_and(helps)
+                        && self.place(&part.on) == Some(Place::Field { own: true })
                 }) =>
             {
                 true
@@ -452,9 +453,8 @@ impl<'a> Reader<'a> {
             }
         };
         match verb {
-            Verb::PutCounters { parts } => {
-                (parts.iter()).all(|part| helps(&part.counter) && picked(&part.on))
-            }
+            Verb::PutCounters { parts } => (parts.iter())
+                .all(|part| part.counter.named().is_some_and(helps) && picked(&part.on)),
             Verb::Untap { what } => picked(what),
             Verb::Destroy { what, .. }
             | Verb::Sacrifice { what, .. }

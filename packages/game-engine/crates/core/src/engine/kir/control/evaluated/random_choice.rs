@@ -15,6 +15,8 @@ pub(in crate::engine::kir::control) enum RandomPool {
     /// CR 608.2d: the objects a pick chooses among, captured at first read,
     /// in id order. No view shows those of a hand (CR 400.2).
     Objects(Vec<ObjectId>),
+    /// CR 608.2d: the players one is chosen from, captured at first read.
+    Players(Vec<PlayerId>),
     /// CR 706.1a: one die's sides.
     Die { sides: u32 },
 }
@@ -102,6 +104,9 @@ fn begin_random_choice(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             objects.dedup();
             RandomPool::Objects(objects)
         }
+        ChoiceDomain::Players { .. } => {
+            RandomPool::Players(super::super::choosing::player_offer(txn, &task, domain)?.0)
+        }
         _ => return Err("random choice outside its domain".into()),
     };
     advance_random_choice(txn, task, player, pool, None)
@@ -188,6 +193,22 @@ fn advance_random_choice(
                     })
                 })
         }
+        (RandomPool::Players(players), ChoiceDomain::Players { .. }) => {
+            let count = u32::try_from(players.len()).map_err(|_| "player limit")?;
+            // One draw answers it; a sole player needs none.
+            let at = match count {
+                0 | 1 => Some(0),
+                _ => (txn.advance_die_roll(player, count, &mut sampling)?)
+                    .map(|face| face as usize - 1),
+            };
+            at.map(|at| {
+                Binding::answered(ChoiceAnswer {
+                    by: None,
+                    for_: player,
+                    picked: Picked::players(players.get(at).copied().into_iter().collect()),
+                })
+            })
+        }
         _ => return Err("random choice pool outside its domain".into()),
     };
     if let Some(binding) = binding {
@@ -229,6 +250,15 @@ fn validate_random_choice(txn: &RulesTxn, task: &Task) -> Result<(), String> {
             },
             RandomPool::Die { sides: held },
         ) if sides == held => txn.validate_die_roll(*player, sampling),
+        (ChoiceDomain::Players { .. }, RandomPool::Players(players)) => {
+            // CR 800.4a: one of them may have left since.
+            let mut offered = super::super::choosing::player_offer(txn, task, domain)?.0;
+            offered.retain(|player| !players.contains(player));
+            if players.len() < 2 || !offered.is_empty() {
+                return Err("snapshot random player pool".into());
+            }
+            txn.validate_die_roll(*player, sampling)
+        }
         (ChoiceDomain::Objects { maximum, .. }, RandomPool::Objects(objects)) => {
             // An id that is still current lies in the zone the pick names, or
             // is one of the cards it reads.
