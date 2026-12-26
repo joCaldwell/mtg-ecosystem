@@ -208,6 +208,26 @@ fn abilities_of_public_objects() {
     const OOZE: &str = record!(witness_only "2fdeb920-2e48-4308-9517-743eec219c04");
     run_cases(&[
         (
+            "CR 707.9a: borrow a copy exception with its own X",
+            &[
+                KRAJ,
+                record!(witness_only "52fdfe4b-10a7-421d-80ea-f6c39013062b"),
+            ],
+            "any; 0B Experiment Kraj; 0B Grizzly Bears; 0H Gigantoplasm; 0B Island*7; 0H Unsummon; 0B Island; libs Forest*8",
+            "cast 2; pay 3..=6; choice; pickc 1; settle; use 0 t=2; act_grant 0; x 3; pay 7..=9; cast 10; t 2; pay 11; pass 4; recover; settle",
+            "pt 0=3/3",
+        ),
+        (
+            "CR 113.7a, 607.5: a return activation keeps its own links when the source changes copies",
+            &[
+                record!("1916f120-4418-404a-aed5-b95ebf60d3a3"),
+                record!(witness_only "4993e373-4b76-4582-a789-6a3123e7ca89"),
+            ],
+            "any; 0B Dimir Doppelganger; 0G Bane Alley Broker; 0G Grizzly Bears; 0H Island; 0B Island*3; 0B Swamp*2; libs Forest*10",
+            "use 0 t=1 pay=4,5,7; act 0; choice; pickc 3; settle; chk zone 3=E; to_main 0; act 0.1; pay 4,7; req; act 0.g0; t 2; pay 5,6,8; pass 4; recover; settle",
+            "subtypes 0=Bear; zone 3=H0",
+        ),
+        (
             "CR 602.5c: all eight uses through three borrowing creatures remain available",
             &[
                 KRAJ,

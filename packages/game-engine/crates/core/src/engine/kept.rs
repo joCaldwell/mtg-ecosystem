@@ -401,7 +401,6 @@ impl RulesTxn {
         {
             object.choices.retain(keeps);
         }
-        self.forget_copied_links(card);
     }
 
     /// Whether the abilities of `object` are those of a card it is a copy of.

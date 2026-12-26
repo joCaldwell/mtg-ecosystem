@@ -571,6 +571,12 @@ pub struct StackInstance {
     /// onto the stack.
     #[serde(default, skip_serializing_if = "is_zero_count")]
     pub source_transforms: u32,
+    /// CR 113.7a, 607.5: linked abilities keep their copy's identity.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::engine::linked_returns::LinkOrigin::printed"
+    )]
+    pub(in crate::engine) link_origin: crate::engine::linked_returns::LinkOrigin,
     pub id: StackId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<ObjectId>,
@@ -610,6 +616,7 @@ impl StackInstance {
             source_facts: None,
             source_key: None,
             source_transforms: 0,
+            link_origin: Default::default(),
             kind,
             id,
             source,

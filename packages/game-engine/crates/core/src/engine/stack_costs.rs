@@ -670,6 +670,10 @@ fn borrowed_program(
 ) -> Result<ability_layers::ActivatedKey, String> {
     Ok(match ability_layers::quoted_origin(grant)? {
         ability_layers::GrantKey::Borrowed {
+            position: mtg_view::BorrowedPosition::Exception { at },
+            ..
+        } => ActivatedAbilityIdentity::Exception { at },
+        ability_layers::GrantKey::Borrowed {
             position: mtg_view::BorrowedPosition::Activated { index },
             ..
         } => ActivatedAbilityIdentity::Printed { index },
@@ -761,6 +765,7 @@ fn announce_ability(
         source_facts: Some(source_facts),
         source_key,
         source_transforms: txn.current(object)?.transforms,
+        link_origin: linked_returns::origin(txn, object),
         ..StackInstance::ability(id, player, Some(object), kind)
     };
     txn.rules_mut().stack.push(entry);

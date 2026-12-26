@@ -285,6 +285,21 @@ fn borrowed<'a>(
                     );
                 }
             }
+            if permanent {
+                for (index, gained) in (0..).zip(txn.gained_abilities(object)) {
+                    if let copiable_identity::Gained::Activated(a) = gained.resolve(txn)?
+                        && a.functioning_zone == FunctioningZone::Battlefield
+                    {
+                        lend(
+                            member,
+                            None,
+                            None,
+                            BorrowedPosition::Gained { index },
+                            GrantedRef::Activated(a),
+                        );
+                    }
+                }
+            }
             for (index, a) in (0..).zip(&face.mana_abilities) {
                 lend(
                     member,

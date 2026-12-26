@@ -302,6 +302,31 @@ fn player_hexproof_blocks_only_opponents() {
 fn what_a_rule_says_cant_be_done() {
     run_cases(&[
         (
+            "CR 614.17d: check the prohibition again after copying the creature",
+            &[
+                CAGE,
+                record!(witness_only "1e9c473e-bd65-4e1f-b2ab-cac58dc581c9"),
+                record!("6c85271c-c711-49b0-a72e-9e576c33714d"),
+                record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
+            ],
+            "any; 0B Grafdigger's Cage; 0G Sculpting Steel; 0B Ornithopter; 0H Open the Vaults; 0B Plains*6; libs Forest*8",
+            "cast 3; pay 4..=9; choice; pickc 2; settle; recover",
+            "zone 1=G0",
+        ),
+        (
+            "CR 614.17c: no payment or reveal for an impossible entry",
+            &[
+                record!(witness_only "7866ab01-22f3-4d87-bdb0-c0ae0e91ffc9"),
+                record!(witness_only "08cb8a30-9cb4-4517-bee5-8848aa60d1a2"),
+                record!("2fbb6703-3517-4117-9ca4-45e90a6216ce"),
+                record!("20283c4a-f1f0-42f0-bc08-6da87474426b"),
+                record!("458d2b12-f578-4392-98d3-c3bc83f316c4"),
+            ],
+            "any; 0B Soulless Jailer; 0B Zuran Orb; 0B Breeding Pool; 0B Port Town; 0H Faith's Reward; 0H Island; 0B Plains*4; libs Forest*8",
+            "act 1; pickc 2; act 1; pickc 3; settle; play 4 pay=6..=9; recover",
+            "zone 2=G0; zone 3=G0; life 0=44; seen 1,0=0",
+        ),
+        (
             "CR 502.3: the named step excludes creatures even when they join another player’s untap",
             &[
                 record!(witness_only "0766cf02-ea55-4271-8c73-213c93b0baac"),

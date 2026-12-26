@@ -80,6 +80,11 @@ pub fn is_zero(value: &u64) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PendingTrigger {
+    #[serde(
+        default,
+        skip_serializing_if = "crate::engine::linked_returns::LinkOrigin::printed"
+    )]
+    pub(super) link_origin: linked_returns::LinkOrigin,
     /// CR 113.7a, 712.15: the values whose ability triggered; `None` for a
     /// sourceless trigger.
     #[serde(default, skip_serializing_if = "Option::is_none")]

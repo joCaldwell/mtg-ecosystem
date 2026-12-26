@@ -172,12 +172,18 @@ pub(super) fn priority_action(g: &Game, cmd: &str, arg: &str) -> Action<Rules> {
         };
     }
     if cmd == "act" {
-        let (card, index) = arg
-            .split_once('.')
-            .map_or((arg, 0), |(c, i)| (c, parse_u32(i)));
+        let (card, slot) = arg.split_once('.').unwrap_or((arg, "0"));
+        let ability = match slot.strip_prefix('g') {
+            Some(gained) => ActivatedAbilityIdentity::Gained {
+                index: parse_u32(gained),
+            },
+            None => ActivatedAbilityIdentity::Printed {
+                index: parse_u32(slot),
+            },
+        };
         return Action::ActivateAbility {
             object: resolve_obj(g, card),
-            ability: ActivatedAbilityIdentity::Printed { index },
+            ability,
         };
     }
     let object = resolve_obj(g, arg);
