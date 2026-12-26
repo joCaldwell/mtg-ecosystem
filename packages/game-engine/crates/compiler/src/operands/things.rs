@@ -182,6 +182,16 @@ pub(crate) fn set(filter: &ast::ObjectFilter, at: &mut dyn Place) -> Result<SetE
     })
 }
 
+/// The cards in your graveyard `filter` names, if it names only those.
+pub(crate) fn your_graveyard_cards(
+    filter: &ast::ObjectFilter,
+    at: &mut dyn Place,
+) -> Option<Result<SetExpr, Failure>> {
+    let yours = filter.zone.as_deref().map(crate::compose::costs::your_graveyard);
+    (yours == Some(true) && filter.cls == Some(ast::ObjectFilterCls::Card))
+        .then(|| set(filter, at))
+}
+
 /// CR 611.3a: whom a static ability reaches, for each zone `filter` names.
 pub(crate) fn scopes(
     filter: &ast::ObjectFilter,

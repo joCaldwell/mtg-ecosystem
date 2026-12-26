@@ -51,12 +51,12 @@ use activated::{
 pub(super) use activated::{equip_quality, materials};
 use affinity::{affinity, affinity_atoms, only, split_second, undaunted};
 pub(super) use cast_costs::{
-    alternative_cost, cast_option, discard_to_cast, escape, face_down, flashback, foretell,
-    harmonize, keyword_mana, land_mayhem, later_cost, mode_cost, mode_cost_instance,
-    numbered_alternative, optional_cost, permanent_cost, plot, suspend,
+    alternative_cost, cast_option, escape, face_down, flashback, foretell,
+    harmonize, jump_start, keyword_mana, land_mayhem, later_cost, mode_cost, mode_cost_instance,
+    numbered_alternative, optional_cost, permanent_cost, plot, retrace, suspend,
 };
 use cast_costs::{casualty, suspended, teamwork};
-pub(crate) use cast_costs::{escape_exile, given_option, printed_mana};
+pub(crate) use cast_costs::{given, given_option, printed_mana};
 use catalog::amount;
 pub(crate) use catalog::parameters;
 pub(super) use catalog::{

@@ -25,6 +25,7 @@ pub(in crate::kir) mod triggers;
 
 pub(in crate::kir) use activated::given_activation;
 pub(in crate::kir) use costs::{alternative_mana, given_cost_admitted, given_terms};
+pub(in crate::kir) use keywords::opens_graveyard;
 pub(in crate::kir) use programs::modal_shape;
 pub(super) use programs::program;
 pub(crate) use shells::{labels_fit, validate, validate_detached};

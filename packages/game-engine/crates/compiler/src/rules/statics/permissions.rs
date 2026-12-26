@@ -115,75 +115,37 @@ pub(super) fn exile_cast_spells(
     })
 }
 
-/// CR 118.9, 611.3a, 702.34a, 702.138a: each recipient pays its own
-/// mana cost plus the stated terms, using its granted casting ability.
-pub(super) fn granted_graveyard_cost(
+/// CR 113.10, 611.3a, 702.34a: cards in your graveyard have a keyword that
+/// lets them be cast from there. `None` for anything else a static gives.
+pub(super) fn given_casts(
     x: &ast::StaticEffectModify,
 ) -> Result<Option<StaticAbility>, Failure> {
-    let ast::ObjectRef::Each(each) = x.what.as_ref() else {
-        return Ok(None);
-    };
     let [ast::StaticModifier::Abilities(m)] = x.modifiers.as_slice() else {
         return Ok(None);
     };
-    let [ast::GainedAbility::Keyword(granted)] = m.abilities.as_slice() else {
+    let ([ability], Some(filter)) = (
+        m.abilities.as_slice(),
+        crate::operands::group_filter(&x.what).filter(|filter| filter.cast.is_none()),
+    ) else {
         return Ok(None);
     };
-    let Some(defined) = granted.cost_definition.as_deref() else {
+    let Some(given) = crate::compose::keywords::given(ability) else {
         return Ok(None);
     };
-    if each.filter.cast.is_some() {
-        return Ok(None);
-    }
-    if !crate::compose::keywords::parameters(&granted.keyword).is_empty()
-        || m.for_each.is_some()
+    if m.for_each.is_some()
         || m.multiplier.is_some()
         || m.value_scope.is_some()
         || m.condition.is_some()
         || m.condition_scope.is_some()
-        || granted.keyword.cost.is_some()
-        || granted.protection_attachment_exception.is_some()
-        || defined.reduced_by.is_some()
-        || each.filter.cls != Some(ast::ObjectFilterCls::Card)
-        || !each
-            .filter
-            .zone
-            .as_deref()
-            .is_some_and(crate::compose::costs::your_graveyard)
     {
-        return Err(gap("modifier:grant:cost-definition"));
+        return Err(gap("modifier:grant:casting-keyword"));
     }
-    let price = match (
-        granted.keyword.keyword.as_str(),
-        defined.additional.as_deref(),
-    ) {
-        ("flashback", None) => kir::PlayPrice::granted_flashback(),
-        ("escape", Some([ast::Cost::Exile(exile)])) if exile.from.is_none() => {
-            let (_, things) = crate::compose::keywords::escape_exile(&exile.what)?;
-            let cost = kir::Cost::of(
-                Some(kir::ManaPrice::own()),
-                vec![kir::CostTerm::Things(things)],
-            );
-            kir::PlayPrice {
-                keyword: Some(mtg_contracts::CastKeyword::Escape),
-                ..kir::PlayPrice::instead(cost)
-            }
-        }
-        _ => return Err(gap("modifier:grant:cost-definition")),
-    };
-    let cards = Thing::Card(each.filter.zone.as_deref());
-    let you = PlayerExpr::static_controller();
+    let cards = crate::operands::your_graveyard_cards(filter, &mut Printed::rule())
+        .ok_or_else(|| gap("modifier:grant:casting-keyword:cards"))??;
+    let permit = given?.permit(cards, PlayerExpr::static_controller(), false);
     Ok(Some(rule(
         FunctioningZone::Battlefield,
-        Rule::Permit(kir::Permit {
-            spell: Printed::rule().describe(&each.filter, cards)?,
-            price: Some(price),
-            ..kir::Permit::new(
-                SetExpr::graveyard_of(you.clone()),
-                you,
-                kir::PlayAction::Cast,
-            )
-        }),
+        Rule::Permit(permit),
         x.condition.as_deref().map(condition).transpose()?,
     )))
 }

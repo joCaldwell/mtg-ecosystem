@@ -50,8 +50,29 @@ fn plain(option: &CastOption) -> bool {
 /// CR 601.2b, 601.2f-h: the option that opens a face's own graveyard: the
 /// keyword's price and terms, and where the spell goes.
 fn graveyard_route(d: &Definition, option: &CastOption) -> bool {
-    let c = &d.characteristics;
-    let instant_or_sorcery = matches!(c.kind, CardKind::Instant | CardKind::Sorcery);
+    let instant_or_sorcery = matches!(
+        d.characteristics.kind,
+        CardKind::Instant | CardKind::Sorcery
+    );
+    d.spell.is_some()
+        && (plain(option) || option.keyword == Some(CastKeyword::Mayhem))
+        && option.opens == [CastZone::Graveyard]
+        && option.usable_from == [CastZone::Graveyard]
+        && match option.keyword {
+            // Escape pays with the same graveyard's cards; delve would race
+            // that exile.
+            Some(CastKeyword::Escape) => !d.delve,
+            Some(CastKeyword::Mayhem) => true,
+            // It announces no X.
+            Some(CastKeyword::Retrace) => instant_or_sorcery && !d.announces_x(),
+            _ => instant_or_sorcery,
+        }
+        && opens_graveyard(option)
+}
+
+/// CR 601.2f-h: whether `option` pays what its keyword says, printed or given
+/// by another card, and the spell goes where the keyword sends it.
+pub(in crate::kir) fn opens_graveyard(option: &CastOption) -> bool {
     let required = CastRole::Extra {
         required: true,
         repeat: false,
@@ -62,19 +83,14 @@ fn graveyard_route(d: &Definition, option: &CastOption) -> bool {
         _ => None,
     };
     let harmonize = option.keyword == Some(CastKeyword::Harmonize);
-    d.spell.is_some()
-        && (plain(option) || option.keyword == Some(CastKeyword::Mayhem))
-        && option.opens == [CastZone::Graveyard]
-        && option.usable_from == [CastZone::Graveyard]
-        && terms.len() == option.cost().terms.len()
+    terms.len() == option.cost().terms.len()
         && alternative_mana(option.cost())
         && option.less == harmonize.then_some(PaidReduction::Power)
         && match option.keyword {
             // CR 702.34a: mana, one life payment or one fixed cohort
             // sacrificed or tapped.
             Some(CastKeyword::Flashback) => {
-                instant_or_sorcery
-                    && option.role == CastRole::Instead
+                option.role == CastRole::Instead
                     && option.then == Some(CastDeparture::Exile)
                     && match terms.as_slice() {
                         [] => option.cost().mana.is_some(),
@@ -89,8 +105,7 @@ fn graveyard_route(d: &Definition, option: &CastOption) -> bool {
             }
             // CR 702.180a: mana, and up to one untapped creature tapped.
             Some(CastKeyword::Harmonize) => {
-                instant_or_sorcery
-                    && option.role == CastRole::Instead
+                option.role == CastRole::Instead
                     && option.then == Some(CastDeparture::Exile)
                     && option.cost().mana.is_some()
                     && object.is_some_and(|cost| {
@@ -101,21 +116,18 @@ fn graveyard_route(d: &Definition, option: &CastOption) -> bool {
             }
             // CR 702.133a: the printed mana cost and one unrestricted discard.
             Some(CastKeyword::JumpStart) => {
-                instant_or_sorcery
-                    && option.role == required
+                option.role == required
                     && option.then == Some(CastDeparture::Exile)
                     && option.cost().mana.is_none()
                     && option.discards_any_card()
                     && object.is_some_and(|cost| cost.count() == Some(1) && cost.valid())
             }
-            // CR 702.81a: the printed mana cost, announcing no X, and one
+            // CR 702.81a: the mana cost of the card, and one
             // discarded land card.
             Some(CastKeyword::Retrace) => {
-                instant_or_sorcery
-                    && option.role == required
+                option.role == required
                     && option.then.is_none()
                     && option.cost().mana.is_none()
-                    && !d.announces_x()
                     && object.is_some_and(|cost| {
                         cost.act == kir::Act::Discard
                             && cost.count() == Some(1)
@@ -126,12 +138,11 @@ fn graveyard_route(d: &Definition, option: &CastOption) -> bool {
                     })
             }
             // CR 702.138a: mana and other cards exiled from the same
-            // graveyard; delve would race that exile.
+            // graveyard.
             Some(CastKeyword::Escape) => {
                 option.role == CastRole::Instead
                     && option.then.is_none()
                     && option.cost().mana.is_some()
-                    && !d.delve
                     && object.is_some_and(|cost| {
                         cost.act == kir::Act::Exile
                             && matches!(cost.count(), Some(1..))

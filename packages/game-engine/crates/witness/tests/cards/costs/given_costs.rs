@@ -190,6 +190,20 @@ fn permissions_with_a_limit_a_price_or_a_consequence() {
             "zone 0=B; exile=3",
         ),
         (
+            "CR 611.3a, 702.81a: retrace is a static's for cards that come later too, each time for a land",
+            &[record!("4b8d82fe-571d-4fd6-8d0c-77b7e5ef3e23"), BOLT, PIKER],
+            "any; 0B Deeproot Historian; 0B Llanowar Elves; 0G Goblin Piker; 0H Lightning Bolt; 0H Forest; 0H Lightning Bolt; 0B Mountain*3; 0B Forest*2; libs Forest*6",
+            "chk can_cast 2=n; cast 3; t 1; pay 6; settle; cast 1; pay 9; chk no_offer=5; restore; pickc 4; settle",
+            "zone 1=B; zone 4=G0",
+        ),
+        (
+            "CR 611.2c, 702.133a: jump-start is one card's until end of turn, and the spell is exiled",
+            &[record!("5d93b4a9-0d51-45bd-a0e7-90737d019822"), BOLT, PIKER],
+            "any; 0H Filigree Racer; 0B Goblin Piker; 0G Lightning Bolt*2; 0H Forest; 0B Mountain*5; libs Forest*8",
+            "cast 0; pay 5..=8; settle; to_main 0; act 0; pickc 1; settle; atk 0->1; to_choice; flag accept; choice; t 2; settle_stack; chk can_cast 3=n; cast 2; t p1; pay 5; pickc 4; settle_stack",
+            "life 1=37; zone 2=E; zone 4=G0",
+        ),
+        (
             "CR 702.41a: a spell given affinity counts the caster's artifacts",
             &[record!(witness_only "c4175a34-70bb-47e5-8406-efdc4d2cd079")],
             "any; 0H Grizzly Bears; 0B Sami, Wildcat Captain; 0B Sol Ring; 0B Forest; libs Island*6",

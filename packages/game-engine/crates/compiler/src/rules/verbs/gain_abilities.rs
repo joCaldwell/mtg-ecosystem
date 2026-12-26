@@ -69,44 +69,10 @@ pub(super) fn lower(
             lower(cx, what, &abilities, duration)
         });
     }
-    // CR 702.34a, 611.2c: the recipients gain the ability, not a live
-    // permission over a changing set of cards.
-    if let [ast::GainedAbility::Keyword(grant)] = abilities
-        && grant.protection_attachment_exception.is_none()
-        && let Some(ast::GrantedKeywordCost {
-            mana_cost_of: ast::LitEachRecipient::EachRecipient,
-            reduced_by: None,
-            additional: None,
-        }) = grant.cost_definition.as_deref()
-        && keywords::alone(&grant.keyword) == Some(KeywordAbility::Flashback)
-        && matches!(duration, Some(ast::Duration::EndOfTurn(_)))
-        && let ast::EffectGainAbilitiesWhat::ObjectRef(object) = what
+    if let ([grant], ast::EffectGainAbilitiesWhat::ObjectRef(object)) = (abilities, what)
+        && let Some(given) = given_cast(cx, grant, object, duration)
     {
-        let what = match object.as_ref() {
-            ast::ObjectRef::Target(_) => {
-                SetExpr::target(card_slot(cx, object, Cards::YourGraveyard, false, None)?)
-            }
-            ast::ObjectRef::Each(each)
-                if each.filter.cls == Some(ast::ObjectFilterCls::Card)
-                    && each
-                        .filter
-                        .zone
-                        .as_deref()
-                        .is_some_and(crate::compose::costs::your_graveyard) =>
-            {
-                SetExpr::Matching {
-                    zone: kir::ZoneExpr::Graveyard {
-                        of: PlayerExpr::you(cx.context),
-                    },
-                    filter: cx.zoned(&each.filter)?,
-                }
-            }
-            _ => return Err(operand("flashback_subject", variant(object))),
-        };
-        return Ok(cx.act(Verb::Permit {
-            permit: kir::Permit::flashback(what, PlayerExpr::you(cx.context)),
-            until: kir::Until::EndOfTurn,
-        }));
+        return given;
     }
     // CR 400.7j, 611.2a, 702.62a: only the card this ability just
     // exiled gains the keyword and both exile triggers.
@@ -208,6 +174,65 @@ pub(super) fn lower(
         until,
     ));
     with_choice(cx, instruction, fresh)
+}
+
+/// CR 113.10, 611.2c, 702.34a: cards in your graveyard gain a keyword that
+/// lets them be cast from there, or "You may cast this card from your
+/// graveyard". Later cards don't have it. `None` for any other grant.
+fn given_cast(
+    cx: &mut StepCx<'_>,
+    grant: &ast::GainedAbility,
+    object: &ast::ObjectRef,
+    duration: Option<&ast::Duration>,
+) -> Option<Result<Instruction, Failure>> {
+    let you = PlayerExpr::you(cx.context);
+    let given = if let Some(given) = keywords::given(grant) {
+        given.map(|given| given.permit(SetExpr::source(), you, true))
+    } else {
+        let ast::GainedAbility::Quoted(quote) = grant else {
+            return None;
+        };
+        let ast::Ability::Static(_) = &*quote.ability else {
+            return None;
+        };
+        let lowered = crate::compose::resolving_quoted(&quote.ability).ok()?;
+        let [kir::GrantedAbility::Static(one)] = lowered.as_slice() else {
+            return None;
+        };
+        match &one.effect {
+            mtg_contracts::StaticEffect::Rule {
+                rule: kir::Rule::Permit(permit),
+                condition: None,
+            } if permit.cards == SetExpr::source()
+                && one.functioning_zone == mtg_contracts::FunctioningZone::Graveyard
+                && permit.who == kir::PermitHolder::Is(PlayerExpr::static_controller()) =>
+            {
+                Ok(kir::Permit {
+                    fixed: true,
+                    who: kir::PermitHolder::Is(you),
+                    ..permit.clone()
+                })
+            }
+            _ => return None,
+        }
+    };
+    Some(given.and_then(|permit| {
+        if !matches!(duration, Some(ast::Duration::EndOfTurn(_))) {
+            return Err(operand("casting_keyword", "duration"));
+        }
+        let cards = match object {
+            ast::ObjectRef::Target(_) => {
+                SetExpr::target(card_slot(cx, object, Cards::YourGraveyard, false, None)?)
+            }
+            _ => crate::operands::group_filter(object)
+                .and_then(|filter| crate::operands::your_graveyard_cards(filter, &mut cx.at(None)))
+                .ok_or_else(|| operand("casting_keyword", variant(object)))??,
+        };
+        Ok(cx.act(Verb::Permit {
+            permit: kir::Permit { cards, ..permit },
+            until: kir::Until::EndOfTurn,
+        }))
+    }))
 }
 
 /// CR 608.2d: one choice for the whole grant, to permanents or to players.

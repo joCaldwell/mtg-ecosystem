@@ -156,6 +156,7 @@ pub(super) fn permits(
                 .collect::<Result<_, _>>()?;
             Ok(Permit {
                 cards,
+                fixed: false,
                 who: holder.clone(),
                 action,
                 when: when.clone(),
