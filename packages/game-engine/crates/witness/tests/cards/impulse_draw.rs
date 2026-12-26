@@ -76,7 +76,7 @@ fn impulse_draw_permissions_land_plays_filters_and_expiry() {
 
 #[test]
 fn exiled_cards_of_any_owner_are_played_with_mana_of_any_kind() {
-    const HORN: &str = record!("b8181d53-1954-4f46-8670-8696440208e8");
+    const HORN: &str = mtg_witness::record!("b8181d53-1954-4f46-8670-8696440208e8");
     const GAZE: &str = r7!("287aae84-b098-456e-b9cb-8eac51c36360");
     const BEHEMOTH: &str = r7!("fedcb737-723b-4a38-b86c-dad6ac7bec7b");
     const PILLAGER: &str = r7!("504cc26d-3fd5-4391-9d30-f0614e5c8bbc");

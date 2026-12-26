@@ -340,12 +340,20 @@ impl Reader<'_> {
             Thing::Seen(facts) => self.holds(pred, facts),
             Thing::Named { object, .. } => {
                 let identity = |of: &Ref| (self.identity)(of, *object);
+                // CR 109.3, 406.3a: a card exiled face down still has an
+                // owner, and is a card.
+                let hidden = (self.game.current(*object).ok())
+                    .filter(|row| row.exiled_face_down.is_some())
+                    .map(|row| self.game.object_facts(row));
                 let found = query::match_pred(pred, &|atom| {
                     Ok::<_, std::convert::Infallible>(
-                        names(atom, Some(*object), &identity).unwrap_or(Tri::Unknown),
+                        names(atom, Some(*object), &identity).unwrap_or_else(|| match &hidden {
+                            Some(facts) => query::matches_atom(facts, self.players, atom),
+                            None => Tri::Unknown,
+                        }),
                     )
                 });
-                found.is_ok_and(Tri::is_yes)
+                found.is_ok_and(|found| found.is_yes() || self.restored && found != Tri::No)
             }
         }
     }

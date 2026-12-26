@@ -97,8 +97,9 @@ impl Bundle {
 
 fn thing(game: &RulesTxn, object: ObjectId, zone: Zone) -> Result<Thing, String> {
     match game.current(object) {
-        Ok(_) => game.object_before(object).map(Thing::from),
-        Err(_) => Ok(Thing::Named { object, zone }),
+        // CR 406.3a: a card exiled face down has no characteristics to keep.
+        Ok(row) if row.exiled_face_down.is_none() => game.object_before(object).map(Thing::from),
+        _ => Ok(Thing::Named { object, zone }),
     }
 }
 
@@ -1027,7 +1028,10 @@ impl<'a> Deeds<'a> {
             } else {
                 EventAct::CountersRemoved
             };
-            if self.watched(act) && self.after.current(object).is_ok_and(Object::holds_counters) {
+            // CR 406.3a: nothing asks for counters on a card exiled face down.
+            let seen = (self.after.current(object))
+                .is_ok_and(|row| row.holds_counters() && row.exiled_face_down.is_none());
+            if self.watched(act) && seen {
                 let mut much = change.delta();
                 if !put {
                     much = change.previous.clone();
