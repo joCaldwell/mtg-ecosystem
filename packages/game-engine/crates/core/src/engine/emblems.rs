@@ -42,7 +42,11 @@ pub enum ProgramKey {
     Face(ValuesKey),
     Emblem { grant: Emblem, index: u32 },
 }
-impl From<ValuesKey> for ProgramKey { fn from(face: ValuesKey) -> Self { Self::Face(face) } }
+impl From<ValuesKey> for ProgramKey {
+    fn from(face: ValuesKey) -> Self {
+        Self::Face(face)
+    }
+}
 impl ProgramKey {
     pub(super) fn face(self) -> Option<ValuesKey> {
         match self {

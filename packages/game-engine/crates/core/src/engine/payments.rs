@@ -909,7 +909,9 @@ fn finish_paid_cast(
     paid.mana_entry_counters = riders.entry_counters;
     // CR 723.3c, 601.2i: an abandoned proposal never reaches this point.
     if stack.permission() == Some(&casting::PlayPermissionId::Prepare) {
-        let source = txn.state.rules.tokens[&stack.source_id()?.card].prepare_source().ok_or("missing prepared permanent")?;
+        let source = txn.state.rules.tokens[&stack.source_id()?.card]
+            .prepare_source()
+            .ok_or("missing prepared permanent")?;
         marks::take(txn, AttachmentHost::Object(source), MarkName::Prepared);
     }
     txn.record_event(Event::SpellCast { stack_id: stack.id })?;
