@@ -98,6 +98,7 @@ export function computeBuildInputs(pkgDir = defaultPkgDir, env = process.env) {
     '../game-server/sdk/package.json',
     '../game-server/sdk/dist/build.json',
     '../game-server/sdk/dist/browser.js',
+    '../game-server/sdk/generated/dungeons.ts',
     '../game-server/tools/pool-symbols.json',
   ];
   const optionalConfigs = [

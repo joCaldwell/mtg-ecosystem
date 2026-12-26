@@ -1,4 +1,5 @@
-import { DUNGEONS, type VisibleTableEvent } from '@multiverse/game-server-sdk';
+import { DUNGEONS } from '@multiverse/game-server-sdk/dungeons';
+import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { DESIGNATED, rollLine } from '@multiverse/game-ui/badges';
 import { costText, costTotal } from '../mana/cost.ts';
 import { answerWords } from './live-faces.ts';

@@ -50,6 +50,8 @@ export function boundaryViolations(file: string, source: string): string[] {
       if (!['app', 'features', 'presentation'].includes(layer)) issues.push('Shared presentation runtime belongs in UI composition');
       return;
     }
+    // Static public plans, with no transport or validation runtime.
+    if (layer === 'presentation' && specifier === '@multiverse/game-server-sdk/dungeons') return;
     if (specifier.startsWith('@multiverse/game-server-sdk')) {
       if (!['@multiverse/game-server-sdk', '@multiverse/game-server-sdk/browser'].includes(specifier)) issues.push('Only public SDK entrypoints are permitted');
       if (!['app', 'fixtures', 'session', 'presentation', 'decisions', 'mana'].includes(layer) || (!typeOnly && !canEffect)) issues.push('SDK runtime belongs only in session/effects');

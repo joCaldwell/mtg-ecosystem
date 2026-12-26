@@ -317,9 +317,10 @@ export function keepBoard({ session, started, kept: { board, seats: left, droppe
   const dealt = new Map<number, number>();
   for (const { handle, owner } of battlefield.flatMap(parts)) if (dealtDeck(handle)) dealt.set(seatOf(owner), dealtDeck(handle));
   function playerOf(at: number, player: Playing): Frame["player"] & { life: number } {
-    const { life, starting_life: _forty, counters, mana, marks, ring_temptations, commanders: _read, library, hand, graveyard, exile, command, unexplained: _none, ...rest } = player;
+    const { life, starting_life: _forty, counters, mana, marks, ring_temptations, dungeon, completed, commanders: _read, library, hand, graveyard, exile, command, unexplained: _none, ...rest } = player;
     nothingLeft(rest);
-    const has = marked(marks, { player: at }, ["monarch", "citys_blessing"]);
+    const has = marked(marks, { player: at }, ["monarch", "initiative", "citys_blessing"]);
+    if (dungeon || Object.keys(completed ?? {}).length) lose({ player: at }, "The playtest won’t keep dungeon progress or completed dungeons.");
     const seat = seatOf(at), zones = { library, hand, graveyard, exile, command }, on = { player: at };
     for (const zone of PLAY_ZONES) for (const card of arranged(zone) ? [...zones[zone]].sort((a, b) => place(zone, idOf(a.handle)) - place(zone, idOf(b.handle))) : zones[zone]) {
       if (dealtDeck(card.handle)) dealt.set(seat, dealtDeck(card.handle));
@@ -331,7 +332,7 @@ export function keepBoard({ session, started, kept: { board, seats: left, droppe
     const damage = [...commanders.values()].flatMap((c) => { const n = amount(c.damage[at] ?? "0", on); return n && !added(c.card) ? [[idOf(c.card), n]] : []; });
     const bearer = bearers.get(seat) ?? (was?.ring_bearer && oldest.includes(was.ring_bearer) ? was.ring_bearer : undefined);
     return {
-      life: amount(life, on), counters: some(counters), monarch: has("monarch"), initiative: false, top_revealed: false,
+      life: amount(life, on), counters: some(counters), monarch: has("monarch"), initiative: has("initiative"), top_revealed: false,
       ...(Object.keys(floating).length ? { mana: floating } : {}), ...(has("citys_blessing") ? { citys_blessing: true } : {}), ...(temptations ? { temptations } : {}), ...(bearer ? { ring_bearer: bearer } : {}),
       commander_damage: { ...Object.fromEntries(Object.entries(was?.commander_damage ?? {}).filter(([id]) => sameTable && !played(id) && tops.some((top) => top.id === id))), ...Object.fromEntries(damage) },
     };
@@ -340,7 +341,7 @@ export function keepBoard({ session, started, kept: { board, seats: left, droppe
   const opponents: Frame["opponents"] = Array.from({ length: Math.max(f.opponents.length, ...states.keys(), ...gone) }, (_, n) => {
     const seat = n + 1, was = f.opponents[n] ?? makeOpponent(seat, session.starting_life), state = states.get(seat), deckId = dealt.get(seat);
     // Whoever left the game is out of the playtest too, with all they own.
-    if (!state) return { ...was, monarch: false, commander_damage: {}, ring_bearer: undefined, ...(gone.has(seat) ? { defeated_turn: turn } : {}) };
+    if (!state) return { ...was, monarch: false, initiative: false, commander_damage: {}, ring_bearer: undefined, ...(gone.has(seat) ? { defeated_turn: turn } : {}) };
     const deck = was.deck ?? (deckId ? { id: deckId, name: decks[deckId] ?? "A deck" } : null);
     return { name: was.name, defeated_turn: null, deck, opening: deck ? { mulligans: 0, ...was.opening, stage: "playing" as const, bottom: [] } : null, ...state };
   });

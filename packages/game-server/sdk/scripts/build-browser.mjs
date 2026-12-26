@@ -52,7 +52,7 @@ try {
   fs.writeFileSync(path.join(pending, 'browser.d.ts'), "export * from './types/src/browser.js';\n");
   const result = await browserPromise;
   const allowed = new Set(['src/browser.ts', 'src/client.ts', 'src/validation.ts', 'src/strict-json.ts',
-    'src/public.ts', 'src/transport.ts', 'src/views.ts', 'generated/validators.js', 'generated/routes.ts', 'generated/dungeons.ts', 'generated/protocol.ts']);
+    'src/public.ts', 'src/transport.ts', 'src/views.ts', 'generated/validators.js', 'generated/routes.ts', 'generated/protocol.ts']);
   for (const input of Object.keys(result.metafile.inputs)) {
     if (!allowed.has(input)) throw new Error(`Unexpected browser runtime dependency: ${input}`);
   }

@@ -573,7 +573,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   });
 
   const drawers = useLiveDrawers({
-    dungeons: liveDungeons(view, seatName, tones, asked, explanation, pick, state.picks[0]?.[0], current,
+    dungeons: liveDungeons(view, seatName, tones, asked, explanation, pick?.options ?? [], state.picks[0]?.[0], current,
       (index) => draftStep({ picks: [[index]], focus: null, armed: null })),
     scope, model, shown, log, effectsAuto, focus, setFocus, pickedHere, toggleLayout: layout.available ? layout.toggle : undefined,
     current, paymentRunning: !!payment.running, hasChoices: payment.choices.length > 0,

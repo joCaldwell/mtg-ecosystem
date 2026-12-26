@@ -1,6 +1,6 @@
-import { DUNGEONS, type Decision, type DecisionContext } from '@multiverse/game-server-sdk';
+import { DUNGEONS } from '@multiverse/game-server-sdk/dungeons';
+import type { Decision, DecisionContext } from '@multiverse/game-server-sdk';
 import type { PlayDungeonPanel } from '@multiverse/game-ui';
-import type { TablePick } from '../decisions/table-choice.ts';
 import type { View } from './live-printings.ts';
 import { byName } from './seat-names.ts';
 
@@ -20,10 +20,10 @@ export function routeChoice(request: Decision | null) {
 /** Join the permitted answer indices to the named places in the public plans.
  * Keep every seat, even where Panorama has hidden its battlefield. */
 export function liveDungeons(view: View, seatName: (seat: number) => string, tones: ReadonlyMap<number, number>,
-  asked: Decision | null, explanation: DecisionContext | null, pick: TablePick | null, selected: number | undefined,
+  asked: Decision | null, explanation: DecisionContext | null, options: readonly { index: number }[], selected: number | undefined,
   current: boolean, choose: (index: number) => void): PlayDungeonPanel | null {
-  const kind = pick && explanation && routeChoice(asked);
-  const byPlace = new Map((kind ? pick!.options : []).map(({ index }) => [explanation?.candidates?.[index]?.text,
+  const kind = options.length ? explanation && routeChoice(asked) : null;
+  const byPlace = new Map((kind ? options : []).map(({ index }) => [explanation?.candidates?.[index]?.text,
     { selected: index === selected, disabled: !current, choose: () => choose(index) }] as const));
   const keys = Object.keys(DUNGEONS) as (keyof typeof DUNGEONS)[];
   const plan = (key: keyof typeof DUNGEONS, choosing: boolean) => ({
