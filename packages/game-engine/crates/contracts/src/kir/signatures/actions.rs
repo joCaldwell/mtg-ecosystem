@@ -103,7 +103,7 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                     member(player)
                         && amount
                             .as_ref()
-                            .is_none_or(|amount| each_member(amount))
+                            .is_none_or(each_member)
                 }
                 // CR 120.3, 608.2h: once a hit's amount reads the member,
                 // the step is read once per member, so every hit deals its
