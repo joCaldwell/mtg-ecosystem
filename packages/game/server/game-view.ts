@@ -46,7 +46,7 @@ type Person = Pick<GameSeatView, "away_ms" | "gone" | "waited_ms"> & { seat: num
 /** What a player's browser may know of a game: their own deck, and of the
  * other seats only what the table shows everyone. Every field is named here,
  * so a new field of the record stays private until someone adds it. */
-function gameView(game: StoredGame, title: string | null | undefined, grant: SeatGrant, people: Person[], facts: ReturnType<typeof seatFacts>, match?: MatchSummary, signals?: GameSignal[]): GameView {
+function gameView(game: StoredGame, title: string | null | undefined, grant: SeatGrant, people: Person[], facts: ReturnType<typeof seatFacts>, match?: MatchSummary, signals?: GameSignal[], readable?: boolean): GameView {
   const { limit_stop, completed_at, server, absent_since, practice, pause_seat, outcome } = game;
   const decks = game.others && [game.deck, ...game.others], deck = decks ? decks[grant.seat] : game.deck;
   if (!deck) throw new ServiceError("This game is no longer available.", 404);
@@ -81,6 +81,7 @@ function gameView(game: StoredGame, title: string | null | undefined, grant: Sea
     ...(match && { match }),
     ...(game.shared && game.lobby_id && { lobby_id: game.lobby_id }),
     ...(signals?.length && { signals }),
+    ...(readable && { readable: true as const }),
   };
 }
 
@@ -103,6 +104,8 @@ export interface Table {
   waited(game: StoredGame, seat: number): number | undefined;
   /** Transient phrases and nudges visible to `seat`, in memory only. */
   signals?(game: StoredGame, seat: number, gone: readonly number[]): GameSignal[];
+  /** Whether a finished game's host still answers reads. */
+  readable(game: StoredGame): boolean;
 }
 /** Views of an account's games, for one answer. Callers hold `sql`. */
 export function gameViews(ports: ApplicationPorts, actor: Actor, table: Table) {
@@ -121,7 +124,7 @@ export function gameViews(ports: ApplicationPorts, actor: Actor, table: Table) {
       return { seat, handle, online: away_ms === undefined, away_ms, waited_ms: table.waited(game, seat), can_pass: plays && seat !== grant.seat && table.passable(game, seat) };
     }) : [{ seat: 0, handle: own(), online: true }];
     const signals = game.shared && !grant.left && !gone.includes(grant.seat) ? table.signals?.(game, grant.seat, gone) : undefined;
-    return gameView(game, (titles.get(game.id, actor.user_id) as { title: string | null } | undefined)?.title, grant, people, facts, game.match && matchSummary(ports.database, game.match.id), signals);
+    return gameView(game, (titles.get(game.id, actor.user_id) as { title: string | null } | undefined)?.title, grant, people, facts, game.match && matchSummary(ports.database, game.match.id), signals, !grant.left && table.readable(game));
   };
 }
 

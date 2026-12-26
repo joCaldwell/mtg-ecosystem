@@ -2,6 +2,7 @@ import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import type { GameCoordinatorOptions, GameDiagnosticEvent, GameOpening, GamePause, StoredGame, GameStopTarget, NativeGameAdapter, NativeGameStatus, SeatChange, SeatChanged, SeatWait } from "../shared/contracts.ts";
 import { ended, sameIdentity, statusValid, validateOpening, type CallFn } from "./games-admission.ts";
+import type { FinalReads } from "./final-reads.ts";
 import type { Presence } from "./presence.ts";
 import type { Signals } from "./signals.ts";
 import { readDepartures } from "./native-routes.ts";
@@ -30,6 +31,7 @@ export interface SupervisionContext {
   inflight: Map<string, Promise<StoredGame>>;
   presence: Presence;
   signals: Signals;
+  reads: FinalReads;
 }
 
 /** Ends a game without a result; `seat` is whoever is gone. */
@@ -40,7 +42,7 @@ export function interrupt(record: StoredGame, pause: GamePause, seat?: number): 
 }
 
 export function createGameSupervisor(ctx: SupervisionContext) {
-  const { ports, options, sql, now, timeout, thinkTime, lifetime, isClosed, adapterFor, browserQualified, call, diagnostic, read, writeRecord, save, owned, inflight, presence, signals } = ctx;
+  const { ports, options, sql, now, timeout, thinkTime, lifetime, isClosed, adapterFor, browserQualified, call, diagnostic, read, writeRecord, save, owned, inflight, presence, signals, reads } = ctx;
   const { database: db, transaction } = ports;
   // Consecutive failed ensure/status calls per game on a host that stayed
   // connected. A live game rides out a few; a longer outage pauses it as
@@ -51,13 +53,16 @@ export function createGameSupervisor(ctx: SupervisionContext) {
   // Only seat 0's wait is as new as its read; another person's may be from before
   // their last answer. Their host's own clock is exact and comes first.
   const BEHIND_MS = 5_000;
-  // A finished game's host keeps serving reads this long, so the human seat's
-  // open long poll (≤20 s) and its retries still bring the final view and outcome.
-  const FINAL_READS_MS = 30_000;
-  const finalReads = (game: StoredGame) => game.state === "completed" && !game.consumers_stopped && now() - (game.completed_at ?? 0) < FINAL_READS_MS;
+  /** Matches a host runs at once (`native-lifecycle.ts`). */
+  const HOST_GAMES = 2;
 
   /** When each server last came or went: an absence between two sweeps is no time to think either. */
   const changed = new Map<string, number>();
+  /** Whether a finished game's host still answers its people's reads. A server that went away
+   * since has stopped it. Callers hold `sql`. */
+  const finalReads = (game: StoredGame): boolean => game.state === "completed" && !game.consumers_stopped
+    && !(game.server && (changed.get(game.server) ?? 0) > (game.completed_at ?? 0))
+    && reads.waits(game, (db.prepare("SELECT seat FROM game_grants WHERE game_id=?").all(game.id) as { seat: number }[]).map(row => row.seat));
 
   /** Fold a finished host absence into the record before it runs again. */
   function endAbsence(record: StoredGame) {
@@ -85,11 +90,27 @@ export function createGameSupervisor(ctx: SupervisionContext) {
   }
 
   /** Stops what is left of a game just ended. A failed or deferred stop stays owned; supervision retries it. */
-  async function stopEnded(record: StoredGame, reason: GamePause): Promise<void> {
+  async function stopEnded(record: StoredGame, reason: GamePause | "completed"): Promise<void> {
     if (record.consumers_stopped) return;
     owned.set(record.id, record);
     const native = adapterFor(record);
     if (native) try { await pause(native, record, reason); } catch { /* retried */ }
+  }
+
+  /** Stops a finished game that still answers reads, for whatever needs its host or its data now. */
+  async function release(game: StoredGame): Promise<void> {
+    await exclusive(game.id, game, async () => {
+      const row = await sql(() => db.prepare("SELECT record_json FROM game_launches WHERE id=?").get(game.id)) as { record_json: string } | undefined;
+      const record = row && JSON.parse(row.record_json) as StoredGame;
+      if (record?.state === "completed") await stopEnded(record, "completed");
+    });
+  }
+  /** Before a game starts, the finished ones its host has no room for stop, the oldest first. */
+  async function makeRoom(record: StoredGame): Promise<void> {
+    const others = (await sql(() => db.prepare("SELECT record_json FROM game_launches WHERE id<>? AND json_extract(record_json,'$.consumers_stopped')=0").all(record.id)) as { record_json: string }[])
+      .map(row => JSON.parse(row.record_json) as StoredGame).filter(game => game.server === record.server);
+    const finished = others.filter(game => game.state === "completed").sort((a, b) => (a.completed_at ?? 0) - (b.completed_at ?? 0));
+    await Promise.all(finished.slice(0, Math.max(0, others.length + 1 - HOST_GAMES)).map(release));
   }
 
   /** The seats of a shared game whose people left for good, and the end of every such person's polls. Callers hold `sql`. */
@@ -149,7 +170,8 @@ export function createGameSupervisor(ctx: SupervisionContext) {
     try {
       if (!sameIdentity(record.identity, native.identity)) { diagnostic({ source: "coordinator", game_id: record.id, stage: "ensure", phase: "operation", cause: "identity_failure" }); owned.set(record.id, record); await pause(native, record, "identity_mismatch"); return record; }
       if (record.state === "paused" || record.state === "completed" || record.state === "interrupted") {
-        if (record.consumers_stopped || finalReads(record)) return record;
+        // A server that has to update serves nobody, and waits for this one to stop.
+        if (record.consumers_stopped || browserQualified(record, native) && await sql(() => finalReads(record))) return record;
         await pause(native, record, record.state === "completed" ? "completed" : record.pause!); return record;
       }
       record.consumers_stopped = false;
@@ -159,6 +181,7 @@ export function createGameSupervisor(ctx: SupervisionContext) {
       // consumers. A concurrent account deletion must observe this false flag
       // and atomically retain its minimal native stop identity.
       if (!await save(record)) { owned.delete(record.id); return record; }
+      if (record.state === "provisioning") await makeRoom(record);
       supervising = true;
       const wantOpening = Boolean(onOpening) && browserQualified(record, native);
       let status: NativeGameStatus;
@@ -354,6 +377,8 @@ export function createGameSupervisor(ctx: SupervisionContext) {
     const live = new Set(records.filter(record => !ended(record)).map(record => record.id));
     presence.prune(game => !live.has(game));
     signals.prune(game => !live.has(game));
+    const running = new Set(records.filter(record => !record.consumers_stopped).map(record => record.id));
+    reads.prune(game => !running.has(game));
     // A game whose server record is gone ends, paused or not, even when its
     // removal was interrupted or predates this process.
     const servers = new Set(records.flatMap(r => r.server && !ended(r) ? [r.server] : []));
@@ -368,11 +393,11 @@ export function createGameSupervisor(ctx: SupervisionContext) {
       if (queue) queue.push(record); else queues.set(key, [record]);
     }
     await Promise.allSettled([...queues.values()].map(async queue => { for (const record of queue) await run(record); }));
-    // Clean up ended practice games only after consumers have stopped and final
-    // viewing has ended; deleting the row triggers `game_stop_jobs` to remove
-    // only the practice directory on disk without touching the source match.
+    // Clean up ended practice games only after consumers have stopped; deleting
+    // the row triggers `game_stop_jobs` to remove only the practice directory on
+    // disk without touching the source match.
     for (const record of records) {
-      if (record.practice && ended(record) && record.consumers_stopped && !finalReads(record) && !inflight.has(record.id)) {
+      if (record.practice && ended(record) && record.consumers_stopped && !inflight.has(record.id)) {
         await sql(() => db.prepare(
           "DELETE FROM game_launches WHERE id=? AND json_extract(record_json,'$.practice') IS NOT NULL AND json_extract(record_json,'$.consumers_stopped')=1 AND json_extract(record_json,'$.state') IN ('completed','interrupted')",
         ).run(record.id));
@@ -382,5 +407,5 @@ export function createGameSupervisor(ctx: SupervisionContext) {
     await drainStopJobs();
   }
 
-  return { changed, finalReads, goneSeats, lastGone, changePlayer, save, pause, stopEnded, reconcile, run, runOpened, exclusive, drainStopJobs, tick };
+  return { changed, finalReads, release, goneSeats, lastGone, changePlayer, save, pause, stopEnded, reconcile, run, runOpened, exclusive, drainStopJobs, tick };
 }

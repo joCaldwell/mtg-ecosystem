@@ -354,18 +354,24 @@ test('backfill pages ring entries inside the single poll loop without overlappin
     r2.controller.stop(); await run2;
   } finally { Date.now = origNow; }
 
-  // C: Game ends while an async restore holds the loop -> backfill still runs before closing.
+  // C: Game ends while an async restore holds the loop, and the answer to the concession is lost -> backfill still runs before closing.
   {
     const endPoll = deferred<StreamPage>();
-    const r3 = rig({
+    const asked3: string[] = [], r3 = rig({
       async resume() { return { ...structuredClone(original), next: '100' }; },
       async poll(after, signal) {
+        asked3.push(after);
         if (after === '100') return await endPoll.promise;
         if (after === '50') return { protocol_version: 2, next: '100', has_more: false, entries: [viewEntry('51'), viewEntry('100')] };
         return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
       },
     });
+    const lost = async (): Promise<never> => { throw new SessionFailure('disconnected'); };
+    r3.effects.authorize = async () => ({ binding, transport: r3.transport, commands: { codec: { prepare: prepareCommand, parse: parsePreparedCommand }, protocol: '4'.repeat(64), protocolVersion: 2, newId: () => 'a'.repeat(32),
+      journal: { unresolved: async () => [], persist: async () => {}, resolve: async () => {} }, transport: { execution: lost, cancelQueued: lost, submitExact: lost } } });
     const run3 = r3.controller.join('seat0'); await flush();
+    await r3.controller.concede('100'); await flush();
+    assert.equal(r3.controller.getSnapshot().command.phase, 'unresolved');
     const release = r3.controller.holdForBackfill();
     endPoll.resolve({ protocol_version: 2, next: '101', has_more: false, entries: [{ cursor: '101', publication: { kind: 'outcome', result: { outcome: 'win', player: 0 } } }] });
     await flush();
@@ -376,6 +382,7 @@ test('backfill pages ring entries inside the single poll loop without overlappin
     await run3;
     assert.deepEqual(got3, ['51', '100']);
     assert.equal(out3, 'complete');
+    assert.equal(asked3.at(-1), '101', 'the site hears that this page has the end');
   }
 
   // D: A stalled backfill page breaks off immediately when the player submits a command, letting live poll proceed.
@@ -404,7 +411,7 @@ test('backfill pages ring entries inside the single poll loop without overlappin
   }
 
   // 2 & 3: After the game ends, a failed backfill page retries without any live poll (never leaving 'ended'),
-  // and one 10 s deadline from game end closes the session and releases its lock even if a hold/backfill still waits.
+  // for as long as the host may still answer; then the session closes and releases its lock even if a hold still waits.
   {
     const origNow = Date.now;
     let clock = 2_000_000;
@@ -422,7 +429,7 @@ test('backfill pages ring entries inside the single poll loop without overlappin
         },
       });
       const run5 = r5.controller.join('seat0'); await flush();
-      r5.controller.holdForBackfill(); // Intentionally never released: 10 s end deadline must still close & unlock.
+      r5.controller.holdForBackfill(); // Intentionally never released: the session must still close & unlock.
       endPoll.resolve({ protocol_version: 2, next: '101', has_more: false, entries: [{ cursor: '101', publication: { kind: 'outcome', result: { outcome: 'win', player: 0 } } }] });
       await flush();
       assert.equal(r5.controller.getSnapshot().connection, 'ended');
@@ -439,13 +446,14 @@ test('backfill pages ring entries inside the single poll loop without overlappin
       assert.equal(bfTries, 2);
       assert.equal(livePollsAfterEnd, 0, 'never runs a live poll after the game has ended');
       assert.equal(r5.controller.getSnapshot().connection, 'ended');
-      // Now advance past the single 10 s deadline from game end -> closes cleanly and releases lock.
-      clock += 10_000;
-      while (r5.sleeps.length) r5.sleeps.shift()!.done.resolve();
+      const next = async () => { clock += 10_000; while (r5.sleeps.length) r5.sleeps.shift()!.done.resolve(); await flush(); };
+      for (let i = 0; i < 4; i++) await next();
+      assert.deepEqual([bfTries, out5], [6, null]);
+      r5.controller.gameOver(); await next();
       await run5;
       assert.equal(out5, 'aborted');
       assert.equal(r5.controller.getSnapshot().connection, 'ended');
-      assert.equal(r5.stats().releases, 1, 'session releases its lock once the 10 s post-end deadline elapses');
+      assert.equal(r5.stats().releases, 1, 'session releases its lock once the host is gone');
     } finally { Date.now = origNow; }
   }
 });

@@ -231,6 +231,17 @@ test("a reload of a finished game shows the final table this tab kept, read-only
   const view = r.render();
   assert.equal(elements(view).find(node => node.type === "FinalGameTable")?.props.stopped, "You win");
   r.stop(); assert.deepEqual(r.forgotten, [gameId]);
+  // Reloaded before the whole replay was saved: the kept end stands over an older archive, and the seat reads on while the host answers.
+  const early = rig(true, { read: { viewer: 0, outcome: "kept" }, cards: [] }, { getReplay: async () => ({ recording: {}, cards: [], read: { match_id: gameId, viewer: 0, outcome: null } }) });
+  const over = (readable: boolean) => { const { game } = early.status("completed", { kind: "win", winner: 0 }); return { game: { ...game, ...(readable && { readable }) } }; };
+  const shown = () => elements(early.render()).find(node => node.type === "FinalGameTable")?.props.final.read.outcome;
+  try {
+    early.reads[0]!.resolve(over(true)); await flush();
+    assert.deepEqual([shown(), early.grants.length], ["kept", 1]);
+    early.grants[0]!.reject(new Error("timeout")); await flush();
+    early.nextPoll(); early.reads[1]!.resolve(over(false)); await flush(); early.render(); await flush();
+    assert.equal(shown(), "kept");
+  } finally { early.stop(); }
 });
 test("a guest of a shared game is told who is away and whose computer is offline, may leave, comes back to a seat passed for, and has their own recap", async () => {
   const left: string[] = [], said: unknown[] = [];
@@ -300,6 +311,26 @@ test("ended games without a table lead to recap or replay, and never jump before
     rep.resolve(null); await flush(); c.render();
     assert.deepEqual(JSON.parse(JSON.stringify(recaps)), [[gameId, { replace: true }]]);
   } finally { c.stop(); }
+  // One whose host still answers is opened from its seat, to its end; the session gives up only once it doesn't.
+  const l = rig(true, null, { ...baseHost, getReplay: async () => { assert.ok(shut, "The seat comes first"); return null; } });
+  let shut = false;
+  try {
+    const over = () => ({ game: { ...l.status("completed", { kind: "win", winner: 0 }).game, readable: true } });
+    const session = () => elements(l.render()).find(n => n.type === "GameSession")?.props;
+    recaps.length = 0;
+    l.reads[0]!.resolve(over()); await flush();
+    l.grants[0]!.reject(new Error("timeout")); await flush();
+    assert.equal(session(), undefined);
+    l.nextPoll(); l.reads[1]!.resolve(over()); await flush();
+    l.grants[1]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); await flush();
+    assert.deepEqual([session()?.over, session()?.readable, recaps.length], [true, true, 0]);
+    // Deleted since, as a practice game soon is: the table stays, and nothing asks any more.
+    l.nextPoll(); l.reads[2]!.reject(new l.ApiError(404)); await flush();
+    assert.deepEqual([session()?.readable, session()?.result.winner, l.timers.size], [false, 0, 0]);
+    // Another tab held the seat to the end: this one goes on to the recap.
+    shut = true; session()!.onShutOut(); l.render(); await flush(); l.render();
+    assert.equal(recaps.length, 1);
+  } finally { l.stop(); }
   // Ending your own solo game saves its replay, then goes to recap, also when the save hangs; practice goes to replay.
   for (const save of ["lands", "hangs"]) {
     const upload = deferred(), end = rig(true, null, { ...baseHost, onRecap: () => {}, saveReplay: () => upload.promise, endGame: async () => end.status("interrupted") });

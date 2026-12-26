@@ -33,6 +33,7 @@ Limits pause play without deciding outcomes. At table capacity all seats receive
 - Every person has their own 30-minute clock. Whoever's runs out, leaves or is removed is replaced by a bot; only whoever ran out of time may come back. Away for two minutes, the others may have the table pass for them until they return. A game with nobody left playing their own seat ends without a result. The worker journals each change of a seat's player (`Action::Seat`), and commands sent before it are refused. Whoever concedes or loses is only out themselves: the host's status says so (`out`), they may keep watching, start another game, and end nothing any more. A clock stands still while the host is away.
 - In a game with two or more people no idle stop is skipped, whatever the browser sends: skipping would tell that a seat can do nothing. Ability mutes do nothing there for the same reason; trigger rules count as in a game alone. Losing floating mana always asks. A game with one person follows the browser's settings.
 - Someone is online while their browser asked for something, such as its next event poll, under 30 seconds ago. Held polls have their own room on the relay.
+- A finished game's host answers reads until every person still seated has asked from the outcome's cursor, then 30 seconds for retries, 10 minutes at most ([final-reads.ts](../packages/game/server/final-reads.ts)). Whatever needs the host or the game's data stops it at once and never waits for that.
 
 ## Matches
 

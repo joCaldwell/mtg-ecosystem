@@ -251,22 +251,33 @@ test("native typed completion persists and stops consumers; human clock expiry i
     assert.equal((await f.coordinator.history(OWNER))[0]?.title, "Friday night");
     assert.deepEqual((await f.coordinator.recap(OWNER, game.id) as GameRecap).rounds, [round]);
     await assert.rejects(f.coordinator.recordRounds(OWNER, game.id, [{ ...round, seats: [{ seat: 8, life: 17, out: false }] }]));
-    // The human seat still reads the final view for a moment, then its host stops.
-    f.adapter.proxy = async () => ({ status: 200, body: "final-view" });
-    const read = { method: "GET" as const, path: `/v1/matches/${game.id}/events`, body: "", authorization: "" };
-    assert.equal((await f.coordinator.nativeProxy(OWNER, game.id, read)).body, "final-view");
+    // The human seat reads on until its page has the outcome, however late, then its host stops.
+    const page = (entries: unknown[]) => ({ status: 200, body: JSON.stringify({ entries, next: "9", has_more: false }) });
+    f.adapter.proxy = async () => page([]);
+    const read = { method: "GET" as const, path: `/v1/matches/${game.id}/events?after=8`, body: "", authorization: "" };
+    f.advance(5 * 60_000); await f.coordinator.tick();
+    assert.equal((await f.coordinator.nativeProxy(OWNER, game.id, read)).status, 200);
     // A browser that leaves cancels its held relayed poll at once.
     const left = new AbortController();
     const held = new Promise<AbortSignal>((resolve) => { f.adapter.proxy = (_call, signal) => { resolve(signal); return new Promise((_, reject) => signal.addEventListener("abort", reject)); }; });
     const leaving = assert.rejects(f.coordinator.nativeProxy(OWNER, game.id, read, left.signal), { status: 503 });
     const signal = await held; left.abort();
     assert.ok(signal.aborted); await leaving;
-    f.adapter.proxy = async () => ({ status: 200, body: "final-view" });
-    await f.coordinator.tick();
+    f.adapter.proxy = async () => page([{ cursor: "9", publication: { kind: "outcome", result: { outcome: "win", player: 2 } } }]);
+    // An answer sent may be lost on its way: only asking from there tells it came.
+    await f.coordinator.nativeProxy(OWNER, game.id, read);
+    f.advance(60_000); await f.coordinator.tick();
     assert.ok(!f.stops.includes("completed"));
+    await f.coordinator.nativeProxy(OWNER, game.id, { ...read, path: read.path.replace("after=8", "after=9") });
     f.advance(30_000); await f.coordinator.tick();
     assert.ok(f.stops.includes("completed"));
     await assert.rejects(f.coordinator.nativeProxy(OWNER, game.id, read), { status: 503 });
+    // Of two more that nobody read to the end, a third start stops the older: a host runs two.
+    const another = async (n: number) => { f.setStatus({ outcome: null, consumers: ["running", "running", "running"] }); const next = (await f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(), `${key}_${n}`)).game!; f.advance(1); return next.id; };
+    const over = async (id: string) => { f.setStatus({ outcome: { kind: "draw" } }); await f.coordinator.tick(); return id; };
+    const older = await over(await another(1)), newer = await over(await another(2));
+    await another(3);
+    assert.deepEqual([(await f.coordinator.get(OWNER, older)).consumers_stopped, (await f.coordinator.get(OWNER, newer)).consumers_stopped], [true, false]);
   } finally { await f.coordinator.close(); f.db.close(); }
   // The native clock stops its seats; that is the human's timeout, not a bot fault.
   const c = fixture();
@@ -651,8 +662,7 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
       f.db.prepare("UPDATE game_replays SET payload=? WHERE game_id=?").run(gz(older), id);
       assert.equal((await fetch(`${base}/api/games/${id}/replay`)).status, 404);
     } finally { await app.close(); }
-    // Removing the game takes its replay along.
-    f.advance(40_000); await f.coordinator.tick();
+    // Removing the game takes its replay along, and stops a host that still answers reads.
     await f.coordinator.removeGame(OWNER, id);
     assert.equal(f.db.prepare("SELECT COUNT(*) n FROM game_replays").get()!.n, 0);
   } finally { await f.coordinator.close(); f.db.close(); }
@@ -692,7 +702,8 @@ test("branching a finished game creates isolated practice, hides it from history
     await f.coordinator.tick();
     assert.deepEqual((await f.coordinator.history(OWNER)).map(h => h.id), [src.id]);
     assert.equal(deletedIds.includes(p.id), false);
-    f.advance(31_000); await f.coordinator.tick(); await f.coordinator.tick();
+    // Nobody reads its end, so its host stops at the longest time.
+    f.advance(10 * 60_000); await f.coordinator.tick(); await f.coordinator.tick();
     await assert.rejects(f.coordinator.get(OWNER, p.id), { status: 404 });
     assert.deepEqual([deletedIds.includes(p.id), deletedIds.includes(src.id)], [true, false]);
     assert.deepEqual((await f.coordinator.get(OWNER, src.id)).outcome, { kind: "win", winner: 0 });

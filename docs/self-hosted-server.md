@@ -99,7 +99,7 @@ Under `agent-state/self-hosted-server/<commit12>/`, `ship` stops on first failur
 
 **Self-update and rollback.** The download updates itself in the same terminal.
 After hello and on retry the site offers a required release; the server accepts only
-a newer one. The offer is held during live games, launches, seat stops and final reads (paused/absent games do not block;
+a newer one. The offer is held during live games, launches and seat stops (paused/absent games do not block, and a finished one stops at once;
 recovery still requires exact identity). Stopped servers run
 `multiverse-server update`. Site pins the repo release URL, size and SHA-256 and
 GitHub serves bytes, so neither alone changes what runs. Server unpacks only the
