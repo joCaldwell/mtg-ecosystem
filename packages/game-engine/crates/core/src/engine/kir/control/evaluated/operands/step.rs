@@ -458,6 +458,11 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     ) {
         return txn.evaluate_procedure(task, operands, block);
     }
+    // CR 701.10e, 701.34a: each holder's kinds say how many it gets.
+    if matches!(operands, Evaluated::ExistingCounters { .. }) {
+        let empty = InstructionOutcome::Effect { actual: None };
+        return txn.perform_step(task, signature, &operands, Quantity::zero(), block, empty);
+    }
     let quantity = signature
         .slots
         .iter()
