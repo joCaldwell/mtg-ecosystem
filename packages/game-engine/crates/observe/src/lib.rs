@@ -167,6 +167,20 @@ fn granted(grant: &GrantedAbilityId) -> (Option<&ObjectHandle>, i32, i32) {
                         packed(slot, change.min(&255) << 8 | nested),
                     );
                 }
+                BorrowedPosition::Gained { index } => (3, *index),
+                BorrowedPosition::Exception { at } => {
+                    use mtg_contracts::ClauseAt;
+                    return match at {
+                        ClauseAt::Static {
+                            static_ability,
+                            change,
+                        } => (Some(member), 5, packed(*static_ability, *change)),
+                        ClauseAt::Step { step, change } => {
+                            (Some(member), 6, packed(*step, *change))
+                        }
+                        ClauseAt::Followup { block } => (Some(member), 7, packed(*block, 0)),
+                    };
+                }
                 BorrowedPosition::Activated { index } => (0, *index),
                 BorrowedPosition::Mana { index } => (1, *index),
                 BorrowedPosition::Intrinsic { color: c } => (2, color(*c) as u32),

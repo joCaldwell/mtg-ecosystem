@@ -597,41 +597,37 @@ fn tells(node: &kir::Node, measure: Option<kir::StepRole>) -> Result<kir::StepRo
     Ok(role)
 }
 
-/// CR 608.2c, 608.2h: "for each [kind] counter removed this way" is the
-/// number the block's one removal took off its one permanent.
+/// CR 122.2, 608.2h: the receipt counts the entire actual removal.
+/// It cannot answer a request for only part of a mixed removal.
 pub(in super::super) fn counters_removed(
     cx: &mut StepCx<'_>,
     removed: &ast::AmountVariantCounterRemoval,
 ) -> Result<Amount, Failure> {
-    let ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) =
-        removed.counter.as_ref()
-    else {
-        return Err(operand("result", "removed_counter_kind"));
+    use ast::ObjectFilterCounterConstraintsItemCounter as Counter;
+    let refuse = || operand("result", "counter removal evidence");
+    if removed.scope != ast::ObjectRelationEventResultScope::ThisWay {
+        return Err(refuse());
+    }
+    let of = if let Err(none) = producer(cx.nodes(), Did::Counters { put: false }) {
+        references::removed_as_cost(&removed.counter).ok_or(none)?
+    } else {
+        let (index, id) = link(cx, Did::Counters { put: false })?;
+        let Some(Verb::RemoveCounters { counter, .. }) = cx.program.instructions[index].verb()
+        else {
+            return Err(refuse());
+        };
+        if let Counter::CounterSpec(spec) = removed.counter.as_ref()
+            && counter.named() != Some(&crate::operands::object_counter_kind(&spec.r#type)?)
+        {
+            return Err(refuse());
+        }
+        kir::Past::Step { id }
     };
-    let kind = crate::operands::object_counter_kind(&counter.r#type)?;
-    let number = |of| Amount::Var {
+    Ok(Amount::Var {
         of: Ref::Past {
             of,
             role: kir::StepRole::Amount,
             side: None,
         },
-    };
-    if let Err(none) = producer(cx.nodes(), Did::Counters { put: false }) {
-        return references::removed_as_cost(&removed.counter)
-            .map(number)
-            .ok_or(none);
-    }
-    let (index, id) = link(cx, Did::Counters { put: false })?;
-    match cx.program.instructions[index].verb() {
-        Some(Verb::RemoveCounters {
-            from: SetExpr::One { .. },
-            counter: kir::CounterPick::Named(taken),
-            ..
-        }) if *taken == kind && removed.scope == ast::ObjectRelationEventResultScope::ThisWay => {
-            Ok(Amount::Var {
-                of: Ref::kept(id, kir::StepRole::Amount),
-            })
-        }
-        _ => Err(operand("result", "removed_counters")),
-    }
+    })
 }

@@ -180,7 +180,7 @@ pub(in crate::rules) fn permitted_target(
     cx: &mut StepCx<'_>,
     printed: &ast::ObjectRef,
 ) -> Result<SetExpr, Failure> {
-    graveyard_target(cx, printed, false).map(SetExpr::target)
+    card_slot(cx, printed, Cards::Graveyard, false, None).map(SetExpr::target)
 }
 
 /// CR 514.2, 611.2a-b: the permission's end.

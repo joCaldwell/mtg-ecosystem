@@ -50,13 +50,13 @@ pub use mana::{immediate_mana_payment_supported, immediate_mana_program, mana_ab
 use numbers::Read;
 use queries::scan_env;
 pub use queries::{
-    amount_past, amount_reads_past, bound_reads, counts_its_uses, member_amount, moves_object,
-    node_capabilities, past_reads, reads_past, references_moved_object, requires_target,
-    target_slots, target_uses, uses_links, visit_verbs,
+    Need, amount_past, amount_reads_past, bound_reads, counts_its_uses, group_action,
+    member_amount, moves_object, node_capabilities, past_reads, reads_past,
+    references_moved_object, requires_target, target_need, target_slots, target_uses, uses_links,
+    visit_verbs,
 };
 pub(crate) use queries::{
     announced, reads_linked_cards, reads_recipient, reads_source, source_free_condition,
-    target_free_condition,
 };
 pub use reads::{
     CostRead, EventReads, acts_without_source, cost_reads, event_players, event_reads,

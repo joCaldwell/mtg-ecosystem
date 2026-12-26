@@ -61,25 +61,10 @@ pub(super) fn any_target(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
 ) -> Result<Option<u32>, Failure> {
-    let ast::ObjectRef::AnyTarget(target) = what else {
+    if !matches!(what, ast::ObjectRef::AnyTarget(_)) {
         return Ok(None);
-    };
-    if target.count.is_some()
-        || target.up_to.is_some()
-        || target.other.is_some()
-        || target.random.is_some()
-        || target.chosen_by.is_some()
-        || target.excluding.is_some()
-    {
-        return Err(operand("target", "any_target:qualified"));
     }
-    bind_target(
-        cx.program,
-        cx.slots,
-        target.selection_id.as_deref().unwrap_or_default(),
-        kir::TargetKind::any_target(),
-    )
-    .map(Some)
+    printed_target(cx, what, TargetRequirement::DamageRecipient).map(Some)
 }
 
 /// One object the effect names as it is created (CR 608.2h).

@@ -225,6 +225,23 @@ fn departed_host_admissible(txn: &RulesTxn, aura: ObjectId) -> Result<bool, Stri
         .is_some())
 }
 
+/// CR 614.17c-d: an impossible entry has no attachment, payment or
+/// reveal question. Read the intended face and controller before asking.
+fn allowed_entrant(
+    txn: &RulesTxn,
+    object: ObjectId,
+    terms: &EntryTerms<'_>,
+) -> Result<Option<ObjectId>, String> {
+    let Some(face) = faces::entrant(txn, object, terms.face)? else {
+        return Ok(None);
+    };
+    let controller = terms
+        .under
+        .unwrap_or(txn.state.rules.cards[&object.card].owner);
+    let entrant = txn.entry_draft(face, controller, None, &Default::default())?;
+    Ok((!txn.entry_forbidden(txn.current(object)?.zone, &entrant)?).then_some(face))
+}
+
 fn search_entrants(
     txn: &RulesTxn,
     found: &[ObjectId],
@@ -233,7 +250,7 @@ fn search_entrants(
 ) -> Result<Vec<(ObjectId, Option<AttachmentHost>)>, String> {
     let mut entrants = vec![];
     for object in found {
-        let Some(entrant) = faces::entrant(txn, *object, terms.face)? else {
+        let Some(entrant) = allowed_entrant(txn, *object, terms)? else {
             continue;
         };
         match txn.entry_hosts(entrant, terms.under)? {
@@ -277,7 +294,7 @@ fn next_entry_question(
     let mut attached = hosts.iter().peekable();
     // CR 303.4f: a host the effect names is not asked for.
     for object in found.iter().filter(|_| terms.onto.is_none()) {
-        let Some(aura) = faces::entrant(txn, *object, terms.face)? else {
+        let Some(aura) = allowed_entrant(txn, *object, terms)? else {
             continue;
         };
         let Some(legal) = txn.entry_hosts(aura, terms.under)? else {

@@ -21,6 +21,8 @@ use crate::query::{ChosenPlayers, PlayerView, player_in};
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeptChoice {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) lenders: Vec<super::ability_layers::GrantKey>,
     /// The choosing ability of the card, by the number its readers use.
     pub link: u32,
     /// CR 607.2d: the ability was one of a card this permanent was a copy of.
@@ -250,6 +252,7 @@ impl Object {
         picked: Picked,
     ) {
         self.choices.push(KeptChoice {
+            lenders: vec![],
             link,
             hidden,
             copied: copied(self.copy.as_ref()),
@@ -315,6 +318,7 @@ impl RulesTxn {
         if let Some(object) = self.rules_mut().objects.get_mut(&source.card) {
             (object.choices).retain(|row| row.link != link || row.copied != copied);
             object.choices.push(KeptChoice {
+                lenders: vec![],
                 link,
                 copied,
                 turn,
@@ -331,6 +335,7 @@ impl RulesTxn {
         source: ObjectId,
         rule: mtg_contracts::Unchosen,
         chosen: u8,
+        lenders: Vec<super::ability_layers::GrantKey>,
     ) {
         let turn = self.state.rules.turn.number;
         let Some(object) = (self.current(source).ok()).filter(|o| o.present_on_battlefield())
@@ -346,6 +351,7 @@ impl RulesTxn {
         }
         for mode in (0..u8::BITS).filter(|mode| chosen & (1 << mode) != 0) {
             object.choices.push(KeptChoice {
+                lenders: lenders.clone(),
                 link: rule.link,
                 copied,
                 turn,
@@ -360,13 +366,18 @@ impl RulesTxn {
         &self,
         source: ObjectId,
         rule: mtg_contracts::Unchosen,
+        lenders: &[super::ability_layers::GrantKey],
     ) -> u8 {
         let Ok(object) = self.current(source) else {
             return 0;
         };
         let turn = self.state.rules.turn.number;
         (self.kept(object).counting())
-            .filter(|row| row.link == rule.link && (!rule.this_turn || row.turn == turn))
+            .filter(|row| {
+                row.lenders == lenders
+                    && row.link == rule.link
+                    && (!rule.this_turn || row.turn == turn)
+            })
             .fold(0, |used, row| match row.answer.picked {
                 Picked::Option(mode) => used | 1u8.checked_shl(mode).unwrap_or(0),
                 _ => used,
@@ -401,7 +412,6 @@ impl RulesTxn {
         {
             object.choices.retain(keeps);
         }
-        self.forget_copied_links(card);
     }
 
     /// Whether the abilities of `object` are those of a card it is a copy of.

@@ -170,6 +170,14 @@ pub enum GrantedAbilityId<O = ObjectHandle, E = EffectHandle> {
 )]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BorrowedPosition {
+    /// CR 707.9a: index into the live lender's copy-gained abilities.
+    Gained {
+        index: u32,
+    },
+    /// The fixed place of a copied quote after announcement.
+    Exception {
+        at: mtg_contracts::ClauseAt,
+    },
     /// CR 113.10a: a grant is addressed on the last face that supplied
     /// the words. A chain of borrowers never nests grant identities.
     Given {

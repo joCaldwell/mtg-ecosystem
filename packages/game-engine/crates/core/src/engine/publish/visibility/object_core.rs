@@ -787,7 +787,7 @@ fn limited_abilities(
         });
     }
     for (modal, rule) in modal::limited_modals(definition) {
-        let kept = txn.kept_modes(object.id, rule);
+        let kept = txn.kept_modes(object.id, rule, &[]);
         rows.extend((0..).zip(&modal.labels).filter_map(|(index, line)| {
             let used = kept & (1 << index) != 0;
             (used || !rule.this_turn).then(|| VisibleLimitedAbility {

@@ -249,34 +249,9 @@ impl Walk<'_, '_> {
                 who: Ref::Controller { .. },
             }
         );
-        match controller {
-            _ if you => {}
-            PlayerExpr::Is {
-                who: Ref::BoundVar { id },
-            } if self.player_group == Some(*id) => {}
-
-            player if self.linked_owners(player) => {}
-            player if self.supplies_event_player(player) => {}
-            // The type check has proved the slot a player target.
-            PlayerExpr::Is {
-                who: Ref::Target { .. } | Ref::ChosenOpponent,
-            } => {}
-            PlayerExpr::ControllerOf {
-                object: Ref::Target { slot, .. },
-            } if self.target_records_controller(*slot) => {}
-            PlayerExpr::ControllerOf {
-                object: Ref::EventObject { .. },
-            } => {}
-            player if player.is_group() || player.target_or_controller_slot().is_some() => {
-                self.names(player)?
-            }
-            _ => return unaudited("token controller"),
-        }
+        self.names(controller)?;
         if let TokenSpec::Copy { original, .. } = token {
             self.copied_original(original)?;
-            if !you {
-                return unaudited("token copy controller");
-            }
         }
         let plain = match token {
             TokenSpec::Recipe(recipe) => {

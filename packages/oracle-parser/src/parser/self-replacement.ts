@@ -26,8 +26,7 @@ function containsExplicitTargets(value: unknown): boolean {
       (delayed.triggerTargets === "enclosing-ability" && containsExplicitTargets(delayed.trigger));
   }
   if (("ref" in value && ["target", "any-target"].includes(String(value.ref))) ||
-      ("player" in value && ["target-player", "target-opponent"].includes(String(value.player))) ||
-      ("to" in value && value.to === "any-target")) return true;
+      ("player" in value && ["target-player", "target-opponent"].includes(String(value.player)))) return true;
   return Object.values(value).some(containsExplicitTargets);
 }
 
@@ -123,9 +122,12 @@ function parseAbbreviatedEffect(c: Cursor, original: Effect): Effect | null {
  * dealt to each of it or as divided among it, whichever the original did
  * (CR 601.2d). */
 function parseSameRecipients(c: Cursor, original: DamageTarget): DamageTarget | null {
-  if (original.to === "any-target") return c.words("to", "that", "permanent", "or", "player") ? structuredClone(original) : null;
   const group = original.to === "divided" ? original.among : original.to === "object" ? original.ref : null;
   if (group?.ref !== "any-target") return null;
+  if (original.to === "object" && !group.count) {
+    return !group.other && !group.excluding && !group.chosenBy && !group.random
+      && c.words("to", "that", "permanent", "or", "player") ? structuredClone(original) : null;
+  }
   const divided = c.words("divided", "as", "you", "choose", "among");
   if (!divided && !c.words("to", "each", "of")) return null;
   if (!c.words("those", "permanents", "and") || !c.punct("/") || !c.words("or", "players")) return null;

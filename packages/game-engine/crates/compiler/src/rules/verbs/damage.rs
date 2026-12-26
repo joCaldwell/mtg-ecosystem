@@ -239,19 +239,6 @@ fn recipients(
     relative: Option<&PlayerExpr>,
 ) -> Result<Vec<kir::DamageTo>, Failure> {
     Ok(match to {
-        ast::DamageTarget::AnyTarget(target) if target.random.is_none() => {
-            vec![kir::DamageTo::Ref {
-                who: Ref::Target {
-                    slot: bind_target(
-                        cx.program,
-                        cx.slots,
-                        target.selection_id.as_deref().unwrap_or(""),
-                        kir::TargetKind::any_target(),
-                    )?,
-                    member: None,
-                },
-            }]
-        }
         ast::DamageTarget::Attacked(to) => {
             use ast::DamageTargetAttackedKindsItem::*;
             if to.kinds.contains(&Battle) {
@@ -263,6 +250,9 @@ fn recipients(
             vec![kir::DamageTo::Attacked {
                 attacker: referent::resolve(cx, &to.by)?,
             }]
+        }
+        ast::DamageTarget::Divided(to) if cx.group.is_some() && to.evenly.is_none() => {
+            vec![recipient_object(cx, &to.among)?]
         }
         ast::DamageTarget::Object(to) => vec![recipient_object(cx, &to.r#ref)?],
         ast::DamageTarget::Player(to) => vec![match relative {
@@ -387,12 +377,8 @@ fn recipient_object(
         });
     }
     let who = match object {
-        ast::ObjectRef::Target(_) => Ref::Target {
+        ast::ObjectRef::Target(_) | ast::ObjectRef::AnyTarget(_) => Ref::Target {
             slot: printed_target(cx, object, TargetRequirement::DamageRecipient)?,
-            member: None,
-        },
-        ast::ObjectRef::AnyTarget(_) => Ref::Target {
-            slot: crate::operands::bind_any_target(cx.program, cx.slots, object)?,
             member: None,
         },
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, object)?,

@@ -74,7 +74,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn entry_draft(
+    pub(in crate::engine) fn entry_draft(
         &self,
         object: ObjectId,
         controller: PlayerId,
@@ -252,6 +252,11 @@ fn enter_as_copy(
             }),
         };
         entrant.copy = Some(values);
+        // CR 614.17c-d, 616.1f: the changed draft may now be banned,
+        // before another copy, attachment or entry cost can be chosen.
+        if token.is_none() && txn.entry_forbidden(txn.current(previous)?.zone, entrant)? {
+            return Ok(EntryCopy::Forbidden);
+        }
         copying = Some(original);
         definition = entry_definition(txn, entrant, token)?;
         // CR 707.9e: a later copy effect undoes an earlier one's

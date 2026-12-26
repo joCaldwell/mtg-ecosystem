@@ -226,7 +226,7 @@ impl Walker<'_> {
         Ok(())
     }
 
-    pub(super) fn damage_target(&mut self, path: &str, to: &ast::DamageTarget) -> Proof<()> {
+    pub(super) fn damage_target(&self, to: &ast::DamageTarget) -> Proof<()> {
         match to {
             ast::DamageTarget::Attacked(to) => {
                 use ast::DamageTargetAttackedKindsItem::*;
@@ -236,11 +236,6 @@ impl Walker<'_> {
                 if to.kinds != [Player, Planeswalker] {
                     return Err(no("to:attacked:kinds"));
                 }
-            }
-            ast::DamageTarget::AnyTarget(_) => {
-                let slot = self.target(path)?;
-                self.refer(path.to_owned(), target_ref(slot));
-                self.mentions.push((Named::Target(slot), path.to_owned()));
             }
             ast::DamageTarget::Object(_)
             | ast::DamageTarget::Player(_)

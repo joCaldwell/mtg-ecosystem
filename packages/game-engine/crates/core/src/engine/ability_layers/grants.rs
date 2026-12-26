@@ -373,6 +373,17 @@ pub(in crate::engine) fn grant_origin(
                 unreachable!()
             };
             let key = match at {
+                BorrowedPosition::Gained { index } => {
+                    use crate::engine::ActivatedAbilityIdentity as Id;
+                    let (face, fixed) =
+                        txn.activated_origin(member, Id::Gained { index: *index })?;
+                    *at = match fixed {
+                        Id::Printed { index } => BorrowedPosition::Activated { index },
+                        Id::Exception { at } => BorrowedPosition::Exception { at },
+                        _ => return Err("missing gained activation origin".into()),
+                    };
+                    face
+                }
                 BorrowedPosition::Given { place, .. } => {
                     let (key, origin) = grant_origin(txn, quoted_origin(grant)?)?;
                     if let GrantKey::Static { static_ability, .. } = origin {

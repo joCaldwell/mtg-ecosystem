@@ -214,7 +214,33 @@ pub enum TargetRoute {
     StackOrBattlefield,
 }
 
+/// CR 400.7, 608.2b: public object incarnations a target may name.
+/// Non-object domains have no such projection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TargetZones {
+    pub battlefield: bool,
+    pub graveyard: bool,
+    pub exile: bool,
+}
+
 impl TargetSpec {
+    pub fn object_zones(&self) -> Option<TargetZones> {
+        let mut zones = TargetZones::default();
+        for kind in &self.things {
+            match kind.place {
+                Place::Battlefield => zones.battlefield = true,
+                Place::Cards {
+                    zone: ZoneExpr::Graveyard { .. } | ZoneExpr::Graveyards,
+                } => zones.graveyard = true,
+                Place::Cards {
+                    zone: ZoneExpr::Exile,
+                } => zones.exile = true,
+                _ => return None,
+            }
+        }
+        (!self.things.is_empty()).then_some(zones)
+    }
+
     /// `None` for a mixture of places nothing announces together.
     pub fn route(&self) -> Option<TargetRoute> {
         let (mut objects, mut cards, mut players, mut stack) = (false, false, false, false);
@@ -265,7 +291,9 @@ impl TargetSpec {
             TargetKind {
                 place: Place::Cards { zone },
                 is,
-            } => Some((zone, is)),
+            } if matches!(zone, ZoneExpr::Graveyard { .. } | ZoneExpr::Graveyards) => {
+                Some((zone, is))
+            }
             _ => None,
         }
     }

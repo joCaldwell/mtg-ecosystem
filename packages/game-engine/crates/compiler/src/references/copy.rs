@@ -130,7 +130,7 @@ impl<T> Copied<T> {
                     ),
                     // What "other" excludes does not hang on the other words.
                     other: held.other.clone().filter(
-                        |_| matches!(at, Node::Filter(filter) if filter.other == Some(true)),
+                        |_| matches!(at, Node::Filter(filter) if filter.other == Some(true)) || matches!(at, Node::Object(ast::ObjectRef::AnyTarget(t)) if t.other.is_some()),
                     ),
                 };
                 table.nodes.insert(at.address(), held);

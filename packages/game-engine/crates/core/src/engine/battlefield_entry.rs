@@ -95,6 +95,7 @@ pub(super) enum EntryCopy {
     Entered(Option<CopyAdditions>),
     /// CR 303.4g: it copied an Aura with nothing to enchant.
     Hostless,
+    Forbidden,
 }
 
 #[derive(Clone)]

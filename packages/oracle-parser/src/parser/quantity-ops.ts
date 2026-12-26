@@ -421,11 +421,6 @@ function markRandom(c: Cursor, effect: Effect, start: number, end: number): bool
     case "put-counters":
       return mark(effect.on);
     case "damage":
-      if (effect.to.to === "any-target") {
-        effect.to.random = true;
-        c.fold(effect.to, start, end);
-        return true;
-      }
       return effect.to.to === "object" ? mark(effect.to.ref) : false;
     default:
       return false;

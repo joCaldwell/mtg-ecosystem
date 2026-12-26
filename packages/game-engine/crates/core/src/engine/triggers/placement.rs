@@ -522,7 +522,13 @@ fn enqueue_trigger(
         }
         receipt.announcement_sha256 = Some(digest);
     }
+    let link_origin = source_facts
+        .as_ref()
+        .map(|facts| facts.link_origin)
+        .or_else(|| source.map(|id| linked_returns::origin(txn, id)))
+        .unwrap_or_default();
     txn.rules_mut().pending_triggers.push(PendingTrigger {
+        link_origin,
         grantor,
         enchanted_player,
         source_key,
@@ -829,6 +835,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     source_facts: trigger.source_facts,
                     source_key: trigger.source_key,
                     source_transforms,
+                    link_origin: trigger.link_origin,
                     ..placed
                 };
                 placed.declaration.bound = bound;

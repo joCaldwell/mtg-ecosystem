@@ -906,39 +906,40 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
     let card = |handle: &ObjectHandle| {
         find(handle).map(|o| (o.copied_oracle_id.clone()).unwrap_or_else(|| o.oracle_id.clone()))
     };
+    let gained_key = |object: &ObjectHandle, index: u32| {
+        let gained = find(object)?.gained_abilities.get(index as usize)?;
+        let oracle = gained.oracle_id.clone();
+        Some(match gained.location {
+            mtg_core::GainedAbilityLocation::Activated { index } => {
+                AbilityKey::Printed { oracle, index }
+            }
+            mtg_core::GainedAbilityLocation::Triggered { .. } => return None,
+            // A place on a face is either a grant's or a copy exception's.
+            mtg_core::GainedAbilityLocation::Exception { at } => match at {
+                ClauseAt::Static {
+                    static_ability,
+                    change,
+                } => AbilityKey::Granted {
+                    oracle,
+                    static_ability,
+                    change,
+                },
+                ClauseAt::Step { step, change } => AbilityKey::Effect {
+                    oracle,
+                    step,
+                    change,
+                },
+                ClauseAt::Followup { .. } => return None,
+            },
+        })
+    };
     let key = match ability {
         ActivatedAbilityIdentity::Exception { .. } => return None,
         ActivatedAbilityIdentity::Printed { index } => AbilityKey::Printed {
             oracle: card(object)?,
             index: *index,
         },
-        ActivatedAbilityIdentity::Gained { index } => {
-            let gained = find(object)?.gained_abilities.get(*index as usize)?;
-            let oracle = gained.oracle_id.clone();
-            match gained.location {
-                mtg_core::GainedAbilityLocation::Activated { index } => {
-                    AbilityKey::Printed { oracle, index }
-                }
-                mtg_core::GainedAbilityLocation::Triggered { .. } => return None,
-                // A place on a face is either a grant's or a copy exception's.
-                mtg_core::GainedAbilityLocation::Exception { at } => match at {
-                    ClauseAt::Static {
-                        static_ability,
-                        change,
-                    } => AbilityKey::Granted {
-                        oracle,
-                        static_ability,
-                        change,
-                    },
-                    ClauseAt::Step { step, change } => AbilityKey::Effect {
-                        oracle,
-                        step,
-                        change,
-                    },
-                    ClauseAt::Followup { .. } => return None,
-                },
-            }
-        }
+        ActivatedAbilityIdentity::Gained { index } => gained_key(object, *index)?,
         // CR 113.10, 607.2a: a borrowed ability keys as its own card's, as a
         // copy's does; its mana abilities never use the stack.
         ActivatedAbilityIdentity::Granted {
@@ -946,6 +947,8 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
                 member, position, ..
             },
         } => match position {
+            BorrowedPosition::Gained { index } => gained_key(member, *index)?,
+            BorrowedPosition::Exception { .. } => return None,
             BorrowedPosition::Activated { index } => AbilityKey::Printed {
                 oracle: card(member)?,
                 index: *index,

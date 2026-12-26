@@ -132,8 +132,13 @@ pub(super) fn granted_line(
     key: Option<copiable_identity::ValuesKey>,
     own: bool,
 ) -> Option<String> {
-    if let ability_layers::GrantKey::Borrowed { position, .. } = grant {
-        let definition = live_grant_definition(txn, grant)?;
+    if matches!(grant, ability_layers::GrantKey::Borrowed { .. }) {
+        let (face, ability_layers::GrantKey::Borrowed { position, .. }) =
+            ability_layers::grant_origin(txn, grant).ok()?
+        else {
+            return None;
+        };
+        let definition = txn.face_definition(face).ok()?;
         let line = borrowed_line(definition, position)?;
         return Some(format!("From {}: {line}", definition.name));
     }
@@ -169,6 +174,10 @@ fn borrowed_line(
     use mtg_view::BorrowedPosition;
     let labels = definition.source_labels.as_ref();
     let block = match position {
+        BorrowedPosition::Gained { .. } => return None,
+        BorrowedPosition::Exception { at } => {
+            return Some(crate::query::exception(definition, at)?.1.into());
+        }
         BorrowedPosition::Intrinsic { color } => {
             return Some(format!("{{T}}: Add {{{color:?}}}.").into());
         }

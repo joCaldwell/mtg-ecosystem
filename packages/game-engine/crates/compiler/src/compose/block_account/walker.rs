@@ -924,7 +924,7 @@ impl<'a> Walker<'a> {
                 _ => None,
             })
         {
-            self.damage_target(path, to)?;
+            self.damage_target(to)?;
         }
         self.cost_and_implicit_refs(index, path, field, cost, effect, you)?;
         let mut owners = vec![];

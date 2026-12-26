@@ -113,7 +113,7 @@ pub use strict_io::{
     BUFFER as STRICT_IO_BUFFER, JsonByteProof, strict_read_seekable,
     strict_read_seekable_for_build, strict_read_seekable_verified,
 };
-pub use targets::{Compared, TargetNumber, TargetRoute, TargetSpec, Together};
+pub use targets::{Compared, TargetNumber, TargetRoute, TargetSpec, TargetZones, Together};
 pub use typed_land_search::BasicLandType;
 
 pub(crate) use kir::{Context, PlayerExpr, Verb};

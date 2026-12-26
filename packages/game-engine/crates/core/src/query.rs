@@ -35,8 +35,8 @@ mod view_facts;
 pub(crate) use face_down::face_down_definition;
 pub use facts::ObjectFacts;
 pub(crate) use facts::{CharacteristicsFacts, TryObjectFacts, counter_balance};
-pub(crate) use granted::ability_at;
 pub use granted::{GrantedRef, granted_ability};
+pub(crate) use granted::{ability_at, exception};
 pub(crate) use matching::{
     commander_colors, match_pred, matches_pred_with, matches_view, matches_zone_pred_with,
     try_matches_atom, try_matches_pred,

@@ -8,71 +8,87 @@ pub(crate) fn bind_target(
     id: &str,
     things: Vec<TargetKind>,
 ) -> Result<u32, Failure> {
-    bind_target_group(program, slots, id, things, &TargetNumber::default())
+    bind_target_group(program, slots, TargetSpec::new(0, id, things))
 }
 
+/// CR 115.3, 700.2c: compare the complete declaration before reusing a
+/// slot. Never change the first announcement to fit a subsequent read.
 pub(crate) fn bind_target_group(
     program: &mut SpellProgram,
     slots: &mut BTreeMap<String, u32>,
-    id: &str,
-    things: Vec<TargetKind>,
-    number: &TargetNumber,
+    mut target: TargetSpec,
 ) -> Result<u32, Failure> {
-    if id.is_empty() {
+    let id = &target.selection_id;
+    if id.is_empty() || target.things.is_empty() {
         return Err(unsupported("targets", "empty target selection"));
     }
-    // CR 115.3, 700.2c: only repeated reads of the same occurrence
-    // must agree. Executes checks the complete selected program's routes.
-    if let Some(slot) = slots.get(id) {
-        let target = &program.targets[*slot as usize];
-        if target.things != things {
-            return Err(operand("target_filter", "conflicting"));
+    if let Some(&slot) = slots.get(id) {
+        target.slot = slot;
+        if program.targets.get(slot as usize) != Some(&target) {
+            return Err(operand("target", "conflicting_occurrence"));
         }
-        if target.number != *number && target.number.each.is_none() {
-            return Err(operand("target", "up_to:conflicting_occurrence"));
-        }
-        return Ok(*slot);
+        return Ok(slot);
     }
     let slot = u32::try_from(program.targets.len())
         .map_err(|_| invalid("targets", "structural slot limit"))?;
-    let mut target = TargetSpec::new(slot, id, things);
-    target.number = number.clone();
+    if target.distinct_from.iter().any(|&other| other >= slot) {
+        return Err(operand("target", "other:order"));
+    }
+    slots.insert(id.clone(), slot);
+    target.slot = slot;
     program.targets.push(target);
-    slots.insert(id.into(), slot);
     Ok(slot)
 }
 
-/// CR 601.2c: one printed target occurrence, however many it names
-/// ([`target_number`]) and whatever they satisfy together
-/// ([`target_together`]).
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-pub(crate) fn target_occurrence(
-    what: &ast::ObjectRef,
-) -> Result<(&ast::ObjectFilter, &str), Failure> {
-    let ast::ObjectRef::Target(target) = what else {
-        return Err(operand("target", format!("ref_{}", variant(what))));
-    };
-    let ast::ObjectRefTarget {
-        filter,
-        count: _,
-        up_to: _,
-        group_constraints: _,
-        random,
-        chosen_by,
-        selection_id,
-    } = &**target;
-    for (field, present) in [
-        ("random", random.is_some()),
-        ("chosen_by", chosen_by.is_some()),
-    ] {
-        if present {
-            return Err(operand("target", field));
+/// CR 115.1, 601.2c: the selection and quantity common to all printed
+/// target domains. Its verb supplies the legal kinds before binding.
+#[derive(Clone, Copy)]
+pub(crate) struct Occurrence<'a> {
+    pub id: &'a str,
+    pub count: Option<&'a ast::Amount>,
+    pub up_to: Option<bool>,
+}
+
+impl<'a> Occurrence<'a> {
+    pub(crate) fn new(
+        id: &'a Option<String>,
+        count: Option<&'a ast::Amount>,
+        up_to: Option<bool>,
+        random: Option<ast::True>,
+        delegated: bool,
+    ) -> Result<Self, Failure> {
+        if random.is_some() || delegated {
+            return Err(operand("target", "chooser"));
         }
+        let id = id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| operand("target", "selection_id"))?;
+        if up_to.is_some() && count.is_none() {
+            return Err(operand("target", "up_to"));
+        }
+        Ok(Self { id, count, up_to })
     }
-    let selection = selection_id
-        .as_deref()
-        .ok_or_else(|| operand("target", "selection_id"))?;
-    Ok((filter, selection))
+}
+
+pub(crate) fn target_occurrence(what: &ast::ObjectRef) -> Result<Occurrence<'_>, Failure> {
+    match what {
+        ast::ObjectRef::Target(t) => Occurrence::new(
+            &t.selection_id,
+            Some(&t.count),
+            t.up_to,
+            t.random,
+            t.chosen_by.is_some(),
+        ),
+        ast::ObjectRef::AnyTarget(t) => Occurrence::new(
+            &t.selection_id,
+            t.count.as_deref(),
+            t.up_to,
+            t.random,
+            t.chosen_by.is_some(),
+        ),
+        _ => Err(operand("target", format!("ref_{}", variant(what)))),
+    }
 }
 
 /// CR 601.2c, 608.2b: what the targets of a printed occurrence must satisfy
@@ -218,6 +234,7 @@ pub(crate) enum TargetRequirement {
     AdmittedCreature,
     /// A creature or planeswalker, including "target player or planeswalker".
     DamageRecipient,
+    Stack,
 }
 
 impl TargetRequirement {
@@ -225,6 +242,7 @@ impl TargetRequirement {
         match self {
             Self::Permanent => None,
             Self::AdmittedCreature => Some("recipient_type_not_admitted"),
+            Self::Stack => Some("stack_object"),
             Self::DamageRecipient => Some("damage_recipient_type"),
         }
     }
@@ -272,37 +290,10 @@ pub(crate) fn distinct_slot(
 
 /// CR 115.3: the target of `slot` differs from the one of `prior` and from
 /// every target `prior` differs from: "one other target ... and a third".
-pub(crate) fn distinguish(program: &mut SpellProgram, slot: u32, prior: Option<u32>) {
+pub(crate) fn distinguish(program: &SpellProgram, target: &mut TargetSpec, prior: Option<u32>) {
     let mut distinct = BTreeSet::from_iter(prior);
     if let Some(prior) = prior {
         distinct.extend(&program.targets[prior as usize].distinct_from);
     }
-    program.targets[slot as usize].distinct_from = distinct.into_iter().collect();
-}
-
-/// CR 115.4: "any target" or "any other target" as one damage recipient.
-pub(crate) fn bind_any_target(
-    program: &mut SpellProgram,
-    slots: &mut BTreeMap<String, u32>,
-    what: &ast::ObjectRef,
-) -> Result<u32, Failure> {
-    let ast::ObjectRef::AnyTarget(target) = what else {
-        return Err(operand("target", variant(what)));
-    };
-    if target.count.is_some()
-        || target.up_to.is_some()
-        || target.random.is_some()
-        || target.chosen_by.is_some()
-        || target.excluding.is_some()
-    {
-        return Err(operand("target", "any_target:qualified"));
-    }
-    let prior = distinct_slot(what, slots)?;
-    if target.other.is_some() && prior.is_none() {
-        return Err(operand("target", "any_target:other"));
-    }
-    let selection = target.selection_id.as_deref().unwrap_or("");
-    let slot = bind_target(program, slots, selection, TargetKind::any_target())?;
-    distinguish(program, slot, prior);
-    Ok(slot)
+    target.distinct_from = distinct.into_iter().collect();
 }

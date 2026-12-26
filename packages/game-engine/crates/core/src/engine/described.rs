@@ -104,15 +104,27 @@ impl<'a> Binder<'a> {
         }
     }
 
-    fn targeting(by: &'a Targeting<'a>, pick: Option<PlayerId>) -> Self {
-        Self {
+    fn targeting(
+        txn: &'a RulesTxn,
+        by: &'a Targeting<'a>,
+        pick: Option<PlayerId>,
+    ) -> Result<Self, String> {
+        let trigger = match by.entry.and_then(|entry| entry.trigger_instance()) {
+            Some(instance) => {
+                txn.trigger_ctx(&instance, condition::TriggerStage::Resolution)?
+                    .trigger
+            }
+            None => None,
+        };
+        Ok(Self {
+            trigger,
             source: by.source,
             owner: by.owner,
             entry: by.entry,
             pick,
             x: by.characteristics.as_deref().map(|c| (by.x, c)),
             ..Self::you(by.controller)
-        }
+        })
     }
 
     /// A description an instruction of `frame` reads as it is performed;
@@ -263,6 +275,11 @@ impl<'a> Binder<'a> {
         let Ok(row) = txn.current(object) else {
             return Ok(Tri::No);
         };
+        // CR 406.3a: a face-down exile has no readable face, even
+        // under a negated predicate. Check before binding any term.
+        if row.zone == Zone::Exile && row.exiled_face_down.is_some() {
+            return Ok(Tri::No);
+        }
         if kind.place == Place::Battlefield && row.zone != Zone::Battlefield {
             return Ok(Tri::No);
         }
@@ -416,14 +433,26 @@ impl RulesTxn {
         let Some(source) = by.characteristics.as_deref() else {
             return Ok(false);
         };
-        let binder = Binder::targeting(by, pick);
+        let binder = Binder::targeting(self, by, pick)?;
         let targeted = effects::TargetedBy {
             spell: by.spell,
             controller: by.controller,
             source,
-            source_controller: (by.source.and_then(|source| self.current(source).ok()))
-                .filter(|source| source.present_on_battlefield())
-                .map(|source| source.controller),
+            // CR 608.2b: an ability's controller need not be the
+            // controller of its source at the last moment it existed.
+            source_controller: by.source.and_then(|id| {
+                self.current(id)
+                    .ok()
+                    .filter(|o| o.present_on_battlefield())
+                    .map(|o| o.controller)
+                    .or_else(|| {
+                        by.entry?
+                            .source_facts
+                            .as_ref()
+                            .filter(|f| f.object == id && f.zone == Zone::Battlefield)
+                            .map(|f| f.controller)
+                    })
+            }),
         };
         for kind in &spec.things {
             // CR 702.11b,d, 702.16b, 702.18a: read only of what fits.
@@ -445,7 +474,7 @@ impl RulesTxn {
     ) -> Result<bool, String> {
         for kind in &spec.things {
             if let Place::Players { who } = &kind.place
-                && per_player_rank(self.seating(), by.controller, who, player)?.is_some()
+                && Binder::targeting(self, by, None)?.is_named(self, who, player)?
             {
                 return Ok(true);
             }
@@ -464,7 +493,7 @@ impl RulesTxn {
         if by.characteristics.is_none() {
             return Ok(false);
         }
-        let binder = Binder::targeting(by, pick);
+        let binder = Binder::targeting(self, by, pick)?;
         for kind in &spec.things {
             if let Place::Stack { holds } = &kind.place
                 && binder.is_stack_object(self, entry, holds, &kind.is)?
@@ -485,6 +514,14 @@ impl Binder<'_> {
     /// CR 113.7a, 607.2d: the answers the source of these words keeps, or
     /// last kept; `None` when nothing is known of it.
     fn source_kept(&self, txn: &RulesTxn) -> Option<Vec<KeptChoice>> {
+        // CR 607.5a: a borrowed activation did not acquire the lender's
+        // as-enters choice, nor can it use an unrelated choice on the holder.
+        if self
+            .entry
+            .is_some_and(|entry| !entry.kind.lenders().is_empty())
+        {
+            return Some(vec![]);
+        }
         if let Some(holder) = self.holder {
             return Some(txn.kept(holder).rows());
         }

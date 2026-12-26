@@ -206,18 +206,26 @@ fn lower_amass(
 
 fn push_step_instruction(
     program: &mut SpellProgram,
-    s: &ast::Effect,
+    sentence: &ast::Sentence,
+    at: usize,
     instruction: Instruction,
 ) -> Result<(), Failure> {
+    let s = &sentence.steps[at];
     let Instruction::Kernel { node, .. } = &instruction;
     if kir::reads_past(node)
         && match s {
             ast::Effect::ModifyCharacteristics(m) => m.stated_as.is_some(),
             ast::Effect::SetPt(m) => m.duration.is_none(),
+            // CR 611.2e: coordinated statements of the same entrant's
+            // abilities and types share the printed characteristic statement.
+            ast::Effect::GainAbilities(g) if g.duration.is_none() => sentence.steps.iter().any(|other| {
+                matches!(other, ast::Effect::ModifyCharacteristics(m) if m.stated_as.is_some()
+                    && matches!(&*g.what, ast::EffectGainAbilitiesWhat::ObjectRef(what) if what == &m.what))
+            }),
             _ => false,
         }
     {
-        continuous::on_entry(program, instruction)?;
+        continuous::on_entry(program, instruction, at + 1 == sentence.steps.len())?;
     } else {
         program.instructions.push(instruction);
         crate::references::lowered(s, program.instructions.len() - 1);
@@ -563,7 +571,7 @@ fn lower_sentence_steps<'a>(
             first.changes.append(&mut next.changes);
             references::lowered(s, index);
         } else {
-            push_step_instruction(program, s, instruction)?;
+            push_step_instruction(program, sentence, at, instruction)?;
         }
         at += 1;
     }
@@ -646,6 +654,24 @@ impl SetAside {
 /// CR 608.2c-d: scope each resolution choice to its own action. A "may" the
 /// sentence control doesn't peel (a mode, a for-each body) is asked first.
 pub(super) fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
+    if cx.pick_player.is_none()
+        && cx.group.is_none()
+        && let Some(mut actions) = target_group::lower(cx, s)?
+    {
+        if actions.len() == 1 {
+            return Ok(actions.remove(0));
+        }
+        return Ok(cx.act_node(kir::Node::Seq(
+            actions
+                .into_iter()
+                .map(|Instruction::Kernel { node, .. }| node)
+                .collect(),
+        )));
+    }
+    lower_leaf(cx, s)
+}
+
+pub(super) fn lower_leaf(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
     let printed = s.modifiers();
     if printed.optional && !compose::control::asks_itself(s) {
         let decider = match printed.decided_by {

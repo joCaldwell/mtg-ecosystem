@@ -82,12 +82,7 @@ pub(super) fn printed_count(
         ast::ObjectRef::Target(target) => {
             Some((&*target.count, target.up_to, &target.selection_id))
         }
-        ast::ObjectRef::AnyTarget(target)
-            if target.other.is_none()
-                && target.random.is_none()
-                && target.chosen_by.is_none()
-                && target.excluding.is_none() =>
-        {
+        ast::ObjectRef::AnyTarget(target) => {
             Some((target.count.as_deref()?, target.up_to, &target.selection_id))
         }
         _ => None,
@@ -126,29 +121,6 @@ pub(crate) fn unqualified_distribution(d: &ast::EffectDistributeCounters) -> boo
         && d.duration.is_none()
 }
 
-/// CR 601.2d: a member of a counter division is one counter put on its
-/// one target; its amount becomes the slot's announced share.
-fn distributed_member(step: &mut ast::Effect) {
-    let ast::Effect::DistributeCounters(d) = step else {
-        return;
-    };
-    *step = ast::Effect::PutCounters(Box::new(ast::EffectPutCounters {
-        optional: None,
-        decided_by: None,
-        starting_with: None,
-        for_each: None,
-        for_each_beyond: None,
-        for_each_vote: None,
-        duration: None,
-        counter: d.counter.clone(),
-        count: Box::new(ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 }))),
-        on: d.among.clone(),
-        who: None,
-        up_to: None,
-        max_total: None,
-    }));
-}
-
 /// CR 601.2b-c: the number of any targets a declaration announces from what
 /// was paid ("any target, then another target for each time this spell was
 /// kicked"), one being printed.
@@ -161,56 +133,4 @@ pub(super) fn paid_count(object: &ast::ObjectRef) -> Option<&ast::Amount> {
         }
         _ => None,
     }
-}
-
-/// Rewrite the operand as the occurrence's one-target form.
-fn single(field: &mut ast::ObjectRef) {
-    let one = || Box::new(ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 })));
-    match field {
-        ast::ObjectRef::Target(target) => {
-            target.up_to = None;
-            target.count = one();
-        }
-        ast::ObjectRef::AnyTarget(target) => {
-            target.up_to = None;
-            target.count = None;
-        }
-        _ => {}
-    }
-}
-
-/// CR 115.4, 601.2d: a member of a damage group is dealt damage as its
-/// one-target form: one any target, or one target object.
-fn single_recipient(step: &mut ast::Effect) {
-    let ast::Effect::Damage(damage) = step else {
-        return;
-    };
-    let among = match damage.to.as_ref() {
-        ast::DamageTarget::Divided(to) => &*to.among,
-        ast::DamageTarget::Object(to) => &*to.r#ref,
-        _ => return,
-    };
-    *damage.to = match among {
-        ast::ObjectRef::AnyTarget(target) => {
-            ast::DamageTarget::AnyTarget(Box::new(ast::DamageTargetAnyTarget {
-                random: None,
-                selection_id: target.selection_id.clone(),
-            }))
-        }
-        among => ast::DamageTarget::Object(Box::new(ast::DamageTargetObject {
-            r#ref: Box::new(among.clone()),
-        })),
-    };
-}
-
-/// The step for one of its occurrence's targets.
-fn one_member(step: &ast::Effect) -> crate::references::Copied<ast::Effect> {
-    // CR 608.2d: the choice belongs to the whole instruction.
-    let (_, mut copy) = step.take_offer();
-    if let Some(object) = field(&mut copy) {
-        single(object);
-    }
-    single_recipient(&mut copy);
-    distributed_member(&mut copy);
-    crate::references::copied(step, copy)
 }
