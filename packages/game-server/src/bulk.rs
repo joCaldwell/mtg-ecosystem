@@ -13,7 +13,7 @@ use mtg_contracts::{
     strict_read,
 };
 use mtg_core::{
-    CardGapCode, DeckEntry, DeckRole, Decklist, DynamicDeckEntry, inspect_dynamic_deck,
+    CardGapCode, CardGaps, DeckEntry, DeckRole, Decklist, DynamicDeckEntry, inspect_dynamic_deck,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -98,14 +98,11 @@ pub fn project(pin: Option<&str>, start: &MatchStart) -> Result<Catalog, String>
     projection(&load(&directory, pin)?, &directory, start)
 }
 
-/// A bot's deck: each main-deck card that is legal but the engine cannot play
-/// becomes a basic land of the commanders' colour identity, or of the colours
-/// of the deck's own cards where the format has no commanders, taking the
-/// colours in turn in WUBRG order, or Wastes for none. An illegal card stays
-/// for admission to refuse, as does a deck whose commander cannot be inspected
-/// and a card in more copies than the format's number: only a compiled card
-/// tells whether its text allows them (CR 100.2a). A sideboard only loses such
-/// cards: nothing has to take their place.
+/// Fill a bot's deck with basics for unplayable cards and copies beyond the
+/// printed or format limit. Cycle through the commanders' colours (the deck's
+/// colours without commanders) in WUBRG order, or use Wastes for none.
+/// Sideboard losses need no replacement. Leave other illegal cards and decks
+/// with uninspectable commanders for admission to refuse.
 pub fn fill(
     artifact: &BulkArtifact,
     format: FormatId,
@@ -113,6 +110,9 @@ pub fn fill(
     sideboard: &mut Vec<DeckEntry>,
 ) -> Result<(), String> {
     let inspection = inspect_dynamic_deck(artifact, format, &rows(deck, sideboard));
+    if !(1..=mtg_core::OWNED_LIMIT as u64).contains(&inspection.total_slots) {
+        return Ok(());
+    }
     let identity = match (&format.commanders, inspection.commander_color_identity) {
         (None, _) => {
             let known = deck
@@ -126,26 +126,71 @@ pub fn fill(
         (Some(_), Some(identity)) => identity,
         (Some(_), None) => return Ok(()),
     };
-    let removed = inspection
-        .card_gaps
-        .iter()
-        .filter(|gap| {
-            matches!(gap.role, DeckRole::Main | DeckRole::Sideboard)
-                && gap.quantity <= u64::from(format.copies)
-                && gap.issues.iter().all(|issue| only_unplayable(issue.code))
-        })
-        .map(|gap| gap.oracle_id.as_str())
-        .collect::<BTreeSet<_>>();
-    sideboard.retain(|row| !removed.contains(row.oracle_id.as_str()));
+    fill_inspected(
+        artifact.catalog().catalog(),
+        format,
+        deck,
+        sideboard,
+        &identity,
+        &inspection.card_gaps,
+    )
+}
+
+/// Apply a bot seat's inspection to the main deck and sideboard together.
+pub fn fill_inspected(
+    catalog: &Catalog,
+    format: FormatId,
+    deck: &mut Decklist,
+    sideboard: &mut Vec<DeckEntry>,
+    identity: &[Color],
+    gaps: &[CardGaps],
+) -> Result<(), String> {
+    let mut removed = BTreeSet::new();
+    for gap in gaps {
+        if !matches!(gap.role, DeckRole::Main | DeckRole::Sideboard) {
+            continue;
+        }
+        for issue in &gap.issues {
+            if only_unplayable(issue.code) {
+                removed.insert(gap.oracle_id.as_str());
+            } else if issue.code != CardGapCode::TooManyCopies {
+                return Ok(());
+            }
+        }
+    }
+    // CR 100.4a. Spend each name's allowance on commanders and the main
+    // deck first, then the sideboard, even across different Oracle IDs.
+    let mut remaining = BTreeMap::new();
+    let mut keep = |row: &DeckEntry| {
+        if removed.contains(row.oracle_id.as_str()) {
+            return 0;
+        }
+        let Some(card) = catalog.definition_by_oracle_id(&row.oracle_id) else {
+            return row.count;
+        };
+        let Some(limit) = format.copy_limit(card) else {
+            return row.count;
+        };
+        let left = remaining.entry(&card.name).or_insert(limit);
+        let kept = row.count.min(*left);
+        *left -= kept;
+        kept
+    };
+    deck.cards
+        .sort_by_key(|row| !deck.commanders.contains(&row.oracle_id));
     let mut count = 0;
     let mut cards = BTreeMap::new();
     for row in &deck.cards {
-        if removed.contains(row.oracle_id.as_str()) {
-            count += row.count;
-        } else {
-            *cards.entry(row.oracle_id.clone()).or_insert(0) += row.count;
+        let kept = keep(row);
+        count += row.count - kept;
+        if kept > 0 {
+            cards.insert(row.oracle_id.clone(), kept);
         }
     }
+    sideboard.retain_mut(|row| {
+        row.count = keep(row);
+        row.count > 0
+    });
     let names = [
         (Color::W, "Plains"),
         (Color::U, "Island"),
@@ -162,7 +207,6 @@ pub fn fill(
     } else {
         names
     };
-    let catalog = artifact.catalog().catalog();
     let basics = names
         .iter()
         .map(|name| {

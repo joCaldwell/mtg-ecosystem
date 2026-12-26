@@ -74,6 +74,16 @@ pub fn formats() -> &'static [Format] {
 #[derive(Clone, Copy)]
 pub struct FormatId(&'static Format);
 impl FormatId {
+    /// CR 100.2a, 113.6n. A printed limit replaces the format default.
+    /// Basic lands and cards allowing any number have no maximum.
+    pub fn copy_limit(self, card: &crate::Definition) -> Option<u32> {
+        if card.characteristics.basic {
+            return None;
+        }
+        card.deck_limit
+            .map_or(Some(self.copies), |limit| limit.maximum.map(|n| n.get()))
+    }
+
     pub fn parse(id: &str) -> Option<Self> {
         formats().iter().find(|row| row.id == id).map(Self)
     }

@@ -136,7 +136,9 @@ function gaps(inspection: unknown): { unplayable?: UnplayableCard[]; deck_issues
 /** An admitted pile, each row once: exactly what was sent, or for `fewer` some of it. */
 function rows(value: unknown, sent: readonly NativeRow[], fewer: boolean): NativeRow[] | null {
   if (!Array.isArray(value)) return null;
-  const same = value.every((row: Partial<NativeRow> | null, i) => sent.some(c => c.oracle_id === row?.oracle_id && c.count === row.count) && value.findIndex(other => other?.oracle_id === row?.oracle_id) === i);
+  const same = value.every((row, i) => Number.isSafeInteger(row?.count) && row.count > 0
+    && sent.some(c => c.oracle_id === row.oracle_id && (fewer ? row.count <= c.count : row.count === c.count))
+    && value.findIndex(other => other?.oracle_id === row.oracle_id) === i);
   return same && (fewer || value.length === sent.length) ? value : null;
 }
 /** An admitted seat's deck as the game records it: the request's own deck,

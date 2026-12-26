@@ -43,6 +43,14 @@ test("native admission enforces exact process transport, role rejections, fail-c
     await assert.rejects(ok.adapter.ensure({} as never, new AbortController().signal), /not qualified/);
   } finally { await ok.close(); }
 
+  const trim = await admissionFixture(readStdin + "for(const d of r.decks)d.sideboard[0].count=1;" + accepted);
+  try {
+    const cards = [{ oracle_id: "spell", role: "card" as const, quantity: 3 }, { oracle_id: "land", role: "card" as const, quantity: 57 }];
+    const seat = { cards, sideboard: [{ oracle_id: "spell", quantity: 2 }], fill: true };
+    const result = await trim.adapter.admit("pioneer", [seat, seat], new AbortController().signal);
+    assert.deepEqual(result.state === "supported" && result.decks[0]!.sideboard, [{ oracle_id: "spell", quantity: 1 }]);
+  } finally { await trim.close(); }
+
   // A third commander / companion rejected before spawning
   const unused = createNativeAdmission("/does-not-exist", identity), sig = new AbortController().signal;
   const seat2 = (role: "commander" | "companion", extra = 1) => decks.map((d, i) => i === 2 ? { ...d, cards: [...d.cards, ...Array.from({ length: extra }, (_, n) => ({ oracle_id: `other-${n}`, role, quantity: 1 }))] } : d);
