@@ -406,7 +406,7 @@ fn spell_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ChoosingTerm
                 continue;
             };
             // CR 601.2f, 702.157a: each announced payment is owed in full.
-            for term in cost.fixed_terms().iter() {
+            for term in cost.cost().terms.at_x(entry.declaration.x.as_ref()).iter() {
                 if let (Some(picked), Some(cost)) = (&row.picked, term.things()) {
                     terms.extend(picked_term(cost, picked)?);
                     continue;
@@ -421,7 +421,12 @@ fn spell_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ChoosingTerm
         terms.extend(owed.map(|term| (term, None)));
     }
     if let Some(from) = entry.cast_zone() {
-        let route = txn.route_terms(definition, from, entry.permission(), entry.effect_price());
+        let route = txn.route_terms(
+            definition,
+            (from, entry.declaration.x.as_ref()),
+            entry.permission(),
+            entry.effect_price(),
+        );
         let picked = entry.cast.as_ref().and_then(|cast| cast.picked.as_ref());
         for term in &*route {
             match (picked, term.things()) {
@@ -529,11 +534,8 @@ fn object_x_limit(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quanti
         txn.eligible_cost_objects(entry.controller, source, cost, terms.taps_source())?
             .len()
     } else if entry.kind.is_spell() && !txn.is_spell_copy(entry) {
-        let Some(cost) = txn
-            .stack_definition(entry)?
-            .required_terms()
-            .find_map(|term| term.things().filter(|cost| cost.announces_x()))
-        else {
+        let terms = costs::x_terms(txn, entry)?;
+        let Some(cost) = terms.iter().find_map(CostTerm::things) else {
             return Ok(None);
         };
         // The spell on the stack is no candidate for its own cost.

@@ -224,6 +224,7 @@ pub(super) fn refs(
             }) || matches!(typed, ast::Ability::Activated(block)
                 if block.costs.iter().any(super::super::costs::prints_x))
         }
+        "keywords" => super::relations::cast_keyword_x(typed),
         "static" => permanent && x_cost && static_effect.is_some_and(enters_replacement),
         "triggered" => match trigger {
             Some(ast::Trigger::Enters(_)) => self_event && x_cost && permanent,

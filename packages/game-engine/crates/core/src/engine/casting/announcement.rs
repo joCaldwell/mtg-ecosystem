@@ -167,7 +167,7 @@ pub(in crate::engine) fn cast_offer_route<'a>(
     Ok(CastOfferRoute {
         keyword,
         aftermath,
-        terms: (txn.route_terms(definition, from, permission, cast.price.as_ref())).into(),
+        terms: (txn.route_terms(definition, (from, None), permission, cast.price.as_ref())).into(),
     })
 }
 pub(super) fn resolution_spell_announcement(
@@ -464,8 +464,7 @@ pub(super) fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Res
     }
     // CR 601.2b: X is announced before the hybrid symbols' payments.
     if definition.cost_announces_x() && stack.declaration.x.is_none() {
-        let x = costs::entry_symbols(txn, stack)?.x;
-        if x > 0 || definition.required_costs_announce_x() {
+        if costs::entry_has_x(txn, stack)? {
             return Ok(Frame::AnnounceX { cast });
         }
         // CR 107.3b: paying neither a mana cost nor an alternative

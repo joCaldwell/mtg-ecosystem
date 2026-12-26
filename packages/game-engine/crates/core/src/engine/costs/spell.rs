@@ -1,6 +1,8 @@
 //! Constructing, quoting, and locking spell casting costs from routes, options, and targets.
 
-use super::validate::{base_option, base_symbols, entry_symbols, repeats_mana_cost, spell_symbols};
+use super::validate::{
+    base_option, base_symbols, entry_symbols, has_x, repeats_mana_cost, spell_symbols,
+};
 use super::{CostLock, OpenCut, Price, locked_activation_total};
 use crate::engine::cast::BasePrice;
 use crate::engine::{
@@ -258,15 +260,7 @@ fn base_mana(
     // CR 107.3b: X is 0 when the price paid has none, unless an additional
     // cost announces one (CR 107.3a). The hybrid symbols are checked with the
     // options that can bring them too.
-    let symbols = base_symbols(
-        txn,
-        source,
-        definition,
-        &cast.base,
-        cast.permission.as_ref(),
-    )?;
-    let no_mana_x = symbols.x > 0
-        || definition.required_costs_announce_x()
+    let no_mana_x = has_x(txn, source, definition, cast, declared.chosen())?
         || (declared.x.as_ref()).is_none_or(|x| *x == Quantity::zero());
     let printed = || {
         definition
@@ -386,6 +380,9 @@ fn spell_price(
             for _ in 0..row.times {
                 owed.add(mana);
             }
+            // CR 107.3a: an option with an {X} is paid once.
+            let x = mtg_contracts::x_part(option.cost().xs(), declared.x.as_ref());
+            add_x(&mut owed, x);
             if repeats_mana_cost(txn, &row.option) {
                 let mut part = mtg_contracts::x_part(
                     definition.characteristics.mana_cost_x,

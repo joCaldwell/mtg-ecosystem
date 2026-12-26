@@ -878,8 +878,14 @@ impl<A: CostNumber> CostTerm<A> {
 impl Terms {
     /// The terms with the numbers they have before anything is announced.
     pub fn fixed(&self) -> Terms<Quantity> {
+        self.at_x(None)
+    }
+
+    /// CR 107.3a: the terms at the announced `x`; one of X things that isn't
+    /// announced yet is left out.
+    pub fn at_x(&self, x: Option<&Quantity>) -> Terms<Quantity> {
         (self.iter())
-            .filter_map(|term| term.locked(None).ok().flatten())
+            .filter_map(|term| term.locked(x).ok().flatten())
             .collect()
     }
 

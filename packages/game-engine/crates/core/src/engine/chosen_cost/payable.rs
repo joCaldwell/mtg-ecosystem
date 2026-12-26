@@ -45,7 +45,7 @@ impl SpellPayer {
     ) -> Self {
         let route = txn.route_terms(
             definition,
-            cast.cast_from,
+            (cast.cast_from, None),
             cast.play_permission.as_ref(),
             cast.price.as_ref(),
         );
@@ -60,7 +60,8 @@ impl SpellPayer {
         let definition = txn.stack_definition(entry)?;
         let route = match entry.cast_zone() {
             Some(from) => {
-                txn.route_terms(definition, from, entry.permission(), entry.effect_price())
+                let at = (from, entry.declaration.x.as_ref());
+                txn.route_terms(definition, at, entry.permission(), entry.effect_price())
             }
             None => vec![],
         };

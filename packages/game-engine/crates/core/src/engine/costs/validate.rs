@@ -5,6 +5,7 @@ use crate::engine::{
     Quantity, RulesTxn, StackInstance, StackKind, Zone, cast, casting, optional_costs, stack_costs,
     zero_mana_cost,
 };
+use mtg_contracts::kir::CostTerm;
 
 impl RulesTxn {
     /// CR 107.4e-f, 601.2b, 602.2b: the hybrid symbols this entry's spell or
@@ -122,6 +123,87 @@ pub(in crate::engine) fn entry_symbols<'d>(
         return Ok(PriceSymbols::default());
     }
     base_symbols(txn, source, definition, &cast.base, permission)
+}
+
+/// CR 107.3a: the options of its own card a cast pays: its base price, when
+/// that is one, and what it announced.
+fn used_options<'d>(
+    txn: &'d RulesTxn,
+    source: ObjectId,
+    definition: &'d Definition,
+    base: Option<&'d BasePrice>,
+    chosen: &'d [cast::ChosenOption],
+) -> Result<impl Iterator<Item = &'d CastOption>, String> {
+    let base = match base {
+        Some(BasePrice::Option { face, option }) => {
+            Some(base_option(txn, source, definition, (*face, option))?)
+        }
+        _ => None,
+    };
+    let chosen = chosen.iter().filter(|row| row.times > 0);
+    Ok(base
+        .into_iter()
+        .chain(chosen.filter_map(|row| row.option.resolve(definition))))
+}
+
+/// CR 107.3a: whether something beside the base mana has an X: a cost of every
+/// cast, or an option this one uses.
+fn options_have_x(
+    txn: &RulesTxn,
+    source: ObjectId,
+    definition: &Definition,
+    base: Option<&BasePrice>,
+    chosen: &[cast::ChosenOption],
+) -> Result<bool, String> {
+    Ok(definition.required_costs_announce_x()
+        || used_options(txn, source, definition, base, chosen)?
+            .any(|option| option.cost().announces_x()))
+}
+
+/// CR 107.3a-b: whether the price a cast pays has an X, in its mana or in
+/// what else it takes.
+pub(super) fn has_x(
+    txn: &RulesTxn,
+    source: ObjectId,
+    definition: &Definition,
+    cast: &cast::CastFacts,
+    chosen: &[cast::ChosenOption],
+) -> Result<bool, String> {
+    let symbols = base_symbols(
+        txn,
+        source,
+        definition,
+        &cast.base,
+        cast.permission.as_ref(),
+    )?;
+    Ok(symbols.x > 0 || options_have_x(txn, source, definition, Some(&cast.base), chosen)?)
+}
+
+/// [`has_x`] of a spell on the stack.
+pub(in crate::engine) fn entry_has_x(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<bool, String> {
+    let definition = txn.stack_definition(entry)?;
+    let base = entry.cast.as_ref().map(|cast| &cast.base);
+    let (source, chosen) = (entry.source_id()?, entry.declaration.chosen());
+    Ok(entry_symbols(txn, entry)?.x > 0 || options_have_x(txn, source, definition, base, chosen)?)
+}
+
+/// CR 107.3a: the nonmana terms a spell on the stack pays an X of.
+pub(in crate::engine) fn x_terms(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Vec<CostTerm>, String> {
+    let definition = txn.stack_definition(entry)?;
+    let base = entry.cast.as_ref().map(|cast| &cast.base);
+    let chosen = entry.declaration.chosen();
+    let used = used_options(txn, entry.source_id()?, definition, base, chosen)?;
+    Ok((definition.required_terms())
+        .chain(used.flat_map(|option| option.cost().terms.iter()))
+        .filter(|term| term.announces_x())
+        .cloned()
+        .collect())
 }
 
 /// CR 707.10: the payments of hybrid symbols a copy of `entry` repeats. One

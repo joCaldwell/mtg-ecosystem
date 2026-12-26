@@ -78,6 +78,7 @@ pub(super) fn announced_number(cost: Cost) -> Cost {
 /// CR 107.3a: the cost's number is an X its payer announces.
 pub(crate) fn prints_x(cost: &ast::Cost) -> bool {
     let what = match cost {
+        ast::Cost::Mana(mana) => return mana.symbols.iter().any(|symbol| symbol == "X"),
         ast::Cost::Waterbend(bend) => return bend.symbols.iter().any(|symbol| symbol == "X"),
         ast::Cost::Energy(pay) => return matches!(*pay.amount, ast::Amount::X(_)),
         ast::Cost::PayLife(pay) => {

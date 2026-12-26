@@ -1,4 +1,4 @@
-use super::costs::{alternative_mana, face_up_cost, fixed_mana, printed_alternative_terms};
+use super::costs::{self, alternative_mana, face_up_cost, fixed_mana, printed_alternative_terms};
 use super::{cell, name};
 use crate::*;
 
@@ -56,7 +56,7 @@ fn graveyard_route(d: &Definition, option: &CastOption) -> bool {
         required: true,
         repeat: false,
     };
-    let terms = option.fixed_terms();
+    let terms = option.cost().terms.at_x(Some(&1.into()));
     let object = match option.cost().terms.as_slice() {
         [term] => term.things(),
         _ => None,
@@ -70,21 +70,22 @@ fn graveyard_route(d: &Definition, option: &CastOption) -> bool {
         && alternative_mana(option.cost())
         && option.less == harmonize.then_some(PaidReduction::Power)
         && match option.keyword {
-            // CR 702.34a: mana, one life payment or one fixed cohort
-            // sacrificed or tapped.
+            // CR 702.34a: mana, one life payment or one cohort.
             Some(CastKeyword::Flashback) => {
                 instant_or_sorcery
                     && option.role == CastRole::Instead
                     && option.then == Some(CastDeparture::Exile)
                     && match terms.as_slice() {
                         [] => option.cost().mana.is_some(),
-                        [kir::CostTerm::Life(n)] => n.fixed().is_some_and(Quantity::is_positive),
-                        _ => object.is_some_and(|cost| {
-                            matches!(cost.act, kir::Act::Sacrifice | kir::Act::Tap)
-                                && !cost.excludes_source()
-                                && cost.together.is_none()
-                                && cost.valid()
-                        }),
+                        [term] => {
+                            costs::alternative_term(term)
+                                && object.is_none_or(|cost| {
+                                    cost.together.is_none()
+                                        && !(d.delve && cost.act == kir::Act::Exile)
+                                })
+                                && costs::lone_x(d, option)
+                        }
+                        _ => false,
                     }
             }
             // CR 702.180a: mana, and up to one untapped creature tapped.

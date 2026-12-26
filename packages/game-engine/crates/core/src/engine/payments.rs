@@ -333,10 +333,7 @@ fn announcement_life_cost(txn: &RulesTxn, stack: &StackInstance) -> Result<Quant
 fn life_x_limit(txn: &RulesTxn, stack: &StackInstance) -> Result<Option<Quantity>, String> {
     if !stack.kind.is_spell()
         || txn.is_spell_copy(stack)
-        || !txn
-            .stack_definition(stack)?
-            .required_terms()
-            .any(|term| matches!(term.life(), Some(CostN::X)))
+        || !(costs::x_terms(txn, stack)?.iter()).any(|term| term.life().is_some())
     {
         return Ok(None);
     }

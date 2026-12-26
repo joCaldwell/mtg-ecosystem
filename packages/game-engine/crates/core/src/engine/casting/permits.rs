@@ -658,11 +658,11 @@ pub(in crate::engine) fn enters_tapped(
 }
 /// CR 601.2f-h: the nonmana terms of the route a cast takes from `from`: what
 /// the instruction casting it states, its permission's, else those of the
-/// option that opens its graveyard.
+/// option that opens its graveyard, at the announced `x`.
 pub(super) fn route_terms(
     txn: &RulesTxn,
     definition: &Definition,
-    from: Zone,
+    (from, x): (Zone, Option<&Quantity>),
     permission: Option<&PlayPermissionId>,
     effect: Option<&PlayPrice>,
 ) -> Vec<LockedTerm> {
@@ -672,7 +672,7 @@ pub(super) fn route_terms(
         (Some(price), _) => price.terms_for(&definition.characteristics.printed_mana_value()),
         (None, None) if matches!(from, Zone::Graveyard { .. }) => (definition
             .opening(CastZone::Graveyard))
-        .map_or_else(Vec::new, |(_, option)| option.fixed_terms().0),
+        .map_or_else(Vec::new, |(_, option)| option.cost().terms.at_x(x).0),
         (None, _) => vec![],
     }
 }
@@ -699,8 +699,13 @@ pub(in crate::engine) fn route_life_payable(
     }
     let definition = txn.proposal_definition(cast.source(), cast.face_down)?;
     let permission = cast.play_permission.as_ref();
-    (txn.route_terms(definition, cast.cast_from, permission, cast.price.as_ref())
-        .iter())
+    (txn.route_terms(
+        definition,
+        (cast.cast_from, None),
+        permission,
+        cast.price.as_ref(),
+    )
+    .iter())
     .find_map(|term| term.life()?.fixed())
     .map_or(Ok(true), |amount| {
         crate::engine::chosen_cost::life_in_reach(txn, cast.player, amount, asks_mana)

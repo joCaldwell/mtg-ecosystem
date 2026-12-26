@@ -141,6 +141,28 @@ pub(super) fn keyword_cost(keyword: &str) -> KeywordCost {
     }
 }
 
+/// CR 107.3a: the keywords of this ability whose own price has an X.
+pub(super) fn keywords_printing_x(
+    ability: &ast::Ability,
+) -> impl Iterator<Item = &ast::KeywordInstance> {
+    let keywords = match ability {
+        ast::Ability::Keywords(block) => &block.keywords[..],
+        _ => &[],
+    };
+    keywords.iter().filter(|one| {
+        let costs = one.cost.as_deref().unwrap_or_default();
+        costs.iter().any(super::super::costs::prints_x)
+    })
+}
+
+/// CR 107.3a, 601.2b: a keyword of this ability has the player casting the
+/// card announce an X.
+pub(super) fn cast_keyword_x(ability: &ast::Ability) -> bool {
+    keywords_printing_x(ability).any(|one| {
+        keyword_cost(&one.keyword) == KeywordCost::Payer(ControllerRole::ProspectiveCaster)
+    })
+}
+
 impl Walker<'_> {
     /// A relation word at `path`, printed in `field`.
     pub(super) fn word(&mut self, path: &str, field: &str, word: &str, you: You) -> Proof<()> {

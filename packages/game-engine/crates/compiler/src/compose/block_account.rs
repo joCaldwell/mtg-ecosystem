@@ -248,22 +248,19 @@ fn face_account(
     let kept_choices = kept_choices(&typed);
     let cost_object = cost_object(&typed);
     // CR 107.3a: X is announced for the mana cost, a required "pay X
-    // life", "waterbend {X}" or a required "X [objects]" term.
+    // life", "waterbend {X}" or a required "X [objects]" term, and for what
+    // a keyword has its caster pay.
     let x_cost = source.mana_cost.contains("{X}")
         || typed.iter().any(|ability| {
             matches!(ability, ast::Ability::AdditionalCost(cost)
             if cost.optional.is_none() && cost.costs.iter().any(super::costs::prints_x))
-        });
+        })
+        || typed.iter().any(relations::cast_keyword_x);
     // CR 107.3a: X announced for a cost of the card's own keyword, which its
     // trigger for paying it reads.
     let keyword_x = |named: &[&str]| {
-        typed.iter().any(|ability| {
-            matches!(ability, ast::Ability::Keywords(block) if block.keywords.iter().any(|one| {
-                named.contains(&one.keyword.as_str())
-                    && one.cost.as_deref().is_some_and(|cost| matches!(cost,
-                        [ast::Cost::Mana(mana)] if mana.symbols.iter().any(|s| s == "X")))
-            }))
-        })
+        (typed.iter().flat_map(relations::keywords_printing_x))
+            .any(|one| named.contains(&one.keyword.as_str()))
     };
     let x_cost = XCosts {
         cast: x_cost,
