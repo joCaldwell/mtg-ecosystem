@@ -5960,8 +5960,8 @@ $.trace.records[].record.batch.group.children[].proposed.countering: number
 $.trace.records[].record.batch.group.children[].proposed.destination {zone}
 $.trace.records[].record.batch.group.children[].proposed.destination.zone: string
 $.trace.records[].record.batch.group.children[].proposed.group {applications,entries,id,kind}
-$.trace.records[].record.batch.group.children[].proposed.group.applications[] {after,before,damage,effect,prevented,recipient_after}
-$.trace.records[].record.batch.group.children[].proposed.group.applications[] {after,before,damage,effect,prevented}
+$.trace.records[].record.batch.group.children[].proposed.group.applications[] {after,before,damage,effect,prevented,recipient,recipient_after}
+$.trace.records[].record.batch.group.children[].proposed.group.applications[] {after,before,damage,effect,prevented,recipient}
 $.trace.records[].record.batch.group.children[].proposed.group.applications[].after: string
 $.trace.records[].record.batch.group.children[].proposed.group.applications[].before: string
 $.trace.records[].record.batch.group.children[].proposed.group.applications[].damage: number
@@ -5978,6 +5978,9 @@ $.trace.records[].record.batch.group.children[].proposed.group.applications[].ef
 $.trace.records[].record.batch.group.children[].proposed.group.applications[].effect.effect: string
 $.trace.records[].record.batch.group.children[].proposed.group.applications[].effect.id: number
 $.trace.records[].record.batch.group.children[].proposed.group.applications[].prevented: string
+$.trace.records[].record.batch.group.children[].proposed.group.applications[].recipient {player,recipient}
+$.trace.records[].record.batch.group.children[].proposed.group.applications[].recipient.player: number
+$.trace.records[].record.batch.group.children[].proposed.group.applications[].recipient.recipient: string
 $.trace.records[].record.batch.group.children[].proposed.group.applications[].recipient_after {object,recipient}
 $.trace.records[].record.batch.group.children[].proposed.group.applications[].recipient_after.object {card,incarnation}
 $.trace.records[].record.batch.group.children[].proposed.group.applications[].recipient_after.object.card: number
@@ -7640,8 +7643,8 @@ $.trace.records[].record.batch.occurrences[].proposed.effect.target_handles[]: s
 $.trace.records[].record.batch.occurrences[].proposed.effect.timestamp: number
 $.trace.records[].record.batch.occurrences[].proposed.group {applications,entries,id,kind}
 $.trace.records[].record.batch.occurrences[].proposed.group.applications: []
-$.trace.records[].record.batch.occurrences[].proposed.group.applications[] {after,before,damage,effect,prevented,recipient_after}
-$.trace.records[].record.batch.occurrences[].proposed.group.applications[] {after,before,damage,effect,prevented}
+$.trace.records[].record.batch.occurrences[].proposed.group.applications[] {after,before,damage,effect,prevented,recipient,recipient_after}
+$.trace.records[].record.batch.occurrences[].proposed.group.applications[] {after,before,damage,effect,prevented,recipient}
 $.trace.records[].record.batch.occurrences[].proposed.group.applications[].after: string
 $.trace.records[].record.batch.occurrences[].proposed.group.applications[].before: string
 $.trace.records[].record.batch.occurrences[].proposed.group.applications[].damage: number
@@ -7658,6 +7661,9 @@ $.trace.records[].record.batch.occurrences[].proposed.group.applications[].effec
 $.trace.records[].record.batch.occurrences[].proposed.group.applications[].effect.effect: string
 $.trace.records[].record.batch.occurrences[].proposed.group.applications[].effect.id: number
 $.trace.records[].record.batch.occurrences[].proposed.group.applications[].prevented: string
+$.trace.records[].record.batch.occurrences[].proposed.group.applications[].recipient {player,recipient}
+$.trace.records[].record.batch.occurrences[].proposed.group.applications[].recipient.player: number
+$.trace.records[].record.batch.occurrences[].proposed.group.applications[].recipient.recipient: string
 $.trace.records[].record.batch.occurrences[].proposed.group.applications[].recipient_after {object,recipient}
 $.trace.records[].record.batch.occurrences[].proposed.group.applications[].recipient_after.object {card,incarnation}
 $.trace.records[].record.batch.occurrences[].proposed.group.applications[].recipient_after.object.card: number

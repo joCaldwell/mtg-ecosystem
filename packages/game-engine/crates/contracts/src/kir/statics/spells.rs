@@ -64,18 +64,26 @@ impl SpellCasts {
 
 impl SpellRule {
     /// CR 601.3b: "you may cast this spell as though it had flash".
-    pub fn own_flash() -> Self {
+    pub fn own_flash(targets: Option<TargetMeasure>) -> Self {
         Self {
             caster: PlayerExpr::static_controller(),
             spells: Pred::source(),
             from: None,
             casts: SpellCasts::Every,
-            gives: SpellRuleGift::AsThoughFlash,
+            gives: SpellRuleGift::AsThoughFlash { targets },
         }
     }
 
-    fn is_own_flash(&self) -> bool {
-        *self == Self::own_flash()
+    fn is_own_flash(&self, definition: &crate::Definition) -> bool {
+        let SpellRuleGift::AsThoughFlash { targets } = &self.gives else {
+            return false;
+        };
+        *self == Self::own_flash(targets.clone()) && targets.as_ref().is_none_or(|test| {
+            matches!(test, TargetMeasure::Any(scope @ Scope::Matching { zone: ZoneExpr::Battlefield, .. }) if chosen_scope(scope))
+                && definition.modal_spell.is_none()
+                && definition.spell.as_ref().is_some_and(|p| matches!(p.targets.as_slice(), [t] if t.number.is_one() && t.permanent().is_some()))
+                && definition.cast_options.iter().all(|o| o.program().is_none() && o.timing.is_none())
+        })
     }
 
     /// CR 601.2i, 113.10: the caster is bound, the filter is read, the zone is one a spell is
@@ -101,7 +109,9 @@ impl SpellRule {
                 }
                 SpellRuleGift::TapPayment { .. } => steady,
                 SpellRuleGift::Option(given) => self.told_live(definition) && given.admitted(),
-                SpellRuleGift::AsThoughFlash => self.told_live(definition),
+                SpellRuleGift::AsThoughFlash { targets } => {
+                    targets.is_none() && self.told_live(definition)
+                }
                 SpellRuleGift::CantBeCountered
                 | SpellRuleGift::Follows { .. }
                 | SpellRuleGift::Cost { .. } => false,
@@ -188,7 +198,10 @@ pub enum SpellRuleGift {
     /// `next`.
     Option(SpellOptionGift),
     /// CR 601.3b: the caster may cast the spell as though it had flash.
-    AsThoughFlash,
+    AsThoughFlash {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        targets: Option<TargetMeasure>,
+    },
     /// CR 614.1c: what the cast does to the permanent the spell becomes. (D)
     /// Only a `next` rule gives it; a permission has [`Permit::then`].
     Follows { does: Follows },
@@ -206,7 +219,7 @@ impl SpellRuleGift {
             Self::Option(given) => given.trigger.as_ref(),
             Self::CantBeCountered
             | Self::TapPayment { .. }
-            | Self::AsThoughFlash
+            | Self::AsThoughFlash { .. }
             | Self::Follows { .. }
             | Self::Cost { .. } => None,
         }
@@ -280,7 +293,7 @@ impl SpellRule {
                 SpellRuleGift::Trigger { ability } => cast_trigger_admitted(ability),
                 SpellRuleGift::CantBeCountered | SpellRuleGift::TapPayment { .. } => next,
                 SpellRuleGift::Option(given) => given.option.alternative() && given.admitted(),
-                SpellRuleGift::AsThoughFlash => true,
+                SpellRuleGift::AsThoughFlash { targets } => targets.is_none(),
                 SpellRuleGift::Follows { does } => next && matches!(does, Follows::Enters { .. }),
                 // The multiplier is a resolving amount, checked where it is read.
                 SpellRuleGift::Cost(change) => {
@@ -360,6 +373,25 @@ pub enum ManaChange {
     },
 }
 
+/// CR 115.3, 601.2c: one qualifying target, distinct objects, or
+/// target occurrences (including players and repeated identities).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetMeasure {
+    Any(Scope),
+    Distinct(Scope),
+    Occurrences { beyond: u32 },
+}
+
+impl TargetMeasure {
+    pub fn scope(&self) -> Option<&Scope> {
+        match self {
+            Self::Any(scope) | Self::Distinct(scope) => Some(scope),
+            Self::Occurrences { .. } => None,
+        }
+    }
+}
+
 /// CR 118.7, 601.2f, 602.2b: one change of what something costs, read once
 /// from its maker as the total is determined. Increases apply before
 /// reductions, and generic mana never goes below zero (CR 118.7d).
@@ -375,10 +407,8 @@ pub struct CostChange {
     /// "For each ...": every symbol of `by`, this many times.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub for_each: Option<Amount>,
-    /// CR 601.2c: it applies only when some chosen target is in this scope,
-    /// read in its zone.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub targets: Option<Scope>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<TargetMeasure>,
     /// An ability's own "if"; a static ability has its own condition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<Cond>,
@@ -390,7 +420,7 @@ impl CostChange {
             by,
             own_mana_cost: false,
             for_each,
-            targets: None,
+            targets: vec![],
             when: None,
         }
     }
@@ -431,7 +461,7 @@ impl CostChange {
                 && !self.by.colored_only()
                 && *mana == crate::ManaCost::default()
                 && self.for_each.is_none()
-                && self.targets.is_none()
+                && self.targets.is_empty()
                 && (self.when.as_ref())
                     .is_none_or(|c| *c == entered || condition_supported(c, Moment::Now));
         }
@@ -446,12 +476,21 @@ impl CostChange {
             // A repeated change names no {C}.
             && self.for_each.as_ref().is_none_or(|m| {
                 !mana.colored.contains(&Color::C)
-                    && (matches!(m, Amount::SpellTargets { .. })
-                        || self.reads_target()
+                    && (self.reads_target()
                         || Counting::cost().supplies(m) && !m.as_fixed().is_some_and(Quantity::is_negative))
             })
             && (self.when.as_ref()).is_none_or(|c| condition_supported(c, Moment::Now))
-            && self.targets.as_ref().is_none_or(chosen_scope)
+            && self.targets.iter().filter_map(TargetMeasure::scope).all(chosen_scope)
+            && self.targets.iter().filter(|m| matches!(m, TargetMeasure::Any(_))).count() <= 1
+            && self.targets.iter().filter(|m| !matches!(m, TargetMeasure::Any(_))).count()
+                + usize::from(self.for_each.is_some()) <= 1
+            && (self.only_tests_targets() || !mana.colored.contains(&Color::C))
+    }
+
+    fn only_tests_targets(&self) -> bool {
+        self.targets
+            .iter()
+            .all(|m| matches!(m, TargetMeasure::Any(_)))
     }
 
     /// CR 601.2f, 602.2b: an ability's own change.
@@ -459,7 +498,7 @@ impl CostChange {
         self.admitted()
             && !self.by.floored()
             && !self.by.colored_only()
-            && !matches!(self.for_each, Some(Amount::SpellTargets { .. }))
+            && self.only_tests_targets()
     }
 }
 
@@ -478,8 +517,11 @@ pub enum Priced {
         /// CR 601.2f: "the Nth [spell] you cast each turn": the caster's
         /// earlier casts this turn the affects filter matches number N-1.
         /// The cast being made is recorded only once it is paid for.
+        #[serde(default, skip_serializing_if = "SpellCasts::is_every")]
+        casts: SpellCasts,
+        /// CR 601.2b: chosen on the proposal, paid on completed casts.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        cast_if: Option<Cond>,
+        paid: Option<crate::CastKeyword>,
     },
     /// CR 602.2b, 605.1a: activated abilities of the affected permanents
     /// (`abilities` says whether mana abilities are in) that `activator`
@@ -491,7 +533,7 @@ pub enum Priced {
         activator: PlayerExpr,
         /// Only abilities of this keyword ("equip abilities you activate").
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        keyword: Option<KeywordAbility>,
+        sort: Option<AbilitySort>,
     },
     /// CR 116.2: the special action, as `player` takes it.
     Action {
@@ -571,35 +613,6 @@ impl CastOrigin {
     }
 }
 
-/// CR 601.2f: "the Nth [spell] you cast each turn" is admitted only as its
-/// caster's casts this turn that the affects filter matches numbering N-1
-/// (N from 1 to 4, as trigger ordinals), the caster the static's controller.
-pub(super) fn ordinal_cast_if(cast_if: &Cond, affects: &Scope, caster: &PlayerExpr) -> bool {
-    let Scope::Matching {
-        filter,
-        member: None,
-        ..
-    } = affects
-    else {
-        return false;
-    };
-    let Some((query, Cmp::Exactly, earlier)) = HistoryQuery::compared(cast_if) else {
-        return false;
-    };
-    *caster == PlayerExpr::static_controller()
-        && (0..=3).any(|n| *earlier == Quantity::from(n))
-        && *query
-            == HistoryQuery::casts(
-                HistoryWindow::Turn,
-                HistoryPlayer::Controller,
-                HistoryCast {
-                    spell: filter.clone(),
-                    ..HistoryCast::default()
-                },
-            )
-        && query.check().is_ok()
-}
-
 /// CR 402.3: the public number of cards in all players' hands together.
 pub(super) fn all_hands(set: &SetExpr) -> bool {
     matches!(set, SetExpr::Matching { zone: ZoneExpr::Hand { of: PlayerExpr::EachPlayer }, filter }
@@ -653,16 +666,36 @@ pub(super) fn validate_spell_or_player_rule(
                 && change.when.is_none()
                 && match of {
                     // CR 601.2a, 601.2f: a cast qualifier reads other spells
-                    // as they are cast; `cast_if` is checked by shape above.
+                    // as they are cast, including those cast before this holder arrived.
                     Priced::Spells {
                         affects,
                         caster,
                         cast_from,
-                        cast_if,
+                        casts,
+                        paid,
                     } => {
                         !change.by.floored()
-                            && (*affects != Scope::Source || change.targets != Some(Scope::Source))
-                            && ((cast_from.is_none() && cast_if.is_none())
+                            && paid.is_none_or(|k| {
+                                k == crate::CastKeyword::Kicker && *affects != Scope::Source
+                            })
+                            && (*affects != Scope::Source
+                                || !change
+                                    .targets
+                                    .iter()
+                                    .any(|m| m.scope() == Some(&Scope::Source)))
+                            && (match casts {
+                                SpellCasts::Every => true,
+                                SpellCasts::Nth(1..=4) => {
+                                    matches!(affects, Scope::Matching { filter, member: None, .. } if
+                                    HistoryQuery::casts(HistoryWindow::Turn, HistoryPlayer::Controller, HistoryCast {
+                                        spell: filter.clone(), paid_cost: paid.map(crate::PaidOptions::Keyword), ..HistoryCast::default()
+                                    }).check().is_ok())
+                                        && *caster == PlayerExpr::static_controller()
+                                        && !matches!(cast_from, Some(CastOrigin::NotFrom { .. }))
+                                }
+                                _ => false,
+                            })
+                            && ((cast_from.is_none() && casts.is_every())
                                 || *affects != Scope::Source)
                             && cast_from.is_none_or(CastOrigin::admitted)
                             && spell_scope(affects)
@@ -676,11 +709,12 @@ pub(super) fn validate_spell_or_player_rule(
                         affects,
                         activator,
                         abilities,
-                        ..
+                        sort,
                     } => {
                         on_battlefield
+                            && (sort.is_none() || *abilities == ActivationBan::NonMana)
                             && !change.by.colored_only()
-                            && !matches!(change.for_each, Some(Amount::SpellTargets { .. }))
+                            && change.only_tests_targets()
                             && action_scope_valid(affects, definition)
                             // It names no permanent, or permanents.
                             && match affects {
@@ -692,14 +726,14 @@ pub(super) fn validate_spell_or_player_rule(
                                 scope => scope.zone().is_none_or(ZoneExpr::is_battlefield),
                             }
                             // CR 605.1a: mana abilities can't target.
-                            && (change.targets.is_none() || *abilities == ActivationBan::NonMana)
+                            && (change.targets.is_empty() || *abilities == ActivationBan::NonMana)
                             && player_is_bound(activator)
                     }
                     Priced::Action { player, .. } => {
                         on_battlefield
-                            && change.targets.is_none()
+                            && change.targets.is_empty()
                             && !change.by.colored_only()
-                            && !matches!(change.for_each, Some(Amount::SpellTargets { .. }))
+                            && change.only_tests_targets()
                             && player_is_bound(player)
                     }
                 }
@@ -818,7 +852,11 @@ pub(super) fn validate_spell_or_player_rule(
                 })
         }
         Rule::SpellAbility(grant) => {
-            on_battlefield && grant.printed(definition) || on_stack && grant.is_own_flash()
+            on_battlefield && grant.printed(definition)
+                || on_stack
+                    && grant.is_own_flash(definition)
+                    && (condition.is_none()
+                        || matches!(grant.gives, SpellRuleGift::AsThoughFlash { targets: None }))
         }
         _ => unreachable!("non-spell/player rule passed to validate_spell_or_player_rule"),
     }

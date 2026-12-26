@@ -94,7 +94,7 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
     const from = option.object ? cardAt(option.object) : undefined, card = option.oracle ? printed.get(option.oracle) : undefined, image = decisionImage(from, card);
     const lines = linesOf(option, option.label), text = lines.join(' · ');
     return { id: `order:${option.index}`, face: { name: names.get(option.index)!.name, image, art: artOf(image), typeLine: 'Triggered ability', text },
-      onStack: { ability: true, tone: 0, controller: player, source: option.object, lines } };
+      onStack: { ability: true, tone: 0, controller: player, lines } };
   })) : null;
   // On the stage alike triggers are one pile, moved together.
   const apart = split?.identity === identity ? split.piles : new Set<number>();
@@ -133,7 +133,7 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
       const lead = option.hit && [card.face.name, option.hit.line].find((name) => name && option.label.startsWith(`${name} · `));
       const lines = option.hit ? [[lead ? option.label.slice(lead.length + 3) : option.label, option.detail].filter(Boolean).join('. ')] : [(!outcomes && option.detail) || option.label];
       return { options: [option], card: { ...card, id: `effect:${option.index}`,
-        onStack: { ability: true, tone: 0, controller: player, source: option.hit ? option.hit.source : option.handle, lines } } satisfies PlayCard }; })
+        onStack: { ability: true, tone: 0, controller: player, lines } } satisfies PlayCard }; })
     : null;
   // For one target, triggers and copies that read alike, with the very same
   // targets, are one card with their number, which takes the topmost.

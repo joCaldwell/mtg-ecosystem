@@ -178,8 +178,19 @@ fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), Str
         _ => false,
     };
     let unsupported_animation = a.programs().any(|program| {
-        program.instructions.iter().any(|i| {
-            matches!(i.verb(), crate::kernel!(Continuous(kir::Lasting { hold: kir::Fixed { what, .. }, changes })) if animates(changes) && !animates_vehicle(program, what))
+        program.instructions.iter().enumerate().any(|(index, i)| {
+            let crate::kernel!(Continuous(kir::Lasting { hold, changes })) = i.verb() else { return false; };
+            if !animates(changes) || animates_vehicle(program, &hold.what) { return false; }
+            // CR 608.2c, 613.4b: the same resolution can give the
+            // animated permanent an unconditional live base for that duration.
+            let gives_base = |c: &kir::Change| matches!(c,
+                kir::Change::GrantAbility { ability: kir::GrantedAbility::Static(a) }
+                if matches!(&a.effect, kir::StaticEffect::Continuous(kir::Lasting {
+                    hold: kir::Open { scope: kir::Scope::Source, condition: None }, changes
+                }) if changes.iter().any(|c| matches!(c, kir::Change::SetPowerToughness { power: Some(_), toughness: Some(_) }))));
+            !(matches!(hold.what, kir::SetExpr::One { object: kir::Ref::Source })
+                && (changes.iter().any(gives_base) || matches!(program.instructions.get(index+1).and_then(Instruction::verb),
+                    crate::kernel!(Continuous(next)) if next.hold == *hold && next.changes.iter().any(gives_base))))
         })
     });
     // The payment of a total-power cost is settled alone.

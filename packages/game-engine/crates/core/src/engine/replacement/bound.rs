@@ -148,6 +148,7 @@ pub(in crate::engine) fn installed(
             let entity = TargetEntity::Object { object };
             effect(
                 &replacement,
+                None,
                 vec![Binding {
                     of: Ref::Recipient,
                     to: Bound::One { entity },
@@ -156,18 +157,30 @@ pub(in crate::engine) fn installed(
         });
         return Ok(effects.collect());
     }
+    let initial = match &replacement.uses {
+        ReplacementUses::Amount { amount } => {
+            let n = crate::engine::Binder::resolving(txn, frame, task)?.amount(txn, amount)?;
+            if !n.is_positive() {
+                return Ok(Vec::new());
+            }
+            Some(n)
+        }
+        _ => None,
+    };
     let bound = bind(txn, frame, task, replacement.named(), &replacement.event)?;
     Ok((bound.into_iter())
-        .map(|Bindings(bound)| effect(replacement, bound))
+        .map(|Bindings(bound)| effect(replacement, initial.clone(), bound))
         .collect())
 }
 
-fn effect(replacement: &Replacement, bound: Vec<Binding>) -> ResolvedEffectKind {
+fn effect(
+    replacement: &Replacement,
+    initial: Option<crate::engine::Quantity>,
+    bound: Vec<Binding>,
+) -> ResolvedEffectKind {
     ResolvedEffectKind::Replacement {
-        remaining: match &replacement.uses {
-            ReplacementUses::Amount { amount } => Some(amount.clone()),
-            ReplacementUses::Each | ReplacementUses::Next => None,
-        },
+        remaining: initial.clone(),
+        initial,
         replacement: Box::new(replacement.clone()),
         bound: Bindings(bound),
     }

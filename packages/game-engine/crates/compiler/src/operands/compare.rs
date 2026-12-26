@@ -70,7 +70,7 @@ pub(crate) fn lower_counter_comparison(
     Ok((counter, cmp, bound.into()))
 }
 
-fn fixed_comparison(
+pub(crate) fn fixed_comparison(
     comparison: &ast::Comparison,
     family: &str,
     field: &str,

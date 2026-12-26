@@ -166,6 +166,23 @@ fn ravenous_counters_and_draw_follow_x() {
         "cast 0; x 4; req; pay 1..=5; settle_stack; chk ctr 0:+1=4",
     );
     assert_eq!(draws(&g), 0);
+    // CR 107.3m, 707.10: twice X is evaluated inside the copy's entry
+    // replacement, even though there is no cast of the copy.
+    let mut g = mtg_witness::board_defs([
+        mtg_witness::lower(record!("7f2579ef-0422-4cb1-a0f8-6ad0d942515b")),
+        permanent_spell_copier(),
+    ])
+    .hand(0, "Banquet Guests")
+    .hand(0, "Synthetic Permanent Spell Copier")
+    .battlefield_n(0, "Forest", 4)
+    .battlefield(0, "Plains")
+    .battlefield_n(0, "Island", 2)
+    .libraries("Island", 92)
+    .start();
+    exec(
+        &mut g,
+        "cast 0; x 3; req; pay 2..=6; cast 1; t s0; pay 7..=8; settle_stack; recover; chk ctr T0:+1=6; chk ctr 0:+1=6",
+    );
     // X=5 and its copy (CR 707.10) each enter with 5 counters and draw.
     let mut g = mtg_witness::board_defs([
         mtg_witness::lower(TERMAGANT_SWARM),

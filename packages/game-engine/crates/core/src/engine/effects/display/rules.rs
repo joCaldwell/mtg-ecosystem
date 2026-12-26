@@ -42,6 +42,7 @@ pub(super) fn move_event(from: Option<&ZoneExpr>, to: Option<&ZoneExpr>) -> Opti
 /// What an amount becomes: "×2", "+1".
 pub(super) fn changed_amount(change: &QuantityModification) -> String {
     match change {
+        QuantityModification::Set { amount } => format!("becomes {amount}"),
         QuantityModification::Add { amount } => format!("+{amount}"),
         QuantityModification::Subtract { amount } => format!("\u{2212}{amount}"),
         QuantityModification::Multiply { factor } => format!("\u{d7}{factor}"),

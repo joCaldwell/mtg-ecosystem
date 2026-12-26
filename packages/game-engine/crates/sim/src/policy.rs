@@ -863,6 +863,26 @@ impl Strategy<'_> {
                         .map_or(value.clone(), |max| value.min(max.clone())),
                 }
             }
+            // CR 608.2d: "any number" asks its total first: all of it, but
+            // none where only the bot's own permanents are aimed at.
+            (Reason::Divide, Shape::Number { min, max }) => {
+                let own_only = v.stack.last().is_some_and(|entry| {
+                    let mut aimed = (entry.targets.iter())
+                        .filter_map(|target| target.current_object())
+                        .peekable();
+                    aimed.peek().is_some()
+                        && aimed.all(|handle| {
+                            (v.objects.iter())
+                                .any(|o| &o.handle == handle && o.controller == v.viewer)
+                        })
+                });
+                Answer::Number {
+                    value: max
+                        .clone()
+                        .filter(|_| !own_only)
+                        .unwrap_or_else(|| min.clone()),
+                }
+            }
             (Reason::BottomOpening, Shape::Order { items, min, .. }) => Answer::Order {
                 order: items.iter().rev().take(*min as usize).copied().collect(),
             },

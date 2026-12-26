@@ -114,9 +114,11 @@ export function readStage(table: HTMLElement, stage: HTMLElement, pointed: HTMLE
   });
   // A card of no group, such as a Gallery list's own large one, stands where it is drawn.
   const rect = pointed.getBoundingClientRect();
-  const card = pointed.closest('[data-stage-card], [data-play-slot]') ? restingBox(pointed, table)
+  const grouped = pointed.closest('[data-stage-card], [data-play-slot]') !== null;
+  const card = grouped ? restingBox(pointed, table)
     : boxAt({ left: rect.left - origin.left, top: rect.top - origin.top }, rect.width, rect.height);
-  const choices = [card, ...boxes('[data-stage-card], [data-stage-group], [data-play-slot]')];
+  // One of a group counts there already, without its part scrolled out of sight.
+  const choices = [...grouped ? [] : [card], ...boxes('[data-stage-card], [data-stage-group], [data-play-slot]')];
   return { card, floor: Math.min(area.bottom, ...bars.map((bar) => bar.top)), stage: { area, words: [...boxes('[data-stage-words]'), ...bars],
     group: { left: Math.min(...choices.map((b) => b.left)), right: Math.max(...choices.map((b) => b.right)), top: Math.min(...choices.map((b) => b.top)), bottom: Math.max(...choices.map((b) => b.bottom)) } } };
 }

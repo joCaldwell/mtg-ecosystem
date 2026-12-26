@@ -14,6 +14,8 @@
 .choices svg { inline-size: 11px; block-size: 11px; }
 /* A departing object's art, lifting off the button (departStack). */
 .ghost { position: absolute; inset: 0; pointer-events: none; }
+/* A new object on its way from its player (StackFlight), over the table; left and top are its middle. */
+.flight { position: fixed; z-index: 30; inline-size: 2rem; block-size: 2rem; margin: -1rem 0 0 -1rem; pointer-events: none; }
 /* The button's own marks, a step outside the tile's ring: the stack is open,
    a choice is answered on the stack, a dragged card may land here, and does. */
 .slot::after { content: ''; position: absolute; inset: -5px; border-radius: 12px; pointer-events: none; transition: box-shadow var(--game-fast); }

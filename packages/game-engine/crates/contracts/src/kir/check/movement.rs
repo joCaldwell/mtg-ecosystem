@@ -163,7 +163,6 @@ fn amount_names(amount: &Amount, named: Ref) -> bool {
         Amount::CostPayments { .. }
         | Amount::Mutations {}
         | Amount::Fixed { .. }
-        | Amount::SpellTargets { .. }
         | Amount::History { .. }
         | Amount::CountPlayers { .. }
         | Amount::Votes { .. }

@@ -206,6 +206,7 @@ where
             replacement,
             bound,
             remaining,
+            ..
         } => replacement_effect(
             &ctx,
             &mut out,
