@@ -103,15 +103,18 @@ function CastList({ ref, casts: { groups, log, fold }, layout }: { casts: PlayCa
   }
   const line = kept.length ? Math.min(LIST.name, Math.floor(available / (total - more))) : LIST.name;
   // With no room for a name, one line says the latest, over whatever lies there.
-  const told = none && !fold.folded ? toldShort(groups, room.across, room.byBar) : null;
-  if (none && !told && room.across < LIST.narrow) return null;
+  const latest = none ? toldShort(groups, room.across, room.byBar) : null, told = fold.folded ? null : latest;
+  // Where that line shows, it folds: to the count alone where the title has no room.
+  const tight = none && room.across < LIST.narrow;
+  if (tight && !latest) return null;
+  const count = groups.reduce((n, g) => g.casts.reduce((m, c) => m + c.count, n), 0);
   const show = (card: PlayCard, element: HTMLElement) => play.hover(card, element, true);
   return <section ref={ref} className={styles.list} aria-label="Actions since your last turn" data-cast-list=""
     style={{ inlineSize: none ? Math.min(room.width, room.across) : room?.width, insetBlockEnd: room?.bottom, visibility: room ? undefined : 'hidden', '--game-cast-line': `${line}px` } as CSSProperties}
-    onKeyDown={(e: KeyboardEvent) => { if (e.key === ' ') e.stopPropagation(); }}>
-    <button type="button" className={styles.title} data-line={none ? undefined : 'title'} data-over={none || undefined} data-long={told?.long || undefined} data-told={told ? '' : undefined}
+    onMouseDown={(e) => e.preventDefault()} onKeyDown={(e: KeyboardEvent) => { if (e.key === ' ') e.stopPropagation(); }}>
+    <button type="button" className={styles.title} aria-label={tight && !told ? `Since your turn ${count}` : undefined} data-line={none ? undefined : 'title'} data-over={none || undefined} data-long={told?.long || undefined} data-told={told || tight ? '' : undefined}
       aria-expanded={!fold.folded} aria-controls={fold.folded || none ? undefined : body} style={told ? { maxInlineSize: room!.across } : undefined} onClick={fold.onToggle}>
-      {told ? <span>{told.text}</span> : <><span>Since your turn</span> <span className={styles.count}>{groups.reduce((n, g) => g.casts.reduce((m, c) => m + c.count, n), 0)}</span></>}
+      {told ? <span>{told.text}</span> : <>{!tight && <span>Since your turn</span>} <span className={styles.count}>{count}</span></>}
       <TableBarIcon name="down" className={styles.arrow} />
     </button>
     {!fold.folded && !none && <div id={body} className={styles.body}>
