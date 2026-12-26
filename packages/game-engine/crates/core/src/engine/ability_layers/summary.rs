@@ -211,7 +211,10 @@ fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
 /// granted static may in turn give another kind of ability.
 fn record_given(s: &mut state::StaticSummary, ability: &GrantedAbility) {
     match ability {
-        GrantedAbility::Triggered(_) => s.gives_triggers = true,
+        GrantedAbility::Triggered(given) => {
+            s.gives_triggers = true;
+            s.given_acts |= deeds::watched_acts(given);
+        }
         GrantedAbility::Activated(_) | GrantedAbility::Mana(_) => s.gives_activated = true,
         GrantedAbility::Static(given) => {
             s.gives_statics = true;

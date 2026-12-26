@@ -19,7 +19,7 @@ mod check;
 mod make;
 mod matching;
 
-pub(in crate::engine) use make::{Bundle, Deeds, Watched, act_bit};
+pub(in crate::engine) use make::{Bundle, Deeds, Watched, act_bit, watched_acts};
 pub(in crate::engine) use matching::{Reader, repeats_placement};
 
 /// One thing that happened, with the facts its descriptions and the text it

@@ -12,35 +12,36 @@ pub(in crate::engine) fn act_bit(act: EventAct) -> u128 {
     1 << act as u32
 }
 
+/// The acts one ability watches for.
+pub(in crate::engine) fn watched_acts(ability: &TriggeredAbility) -> u128 {
+    (ability.condition.event_alternatives())
+        .filter_map(EventPattern::happening)
+        .fold(0, |acts, one| acts | act_bit(one.act))
+}
+
 impl Watched {
-    /// What the abilities of `game` watch: those of its objects, printed or
-    /// granted, those waiting (CR 603.7) and those of emblems (CR 114.4).
+    /// What the abilities of `game` may watch for: those of its objects,
+    /// printed, gained or given and even if lost now, those waiting
+    /// (CR 603.7) and those of emblems (CR 114.4).
     pub(in crate::engine) fn by(game: &RulesTxn) -> Result<Self, String> {
-        let acts = |ability: &TriggeredAbility| {
-            (ability.condition.event_alternatives())
-                .filter_map(EventPattern::happening)
-                .fold(0, |acts, one| acts | act_bit(one.act))
-        };
-        let held = *game.state.rules.watched_acts_cache().get_or_init(|| {
-            let cards = triggers::holder_cards(game);
-            let objects = cards
-                .iter()
-                .filter_map(|card| game.state.rules.objects.get(card));
-            objects.fold(0, |all, object| {
-                let own = game.object_triggered_abilities(object.id);
-                // An unreadable object is reported where it is read.
-                all | own.map_or(u128::MAX, |held| {
-                    held.iter().fold(0, |all, held| all | acts(held.definition))
-                })
+        let held = *(game.state.rules.watched_acts_cache()).get_or_init(|| {
+            let summary = game.static_summary();
+            if summary.unresolved {
+                return u128::MAX;
+            }
+            let holders = triggers::intrinsic_trigger_cards(game).iter();
+            let objects = holders.filter_map(|card| game.state.rules.objects.get(card));
+            objects.fold(summary.given_acts, |all, object| {
+                all | own_acts(game, object).unwrap_or(u128::MAX)
             })
         });
         let mut all = held;
         for ability in game.waiting_abilities() {
-            all |= acts(ability);
+            all |= watched_acts(ability);
         }
         for emblem in &game.state.rules.emblems {
             for ability in game.emblem_abilities(emblem)?.0 {
-                all |= acts(ability);
+                all |= watched_acts(ability);
             }
         }
         Ok(Self(all))
@@ -49,6 +50,18 @@ impl Watched {
     pub(in crate::engine) fn has(self, act: EventAct) -> bool {
         self.0 & act_bit(act) != 0
     }
+}
+
+/// CR 707.9a: what the printed and the copied abilities of `object` watch.
+fn own_acts(game: &RulesTxn, object: &Object) -> Result<u128, String> {
+    let printed = &game.copiable_definition(object.id)?.triggered;
+    let mut all = printed.iter().fold(0, |all, one| all | watched_acts(one));
+    for origin in game.gained_abilities(object) {
+        if let copiable_identity::Gained::Triggered(gained) = origin.resolve(game)? {
+            all |= watched_acts(gained);
+        }
+    }
+    Ok(all)
 }
 
 /// Everything one member of an occurrence was, under each name it goes by.

@@ -39,7 +39,7 @@ pub(in crate::engine) use matching::{
 use mtg_contracts::kir::{
     self, EventAct, EventAmountRole, EventObjectRole, EventPattern, Ref, Turned,
 };
-pub(in crate::engine) use observe::holder_cards;
+pub(in crate::engine) use observe::intrinsic_trigger_cards;
 
 /// CR 113.6k, 702.29c: whether a card in `zone` can trigger `ability`. "When
 /// you discard (or cycle) this card" triggers from whatever public zone a

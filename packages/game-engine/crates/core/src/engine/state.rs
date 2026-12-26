@@ -285,6 +285,8 @@ pub(in crate::engine) struct StaticSummary {
     pub layer_ability: bool,
     pub gives_activated: bool,
     pub gives_triggers: bool,
+    /// The acts those triggers watch for.
+    pub given_acts: u128,
     /// CR 113.10a: something gives a static ability, so what one says counts
     /// here too.
     pub gives_statics: bool,

@@ -6,7 +6,7 @@
 //! - `tap_damage`: tap-damage prediction for mana-production triggers.
 use super::invariants::Referents;
 use super::*;
-use crate::engine::deeds::{Bundle, DeedKey, Reader, repeats_placement};
+use crate::engine::deeds::{Bundle, DeedKey, Reader, Watched, repeats_placement};
 use crate::engine::resolution_triggers::WaitingRow;
 
 mod tap_damage;
@@ -127,7 +127,7 @@ fn observe(
 }
 
 /// The cards that can hold a triggered ability in `game`, in ascending order.
-pub(in crate::engine) fn holder_cards(game: &RulesTxn) -> &[CardId] {
+fn holder_cards(game: &RulesTxn) -> &[CardId] {
     let summary = game.static_summary();
     if summary.unresolved || summary.gives_triggers {
         game.state.rules.objects.outside_libraries()
@@ -139,7 +139,7 @@ pub(in crate::engine) fn holder_cards(game: &RulesTxn) -> &[CardId] {
 /// Cards in battlefield/graveyard/exile that carry at least one intrinsic or
 /// copy-gained triggered ability, in ascending `CardId` order. Cached in
 /// `LayerCache` so common trigger scans skip lands and triggerless permanents.
-fn intrinsic_trigger_cards(observers: &RulesTxn) -> &[CardId] {
+pub(in crate::engine) fn intrinsic_trigger_cards(observers: &RulesTxn) -> &[CardId] {
     observers
         .state
         .rules
@@ -265,16 +265,23 @@ fn pass(
     watching: Watching<'_>,
 ) -> Result<(), String> {
     let observers = shown.observers();
+    // A spell on the stack and a card in a hand are no cached holders.
+    let unlisted = [EventAct::Casts, EventAct::StaticApplied];
+    let unlisted = (shown.bundle.deeds.iter()).any(|deed| unlisted.iter().any(|act| deed.is(*act)));
+    if matches!(watching, Watching::Held) && !unlisted {
+        let watched = Watched::by(observers)?;
+        if !(shown.bundle.deeds.iter()).any(|deed| deed.act.is_some_and(|act| watched.has(act))) {
+            return Ok(());
+        }
+    }
     let public_order = (published.as_deref()).map_or(&[][..], |published| published.public_order);
     let (waiting, held) = match watching {
         Watching::Created(rows) => (rows, false),
         Watching::Held => (&[][..], true),
     };
-    // A spell on the stack and a card in a hand are no cached holders.
-    let unlisted = [EventAct::Casts, EventAct::StaticApplied];
     let cards = if !held {
         &[]
-    } else if (shown.bundle.deeds.iter()).any(|deed| unlisted.iter().any(|act| deed.is(*act))) {
+    } else if unlisted {
         observers.state.rules.objects.outside_libraries()
     } else {
         holder_cards(observers)
