@@ -511,6 +511,8 @@ pub enum ResolvedEffectKind {
         bound: replacement::Bindings,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remaining: Option<Quantity>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        initial: Option<Quantity>,
     },
     /// CR 611.2a-d, 613.1: one resolved continuous effect. Its changes
     /// apply to the incarnations captured as it began, in the KIR verb's
@@ -589,12 +591,19 @@ pub struct DamageApplication {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualification: Option<Box<DamageReplacementQualification>>,
     pub damage: DamageId,
+    pub recipient: DamageRecipient,
     pub effect: EffectKey,
     pub before: Quantity,
     pub after: Quantity,
     pub prevented: Quantity,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recipient_after: Option<DamageRecipient>,
+    /// CR 615.10: the per-event maximum at application, before clamping.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<Quantity>,
+    /// CR 614.9: the role as it was when a relative redirect applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relative: Option<Box<ObjectBefore>>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -641,14 +650,9 @@ impl DamageGroup {
     pub(super) fn received(
         &self,
     ) -> impl Iterator<Item = (&PreparedDamage, DamageRecipient, &DamageApplication)> {
-        let mut moved = BTreeMap::new();
-        self.applications.iter().filter_map(move |application| {
+        self.applications.iter().filter_map(|application| {
             let hit = self.entries.get(application.damage.0 as usize)?;
-            let to = *moved.get(&hit.id).unwrap_or(&hit.original_recipient);
-            if let Some(recipient) = application.recipient_after {
-                moved.insert(hit.id, recipient);
-            }
-            Some((hit, to, application))
+            Some((hit, application.recipient, application))
         })
     }
 }

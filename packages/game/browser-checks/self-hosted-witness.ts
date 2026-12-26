@@ -269,7 +269,11 @@ try {
   await context.addCookies([{ name: "better-auth.session_token", value: cookie, url: site, httpOnly: true, sameSite: "Lax" }]);
   context.on("page", page => page.on("pageerror", error => { pageErrors++; console.error(`page error: ${error.message}`); }));
   // Leaving a table cuts off its open reads, whose bodies are then gone.
-  context.on("response", response => void inspect(response).catch(error => String(error).includes("No data found for resource") || faults.push(error instanceof Error && error.message.startsWith("audit failed: ") ? error.message.slice(14) : `observer: ${error}`)));
+  context.on("response", response => void inspect(response).catch(error => {
+    const message = String(error);
+    if (message.includes("No data found for resource") || message.includes("No resource with given identifier found")) return;
+    faults.push(error instanceof Error && error.message.startsWith("audit failed: ") ? error.message.slice(14) : `observer: ${message}`);
+  }));
   const page = await context.newPage();
 
   // New game: the picker offers the connected server; automatic admission enables Start game.

@@ -400,8 +400,6 @@ pub(super) fn enters_with_counters(
             return Err(gap("enters-with-counters:bindings"));
         }
         number(&binding.value)?
-    } else if matches!(x.count, ast::Amount::X(_)) && x.multiplier.is_none() {
-        Amount::announced_x()
     } else if let Some(each) = each {
         each
     } else {

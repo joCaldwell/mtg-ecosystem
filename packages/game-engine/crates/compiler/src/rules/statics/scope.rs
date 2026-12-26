@@ -59,23 +59,12 @@ pub(super) fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure
         R::Each(x) => matching(&x.filter, spell),
         R::All(x) => matching(&x.filter, spell),
         // CR 301.5, 303.4: the host is whatever the source is attached to;
-        // [`attachment_kinds`] matched "equipped" or "enchanted" to the
+        // [`crate::compose::attachment_words`] matched "equipped" or "enchanted" to the
         // card's subtype.
-        R::Variant28(x) if !spell => {
-            let atoms = match x.noun.as_str() {
-                "permanent" => vec![],
-                "land" => vec![kir::Atom::Type {
-                    kind: CardKind::Land,
-                }],
-                "artifact" => vec![kir::Atom::Type {
-                    kind: CardKind::Artifact,
-                }],
-                "creature" => vec![kir::Atom::Type {
-                    kind: CardKind::Creature,
-                }],
-                _ => return Err(gap("attachment-noun")),
-            };
-            Ok(Scope::attached(Pred(atoms)))
+        R::Variant28(x) if !spell && x.noun != "player" => {
+            // CR 303.4m: the repeated noun identifies the host. Its type
+            // may change before attachment legality is checked again.
+            Ok(Scope::attached(Pred(vec![])))
         }
         // CR 301.5f: a spell is attached to nothing; no attachment scope
         // names a fortified land.
@@ -90,112 +79,82 @@ pub(super) fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure
     }
 }
 
-/// CR 604.1, 611.3a, 613.8: "as long as equipped creature is legendary, it
-/// has hexproof" applies to the host only while the host has the
-/// characteristic, so the condition joins the effect's affected set and the
-/// scope reads it wherever it reads the host. Any other subject is refused.
-pub(super) fn on_host(
-    is: &ast::ConditionIsFilter,
-    effect: &ast::StaticEffect,
-    site: &StaticSite<'_>,
-    otherwise: bool,
-) -> Result<Vec<StaticAbility>, Failure> {
-    use ast::ObjectRef as R;
-    let ast::ConditionIsFilter { what, filter, time } = is;
-    if time.is_some() {
-        return Err(gap("conditional:is_filter:time"));
-    }
-    let host = match what.as_ref() {
-        R::Variant28(_) => scope(what, false)?,
-        other if crate::references::names_attached_host(other) => Scope::attached(Pred(vec![])),
-        _ => return Err(gap("conditional:is_filter:subject")),
-    };
-    let Some(host) = host.attachment() else {
-        return Err(gap("conditional:is_filter:subject"));
-    };
-    let mut held = host.to_vec();
-    let described = Printed::rule().describe(filter, Thing::Permanent)?.0;
-    if otherwise {
-        let [atom] = described.as_slice() else {
-            return Err(gap("conditional:otherwise"));
-        };
-        held.push(lacks(atom).ok_or_else(|| gap("conditional:otherwise"))?);
-    } else {
-        held.extend(described);
-    }
-    let mut abilities = lower_static(effect, site)?;
-    for a in &mut abilities {
-        let affects = match &mut a.effect {
-            StaticEffect::Continuous(kir::Lasting {
-                hold:
-                    kir::Open {
-                        scope: affects,
-                        condition: None,
-                    },
-                ..
-            }) => affects,
-            StaticEffect::Rule {
-                rule,
-                condition: None,
-            } => (rule.scope_mut()).ok_or_else(|| gap("conditional:is_filter:effect"))?,
-            _ => return Err(gap("conditional:is_filter:effect")),
-        };
-        let Some(rest) = affects.attachment() else {
-            return Err(gap("conditional:is_filter:effect"));
-        };
-        let mut atoms = held.clone();
-        atoms.extend(rest.iter().filter(|atom| !held.contains(atom)).cloned());
-        *affects = Scope::attached(Pred(atoms));
-    }
-    Ok(abilities)
-}
-
-/// CR 301.5, 303.4: `abilities` on a host called "it" say what kind of
-/// permanent `first` called it ("enchanted creature").
-pub(super) fn same_host(
+/// CR 611.3a, 613.6: put a test of the affected member in its
+/// selection, so all layers see the membership established at the first.
+pub(super) fn qualify(
     mut abilities: Vec<StaticAbility>,
-    first: &[StaticAbility],
-) -> Vec<StaticAbility> {
-    fn host(effect: &mut StaticEffect) -> Option<&mut Scope> {
-        match effect {
-            StaticEffect::Continuous(kir::Lasting {
-                hold: kir::Open { scope: affects, .. },
-                ..
-            }) => Some(affects),
-            StaticEffect::Rule { rule, .. } => rule.scope_mut(),
-            _ => None,
+    test: &ast::Condition,
+    subject: Option<&ast::ObjectRef>,
+    mut negative: bool,
+) -> Result<Vec<StaticAbility>, Failure> {
+    let mut clause = test;
+    while let ast::Condition::Not(not) = clause {
+        clause = &not.of;
+        negative = !negative;
+    }
+    let local = match clause {
+        ast::Condition::IsFilter(is) if is.time.is_none() => Some((
+            &*is.what,
+            Printed::rule().describe(&is.filter, Thing::Permanent),
+        )),
+        ast::Condition::Status(status) if status.time.is_none() => {
+            crate::compose::condition::status_atom(&status.status)
+                .map(|atom| (&*status.what, Ok(Pred(vec![atom]))))
         }
-        .filter(|affects| affects.attachment().is_some())
+        _ => None,
+    };
+    if let Some((what, pred)) = local {
+        // A test of the host can govern a different set. Then it is
+        // global and must not be evaluated on each member of that set.
+        fn affected(ability: &mut StaticAbility) -> Option<&mut Scope> {
+            match &mut ability.effect {
+                StaticEffect::Continuous(change) => Some(&mut change.hold.scope),
+                StaticEffect::Rule { rule, .. } => rule.scope_mut(),
+                _ => None,
+            }
+        }
+        let host = crate::references::names_attached_host(what)
+            && abilities
+                .iter_mut()
+                .all(|a| affected(a).is_some_and(|s| s.attachment().is_some()));
+        let member = subject
+            .map(|set| modify::refers_to_member(what, set))
+            .transpose()?
+            .unwrap_or(false);
+        if host || member {
+            let mut pred = pred?;
+            if negative {
+                pred = Pred(vec![kir::Atom::Not { is: pred }]);
+            }
+            for ability in &mut abilities {
+                let affects = affected(ability).ok_or_else(|| gap("conditional:scope"))?;
+                if host != affects.attachment().is_some() {
+                    return Err(gap("conditional:subject"));
+                }
+                let Scope::Matching {
+                    filter,
+                    zone: ZoneExpr::Battlefield,
+                    ..
+                } = affects
+                else {
+                    return Err(gap("conditional:member"));
+                };
+                filter.0.extend(pred.0.iter().cloned());
+            }
+            return Ok(abilities);
+        }
     }
-    let noun = first.first().and_then(|ability| {
-        let mut effect = ability.effect.clone();
-        host(&mut effect)?.attachment().map(<[_]>::to_vec)
-    });
-    for affects in abilities.iter_mut().filter_map(|a| host(&mut a.effect)) {
-        let mut atoms = noun.clone().unwrap_or_default();
-        let rest = affects.attachment().unwrap_or_default();
-        atoms.extend(
-            rest.iter()
-                .filter(|a| !atoms.contains(a))
-                .cloned()
-                .collect::<Vec<_>>(),
-        );
-        *affects = Scope::attached(Pred(atoms));
-    }
-    abilities
-}
-
-/// The test an object passes exactly when it fails `atom`.
-fn lacks(atom: &kir::Atom) -> Option<kir::Atom> {
-    use kir::Atom;
-    Some(match atom.clone() {
-        Atom::Type { kind } => Atom::isnt(Atom::Type { kind }),
-        Atom::Subtype { subtype } => Atom::isnt(Atom::Subtype { subtype }),
-        Atom::Color { color } => Atom::isnt(Atom::Color { color }),
-        Atom::Supertype { supertype } => Atom::isnt(Atom::Supertype { supertype }),
-        Atom::Keyword { keyword } => Atom::isnt(Atom::Keyword { keyword }),
-        _ => return None,
-    })
+    let guard = condition(clause)?;
+    guarded(
+        abilities,
+        &if negative {
+            Cond::Not {
+                condition: Box::new(guard),
+            }
+        } else {
+            guard
+        },
+    )
 }
 
 pub(super) fn matching(filter: &ast::ObjectFilter, spell: bool) -> Result<Scope, Failure> {

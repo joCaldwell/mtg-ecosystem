@@ -88,7 +88,7 @@ pub fn group_action(program: &SpellProgram, node: &Node) -> bool {
         },
         _ => node,
     };
-    node.batches_targets()
+    (node.batches_targets() || deals_to_group(node))
         && target_slots(node).into_iter().all(|slot| {
             program.targets.get(slot as usize).is_some_and(|spec| {
                 shuffler(node) == Some(slot)
@@ -97,6 +97,28 @@ pub fn group_action(program: &SpellProgram, node: &Node) -> bool {
                         && matches!(node.verb(), Some(Verb::Damage { .. }))
             })
         })
+}
+
+/// CR 120.3, 608.2f: one object, another target perhaps, deals its damage to
+/// every pick of a group at once. The dealer is still required (CR 608.2b).
+fn deals_to_group(node: &Node) -> bool {
+    let Some(Verb::Damage { source, hits, .. }) = node.verb() else {
+        return false;
+    };
+    let [DamageHit { to, amount }] = hits.as_slice() else {
+        return false;
+    };
+    let [
+        DamageTo::Objects {
+            set: SetExpr::Targets { slots },
+        },
+    ] = to.as_slice()
+    else {
+        return false;
+    };
+    let dealer = DamageTo::Ref { who: Ref::Source };
+    target_slots(&Node::Do(Verb::damage(*source, dealer, amount.clone())))
+        .is_disjoint(&slots.iter().copied().collect())
 }
 
 fn shuffler(node: &Node) -> Option<u32> {

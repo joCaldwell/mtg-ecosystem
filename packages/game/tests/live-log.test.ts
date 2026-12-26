@@ -409,8 +409,8 @@ const shows = (from: Playback) => {
 const castCards = ({ observation: { view: { stack } } }: LogStep) =>
   stack.map((e) => ({ id: e.handle, face: { name: e.handle } }) as PlayCard);
 /** What the table lists as cast once it is up to date. */
-const listed = (trail: LogStep[], feed = observeCasts(null, 'match', trail)) => castsAt(feed, null, null, castCards).groups.map((g) => [g.name, ...g.casts.map((c) => [c.name, c.count, c.failed ?? 'resolved'].join(' '))]);
-test('the bots\' turns show once and in order: their casts in a row, then the attack that puts you out, still at the table until it is over', () => {
+const listed = (trail: LogStep[], feed = observeCasts(null, 'match', trail)) => castsAt(feed, null, castCards).groups.map((g) => [g.name, ...g.casts.map((c) => [c.name, c.count, c.failed ?? 'resolved'].join(' '))]);
+test('the bots\' turns show once and in order: each cast on the stack, then the attack that puts you out, still at the table until it is over', () => {
   const theirs = { turn: 4, turn_owner: 1, active: 1 }, combat = attack(0, 3), out = [seat(0, { life: '-4', status: 'left' }), seat(1)], on = (handle: string, more: object = {}) => view({ ...theirs, stack: [spell(handle, 1, { handle, ...more })] });
   const failed = (result: string) => ({ outcome: { result } });
   const trail = story([view()], [on('one')], [view(theirs), ended('one')], [on('back', { cast_complete: false })], [view(theirs), ended('back', failed('withdrawn'))],
@@ -418,12 +418,12 @@ test('the bots\' turns show once and in order: their casts in a row, then the at
     [view({ ...theirs, step: 'combat_damage', players: out })], [view({ ...theirs, turn: 6, players: out }), ended()]);
   const shown = shows(advance(live(trail[0]), trail, { now: 0, speed: 'normal' }));
   assert.deepEqual(shown.map(({ kind, cursor }) => [kind, trail.findIndex((step) => step.cursor === cursor)]),
-    [['cast', 1], ['cast', 5], ['stand', 6], ['fly', 6], ['art', 6], ['attack', 7], ['damage', 8]]);
+    [['cast', 1], ['cast', 5], ['art', 6], ['attack', 7], ['damage', 8]]);
   assert.deepEqual(shown.at(-1)!.view.players[0], seat(0, { life: '-4' }));
   assert.equal(shown.find(({ kind }) => kind === 'attack')!.ms, 1300);
   assert.deepEqual(listed(trail.slice(0, 8)), [['Seat 2', 'one 1 resolved', 'two 1 countered']]);
   // Put away while a round plays, the list still gets what is yet to show; once you are out, the next turn puts it away.
-  assert.deepEqual(listed(trail.slice(0, 8), clearCasts(observeCasts(null, 'match', trail.slice(0, 8)), trail[2]!.cursor, undefined)), [['Seat 2', 'two 1 countered']]);
+  assert.deepEqual(listed(trail.slice(0, 8), clearCasts(observeCasts(null, 'match', trail.slice(0, 8)), trail[2]!.cursor)), [['Seat 2', 'two 1 countered']]);
   assert.deepEqual(listed(trail), []);
   // An own turn without an action ends the list too, in a replay as well; an answer on another's turn does not.
   const rounds = story([view(theirs)], [on('old')], [view(theirs), ended('old')], [view({ turn_owner: 0 })], [view({ ...theirs, turn: 6 })], [on('new', { turn: 6 })], [view({ ...theirs, turn: 6 }), ended('new')]);
@@ -435,7 +435,7 @@ test('the bots\' turns show once and in order: their casts in a row, then the at
   const late = { ...theirs, round: 2, turn: 6, players: out };
   const replay = story([view({ players: out })], [view({ ...late, stack: on('last').stack })], [view(late), ended('last', failed('countered'))]);
   assert.equal(replayCasts(replay, 2, [], -1, castCards).groups[0]?.casts[0]?.failed, 'countered');
-  const earlier = replayCasts(replay, 1, [], -1, castCards).row?.casts[0];
+  const earlier = replayCasts(replay, 1, [], -1, castCards).groups[0]?.casts[0];
   assert.deepEqual([earlier?.name, earlier?.failed], ['last', null]);
   // A skip goes to the attack on you, also one still to come, and shows no cast on the way.
   const pacing = { now: 0, speed: 'normal' as const }, kinds = (from: Playback) => shows(from).map(({ kind }) => kind), early = skip(advance(live(trail[0]), trail.slice(0, 3), pacing), pacing);

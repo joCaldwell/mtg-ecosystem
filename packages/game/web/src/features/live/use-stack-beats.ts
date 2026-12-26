@@ -58,7 +58,7 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
   readonly tones: ReadonlyMap<number, number>;
   readonly speed: BeatSpeed;
   readonly finished: boolean;
-  /** What the steps did lands in one go: combat, or bots' casts the row shows. */
+  /** What the steps did lands in one go: combat, or the bots' turns. */
   readonly atOnce: boolean;
   /** Release the next combat view once the displayed prefix has played. */
   readonly onStackIdle: (() => void) | undefined;
@@ -199,7 +199,7 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
     const through = queue.slice(0, count), rest = queue.slice(count);
     const lands = remainingLandings(through, landed);
     const reduced = reducedMotion();
-    // The row marks its own.
+    // The list marks the others'.
     const tagged = through.findLast(({ departing, own }, i) => (i > 0 || !landed) && (own || !atOnce)
       && (departing?.outcome === 'countered' || departing?.outcome === 'fizzled'));
     if (tagged) fx.current!.outcome(root, tagged, beatPhases(tagged, latest.current.speed).tag);
@@ -250,7 +250,7 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
       await run.wait(0);
     };
     void (async () => {
-      // The arriving object slides onto the stack (PlayStack) first.
+      // The arriving object flies to the stack (StackFlight) first.
       await wait(duration(phases.arrive));
       const filled = [...beat.passed];
       for (const player of beat.fills) {

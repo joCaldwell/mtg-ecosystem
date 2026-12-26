@@ -207,6 +207,9 @@ impl TotalPowerPayment {
             (ActivatedAbilityIdentity::Granted { grant }, Some(key)) if key == self.key => {
                 ability_layers::granted_activated(txn.face_definition(key)?, grant)?
             }
+            (ActivatedAbilityIdentity::Exception { at }, None) => {
+                copiable_identity::exception_activation(txn, self.key, at)?
+            }
             _ => return Ok(false),
         };
         txn.validate_fact_identity(&self.source)?;

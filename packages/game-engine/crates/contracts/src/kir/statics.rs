@@ -16,7 +16,7 @@ mod spells;
 pub(in crate::kir) use amounts::condition_supported;
 use amounts::entry_condition;
 pub use amounts::size_reads;
-pub(super) use amounts::{Counting, Read, member_mana_value};
+pub(super) use amounts::{Counting, Read};
 use combat::validate_combat_rule;
 pub use combat::{
     CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays, CombatWanted,
@@ -24,7 +24,10 @@ pub use combat::{
 };
 use continuous::{validate_continuous, validate_define_power_toughness};
 use damage::damage_event_valid;
-pub use damage::{DamageDealer, DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount};
+pub use damage::{
+    DamageDealer, DamageEvent, DamageKindFilter, DestinationOfHit, EventRecipients, HitRole,
+    PreventionAmount,
+};
 use entry::validate_entry;
 pub(super) use entry::{answers_linked, entry_keywords, words_linked};
 pub(super) use grants::{
@@ -44,7 +47,7 @@ use spells::validate_spell_or_player_rule;
 pub use spells::{
     ActivationBan, Allowance, CastOrigin, CostChange, HandSizeChange, LookAudience, ManaChange,
     PlayedFrom, Priced, PricedAction, SpellCasts, SpellOptionGift, SpellRule, SpellRuleGift,
-    TapKeyword, cast_trigger_admitted, program_grants_ability,
+    TapKeyword, TargetMeasure, cast_trigger_admitted, program_grants_ability,
 };
 
 #[mtg_de::via_value(crate)]
@@ -652,20 +655,6 @@ fn validate_rule(
 ) -> Result<(), String> {
     let functioning_zone = ability.functioning_zone;
     let invalid = |reason| Err(format!("cell:static:{reason}"));
-    if let Rule::CostChange {
-        of:
-            Priced::Spells {
-                affects,
-                caster,
-                cast_if: Some(cast_if),
-                ..
-            },
-        ..
-    } = rule
-        && !spells::ordinal_cast_if(cast_if, affects, caster)
-    {
-        return invalid("spell-cost:cast-if");
-    }
     // CR 604.1, 611.3a: read as the rule applies, over the
     // current game; a battlefield static reads its permanent.
     let asker = match functioning_zone {
@@ -707,6 +696,7 @@ fn validate_rule(
             on_battlefield
                 && !event.each_source
                 && !event.each_recipient
+                && event.incoming.is_none()
                 && damage_event_valid(event, definition)
         }
         Rule::Replacement { replacement } => {

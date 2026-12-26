@@ -428,6 +428,21 @@ impl RulesTxn {
             .flatten()
             .map(|entry| Candidate::Stack { stack: entry.id });
         for candidate in players.chain(objects).chain(stack) {
+            if let Some(entry) = by.entry
+                && entry.payment.lock.is_none()
+                && entry.cast.as_ref().is_some_and(|cast| cast.target_timing)
+            {
+                let test = proposals::timing_test(self.stack_definition(entry)?)
+                    .ok_or("missing timing permission")?;
+                if !proposals::timing_candidate(
+                    self,
+                    self.current(entry.source_id()?)?,
+                    test,
+                    &candidate,
+                )? {
+                    continue;
+                }
+            }
             if self.target_legal(by, spec, &candidate, pick)? && !visit(candidate) {
                 break;
             }

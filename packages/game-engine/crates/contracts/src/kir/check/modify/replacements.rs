@@ -2,11 +2,11 @@
 use crate::kir::check::{EvaluatedVerb, KirError, Tiers, Walk, check, names_object, unaudited};
 use crate::kir::lasting::Lasts;
 use crate::kir::{
-    Context, DamageEvent, Env, EventChange, MoveCause, PaidObjects, Past, PlayerExpr, Pred,
-    PreventionAmount, Ref, RefKind, ReplacedEvent, Replacement, ReplacementUses, Scope, StepRole,
-    TokenChange, Until, ZoneExpr,
+    Acting, Context, DamageEvent, DestinationOfHit, Env, EventChange, MoveCause, PaidObjects, Past,
+    PlayerExpr, Pred, PreventionAmount, Ref, RefKind, ReplacedEvent, Replacement, ReplacementUses,
+    Scope, StepRole, TokenChange, Until, ZoneExpr,
 };
-use crate::{FunctioningZone, Quantity, TargetRoute};
+use crate::{FunctioningZone, TargetRoute};
 
 impl Walk<'_, '_> {
     /// What a replacement record or a ban names as its instruction resolves.
@@ -273,7 +273,16 @@ impl Walk<'_, '_> {
         if let Until::AsLongAs { cond } = until {
             self.audit_as_long_as(cond, false)?;
         }
+        if !event.admits_change(replacement) {
+            return Err(shape());
+        }
         let has_body = replacement.then.is_some();
+        let single = event.to.as_ref().is_some_and(|on| {
+            on.announced().is_some()
+                || on.permanents.is_none() && matches!(on.players, Some(PlayerExpr::Is { .. }))
+                || on.players.is_none()
+                    && on.permanents.as_ref().is_some_and(|s| s.named().is_some())
+        });
         let one_source = event.by.as_ref().is_some_and(|by| by.named().is_some());
         let shaped = match &replacement.change {
             EventChange::Prevent {
@@ -290,31 +299,33 @@ impl Walk<'_, '_> {
                         ReplacementUses::Each => true,
                         // CR 615.8: "the next time" that one source would.
                         ReplacementUses::Next => one_source || next_of_any,
-                        ReplacementUses::Amount { amount } => *amount > Quantity::zero(),
+                        ReplacementUses::Amount { .. } => true,
                     }
             }
+            EventChange::Prevent {
+                amount: PreventionAmount::Half { .. },
+            } => single && one_source && !has_body && replacement.uses == ReplacementUses::Next,
             EventChange::Redirect { to } => {
                 !has_body
-                    && !event.each_source
+                    && (!event.each_source || single)
                     && !event.each_recipient
                     && event.to.is_some()
                     && match &replacement.uses {
                         ReplacementUses::Each => true,
-                        ReplacementUses::Next => one_source,
+                        ReplacementUses::Next => one_source || single && event.by.is_some(),
                         ReplacementUses::Amount { .. } => false,
                     }
                     && match to {
-                        Ref::Controller { .. } | Ref::AttachedTo => true,
-                        to => self.damage_object(to, true)?,
+                        DestinationOfHit::Bound(Ref::Controller { .. } | Ref::AttachedTo) => true,
+                        DestinationOfHit::Bound(to) => self.damage_object(to, true)?,
+                        _ => true,
                     }
             }
-            EventChange::Amount { change } => {
+            EventChange::Amount { .. } => {
                 !has_body
                     && !event.each_source
                     && !event.each_recipient
                     && replacement.uses == ReplacementUses::Each
-                    && !matches!(change, crate::QuantityModification::Subtract { .. })
-                    && change.validate().is_ok()
             }
             _ => false,
         };
@@ -322,7 +333,14 @@ impl Walk<'_, '_> {
             return Err(shape());
         }
         if let Some(by) = &event.by
-            && !self.installed_damage_scope(by, false)?
+            && !match by {
+                Scope::Matching {
+                    filter,
+                    zone: ZoneExpr::Stack,
+                    member: None,
+                } => Acting::Spell.reads(filter) && !names_object(filter),
+                _ => self.installed_damage_scope(by, false)?,
+            }
         {
             return Err(shape());
         }

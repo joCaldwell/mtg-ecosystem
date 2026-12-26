@@ -253,7 +253,7 @@ pub enum EventChange {
     /// CR 615.1, 615.10: some or all of the damage isn't dealt.
     Prevent { amount: PreventionAmount },
     /// CR 614.9: the whole event is dealt to this permanent or player instead.
-    Redirect { to: Ref },
+    Redirect { to: DestinationOfHit },
     /// CR 614.1a, 614.6: the object goes somewhere else.
     Destination {
         to: Destination,
@@ -277,7 +277,7 @@ pub enum ReplacementUses {
     /// is one event.
     Next,
     /// CR 615.7: until it has prevented this much damage.
-    Amount { amount: Quantity },
+    Amount { amount: Amount },
 }
 
 impl ReplacementUses {
@@ -451,7 +451,9 @@ impl Replacement {
     /// redirection's recipient, each once.
     pub fn named(&self) -> Vec<Ref> {
         let mut named = self.event.named();
-        if let EventChange::Redirect { to } = &self.change
+        if let EventChange::Redirect {
+            to: DestinationOfHit::Bound(to),
+        } = &self.change
             && !named.contains(to)
         {
             named.push(*to);

@@ -161,6 +161,7 @@ fn validate_effect_node_match(
                 replacement: saved,
                 bound,
                 remaining,
+                initial,
             },
         ) => replacement::validate_replacement_effect(
             txn,
@@ -170,7 +171,7 @@ fn validate_effect_node_match(
             until,
             saved,
             bound,
-            remaining.as_ref(),
+            (initial.as_ref(), remaining.as_ref()),
         ),
         (Node::Do(verb @ Verb::Move { .. }), ResolvedEffectKind::Continuous { targets, .. }) => {
             continuous::valid_entry_effect(txn, e, verb, targets)

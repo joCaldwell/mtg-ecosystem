@@ -194,16 +194,13 @@ pub(super) fn construction_faults<'a>(
         let count = u32::try_from(copies(id)).unwrap_or(u32::MAX);
         faults.push(ConstructionFault::Commanders { count });
     }
-    // CR 100.2a, 113.6n: all printings of an English name share one
-    // limit. A missing maximum is unlimited, a missing rule uses the format.
+    // All printings of an English name share one limit.
     let mut named = BTreeMap::new();
     for (id, count) in cards.iter().chain(sideboard) {
         let Some(d) = definition(id).filter(|d| !d.characteristics.basic) else {
             continue;
         };
-        let cap = d
-            .deck_limit
-            .map_or(Some(format.copies), |limit| limit.maximum.map(|n| n.get()));
+        let cap = format.copy_limit(d);
         let (total, limit, ids) =
             named
                 .entry(d.name.as_str())

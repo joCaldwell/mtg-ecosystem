@@ -430,7 +430,6 @@ pub(super) fn change_characteristics(
     characteristics: &mut Characteristics,
     changes: &[CopyChange],
 ) {
-    let printed = characteristics.clone();
     for change in changes {
         if matches!(change, CopyChange::NoManaCost {}) {
             characteristics.no_mana_cost = true;
@@ -460,7 +459,7 @@ pub(super) fn change_characteristics(
                 characteristics.toughness = fixed(toughness);
             }
             Some(change) if change.layer() == Layer::Type => {
-                layers::types::apply_type_change(characteristics, change, &printed, &mut false)
+                layers::types::apply_type_change(characteristics, change, &mut false)
             }
             _ => {}
         }

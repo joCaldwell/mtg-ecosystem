@@ -29,9 +29,9 @@ function fixture(bots = 0) {
       ...Array.from({ length: bots }, (_, n) => ({ seat: n + 2, bot: true as const, deck: { precon: 98 } }))] });
   // The game plays everything but Counterspell and Sol Ring.
   const list = { sha256: "", body: Buffer.alloc(0), ids: new Set(["id-atraxa", "id-forest", "id-rampant"]) };
-  const deckOf = (who: Actor, card: string) => {
-    const id = createDeck(db, who, `${who === guest ? "Maya" : "Josh"} secret brew`, { category: "paper" });
-    applyChanges(db, who, id, [{ action: "add", oracle_id: "id-atraxa", role: "commander" }, { action: "add", oracle_id: card }, { action: "add", oracle_id: "id-forest", quantity: 98 }], { kind: "edit" });
+  const deckOf = (who: Actor, card: string, quantity = 1) => {
+    const id = createDeck(db, who, `${who === guest ? "Maya" : "Josh"} secret brew ${card}`, { category: "paper" });
+    applyChanges(db, who, id, [{ action: "add", oracle_id: "id-atraxa", role: "commander" }, { action: "add", oracle_id: card, quantity }, { action: "add", oracle_id: "id-forest", quantity: 99 - quantity }], { kind: "edit" });
     return { deck_id: id, revision: (db.prepare("SELECT revision FROM decks WHERE id=?").get(id) as { revision: number }).revision };
   };
   const sit = (seat: FrozenLobby["seats"][number]) => { change({ seats: lobby().seats.map(old => old.seat === seat.seat ? seat : old) }); };
@@ -161,6 +161,8 @@ test("two people and two bots play: an own deck goes as agreed, or the start say
     // A bot plays one of the host's decks, never a guest's.
     f.sit({ seat: 3, bot: true, deck: { ...chosen, revision } });
     assert.deepEqual(await f.start(), { problem: { kind: "changed", seat: 3 } });
+    f.sit({ seat: 3, bot: true, deck: f.deckOf(OWNER, "id-rampant", 2) });
+    assert.deepEqual(await f.start(), { problem: { kind: "deck", seat: 3 } });
     f.sit({ seat: 3, bot: true, deck: f.deckOf(OWNER, "id-solring") });
     const fills: unknown[] = [];
     f.adapter.admit = async (...call) => { 

@@ -325,13 +325,10 @@ fn replacement_candidate_label(
                 Some(object) => object_candidate_text(txn, viewer, object, false),
                 None => source_text(&source, "Replacement effect"),
             };
-            if let Some(EffectKey::StaticAbility { ability }) = resolved
-                && let Ok(Some(held)) = txn.held_static(ability)
-                && let Some(n) = held.ability.dredge_amount()
-            {
-                format!("{name} ({} · dredge {n})", player_name(held.maker.you()))
-            } else {
-                name
+            // CR 702.52a: the card is the drawing player's own.
+            match resolved.and_then(|effect| wording::dredge(txn, effect)) {
+                Some(n) => format!("{name}: mill {n}, return it to hand"),
+                None => name,
             }
         }
         ReplacementOption::Damage { effect, damage } => {

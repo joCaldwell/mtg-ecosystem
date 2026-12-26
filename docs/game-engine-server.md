@@ -12,7 +12,7 @@ Limits pause play without deciding outcomes. At table capacity all seats receive
 
 `mtg-server admit-client` reads strict JSON from stdin, rejecting duplicate keys. [Request limits](../packages/game-server/src/start.rs) include the envelope.
 
-- `admit` checks two to six decks. Return each admitted deck or reject its seat. Dynamic inspections list deck issues and all card gaps. Dynamic precon `fill` replaces unplayable main-deck cards with basics in commander colours or Wastes if colourless; a filled sideboard only loses such cards. A sideboard is checked with its deck and handed back: no binding, match file or save ever has one.
+- `admit` checks two to six decks. Return each admitted deck or reject its seat. Dynamic inspections list deck issues and all card gaps. Precon `fill` replaces unplayable cards and excess copies with basics in commander colours or Wastes if colourless. Count the main deck first, then drop excess or unplayable sideboard cards. Check and return the sideboard with its deck. No binding, match file or save includes one.
 - Dynamic `check_board` returns all refusals. An empty checked list permits play. Request failures are separate. Never echo hidden cards.
 - `mtg-server playable` lists every executable Oracle ID, legal in a format or not, with profile and catalog digest.
 

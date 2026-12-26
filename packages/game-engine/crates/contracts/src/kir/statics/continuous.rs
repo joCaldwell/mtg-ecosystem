@@ -145,24 +145,24 @@ pub(super) fn validate_continuous(
     // sees the result of every layer-1 effect (CR 613.8a), so it
     // depends on no other effect. Only additive modifications may
     // also read counters on the recipient (CR 122.1, 613.4c).
+    let reads_member = |amount: &Amount| {
+        amount.any_ask(|ask| {
+            matches!(ask, Ask::Thing { object: Ref::BoundVar { id }, .. }
+                            if Some(*id) == affects.member())
+                || matches!(ask, Ask::Things { set: SetExpr::Matching { filter, .. }, .. }
+                if filter.any_object(&|object| {
+                    matches!(object, Ref::BoundVar { id } if Some(*id) == affects.member())
+                }))
+        })
+    };
     if affects.member().is_some()
         && !changes.iter().any(|change| match change {
             Change::PowerToughness { power, toughness } => {
-                [power, toughness].into_iter().any(|amount| {
-                    amount.any_ask(|ask| {
-                    matches!(ask, Ask::Thing { object: Ref::BoundVar { id }, .. }
-                            if Some(*id) == affects.member())
-                        || matches!(ask, Ask::Things { set: SetExpr::Matching { filter, .. }, .. }
-                        if filter.any_object(&|object| {
-                            matches!(object, Ref::BoundVar { id } if Some(*id) == affects.member())
-                        }))
-                })
-                })
+                [power, toughness].into_iter().any(reads_member)
             }
-            Change::SetPowerToughness { power, toughness } => [power, toughness]
-                .into_iter()
-                .flatten()
-                .any(|n| member_mana_value(affects, n)),
+            Change::SetPowerToughness { power, toughness } => {
+                power.iter().chain(toughness).any(reads_member)
+            }
             _ => false,
         })
     {

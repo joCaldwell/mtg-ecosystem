@@ -179,6 +179,17 @@ impl Atom {
                 board: true,
                 ..characteristic.needs()
             },
+            Self::History { query, .. }
+                if matches!(
+                    query.event,
+                    HistoryEvent::Move {
+                        candidate: true,
+                        ..
+                    }
+                ) =>
+            {
+                Needs::default()
+            }
             // What these compare with may be anything.
             Self::SharesValue { .. }
             | Self::Chosen { .. }
@@ -388,6 +399,24 @@ impl Knows for Site {
     fn shares(&self, characteristic: SharedCharacteristic, set: &SetExpr) -> bool {
         characteristic != SharedCharacteristic::Name
             && matches!(set, SetExpr::One { object } if self.changed(object))
+    }
+    fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
+        if !self.entering
+            && self.place == FoundOn::PERMANENT
+            && query.window == HistoryWindow::Turn
+            && matches!(
+                query.event,
+                HistoryEvent::Move {
+                    candidate: true,
+                    to: HistoryZone::Battlefield,
+                    ..
+                }
+            )
+            && query.event.sampled()
+        {
+            return super::described::candidate_history(query);
+        }
+        Err(KirError::Unaudited("static:history".into()))
     }
     fn level(&self) -> bool {
         self.own
