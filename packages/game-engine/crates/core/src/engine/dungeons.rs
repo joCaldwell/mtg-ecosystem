@@ -75,13 +75,14 @@ pub(super) fn finished(txn: &RulesTxn) -> impl Iterator<Item = ProposedEvent> + 
         let player = e.owner;
         let current = rules.players[player.0 as usize].dungeon?.current()?;
         let from_here =
-            |ability| matches!(ability,EffectiveTriggerAbility::Emblem{emblem,..} if emblem==*e);
+            |ability| matches!(ability, EffectiveTriggerAbility::Emblem { emblem, .. } if emblem == *e);
         if !current.exits.is_empty()
             || rules.pending_triggers.iter().any(|t| from_here(t.ability))
             || rules
                 .stack
                 .iter()
-                .any(|s| matches!(s.kind,StackKind::Triggered{ability,..} if from_here(ability)))
+                // CR 707.10: a copy went straight on the stack, without triggering.
+                .any(|s| s.copy_of.is_none() && matches!(s.kind, StackKind::Triggered { ability, .. } if from_here(ability)))
         {
             return None;
         }

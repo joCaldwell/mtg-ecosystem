@@ -22,11 +22,18 @@ fn bottom_room() {
             "tok 0=1; life 0=41; life 1=35; hand 0=1; completed 0=1; room 0=-",
         ),
         (
-            "countering the last room completes its dungeon",
-            cards,
-            board,
-            &format!("{walk}; pass; cast 6; t s1; pay 7; settle"),
-            "hand 0=0; completed 0=1; room 0=-",
+            "CR 707.10 countering the last room completes its dungeon before a copy resolves",
+            &[
+                cards[0],
+                cards[1],
+                cards[2],
+                record!("cf751552-156f-4f81-ac94-9814dce099f9"),
+            ],
+            &format!("{board}; 0B Strionic Resonator; 0B Island*2"),
+            &format!(
+                "{walk}; act 8; t s1; pay 9,10; pass 4; req; pass; cast 6; t s1; pay 7; pass 4; req; recover; chk stack=2; chk completed 0=1; chk hand 0=0; settle"
+            ),
+            "hand 0=1; completed 0=1; room 0=-",
         ),
         (
             "an earlier visit's final room still resolves",
@@ -56,13 +63,13 @@ fn taking_initiative() {
             "life 0=34; tok 1=1; room 1=Secret Entrance; marks 1=initiative; marks 0=-",
         ),
         (
-            "CR 727.5 the holder ventures again",
-            cards,
-            board,
+            "CR 727.5 the holder ventures again and Forge changes target",
+            &[cards[0], record!("ae120613-97d6-4393-b39d-c3e6c076f5d6")],
+            &format!("{board}; 1H Deflecting Swat; 1B Mountain*3"),
             &format!(
-                "{enter}; play 1 pay=6..=9 prio; choice; recover; inst 0; choice; t 1; settle"
+                "{enter}; play 1 pay=6..=9 prio; choice; recover; inst 0; choice; t 1; pass; cast 13; t s0; pay 14..=16; choice; t 10; req; recover; settle; recover"
             ),
-            "room 0=Forge; ctr 1:+1=2; marks 0=initiative",
+            "room 0=Forge; ctr 10:+1=2; marks 0=initiative",
         ),
         (
             "CR 727.4 the next player takes it and ventures",
