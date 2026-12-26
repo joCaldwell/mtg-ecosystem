@@ -32,6 +32,10 @@ interface NounSite {
   before: Token | undefined;
   /** Nothing but "other" precedes the first noun. */
   plain: boolean;
+  /** Nothing but "legendary" and "other" does. It describes card types alike:
+   * "legendary creatures and planeswalkers you control" are legendary
+   * creatures and legendary planeswalkers (CR 205.4e; Mox Amber rulings). */
+  legendary: boolean;
   /** "that's a Barbarian, a Warrior, or a Berserker" repeats its article. */
   predicate: boolean;
 }
@@ -140,7 +144,7 @@ function nextMember(c: Cursor, members: Member[], site: NounSite): Reach {
     return { reach: pair ? "own" : "none" };
   }
   if (both && tail[0]?.cls !== "class" && !(first.noun.cls === "subtype" && tail[0]?.cls === "type")
-    && !(site.plain && oneDeterminer(c, first, noun, end, site.before))) return { reach: "none" };
+    && !((site.plain || site.legendary && first.noun.cls === "type" && noun.cls === "type") && oneDeterminer(c, first, noun, end, site.before))) return { reach: "none" };
   if (status && noun.cls === "player") return { reach: "none" };
   // Whose noun is a card type after the closing member? It reaches back only
   // to nouns it can describe, and must reach all of them or none.
@@ -279,7 +283,9 @@ function unite(members: ObjectFilter[], articled: boolean): ObjectFilter | null 
   // "artifact, enchantment, or nonbasic land an opponent controls", "creatures
   // and nonbasic lands your opponents control": nothing but nouns precede the
   // last member, so the closing controller is the only one printed for them.
-  if (last.control && plain(last, "control") && earlier.every(onlyNouns)) {
+  // It also closes one noun described twice: "an enchanted creature or
+  // enchantment creature you control" is yours either way (Kestia rulings).
+  if (last.control && plain(last, "control") && earlier.every(member => onlyNouns(member) || describedAgain(member, last) || ownWords(member, last))) {
     const { control, ...rest } = last;
     lift.control = control;
     last = rest;
@@ -301,6 +307,19 @@ function unite(members: ObjectFilter[], articled: boolean): ObjectFilter | null 
 const onlyNouns = (filter: ObjectFilter): boolean => (Object.keys(filter) as (keyof ObjectFilter)[]).every(key =>
   key === "allOf" || key === "anyOf" ? filter[key]!.every(onlyNouns) : ["other", "cls", "types", "subtypes"].includes(key))
   && (filter.types?.length ?? 0) + (filter.subtypes?.length ?? 0) <= 1;
+/** The same card type again, under other words of its own. */
+const describedAgain = (first: ObjectFilter, last: ObjectFilter): boolean => !!first.types && first.types.at(-1) === last.types?.at(-1)
+  && !qualifiersOf(first).length && last.types!.length + Object.keys(last).filter(key => !["types", "control"].includes(key)).length > 1;
+/** The first noun's own words can't describe the noun after "and": an
+ * artifact Hero is an artifact creature already, so "artifact creatures and
+ * Heroes" means every Hero, and only a creature is "equipped" (CR 301.5). */
+function ownWords(first: ObjectFilter, last: ObjectFilter): boolean {
+  const { types = [], status = [], other: _other, ...words } = first;
+  if (Object.keys(words).length || last.types || last.subtypes?.length !== 1 || Object.keys(last).some(key => key !== "subtypes" && key !== "control")) return false;
+  const family = characteristicSubtypeFamily(last.subtypes[0]);
+  return types.length > 1 ? !status.length && types.includes(family)
+    : types[0] === "creature" && status.length === 1 && status[0] === "equipped" && family !== "creature";
+}
 const sole = (filter: ObjectFilter, key: keyof ObjectFilter) => Object.keys(filter).length === 1 && filter[key] !== undefined;
 
 /** After a complete description, the alternatives that have a description of
@@ -308,7 +327,7 @@ const sole = (filter: ObjectFilter, key: keyof ObjectFilter) => Object.keys(filt
  * tapped artifact, or tapped creature", "an instant card, a sorcery card, or a
  * land card" (with "and" those are separate picks). `own` marks a first description that is known to
  * be followed by one; `open` one after which "or" can only join another. */
-export function parseAlternatives(c: Cursor, first: ObjectFilter, site: { own: boolean; open: boolean; predicate: boolean }): ObjectFilter | "unclear" | null {
+export function parseAlternatives(c: Cursor, first: ObjectFilter, site: { own: boolean; open: boolean; predicate: boolean; each: boolean }): ObjectFilter | "unclear" | null {
   const members = [first];
   const noun = c.tokens[c.pos - 1];
   const plural = noun?.kind === "word" && singularize(noun.value) !== noun.value;
@@ -321,9 +340,10 @@ export function parseAlternatives(c: Cursor, first: ObjectFilter, site: { own: b
       if (join === "and") {
         // "creatures and nonbasic lands your opponents control": two plurals
         // under one determiner and one closing controller.
-        if (members.length > 1 || comma || !plural || !onlyNouns(first)) return null;
+        if (members.length > 1 || comma || !plural && !site.each) return null;
         const member = parseFilterExpression(c, { part: "member" });
-        return member?.control && !member.other && !qualifiersOf(member).some(key => key !== "control") && members.push(member) ? true : null;
+        if (!member || !(plural && onlyNouns(first)) && !ownWords(first, member)) return null;
+        return member.control && !member.other && !qualifiersOf(member).some(key => key !== "control") && members.push(member) ? true : null;
       }
       if (members.length === 1 && join) {
         if (!site.own && (!site.open || comma)) return null;
@@ -351,8 +371,9 @@ export function parseAlternatives(c: Cursor, first: ObjectFilter, site: { own: b
 /** "basic land cards and/or Gate cards", "blue creatures and black creatures":
  * one plural noun repeated under one determiner names kinds of candidate, and
  * an object of two kinds is still one candidate (CR 608.2c). A qualifier after
- * the last describes every kind joined by "and/or"; after a plain "and" its
- * reach is open. Each kind keeps the words before its own noun. */
+ * the last describes every kind joined by "and/or"; after a plain "and" only
+ * a closing controller does ("red creatures and white creatures you
+ * control"), and any other reach is open. Each kind keeps the words before its own noun. */
 export function parseKinds(c: Cursor, first: ObjectFilter, start: number): ObjectFilter | null {
   const noun = (filter: ObjectFilter | null) => {
     const token = c.tokens[c.pos - 1];
@@ -373,7 +394,13 @@ export function parseKinds(c: Cursor, first: ObjectFilter, start: number): Objec
       if (!kind || kind.other || noun(kind) !== repeated) return null;
       kinds.push(kind);
     }
-    if (join === "and" && (kinds.some(kind => Object.keys(kind).length === 1) || c.isWord("and") || parseFilterQualifier(c, {}))) return null;
+    if (join === "and") {
+      if (kinds.some(kind => Object.keys(kind).length === 1) || c.isWord("and")) return null;
+      const end = c.pos;
+      const qualifier = parseFilterQualifier(c, {});
+      if (qualifier && !(sole(qualifier, "control") && !parseFilterQualifier(c, {}))) return null;
+      c.pos = end;
+    }
     if (!first.cls) return c.mark({ anyOf: kinds }, start);
     return c.mark({ cls: first.cls, anyOf: kinds.map(kind => {
       const { cls: _cls, ...rest } = kind;

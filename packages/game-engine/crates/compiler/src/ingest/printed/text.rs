@@ -1,4 +1,5 @@
 use super::{Failure, invalid};
+use crate::normalization::{legendary_character, short_names, type_parts};
 use mtg_contracts::{ArchivePins, Sha256Sink};
 use mtg_oracle_ast::printed::*;
 use regex::Regex;
@@ -16,8 +17,6 @@ static DIFFERENTLY_NAMED: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(?i)\bdifferently\s+named\s+$"));
 static NAMED: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(?i)\bnamed\s+"?$"#));
 static CREATE_ARTICLE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^,\s+(?:a|an)\s+"));
-static EPITHET: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(.+?) (?:and the|the|of) ."));
-static TYPE_SPLIT: LazyLock<Regex> = LazyLock::new(|| pattern(r"—|\s-\s"));
 static HER_FOLLOWER: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s+([\p{L}'-]+)"));
 
 #[derive(Default)]
@@ -193,57 +192,6 @@ fn bounded(before: &str, after: &str, pronoun: bool) -> bool {
     !before.chars().next_back().is_some_and(word) && !after.chars().next().is_some_and(word)
 }
 
-fn type_parts(type_line: &str) -> (&str, &str) {
-    let mut parts = TYPE_SPLIT.split(type_line);
-    (parts.next().unwrap_or(""), parts.next().unwrap_or(""))
-}
-
-fn legendary(types: &str) -> bool {
-    types.split_whitespace().any(|t| t == "Legendary")
-        && types
-            .split_whitespace()
-            .any(|t| matches!(t, "Creature" | "Planeswalker"))
-}
-
-/// CR 201.5c: `spelling` is a shortened form of `name` of the claimed kind.
-fn short_name(spelling: &str, form: &EditSelfNameForm, name: &str, type_line: &str) -> bool {
-    use EditSelfNameForm::*;
-    let before_comma = name
-        .split_once(',')
-        .map(|(before, _)| before)
-        .filter(|before| !before.is_empty());
-    let mut words = before_comma.unwrap_or(name).trim().split(' ');
-    let first = words.next().unwrap_or("");
-    let (types, subtypes) = type_parts(type_line);
-    let subtype = subtypes.split_whitespace().any(|t| t == first);
-    let planeswalker = types.split_whitespace().any(|t| t == "Planeswalker");
-    let epithet = EPITHET
-        .captures(name)
-        .filter(|_| before_comma.is_none() && !planeswalker && legendary(types));
-    match form {
-        BeforeComma => before_comma.is_some_and(|before| before.trim() == spelling),
-        PlaneswalkerSubtype => {
-            before_comma.is_none() && planeswalker && subtype && name != first && spelling == first
-        }
-        BeforeEpithet => epithet.is_some_and(|epithet| &epithet[1] == spelling),
-        // The first word, alone or with one later word of the name.
-        FirstWord => {
-            legendary(types)
-                && !planeswalker
-                && epithet.is_none()
-                && first.starts_with(char::is_uppercase)
-                && match spelling.strip_prefix(first) {
-                    Some("") => before_comma.is_none() && !subtype && name != first,
-                    Some(rest) => rest
-                        .strip_prefix(' ')
-                        .is_some_and(|later| words.any(|word| word == later)),
-                    None => false,
-                }
-        }
-        Full | Article => false,
-    }
-}
-
 fn pronoun(printed: &str, suffix: &str) -> Option<EditPronounRole> {
     use EditPronounRole::*;
     match printed.to_ascii_lowercase().as_str() {
@@ -368,7 +316,9 @@ pub(super) fn verify(
                 let spelled = match &edit.form {
                     EditSelfNameForm::Full => canonical == name,
                     EditSelfNameForm::Article => article.as_deref() == Some(&canonical),
-                    form => short_name(&canonical, form, &name, type_line),
+                    form => short_names(&name, type_line)
+                        .iter()
+                        .any(|(spelling, short)| short == form && *spelling == canonical),
                 };
                 spelled
                     && bounded(before, after, false)
@@ -379,7 +329,7 @@ pub(super) fn verify(
                 let line_prefix = prefix.rsplit('\n').next().unwrap_or("");
                 let line_suffix = suffix.split('\n').next().unwrap_or("");
                 let anchor = line_prefix.to_ascii_lowercase();
-                legendary(type_parts(type_line).0)
+                legendary_character(type_parts(type_line).0)
                     && !name.is_empty()
                     && (anchor.contains('~')
                         || anchor.contains("this card")
