@@ -195,6 +195,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::AsEnters(_)
             | S::AsTurnedFaceUp(_)
             | S::BeginOnBattlefield(_)
+            | S::DeckCopyLimit(_)
             | S::Cant(_)
             | S::CastLimit(_)
             | S::CastRestriction(_)

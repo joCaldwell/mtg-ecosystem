@@ -11,9 +11,20 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
+/// CR 100.2a, 113.6n: the printed rule replaces the format's default
+/// for this English name. No maximum means any number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeckLimit {
+    pub block: u32,
+    pub maximum: Option<std::num::NonZeroU32>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deck_limit: Option<DeckLimit>,
     /// How `back_face` relates to this front face.
     #[serde(default, skip_serializing_if = "FaceLayout::is_single")]
     pub layout: FaceLayout,

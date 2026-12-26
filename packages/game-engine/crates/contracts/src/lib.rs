@@ -86,7 +86,7 @@ pub use kir::{
     Things,
 };
 
-pub use definition::Definition;
+pub use definition::{DeckLimit, Definition};
 pub(crate) use instruction::is_grant_step;
 pub use instruction::{Instruction, StaticAbility, StepAbility, grant_step_abilities, step_grants};
 pub(crate) use keywords::keywords_fit;

@@ -16,6 +16,32 @@ pub(super) fn lower_static_block(
     let idx = block.block;
     let label = block.label;
     ability_word(word, &face.result.lines[idx].text)?;
+    // CR 113.6n: a deck-construction rule belongs to the card alone.
+    if let ast::StaticEffect::DeckCopyLimit(rule) = &**effect {
+        let invalid = || unsupported("static", "invalid_deck_construction_rule");
+        if word.is_some()
+            || face.part != 0
+            || !face.card_source.layout.is_single()
+            || definition.deck_limit.is_some()
+            || rule.name.value != definition.name
+        {
+            return Err(invalid());
+        }
+        let maximum = rule
+            .maximum
+            .map(|n| {
+                u32::try_from(n)
+                    .ok()
+                    .and_then(std::num::NonZeroU32::new)
+                    .ok_or_else(invalid)
+            })
+            .transpose()?;
+        definition.deck_limit = Some(DeckLimit {
+            block: label,
+            maximum,
+        });
+        return Ok(true);
+    }
     if matches!(&**effect, ast::StaticEffect::LevelBand(b) if b.abilities.is_empty())
         || matches!(&**effect, ast::StaticEffect::StationBand(b) if b.abilities.is_empty())
     {

@@ -529,7 +529,7 @@ pub(crate) fn lower_static(
         S::BeginOnBattlefield(_) => return Err(gap("opening-hand:begin-on-battlefield")),
         S::Reveal(_) => return Err(gap("reveal")),
         S::PregameDeckReveal(_) => return Err(gap("pregame-deck-reveal")),
-        S::DeckCopyLimit(_) => return Err(gap("deck-copy-limit")),
+        S::DeckCopyLimit(_) => return Err(gap("construction_rule_outside_root")),
         S::OptionalUntap(x) => optional_untap(x)?,
         S::UntapDuringStep(x) => untap_step_join(x)?,
         S::UntapStepLimit(x) => untap_step_limit(x)?,

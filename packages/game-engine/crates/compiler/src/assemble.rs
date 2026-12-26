@@ -69,6 +69,7 @@ pub(crate) fn shell(
         .transpose()
         .map_err(|_| unsupported("source.loyalty", "nonconstant printed loyalty"))?;
     let definition = Definition {
+        deck_limit: None,
         layout: FaceLayout::Single,
         back_face: None,
         fused: None,

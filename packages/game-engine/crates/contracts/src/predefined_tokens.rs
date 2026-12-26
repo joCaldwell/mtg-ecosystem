@@ -927,6 +927,7 @@ fn token_definition(
     characteristics: Characteristics,
 ) -> Definition {
     Definition {
+        deck_limit: None,
         layout: FaceLayout::Single,
         back_face: None,
         fused: None,

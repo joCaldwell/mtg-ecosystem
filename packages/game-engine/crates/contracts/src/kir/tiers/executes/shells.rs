@@ -64,7 +64,62 @@ fn admit(d: &Definition, source: Option<&serde_json::Value>) -> Result<(), Strin
     kir::definition_tiers(d).map(|_| ()).map_err(String::from)
 }
 
+/// CR 113.6n: a printed exception is one complete, indexed construction
+/// rule. The pinned AST supplies the amount, including spelled-out numbers.
+fn check_deck_limit(d: &Definition, source: Option<&serde_json::Value>) -> Result<(), String> {
+    let error = "invalid deck construction rule";
+    let Some(limit) = d.deck_limit else {
+        return if d.provenance.abilities_json.contains("\"deck-copy-limit\"") {
+            Err(error.into())
+        } else {
+            Ok(())
+        };
+    };
+    if !d.layout.is_single() {
+        return Err(error.into());
+    }
+    let labels = d.source_labels.as_ref().ok_or(error)?;
+    let block = limit.block as usize;
+    let label = labels.blocks.get(block).ok_or(error)?;
+    let name = serde_json::to_string(&d.name).map_err(|_| error)?;
+    let line = label.replace(&name, &d.name);
+    let wording = line
+        .strip_suffix('.')
+        .unwrap_or(&line)
+        .strip_prefix("A deck can have ")
+        .and_then(|rest| rest.strip_suffix(&format!(" cards named {}", d.name)))
+        .ok_or(error)?;
+    let matches = match limit.maximum {
+        None => wording == "any number of",
+        Some(n) => wording.strip_prefix("up to ").is_some_and(|count| {
+            let n = n.get();
+            count == n.to_string()
+                || n == 1 && count == "one"
+                || n.checked_sub(2)
+                    .and_then(|i| kir::nouns::COUNT_WORDS.get(i as usize))
+                    == Some(&count)
+        }),
+    };
+    if !matches || !labels.text.lines().any(|text| text == line) {
+        return Err(error.into());
+    }
+    if let Some(source) = source {
+        let ast: serde_json::Value = strict_read(&d.provenance.abilities_json)?;
+        let mut effect = serde_json::json!({"static":"deck-copy-limit","name":{"name":"literal","value":d.name},"during":"deck-construction"});
+        if let Some(n) = limit.maximum {
+            effect["maximum"] = n.get().into();
+        }
+        if source["name"] != d.name
+            || ast[block] != serde_json::json!({"kind":"static","effect":effect})
+        {
+            return Err(error.into());
+        }
+    }
+    Ok(())
+}
+
 fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(), String> {
+    check_deck_limit(d, source)?;
     // Scryfall's layout names the printed relationship of the two parts
     // (https://scryfall.com/docs/api/layouts); every other layout rejects.
     let layout = match source.map(|source| source["layout"].as_str()) {
@@ -89,6 +144,13 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
             .any(|face| !unlocked_doors(face).is_empty())
     {
         return Err("only a Room triggers on an unlocked door".into());
+    }
+    if d.back_face
+        .iter()
+        .chain(&d.fused)
+        .any(|part| part.deck_limit.is_some())
+    {
+        return Err("construction rule on a secondary part".into());
     }
     let Some(back) = &d.back_face else {
         if d.only_from_graveyard

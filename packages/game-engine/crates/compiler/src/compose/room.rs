@@ -87,6 +87,7 @@ pub(super) fn states(root: &Definition, mut both: Definition) -> RoomStates {
     both.capabilities = both.requirements();
     let shared = &root.characteristics;
     let mut locked = Definition {
+        deck_limit: None,
         layout: FaceLayout::Single,
         back_face: None,
         fused: None,
