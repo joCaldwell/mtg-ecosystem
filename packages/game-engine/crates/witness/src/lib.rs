@@ -19,9 +19,6 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
-/// The header for the exact rows in the current fixture directory.
-pub const CURRENT_MANIFEST: &str = mtg_compiler::fixtures::CURRENT_HEADER;
-
 /// Include a frozen card fixture JSON row by its Scryfall oracle/record UUID;
 /// `witness_only` reads it from the witness-only fixture set's folder.
 #[macro_export]
@@ -56,7 +53,7 @@ fn lower_validated(raw: &str) -> ValidatedDefinition {
             .clone()
     };
     slot.get_or_init(|| {
-        let result = mtg_compiler::compile_frozen_witness(CURRENT_MANIFEST, raw);
+        let result = mtg_compiler::compile_frozen_witness(raw);
         let CompileResult::Lowered { definition } = result else {
             panic!("frozen witness failed to lower: {result:?}");
         };

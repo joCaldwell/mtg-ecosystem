@@ -487,8 +487,8 @@ test("engine-dev selects unified per-package features without invalid flags", t 
   assert.equal(unionCheck.status, 0, unionCheck.stderr);
   assert.deepEqual(JSON.parse(unionCheck.stdout.trim()), ["check", "--locked", "--features", "mtg-sim/testkit,mtg-compiler/frozen-witness", "-p", "mtg-compiler", "-p", "mtg-oracle-ast", "-p", "mtg-sim", "--tests"]);
   // Shared fixtures fall back to the whole workspace.
-  fs.mkdirSync(path.join(repo, "packages/game-engine/tests/fixtures"), { recursive: true });
-  fs.writeFileSync(path.join(repo, "packages/game-engine/tests/fixtures/accepted-archives.json"), "{}\n");
+  fs.mkdirSync(path.join(repo, "packages/game-engine/tests/fixtures/catalogs"), { recursive: true });
+  fs.writeFileSync(path.join(repo, "packages/game-engine/tests/fixtures/catalogs/base.json"), "{}\n");
   const sharedCheck = spawnSync("sh", [path.join(repo, "scripts/engine-dev.sh"), "check"], { encoding: "utf8", env });
   assert.equal(sharedCheck.status, 0, sharedCheck.stderr);
   assert.match(sharedCheck.stderr, /check scope: whole workspace \(shared input changed/);

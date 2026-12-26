@@ -22,7 +22,6 @@ pub mod fixtures {
 }
 pub mod bulk;
 pub mod catalog;
-pub mod compile;
 pub mod coverage;
 
 mod assemble;
@@ -77,12 +76,12 @@ fn decode<T: serde::de::DeserializeOwned>(s: &str, path: &str) -> Result<T, Fail
     strict_read(s).map_err(|e| invalid(path, e))
 }
 
-/// Compile a pinned record from the current archive cut.
+/// Compile a pinned record against an archive header.
 pub fn compile(manifest: &str, record: &str) -> CompileResult {
     compile_result(
         ingest::current_manifest(manifest)
             .map_err(|e| invalid("manifest", e))
-            .and_then(|archive| catalog::lower_archive_fixture(archive, record)),
+            .and_then(|archive| catalog::lower_archive_fixture(&archive, record)),
     )
 }
 

@@ -39,7 +39,7 @@ fn io(e: std::io::Error) -> CoverageError {
     }
 }
 
-fn pinned_archive(bytes: &[u8]) -> Result<(&str, &'static AcceptedArchive, String), CoverageError> {
+fn pinned_archive(bytes: &[u8]) -> Result<(&str, AcceptedArchive, String), CoverageError> {
     let text = std::str::from_utf8(bytes).map_err(|e| CoverageError::InvalidRecord {
         line: 1,
         reason: e.to_string(),
@@ -50,12 +50,10 @@ fn pinned_archive(bytes: &[u8]) -> Result<(&str, &'static AcceptedArchive, Strin
         .ok_or_else(|| CoverageError::UnknownArchive {
             reason: "empty archive".into(),
         })?;
-    let accepted = crate::ingest::current_manifest(header)
+    let mut accepted = crate::ingest::current_manifest(header)
         .map_err(|reason| CoverageError::UnknownArchive { reason })?;
     let hash = sha256(bytes);
-    if accepted.file_sha256 != hash {
-        return Err(CoverageError::ArchiveHashMismatch);
-    }
+    accepted.file_sha256 = hash.clone();
     Ok((text, accepted, hash))
 }
 
@@ -166,7 +164,7 @@ pub fn try_records(
     }
     sink.update(line_buf.as_bytes());
     let header = line_buf.trim_end_matches(['\r', '\n']);
-    let accepted = crate::ingest::current_manifest(header)
+    let mut accepted = crate::ingest::current_manifest(header)
         .map_err(|reason| CoverageError::UnknownArchive { reason })?;
 
     let want: BTreeSet<&str> = selectors.iter().map(String::as_str).collect();
@@ -199,14 +197,12 @@ pub fn try_records(
             candidates.push((number, raw.to_owned(), read));
         }
     }
-    if sink.finalize_hex() != accepted.file_sha256 {
-        return Err(CoverageError::ArchiveHashMismatch);
-    }
+    accepted.file_sha256 = sink.finalize_hex();
 
     let mut matched_selectors = BTreeSet::new();
     let mut records = Vec::with_capacity(candidates.len());
     for (line_number, raw, line_bytes) in candidates {
-        let row = CurrentEvidence::verify_one(accepted, &raw, line_bytes, line_number).map_err(
+        let row = CurrentEvidence::verify_one(&accepted, &raw, line_bytes, line_number).map_err(
             |reason| CoverageError::InvalidRecord {
                 line: line_number,
                 reason,
@@ -241,7 +237,7 @@ pub fn try_records(
                 vec![],
             )
         } else {
-            let compiled = compile_result(compose::lower(accepted, &row));
+            let compiled = compile_result(compose::lower(&accepted, &row));
             match &compiled {
                 CompileResult::Lowered { .. } => (
                     BulkStatus::LoweredValidated.as_str().to_owned(),
@@ -265,7 +261,7 @@ pub fn try_records(
                 CompileResult::Unsupported { path, reason } => {
                     let code = reason_code(path, reason, None);
                     let blockers = if with_blockers {
-                        blocker_probe::blockers(accepted, &row, &code)
+                        blocker_probe::blockers(&accepted, &row, &code)
                     } else {
                         vec![]
                     };
@@ -580,15 +576,15 @@ pub fn composition_gaps(archive: &Path) -> Result<Vec<CompositionGap>, CoverageE
     let bytes = fs::read(archive).map_err(io)?;
     let (text, accepted, _) = pinned_archive(&bytes)?;
     let mut gaps = vec![];
-    verified_rows(accepted, text, |_, row| {
+    verified_rows(&accepted, text, |_, row| {
         if exclusion(row).is_some() {
             return Ok(());
         }
-        let Err(failure) = compose::lower(accepted, row) else {
+        let Err(failure) = compose::lower(&accepted, row) else {
             return Ok(());
         };
         let reason = reason_code(&failure.path, &failure.reason, None);
-        let blockers = blocker_probe::blockers(accepted, row, &reason);
+        let blockers = blocker_probe::blockers(&accepted, row, &reason);
         if blockers.is_empty() {
             return Ok(());
         }
@@ -616,12 +612,12 @@ pub struct CardMeanings {
 pub fn meanings(archive: &Path, mut each: impl FnMut(CardMeanings)) -> Result<(), CoverageError> {
     let bytes = fs::read(archive).map_err(io)?;
     let (text, accepted, _) = pinned_archive(&bytes)?;
-    verified_rows(accepted, text, |_, row| {
+    verified_rows(&accepted, text, |_, row| {
         if exclusion(row).is_some() {
             return Ok(());
         }
         let (result, meanings) =
-            crate::compose::meanings::recorded(|| compose::lower(accepted, row));
+            crate::compose::meanings::recorded(|| compose::lower(&accepted, row));
         if result.is_ok() && !meanings.is_empty() {
             each(CardMeanings {
                 name: row.source["name"].as_str().unwrap_or_default().to_owned(),
@@ -731,7 +727,7 @@ pub fn coverage_selected(
     );
     let invalid = |(line, reason)| CoverageError::InvalidRecord { line, reason };
     let mut lines = text.split_inclusive('\n');
-    let mut evidence = CurrentEvidence::new(accepted, lines.next().map_or(0, str::len))
+    let mut evidence = CurrentEvidence::new(&accepted, lines.next().map_or(0, str::len))
         .map_err(|reason| invalid((1, reason)))?;
     let read = |_| {
         lines
@@ -752,7 +748,7 @@ pub fn coverage_selected(
         if only.is_some_and(|only| !only.contains(&row.origin.oracle_identity)) {
             return None;
         }
-        Some(assess_coverage(accepted, row))
+        Some(assess_coverage(&accepted, row))
     };
     fold_rows(&mut evidence, threads, read, work, |_, row, assessed| {
         let Some(assessed) = assessed else {
@@ -954,10 +950,10 @@ mod tests {
             include_str!("../../../tests/fixtures/cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json"),
             include_str!("../../../tests/fixtures/cards/6aa96a6e-9a88-4662-aa26-b4c16c0ef650.json"),
         ];
-        let arc = mtg_contracts::accepted_manifest(crate::tests::CURRENT).unwrap();
+        let arc = mtg_contracts::fixture_archive();
         let assess = |raw: &str| match assess_record(
             arc,
-            &crate::ingest::verify_current_fixture(arc, raw).unwrap(),
+            &crate::ingest::verify_current_fixture(raw).unwrap(),
         ) {
             RecordAssessment::Definition(_) => "lowered".into(),
             RecordAssessment::Gap { reason, .. } => reason,
@@ -983,8 +979,8 @@ mod cut_tests {
     /// directions parse and refuse by name.
     #[test]
     fn unparsed_constructs_and_named_refusals() {
-        let arc = mtg_contracts::accepted_manifest(crate::tests::CURRENT).unwrap();
-        let row = |raw: &str| crate::ingest::verify_current_fixture(arc, raw).unwrap();
+        let arc = mtg_contracts::fixture_archive();
+        let row = |raw: &str| crate::ingest::verify_current_fixture(raw).unwrap();
         let specter = row(include_str!(
             "../../../tests/fixtures/cards/529ace49-c50e-4d3e-ac29-91e08af57fdc.json"
         ));

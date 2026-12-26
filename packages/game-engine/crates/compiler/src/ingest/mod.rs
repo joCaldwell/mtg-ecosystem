@@ -11,8 +11,7 @@ pub(crate) const ROOM_TYPE_LINE: &str = "Enchantment — Room";
 
 pub(crate) use rows::{Line, archive_threads, fold_rows};
 pub(crate) use schema5::{
-    CurrentEvidence, Schema5Evidence, VerifiedRow, current_manifest, verify_current_fixture,
-    verify_pinned_fixture,
+    CurrentEvidence, VerifiedRow, current_manifest, verify_current_fixture, verify_pinned_fixture,
 };
 
 #[derive(Clone, Debug, Deserialize)]

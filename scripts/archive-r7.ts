@@ -639,7 +639,7 @@ async function runShards(
 export async function writeR7Candidate(options: {
   output: string; rulesFile: string;
   archive: Parameters<typeof prepareArchive>[0];
-  mode: { predecessor: Predecessor } | { baseline: unknown; expect: { sourceSha256: string; generatorSha256: string } };
+  mode: { standalone: true } | { predecessor: Predecessor } | { baseline: unknown; expect: { sourceSha256: string; generatorSha256: string } };
 }, pins: WriterPins) {
   const { mode, output, rulesFile } = options;
   const identify = options.archive?.fingerprint ?? fingerprint;
@@ -653,7 +653,9 @@ export async function writeR7Candidate(options: {
     }
   }
   const predecessor = "predecessor" in mode ? mode.predecessor : undefined;
-  const baseline = "baseline" in mode ? parseBaseline(mode.baseline) : mode.predecessor.baseline;
+  const baseline = "standalone" in mode
+    ? { cut: "r7" as const, manifestSha256: "0".repeat(64), fileSha256: "0".repeat(64) }
+    : "baseline" in mode ? parseBaseline(mode.baseline) : mode.predecessor.baseline;
   if (predecessor && (resolve(output) === resolve(predecessor.file) || basename(output) === predecessor.name))
     throw new Error("R7 output must be separate from the pinned predecessor archive");
   if (options.archive?.cacheFile && resolve(output) === resolve(options.archive.cacheFile))

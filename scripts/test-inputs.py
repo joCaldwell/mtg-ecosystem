@@ -1,6 +1,5 @@
-"""Exercise frozen input import and cache recreation without the external corpus."""
+"""Exercise frozen input import, cache recreation, and lockfile archive lookup."""
 import hashlib
-import json
 import os
 from pathlib import Path
 import shutil
@@ -45,25 +44,13 @@ class InputStoreTests(unittest.TestCase):
         inputs.materialize([], cache)
         self.assertEqual((cache / self.name).read_bytes(), self.payload)
 
-class FixturePinsTests(unittest.TestCase):
-    def test_registered_compile_locations_and_content_match_store_pins(self):
-        pins = inputs.locked_inputs()
-        for manifest in inputs.FIXTURES.glob('compile-inputs-*.json'):
-            with self.subTest(manifest=manifest.name):
-                data = json.loads(manifest.read_bytes())
-                archive = data['archive']
-                pinned = pins[archive['file']]
-                self.assertEqual((pinned.sha256, pinned.size), (archive['sha256'], archive['bytes']))
-                for role in ('oracle', 'paperEvidence'):
-                    fixture = data[role]
-                    path = (manifest.parent / fixture['path']).resolve()
-                    pinned = pins[path.name]
-                    self.assertEqual(inputs.MATERIALIZED / path.name, path)
-                    self.assertEqual((pinned.sha256, pinned.size), (fixture['sha256'], fixture['bytes']))
-                self.assertNotIn('legacyArchive', data['r6'])
-                rules_path = (manifest.parent / data['r6']['rulesPath']).resolve()
-                self.assertEqual(inputs.MATERIALIZED / rules_path.name, rules_path)
-                self.assertEqual(pins[rules_path.name].sha256, data['rules']['sha256'])
+
+class LockfileArchiveTests(unittest.TestCase):
+    def test_lockfile_pins_unique_oracle_paper_rules_and_archive(self):
+        self.assertTrue(inputs.locked_by_prefix('oracle-source-', '.json'))
+        self.assertTrue(inputs.locked_by_prefix('paper-printing-evidence-', '.json'))
+        self.assertTrue(inputs.locked_by_prefix('ComprehensiveRules-', '.txt'))
+        self.assertTrue(inputs.current_archive_name().startswith('oracle-ast-'))
 
 
 if __name__ == '__main__':

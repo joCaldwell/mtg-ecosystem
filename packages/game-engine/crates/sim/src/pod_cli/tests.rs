@@ -1,5 +1,5 @@
 use super::*;
-use mtg_contracts::{JsonByteProof, accepted_archives, bulk_catalog::*, sha256};
+use mtg_contracts::{JsonByteProof, bulk_catalog::*, fixture_archive, sha256};
 use mtg_core::{DeckRole, DynamicDeckEntry, match_profile};
 use std::io::Cursor;
 
@@ -40,15 +40,15 @@ fn pod_artifact(commander: &str, lands: &[(&str, u32)]) -> (BulkArtifact, Vec<Dy
             }
         })
         .collect();
-    let (mid, idx) = (
-        &cat.definitions[0].provenance.archive_manifest_sha256,
+    let (am, ps, idx) = (
+        cat.definitions[0]
+            .provenance
+            .archive_manifest_sha256
+            .clone(),
+        cat.definitions[0].provenance.parser_sha256.clone(),
         BulkIndex { rows },
     );
-    let a = accepted_archives()
-        .unwrap()
-        .iter()
-        .find(|a| a.manifest_sha256 == *mid)
-        .unwrap();
+    let a = fixture_archive();
     let prov = BulkProvenance::detach(&mut cat);
     let (cp, ip) = (
         proof(&canonical(&cat).unwrap()),
@@ -59,12 +59,7 @@ fn pod_artifact(commander: &str, lands: &[(&str, u32)]) -> (BulkArtifact, Vec<Dy
         serde_json::to_string(&cp).unwrap(),
         serde_json::to_string(&ip).unwrap(),
     );
-    let (af, am, pr, ps) = (
-        &a.file_sha256,
-        &a.manifest_sha256,
-        &a.parser_revision,
-        &a.parser_source_sha256,
-    );
+    let (af, pr) = (&a.file_sha256, &a.parser_revision);
     let mraw = format!(
         r#"{{"format_version":{BULK_FORMAT_VERSION},"ir_version":{},"rules_edition":"{}","rules_sha256":"{}","producer_build_id":"{}","archive_sha256":"{af}","archive_manifest_sha256":"{am}","parser_revision":"{pr}","parser_source_sha256":"{ps}","catalog":{cps},"index":{ips},"provenance":{pps},"names":{pps},"catalog_digest":"{}","outcome_counts":{{"lowered_validated":{}}}}}"#,
         mtg_contracts::CURRENT_IR_VERSION,

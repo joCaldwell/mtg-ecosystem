@@ -19,7 +19,7 @@ fn foundations_rows() -> Seats<Vec<DynamicDeckEntry>> {
     DynamicMatchConfig::from_match_config(&cfg).decks
 }
 fn foundations_artifact() -> BulkArtifact {
-    use mtg_contracts::{JsonByteProof, accepted_archives, bulk_catalog::*, canonical};
+    use mtg_contracts::{JsonByteProof, bulk_catalog::*, canonical, fixture_archive};
     let mut cat = match_profile("commander-foundations-v1")
         .unwrap()
         .catalog()
@@ -38,12 +38,12 @@ fn foundations_artifact() -> BulkArtifact {
         );
         serde_json::from_str::<BulkIndexRow>(&raw).unwrap()
     }).collect();
-    let mid = &cat.definitions[0].provenance.archive_manifest_sha256;
-    let arch = accepted_archives()
-        .unwrap()
-        .iter()
-        .find(|a| a.manifest_sha256 == *mid)
-        .unwrap();
+    let am = cat.definitions[0]
+        .provenance
+        .archive_manifest_sha256
+        .clone();
+    let ps = cat.definitions[0].provenance.parser_sha256.clone();
+    let arch = fixture_archive();
     let prov = BulkProvenance::detach(&mut cat);
     let (cb, idx) = (canonical(&cat).unwrap(), BulkIndex { rows });
     let (ib, prod) = (canonical(&idx).unwrap(), "b".repeat(64));
@@ -53,12 +53,7 @@ fn foundations_artifact() -> BulkArtifact {
         serde_json::to_string(&cp).unwrap(),
         serde_json::to_string(&ip).unwrap(),
     );
-    let (af, am, pr, ps) = (
-        &arch.file_sha256,
-        &arch.manifest_sha256,
-        &arch.parser_revision,
-        &arch.parser_source_sha256,
-    );
+    let (af, pr) = (&arch.file_sha256, &arch.parser_revision);
     let mraw = format!(
         r#"{{"format_version":{BULK_FORMAT_VERSION},"ir_version":{CURRENT_IR_VERSION},"rules_edition":"{RULES_EDITION}","rules_sha256":"{RULES_SHA256}","producer_build_id":"{prod}","archive_sha256":"{af}","archive_manifest_sha256":"{am}","parser_revision":"{pr}","parser_source_sha256":"{ps}","catalog":{cps},"index":{ips},"provenance":{pps},"names":{pps},"catalog_digest":"{}","outcome_counts":{{"lowered_validated":{}}}}}"#,
         cp.sha256,

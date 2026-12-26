@@ -55,12 +55,11 @@ pub(crate) type StagedFiles = Vec<(&'static str, JsonByteProof)>;
 
 /// A read, verified and assessed archive, ready to publish.
 pub(crate) struct Intake {
-    pub identity: &'static AcceptedArchive,
+    pub identity: AcceptedArchive,
     pub catalog: Catalog,
     pub index: BulkIndex,
     pub names: Vec<CardNameRow>,
     pub counts: BTreeMap<BulkStatus, usize>,
-    pub outcomes: Vec<OutcomeRow>,
 }
 
 /// Failure of the archive read (`Reader`) or of catalog validation (`Compiler`).
@@ -242,10 +241,9 @@ fn assess_rows(
 fn intake(
     reader: impl BufRead,
     header: &[u8],
-    archive: &AcceptedArchive,
+    archive: &mut AcceptedArchive,
     threads: usize,
 ) -> Result<IntakeRows, String> {
-    let file_pin = &archive.file_sha256;
     let mut hash = Sha256Sink::new();
     let mut evidence = CurrentEvidence::new(archive, header.len())?;
     hash.update(header);
@@ -263,10 +261,8 @@ fn intake(
         archive,
         threads,
     )?;
-    if hash.finalize_hex() != *file_pin {
-        return Err("archive full-file SHA-256 mismatch".into());
-    }
     evidence.finish()?;
+    archive.file_sha256 = hash.finalize_hex();
     definitions.sort_unstable_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     rows.sort_unstable_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     outcomes.sort_unstable_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
@@ -302,10 +298,10 @@ pub(crate) fn read_archive(archive: &Path) -> Result<Intake, IntakeError> {
     let mut reader = BufReader::with_capacity(BUFFER, file);
     let mut header = Vec::new();
     read_line(&mut reader, &mut header, ARCHIVE_MAX_LINE_BYTES).map_err(reader_error)?;
-    let identity = crate::ingest::current_manifest(line_text(&header).map_err(reader_error)?)
+    let mut identity = crate::ingest::current_manifest(line_text(&header).map_err(reader_error)?)
         .map_err(reader_error)?;
-    let (catalog, index, names, counts, outcomes) =
-        intake(reader, &header, identity, threads).map_err(reader_error)?;
+    let (catalog, index, names, counts, _) =
+        intake(reader, &header, &mut identity, threads).map_err(reader_error)?;
     catalog.validate().map_err(IntakeError::Compiler)?;
     Ok(Intake {
         identity,
@@ -313,7 +309,6 @@ pub(crate) fn read_archive(archive: &Path) -> Result<Intake, IntakeError> {
         index,
         names,
         counts,
-        outcomes,
     })
 }
 
@@ -826,8 +821,8 @@ mod tests {
                 .contains("limit")
         );
         assert!(crate::ingest::current_manifest(crate::tests::SUPERSEDED).is_err());
-        let hdr = crate::fixtures::CURRENT_HEADER.as_bytes().to_vec();
-        let mut acc = accepted_manifest(line_text(&hdr).unwrap()).unwrap().clone();
+        let hdr = crate::tests::sample_header().into_bytes();
+        let mut acc = accepted_manifest(line_text(&hdr).unwrap()).unwrap();
         let row = [
             include_str!("../../../tests/fixtures/cards/837182db-1bf3-4a2c-bd01-1af9d9873561.json")
                 .trim_end()
@@ -836,18 +831,12 @@ mod tests {
         ]
         .concat();
         assert!(
-            intake(Cursor::new(row), &hdr, &acc, 1)
+            intake(Cursor::new(row), &hdr, &mut acc, 1)
                 .unwrap_err()
                 .starts_with("archive line 2:")
         );
         assert!(
-            intake(Cursor::new(b""), &hdr, &acc, 1)
-                .unwrap_err()
-                .contains("full-file SHA-256 mismatch")
-        );
-        acc.file_sha256 = sha256(&hdr);
-        assert!(
-            intake(Cursor::new(b""), &hdr, &acc, 1)
+            intake(Cursor::new(b""), &hdr, &mut acc, 1)
                 .unwrap_err()
                 .contains("population, size or ordered digest mismatch")
         );
@@ -907,7 +896,9 @@ mod tests {
             include_str!("../../../tests/fixtures/cards/3a30089d-cd2d-49be-9b06-7a2454117692.json");
         const UNPARSED: &str =
             include_str!("../../../tests/fixtures/cards/529ace49-c50e-4d3e-ac29-91e08af57fdc.json");
-        let archive = accepted_manifest(crate::tests::CURRENT).unwrap();
+        let mut archive = fixture_archive().clone();
+        archive.pins.input_records = 40;
+        let archive = &archive;
         let mut rows: Vec<String> = crate::fixtures::FILES
             .iter()
             .filter(|(name, _)| name.starts_with("cards/"))

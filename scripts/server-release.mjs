@@ -61,8 +61,9 @@ const AST_GENERATOR_PATHS = [
   'scripts/generate-rust-ast.ts', 'scripts/generate-rust-step-visitor.ts', 'scripts/generate-rust-field-inventory.ts',
 ];
 const CATALOG_INPUT_PATHS = [
-  'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml',
+  'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'inputs.lock.json',
   'packages/game-engine/crates', 'packages/game-engine/tests/fixtures',
+  'packages/oracle-parser/src', 'scripts/archive-parser.ts', 'scripts/archive-r7.ts',
   ...AST_GENERATOR_PATHS,
 ];
 const ENGINE_INPUT_PATHS = [
@@ -563,7 +564,7 @@ async function buildIn(commit, out, { unpackTo, logFile } = {}) {
   await timed('build_catalog', async () => {
     const cacheDir = join(BUILD_ROOT, 'catalog-cache', catalogKey);
     if (!existsSync(join(cacheDir, 'manifest.json'))) {
-      const archive = await textAsync('python3', ['-B', 'scripts/inputs.py', 'current-archive'], { cwd: source });
+      const archive = await textAsync('python3', ['-B', 'scripts/inputs.py', 'ensure-archive'], { cwd: source });
       // Staging lives outside the cache, so a failed compile leaves nothing there.
       const staging = join(BUILD_ROOT, 'catalog-staging');
       rmSync(staging, { recursive: true, force: true });

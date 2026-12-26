@@ -1,8 +1,8 @@
 //! Unit tests moved from `mtg-contracts` and `mtg-view` so those libraries
 //! compile once (`[lib] test = false`) while their tests build at opt-level 0.
 use mtg_contracts::{
-    Catalog, accepted_archives, accepted_manifest, accepted_provenance, bulk_catalog::*, canonical,
-    sha256, strict_read, validate_header,
+    Catalog, RULES_EDITION, RULES_SHA256, accepted_manifest, accepted_provenance, bulk_catalog::*,
+    canonical, sha256,
 };
 use std::sync::Arc;
 
@@ -19,34 +19,54 @@ mod strict_io_tests;
 mod kir_tests;
 
 #[test]
-fn r7_header_pins_its_d0_baseline_and_carries_no_binder_summary() {
-    let r7 = accepted_archives().unwrap().first().unwrap();
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures")
-        .join(&r7.manifest_file);
-    let header = std::fs::read_to_string(path).unwrap();
-    assert_eq!(accepted_manifest(&header).unwrap(), r7);
+fn r7_header_validates_schema_and_rejects_legacy_fields() {
+    let valid = serde_json::json!({
+        "recordType": "manifest",
+        "artifactKind": "oracle-ast-archive",
+        "schemaVersion": 5,
+        "executable": false,
+        "corpus": { "sha256": "1".repeat(64), "bytes": 1, "canonicalRecordsSha256": "2".repeat(64), "snapshotFile": "o.json" },
+        "paperEvidence": { "sha256": "3".repeat(64), "bytes": 1, "snapshotFile": "p.json" },
+        "parser": { "sourceSha256": "4".repeat(64) },
+        "rules": { "edition": RULES_EDITION, "url": "https://example.invalid/rules", "sha256": RULES_SHA256 },
+        "scope": "paper-printing-evidence-non-silver-non-acorn-v2",
+        "inputRecords": 1,
+        "excluded": {},
+        "cardsChecked": 1,
+        "cardsOk": 1,
+        "linesChecked": 1,
+        "linesOk": 1,
+        "cut": "r7",
+        "printed": {
+            "schemaVersion": 1,
+            "schemaSha256": "5".repeat(64),
+            "vocabularySha256": "6".repeat(64),
+            "generatorSha256": "7".repeat(64),
+            "recordsSha256": "8".repeat(64)
+        },
+        "nameCatalog": { "sha256": "9".repeat(64), "names": 1 },
+        "printedSummary": {}
+    });
+    let header = valid.to_string();
+    let parsed = accepted_manifest(&header).unwrap();
     assert!(accepted_provenance(
-        &r7.manifest_sha256,
-        &r7.parser_source_sha256
+        &parsed.manifest_sha256,
+        &parsed.parser_source_sha256
     ));
-    assert!(!accepted_provenance(&r7.manifest_sha256, &"0".repeat(64)));
-    assert!(accepted_manifest(&format!("{header}\n")).is_err());
+    assert!(!accepted_provenance(&parsed.manifest_sha256, "not-a-hash"));
+    assert!(accepted_manifest(&format!("{header}\n\n")).is_err());
 
-    let m: serde_json::Value = strict_read(&header).unwrap();
-    assert!(validate_header(&m, r7).is_ok());
-    let bad_edits: [fn(&mut serde_json::Value); 6] = [
-        |m| m["baseline"]["manifestSha256"] = "0".repeat(64).into(),
-        |m| m["baseline"]["fileSha256"] = "0".repeat(64).into(),
-        |m| m["baseline"]["cut"] = "unknown".into(),
+    let bad_edits: [fn(&mut serde_json::Value); 5] = [
         |m| m["cut"] = "unknown".into(),
+        |m| m["schemaVersion"] = 3.into(),
+        |m| m["rules"]["edition"] = "2020-01-01".into(),
         |m| m["legacy"] = serde_json::json!({}),
         |m| m["bindingSummary"] = serde_json::json!({}),
     ];
     for edit in bad_edits {
-        let mut bad = m.clone();
+        let mut bad = valid.clone();
         edit(&mut bad);
-        assert!(validate_header(&bad, r7).is_err());
+        assert!(accepted_manifest(&bad.to_string()).is_err());
     }
 }
 

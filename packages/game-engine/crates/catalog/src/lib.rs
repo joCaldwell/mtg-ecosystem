@@ -2,8 +2,7 @@
 //!
 //! Owns the single implementation of every catalog command; `mtg-sim catalog`
 //! delegates directly to [`run`]. Commands that need the engine build identity
-//! (`build-ir`, `identity`, `compile`) require either `mtg-sim catalog` or
-//! `mtg-catalog --features build-id`.
+//! (`build-ir`) require either `mtg-sim catalog` or `mtg-catalog --features build-id`.
 // Doctests belong to mtg-core alone; rustdoc's collection pass skips this crate.
 #![cfg(not(doctest))]
 
@@ -16,20 +15,34 @@ use std::path::{Path, PathBuf};
 pub const USAGE: &str = "usage: mtg-catalog COMMAND
   coverage ARCHIVE [--out DIR] [--only-oracle-ids FILE | --only-deck-snapshot FILE]
   build-ir ARCHIVE --out NEW_DIR                     (requires build-id feature or mtg-sim catalog)
-  identity --inputs FROZEN_MANIFEST --cache DIR      (requires build-id feature or mtg-sim catalog)
-  compile --inputs FROZEN_MANIFEST --cache DIR --out NEW_DIR [--fresh-reader ROOT | --reader-if-missing ROOT]
   stages [PARENT]
   stages --remove STAGE
   build MANIFEST [--write]
-  build --promotion MANIFEST
-  extract [--promotion] ARCHIVE PROVENANCE EXACT_NAME_OR_ORACLE_ID...
-  verify [--promotion] ARCHIVE PROVENANCE
   try [--archive ARCHIVE] [--names-file FILE] [--oracle-ids FILE] [--blockers] [--all-legalities] [--limit N | --all] [NAME_OR_ID...]
   inspect [--archive ARCHIVE] [--catalog | --compact] NAME_OR_ID... | inspect --schema";
 
-/// Default current archive path from the pinned header and input store.
+/// Default current archive path from `inputs.lock.json` and the local input store.
 pub(crate) fn default_archive() -> Result<PathBuf, String> {
-    let accepted = mtg_contracts::accepted_manifest(mtg_compiler::fixtures::CURRENT_HEADER)?;
+    let lock_path = [
+        PathBuf::from("inputs.lock.json"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../inputs.lock.json"),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())
+    .ok_or("cannot locate inputs.lock.json; pass --archive PATH")?;
+    let raw =
+        std::fs::read_to_string(&lock_path).map_err(|e| format!("{}: {e}", lock_path.display()))?;
+    let lock: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| format!("{}: {e}", lock_path.display()))?;
+    let sha = lock["inputs"]
+        .as_object()
+        .and_then(|inputs| {
+            inputs
+                .iter()
+                .find(|(name, _)| name.starts_with("oracle-ast-") && name.ends_with(".jsonl"))
+                .and_then(|(_, entry)| entry["sha256"].as_str())
+        })
+        .ok_or("no oracle-ast-*.jsonl entry in inputs.lock.json; pass --archive PATH")?;
     let store = match std::env::var_os("MTG_INPUT_STORE") {
         Some(dir) if !dir.is_empty() => PathBuf::from(dir),
         _ => {
@@ -38,11 +51,10 @@ pub(crate) fn default_archive() -> Result<PathBuf, String> {
             PathBuf::from(home).join(".local/share/mtg-ecosystem/inputs")
         }
     };
-    let path = store.join("sha256").join(&accepted.file_sha256);
+    let path = store.join("sha256").join(sha);
     if !path.is_file() {
         return Err(format!(
-            "pinned archive {} is missing from {}; pass --archive PATH or run scripts/inputs.py import",
-            accepted.file_sha256,
+            "pinned archive {sha} is missing from {}; pass --archive PATH or run scripts/inputs.py import",
             path.parent().unwrap_or(&store).display()
         ));
     }
@@ -55,59 +67,6 @@ fn require_build_id<'a>(build_id: Option<&'a str>, command: &str) -> Result<&'a 
             "`{command}` requires engine build identity; use `mtg-sim catalog {command}` or build `mtg-catalog --features build-id`"
         )
     })
-}
-
-/// `identity|compile`: exact named options, each once. Usage errors exit 2;
-/// located compile failures print `KIND: REASON` and exit 1.
-fn frozen_compile(build_id: &str, args: &[String]) -> ! {
-    let compile = args[0] == "compile";
-    let names: &[&str] = if compile {
-        &["--inputs", "--cache", "--out"]
-    } else {
-        &["--inputs", "--cache"]
-    };
-    let mut options = std::collections::BTreeMap::new();
-    let parsed = args[1..].chunks(2).all(|pair| {
-        matches!(pair, [name, value] if (names.contains(&name.as_str())
-            || compile && matches!(name.as_str(), "--fresh-reader" | "--reader-if-missing"))
-            && options.insert(name.as_str(), Path::new(value)).is_none())
-    }) && names.iter().all(|name| options.contains_key(name));
-    use mtg_compiler::compile::ReaderMode;
-    let reader = match (
-        options.get("--fresh-reader"),
-        options.get("--reader-if-missing"),
-    ) {
-        (Some(root), None) => Some(ReaderMode::Fresh(root)),
-        (None, Some(root)) => Some(ReaderMode::Auto(root)),
-        (None, None) => Some(ReaderMode::Cached),
-        (Some(_), Some(_)) => None,
-    };
-    let Some(reader) = reader.filter(|_| parsed) else {
-        eprintln!("{USAGE}");
-        std::process::exit(2);
-    };
-    let (inputs, cache) = (options["--inputs"], options["--cache"]);
-    let result = if compile {
-        mtg_compiler::compile::compile_with_reader(
-            inputs,
-            cache,
-            options["--out"],
-            build_id,
-            reader,
-        )
-        .map(|report| canonical(&report))
-    } else {
-        mtg_compiler::compile::identity(inputs, cache, build_id).map(|report| canonical(&report))
-    };
-    match result {
-        Ok(Ok(report)) => {
-            println!("{report}");
-            std::process::exit(0)
-        }
-        Ok(Err(error)) => eprintln!("compiler: {error}"),
-        Err(error) => eprintln!("{error}"),
-    }
-    std::process::exit(1)
 }
 
 fn json_command(
@@ -150,9 +109,6 @@ fn json_command(
         },
         Some("build") if matches!(args.len(), 2 | 3) => {
             let result = match &args[1..] {
-                [flag, path] if flag == "--promotion" => {
-                    mtg_compiler::generate_promotion_catalog(Path::new(path))
-                }
                 [path] => mtg_compiler::generate_catalog(Path::new(path), false),
                 [path, flag] if flag == "--write" => {
                     mtg_compiler::generate_catalog(Path::new(path), true)
@@ -168,28 +124,6 @@ fn json_command(
                 }
             }
         }
-        Some("verify" | "extract") => {
-            let (promotion, operands) = match &args[1..] {
-                [flag, rest @ ..] if flag == "--promotion" => (true, rest),
-                rest => (false, rest),
-            };
-            match (args[0].as_str(), operands) {
-                ("verify", [archive, provenance]) => mtg_compiler::catalog::verify_fixture_archive(
-                    Path::new(archive),
-                    Path::new(provenance),
-                    promotion,
-                )?,
-                ("extract", [archive, provenance, selectors @ ..]) if !selectors.is_empty() => {
-                    mtg_compiler::catalog::extract_fixture_records(
-                        Path::new(archive),
-                        Path::new(provenance),
-                        selectors,
-                        promotion,
-                    )?
-                }
-                _ => return Err(USAGE.into()),
-            }
-        }
         _ => return Err(USAGE.into()),
     })
 }
@@ -200,10 +134,6 @@ pub fn run(build_id: Option<&str>, args: &[String]) -> Result<(), Box<dyn std::e
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
             Ok(())
-        }
-        Some(cmd @ ("identity" | "compile")) => {
-            let build_id = require_build_id(build_id, cmd)?;
-            frozen_compile(build_id, args)
         }
         Some("try") => query::cmd_try(&args[1..]),
         Some("inspect") => query::cmd_inspect(&args[1..]),
