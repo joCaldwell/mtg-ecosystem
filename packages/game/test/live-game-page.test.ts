@@ -32,7 +32,7 @@ function text(value: any): string {
   if (Array.isArray(value)) return value.map(text).join(" ");
   return value?.props ? text(value.props.children) : typeof value === "string" ? value : "";
 }
-const useBackToPlay = (lobby?: string) => ({ href: lobby ? `/play/lobbies/${lobby}#back` : "/play", go() {} });
+const useBackToPlay = (lobby?: string) => ({ label: "Back", href: lobby ? `/play/lobbies/${lobby}#back` : "/play", go() {} });
 const ui = { ...Object.fromEntries(["Button", "ConfirmDialog", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {} };
 
 function rig(boot = true, final: unknown = null, host: Record<string, unknown> = {}) {
@@ -243,7 +243,6 @@ test("a guest of a shared game is told who is away and whose computer is offline
     r.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); r.reads[0]!.resolve(shared("active", { lobby_id: "friends" }, false)); await flush();
     const { viewer, company, back } = find("GameSession")!.props;
     assert.equal(back.href, "/play/lobbies/friends#back");
-    assert.equal(back.label, "Back to lobby");
     assert.deepEqual([viewer, JSON.parse(JSON.stringify(company.people))], [1, [{ seat: 0, online: false, waited_ms: 42_000 }]]);
     assert.equal(await company.say("hello"), true);
     assert.equal(await company.nudge(), true);

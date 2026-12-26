@@ -453,7 +453,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const finalBack = practice && leavePractice
     ? { label: "Back to replay", go: leavePractice, practice: true, replayBack: !endable ? returnToReplay : undefined,
         holdDecisionToken: practice.decision_token }
-    : { label: game?.lobby_id ? "Back to lobby" : "Back to Play", ...backToPlay,
+    : { ...backToPlay,
         ...(onRecap && !denied && !practice ? { recap } : {}), playtest, report, match,
         ...(canBranch ? { playFromHere, playFromHereBusy: branching } : {}) };
   const loadReplay = useMemo(() => {
