@@ -28,7 +28,6 @@ import {
   nativeEnvironment,
   nativeLock,
   onCancelSignal,
-  ordinaryHarnesses,
   pinnedRust,
   sourceIdentity,
   testThreads,
@@ -189,6 +188,19 @@ export function resolveMergeBase(root: string, explicitBase?: string | null): st
     throw new Error(`Base ref not found: ${explicitBase}`);
   }
   return gitOut(root, "merge-base", "HEAD", "refs/remotes/origin/main");
+}
+
+function changedPathsFromBase(root: string, baseCommit: string | null): string[] | null {
+  if (!baseCommit) return null;
+  const committed = spawnSync("git", ["--no-optional-locks", "diff", "--name-only", "--no-renames", "-z", baseCommit, "HEAD"], {
+    cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
+  });
+  const status = spawnSync("git", ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"], {
+    cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
+  });
+  if (committed.status !== 0 || status.status !== 0) return null;
+  const files = [...committed.stdout.split("\0"), ...status.stdout.split("\0").map(e => e.slice(3))].filter(Boolean);
+  return [...new Set(files)].sort();
 }
 
 function endCacheDir(env: NodeJS.ProcessEnv): string {
@@ -621,7 +633,7 @@ export async function runEngineEnd(
   const noRegen = opts.noRegen || Boolean(extra.fromGate);
   const branch = gitOut(root, "branch", "--show-current") || "(detached)";
   const baseCommit = resolveMergeBase(root, opts.base);
-  const changed = baseCommit ? changedPaths(root) : null;
+  const changed = opts.base ? changedPathsFromBase(root, baseCommit) : (baseCommit ? changedPaths(root) : null);
   const touches = (area: readonly string[]) => changed === null || changed.some(f => within(f, area));
 
   const rustChanged = touches(RUST_AREA);
@@ -870,8 +882,16 @@ export async function runEngineEnd(
     }
 
     // 4. Client typecheck + SDK qualification ONLY when wire or TS/client changed.
+    // Run client-typecheck first so fresh worktrees auto-install missing locked node_modules
+    // and build the SDK before sdk-qualification verifies it.
     if (clientChanged) {
       stage1Tasks.push((async () => {
+        const ct = await runStep(
+          "client-typecheck", process.execPath, ["scripts/check-client-typecheck.ts", "--all"],
+          "sh scripts/engine-env.sh node scripts/check-client-typecheck.ts --all",
+          { cwd: root, env, logDir },
+        );
+        steps.push(ct);
         if (wireChanged || touches(["packages/game", "packages/multiverse"])) {
           const sdkq = await runStep(
             "sdk-qualification", process.execPath, ["packages/game/scripts/check-sdk-qualification.mjs"],
@@ -880,12 +900,6 @@ export async function runEngineEnd(
           );
           steps.push(sdkq);
         }
-        const ct = await runStep(
-          "client-typecheck", process.execPath, ["scripts/check-client-typecheck.ts", "--all"],
-          "sh scripts/engine-env.sh node scripts/check-client-typecheck.ts --all",
-          { cwd: root, env, logDir },
-        );
-        steps.push(ct);
       })());
     } else {
       steps.push({ label: "client-typecheck", status: "skip", code: 0, secs: 0, rerun: "sh scripts/engine-env.sh node scripts/check-client-typecheck.ts --all", logFile: null, firstErrors: [], reason: "wire and client TS unchanged" });
@@ -910,7 +924,7 @@ export async function runEngineEnd(
 
     const anyFailed = steps.some(s => s.status === "fail");
     exitCode = anyFailed ? 1 : 0;
-    if (!anyFailed) {
+    if (!anyFailed && !opts.base) {
       const postKey = endPassCacheKey(root, env);
       if (postKey) writeEndPassCache(env, postKey, (performance.now() - started) / 1000);
     }
@@ -1074,7 +1088,6 @@ export async function runEngineBatch(argv: string[], root: string): Promise<numb
       { label: "generated-ast", command: "python3", args: ["-B", "scripts/check-cached.py", "generated-ast"], rerun: "node scripts/generate-rust-ast.ts --check" },
       { label: "generated-step-visitor", command: "node", args: ["scripts/generate-rust-step-visitor.ts", "--check"], rerun: "node scripts/generate-rust-step-visitor.ts --check" },
       { label: "generated-field-inventory", command: "node", args: ["scripts/generate-rust-field-inventory.ts", "--check"], rerun: "node scripts/generate-rust-field-inventory.ts --check" },
-      { label: "sdk-qualification", command: "node", args: ["packages/game/scripts/check-sdk-qualification.mjs"], rerun: "node packages/game/scripts/check-sdk-qualification.mjs" },
       { label: "parser-typecheck", command: "python3", args: ["-B", "scripts/check-cached.py", "parser-typecheck"], rerun: "sh scripts/engine-env.sh python3 -B scripts/check-cached.py parser-typecheck" },
       { label: "archive-parser", command: "node", args: ["--test", "packages/oracle-parser/test/engine-archive-agreement.test.ts"], rerun: "node --test packages/oracle-parser/test/engine-archive-agreement.test.ts" },
       ...engineCheckPlans.tooling.phases
@@ -1193,7 +1206,7 @@ export async function runEngineBatch(argv: string[], root: string): Promise<numb
       }
     };
 
-    // 3. All 4 client typechecks + review-diff.
+    // 3. All 4 client typechecks (auto-installing missing node_modules first), sdk-qualification, and review-diff.
     const runClientAndDiffLane = async () => {
       const ct = await runStep(
         "client-typecheck", process.execPath, ["scripts/check-client-typecheck.ts", "--all"],
@@ -1201,6 +1214,12 @@ export async function runEngineBatch(argv: string[], root: string): Promise<numb
         { cwd: root, env, logDir },
       );
       steps.push(ct);
+      const sdkq = await runStep(
+        "sdk-qualification", process.execPath, ["packages/game/scripts/check-sdk-qualification.mjs"],
+        "sh scripts/engine-env.sh node packages/game/scripts/check-sdk-qualification.mjs",
+        { cwd: root, env, logDir },
+      );
+      steps.push(sdkq);
       if (buildOk) {
         const rd = await runStep(
           "review-diff", "python3", ["-B", "scripts/review_diff.py", "--built"],
