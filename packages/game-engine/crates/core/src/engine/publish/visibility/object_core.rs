@@ -5,6 +5,7 @@ use crate::query::production::{mana_text, may_change_itself};
 pub(super) type ObjectCores = std::cell::RefCell<Arc<BTreeMap<ObjectId, Arc<ObjectCore>>>>;
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct GrantedRow {
+    pub(super) limited: Option<(bool, bool)>,
     pub(super) kind: mtg_view::GrantedAbilityKind,
     pub(super) text: Option<String>,
     pub(super) grantor_oracle_id: Option<String>,
@@ -582,9 +583,26 @@ fn object_core(
             .granted_abilities(object.id, static_sources)?
             .into_iter()
             .filter_map(|(grant, ability)| {
-                Some((grant, effects::display::granted_ability_meta(ability)?))
+                let limit = match ability {
+                    ability_layers::GrantedRef::Activated(a) => a.limit(),
+                    ability_layers::GrantedRef::Mana(a) => a.limit,
+                    _ => None,
+                };
+                Some((
+                    grant,
+                    limit,
+                    effects::display::granted_ability_meta(ability)?,
+                ))
             })
-            .map(|(grant, (kind, mana_reads_pt, mana_tap_trigger))| {
+            .map(|(grant, limit, (kind, mana_reads_pt, mana_tap_trigger))| {
+                let limited = if let Some(limit) = limit
+                    && object.present_on_battlefield()
+                {
+                    let first = txn.first_granted_use(object.id, grant)?;
+                    visible_limit(txn, first, limit)
+                } else {
+                    None
+                };
                 let own = ability_layers::grant_source(txn, grant) == Some(object.id);
                 let (grantor_oracle_id, grantor_face) = match grant {
                     GrantedAbilityId::Static { grantor, .. } => {
@@ -637,9 +655,10 @@ fn object_core(
                             .unwrap_or((None, mtg_view::ViewCardFace::Front)),
                     },
                 };
-                (
+                Ok::<_, String>((
                     grant,
                     GrantedRow {
+                        limited,
                         kind,
                         text: txn.granted_line(grant, None, own),
                         grantor_oracle_id,
@@ -647,9 +666,9 @@ fn object_core(
                         mana_reads_pt,
                         mana_tap_trigger,
                     },
-                )
+                ))
             })
-            .collect(),
+            .collect::<Result<_, _>>()?,
         statics: if printed_active {
             static_rows::project(txn, object, definition)?
         } else {
@@ -669,6 +688,17 @@ fn object_core(
             .into(),
         marks: marks::effective(txn, object, static_sources)?,
     })
+}
+
+/// CR 602.5b, 702.177a: show permanent limits and spent turn limits.
+fn visible_limit(
+    txn: &RulesTxn,
+    first: stack_costs::ActivationUse,
+    limit: Limit,
+) -> Option<(bool, bool)> {
+    let used = txn.activation_use_count(first) >= limit.uses();
+    let once = limit == Limit::Once {};
+    (once || used).then_some((once, used))
 }
 
 /// CR 602.5b: the object's abilities that can be used only once while it is
@@ -694,7 +724,7 @@ fn limited_abilities(
     let mut rows = vec![];
     for ability in activated.chain(copied).chain(mana) {
         let first = match ability {
-            Id::Mode { .. } => continue,
+            Id::Mode { .. } | Id::Granted { .. } => continue,
             Id::Mana { index } => {
                 let slot = mana_permanents::ManaSlot::Printed(index);
                 txn.first_mana_use(object.id, slot)?
@@ -719,12 +749,12 @@ fn limited_abilities(
                 }
             }
         };
-        let limit = txn.activation_limit(&first);
-        let used = limit.is_some_and(|limit| txn.activation_use_count(first) >= limit.uses());
-        let once = limit == Some(Limit::Once {});
-        if !once && !used {
+        let Some((once, used)) = txn
+            .activation_limit(&first)
+            .and_then(|limit| visible_limit(txn, first, limit))
+        else {
             continue;
-        }
+        };
         let text = (txn.face_definition(first.key)?.source_labels.as_ref()).and_then(|labels| {
             let block = match first.ability {
                 stack_costs::UsedAbility::Mana { index } => labels.mana.get(index as usize),

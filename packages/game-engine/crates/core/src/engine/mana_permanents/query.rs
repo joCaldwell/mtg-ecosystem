@@ -322,18 +322,14 @@ fn first_mana_use(
     source: ObjectId,
     slot: ManaSlot,
 ) -> Result<stack_costs::ActivationUse, String> {
-    let (key, ability) = match slot {
-        ManaSlot::Granted(grant) => {
-            let (key, grant) = ability_layers::grant_origin(txn, grant)?;
-            (key, stack_costs::UsedAbility::Given { grant })
-        }
-        ManaSlot::Printed(index) => {
-            let (key, index) = txn
-                .copiable_values(copiable_identity::CopiableView::Live(source))?
-                .origin(copiable_identity::AbilityList::Mana, index)?;
-            (key, stack_costs::UsedAbility::Mana { index })
-        }
+    let index = match slot {
+        ManaSlot::Granted(grant) => return txn.first_granted_use(source, grant),
+        ManaSlot::Printed(index) => index,
     };
+    let (key, index) = txn
+        .copiable_values(copiable_identity::CopiableView::Live(source))?
+        .origin(copiable_identity::AbilityList::Mana, index)?;
+    let ability = stack_costs::UsedAbility::Mana { index };
     Ok(stack_costs::ActivationUse {
         source,
         key,

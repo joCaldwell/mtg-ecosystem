@@ -611,7 +611,25 @@ impl SampleBuildWork {
             for used in row.limited_abilities.iter().filter(|a| a.used) {
                 let object = *(self.mapping.get(&row.handle.0))
                     .ok_or_else(|| invariant("object with a used ability"))?;
-                stack_costs::install_use(&mut self.game, object, used.ability)
+                let grant = match used.ability {
+                    mtg_view::LimitedAbilityId::Granted { index } => {
+                        let offered = row
+                            .granted_abilities
+                            .get(index as usize)
+                            .ok_or_else(|| invariant("unlisted grant"))?;
+                        Some(offered.id.clone().try_map_handles(
+                            |handle| {
+                                self.mapping
+                                    .get(&handle.0)
+                                    .copied()
+                                    .ok_or_else(|| invariant("missing grantor"))
+                            },
+                            |_| Err(invariant("sample root effect grant")),
+                        )?)
+                    }
+                    _ => None,
+                };
+                stack_costs::install_use(&mut self.game, object, used.ability, grant)
                     .map_err(invariant)?;
             }
         }
@@ -673,7 +691,8 @@ impl RootHandleMap {
             // in the sampled namespace. Compare in the captured namespace.
             let mut grants = std::mem::take(&mut object.granted_abilities)
                 .into_iter()
-                .map(|mut offered| {
+                .enumerate()
+                .map(|(index, mut offered)| {
                     let grant = (offered.id.clone()).try_map_handles(
                         |handle| game.resolve_handle(viewer, &handle).map_err(invariant),
                         // A captured root has no resolved effect (`capture`).
@@ -681,13 +700,28 @@ impl RootHandleMap {
                     )?;
                     offered.id =
                         (offered.id.clone()).try_map_handles(|handle| rename(&handle), Ok)?;
-                    Ok((grant, offered))
+                    Ok((grant, offered, index))
                 })
                 .collect::<Result<Vec<_>, SearchRejection>>()?;
-            ability_layers::order_grant_offers(game, &mut grants, |(grant, offered)| {
+            ability_layers::order_grant_offers(game, &mut grants, |(grant, offered, _)| {
                 Some((*grant, offered.id.grantor().cloned()))
             });
-            object.granted_abilities = grants.into_iter().map(|(_, offered)| offered).collect();
+            for row in &mut object.limited_abilities {
+                if let mtg_view::LimitedAbilityId::Granted { index } = &mut row.ability {
+                    *index = grants
+                        .iter()
+                        .position(|(_, _, old)| *old == *index as usize)
+                        .ok_or_else(|| invariant("missing limited grant"))?
+                        as u32;
+                }
+            }
+            object
+                .limited_abilities
+                .sort_by_key(|row| match row.ability {
+                    mtg_view::LimitedAbilityId::Granted { index } => Some(index),
+                    _ => None,
+                });
+            object.granted_abilities = grants.into_iter().map(|(_, offered, _)| offered).collect();
         }
         for player in &mut renamed.view.players {
             for handle in player.graveyard.iter_mut().chain(&mut player.exile) {

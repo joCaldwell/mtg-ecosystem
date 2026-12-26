@@ -7403,6 +7403,27 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 602.5c: the index in this viewer's list of granted abilities.",
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "granted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "The index of `ManaAbilityIdentity::Printed`.",
           "properties": {
             "index": {

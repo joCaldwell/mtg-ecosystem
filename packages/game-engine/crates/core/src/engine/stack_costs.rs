@@ -133,6 +133,21 @@ impl RulesTxn {
         activation_restriction_allows(self, player, source, ability, restriction)
     }
 
+    /// CR 602.5c: the first use of this grant, tied to its text and lender.
+    pub(super) fn first_granted_use(
+        &self,
+        source: ObjectId,
+        grant: ability_layers::GrantKey,
+    ) -> Result<ActivationUse, String> {
+        let (key, grant) = ability_layers::grant_origin(self, grant)?;
+        Ok(ActivationUse {
+            source,
+            key,
+            ability: UsedAbility::Given { grant },
+            nth: 0,
+        })
+    }
+
     /// CR 602.5b: how often the ability of the use `first` was activated
     /// while its limit counts.
     pub(super) fn activation_use_count(&self, first: ActivationUse) -> u32 {
@@ -422,9 +437,15 @@ pub(super) fn install_use(
     txn: &mut RulesTxn,
     source: ObjectId,
     ability: mtg_view::LimitedAbilityId,
+    grant: Option<ability_layers::GrantKey>,
 ) -> Result<(), String> {
     use mtg_view::LimitedAbilityId;
     let named = match ability {
+        LimitedAbilityId::Granted { .. } => {
+            let first = txn.first_granted_use(source, grant.ok_or("unlisted grant")?)?;
+            txn.rules_mut().activation_uses.insert(first);
+            return Ok(());
+        }
         LimitedAbilityId::Mana { index } => {
             let first = txn.first_mana_use(source, mana_permanents::ManaSlot::Printed(index))?;
             let uses = txn.activation_limit(&first).map_or(1, Limit::uses);

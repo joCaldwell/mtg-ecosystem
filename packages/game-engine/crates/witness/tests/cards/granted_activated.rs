@@ -236,6 +236,17 @@ fn abilities_of_public_objects() {
             "zone 3=B; tap 0=y",
         ),
         (
+            "CR 602.5c, 702.177a: a copied Engineer lends Kraj a separate exhaust ability",
+            &[
+                KRAJ,
+                record!(witness_only "2f920bf2-6a49-47c2-be3c-9787c377673b"),
+                record!("42226b87-0746-4ebf-9fd0-108d508462af"),
+            ],
+            "any; 0B Experiment Kraj; 0B Skystreak Engineer; 0H Clone; 0B Island*10; libs Forest*12",
+            "play 2 pay=3..=6 prio; choice; pickc 1; settle; use 0 t=1; settle; to_main 0; use 0 t=2; settle; act_grant 0; pay 3..=7; settle; recover; chk limited 0=used,ready; act_grant 0; pay 8..=12; settle",
+            "limited 0=used,used; can_act_grant 0=n",
+        ),
+        (
             "CR 602.5c: two Oozes give Kraj independent uses of the same mana ability",
             &[KRAJ, OOZE, record!("0452be2a-e97a-4269-a9e3-b616265ecb2e")],
             "any; 0B Experiment Kraj; 0B Necrotic Ooze*2; 1G Vivi Ornitier; libs Forest*12",

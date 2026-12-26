@@ -414,9 +414,6 @@ impl<'a> Screen<'a> {
     /// Whether `held` exists. The lists of given abilities hold only those
     /// that do, and nothing removes an emblem's.
     fn passes(&self, txn: &RulesTxn, held: &HeldStatic<'a>) -> Result<bool, String> {
-        if !self.setters && self.alive.is_empty() {
-            return Ok(true);
-        }
         let first = held.lasting().and_then(|l| first_layer(&l.changes));
         txn.static_exists(held, first, &self.alive, self.setters)
     }
