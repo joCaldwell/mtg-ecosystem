@@ -14,7 +14,7 @@ use super::hidden::any_number;
 use super::{StepResult, Task};
 use crate::engine::{InstructionOutcome, ProposedEvent, Quantity, RulesTxn};
 
-mod collect;
+pub(super) mod collect;
 pub(super) mod counters;
 mod damage;
 mod fight;
@@ -130,10 +130,18 @@ fn perform_step(
                 return txn.complete_evaluated(&task, None, [empty]);
             };
             let most = match mode {
-                None if up_to => Some(any_number()),
-                mode => mode.map(|_| amount),
+                None if up_to => any_number(),
+                Some(_) => amount,
+                None => {
+                    let hands = players.into_iter();
+                    let cards = hands
+                        .flat_map(|p| txn.action_hand(p).into_iter().map(move |o| (p, o)))
+                        .collect();
+                    return txn.commit_kernel_moves(task, cards, block);
+                }
             };
-            txn.begin_discard(task, players, most, random, block)
+            let counts = players.into_iter().map(|p| (p, most.clone())).collect();
+            txn.begin_discard(task, counts, random, block)
         }
         (Distribution::CollectThenSimultaneous, Evaluated::Sacrifice { player, up_to, .. }) => {
             collect::perform_sacrifice(

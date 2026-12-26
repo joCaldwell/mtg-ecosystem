@@ -117,12 +117,11 @@ impl RulesTxn {
     pub(super) fn begin_discard(
         &mut self,
         task: Task,
-        players: Vec<PlayerId>,
-        amount: Option<Quantity>,
+        counts: PlayerCounts,
         random: bool,
         block: u32,
     ) -> Result<(), String> {
-        begin_discard(self, task, players, amount, random, block)
+        begin_discard(self, task, counts, random, block)
     }
 
     #[inline]
@@ -149,10 +148,10 @@ impl RulesTxn {
         player: &PlayerExpr,
         remaining: &[PlayerId],
         chosen: &[(PlayerId, ObjectId)],
-        count: &Quantity,
+        counts: &[(PlayerId, Quantity)],
         amount: (Option<&Amount>, bool),
     ) -> Result<(), String> {
-        validate_private_choices(self, task, player, remaining, chosen, count, amount)
+        validate_private_choices(self, task, player, remaining, chosen, counts, amount)
     }
 
     /// CR 401.2, 406.3, 608.2c: each affected library's actual prefix moves
@@ -190,11 +189,10 @@ impl RulesTxn {
     pub(super) fn perform_mill(
         &mut self,
         task: &Task,
-        players: Vec<PlayerId>,
-        amount: &Quantity,
+        counts: PlayerCounts,
         block: u32,
     ) -> Result<(), String> {
-        perform_mill(self, task, players, amount, block)
+        perform_mill(self, task, counts, block)
     }
 }
 
@@ -422,39 +420,40 @@ pub(super) fn any_number() -> Quantity {
     i64::from(u32::MAX).into()
 }
 
+/// The number of each player an instruction acts on.
+pub(in crate::engine) type PlayerCounts = Vec<(PlayerId, Quantity)>;
+
+pub(super) fn count_of(counts: &[(PlayerId, Quantity)], player: PlayerId) -> Quantity {
+    let row = counts.iter().find(|(asked, _)| *asked == player);
+    row.map_or_else(Quantity::zero, |(_, count)| count.clone())
+}
+
 fn begin_discard(
     txn: &mut RulesTxn,
     mut task: Task,
-    players: Vec<PlayerId>,
-    amount: Option<Quantity>,
+    counts: PlayerCounts,
     random: bool,
     block: u32,
 ) -> Result<(), String> {
-    let Some(count) = amount else {
-        let chosen = players
-            .into_iter()
-            .flat_map(|p| txn.action_hand(p).into_iter().map(move |o| (p, o)))
-            .collect();
-        return txn.commit_kernel_moves(task, chosen, block);
-    };
-    if players.is_empty() || count == Quantity::zero() {
+    if counts.iter().all(|(_, count)| count.is_zero()) {
         return txn.commit_kernel_moves(task, vec![], block);
     }
+    let remaining = counts.iter().map(|(player, _)| *player).collect();
     task.stage = Stage::Step(if random {
         if txn.state.rules.match_state.is_none() {
             return Err("random discard requires a seeded match".into());
         }
         StepProgress::Sample {
-            remaining: players,
+            remaining,
             chosen: vec![],
-            count,
+            counts,
             sampling: None,
         }
     } else {
         StepProgress::Collect {
-            remaining: players,
+            remaining,
             chosen: vec![],
-            count,
+            counts,
             shown: None,
         }
     });
@@ -466,7 +465,7 @@ fn step_sample(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let Stage::Step(StepProgress::Sample {
         remaining,
         chosen,
-        count,
+        counts,
         sampling: progress,
     }) = &mut task.stage
     else {
@@ -479,9 +478,10 @@ fn step_sample(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             .collect();
         return txn.commit_kernel_moves(task, chosen, block);
     };
-    if txn.is_live(player) {
+    let count = count_of(counts, player);
+    if txn.is_live(player) && !count.is_zero() {
         let hand = txn.action_hand(player);
-        if let Some(cards) = txn.advance_seat_sample(player, hand, count, progress)? {
+        if let Some(cards) = txn.advance_seat_sample(player, hand, &count, progress)? {
             chosen.extend(cards.into_iter().map(|object| (player, object)));
             remaining.remove(0);
         }
@@ -496,7 +496,7 @@ fn validate_sample(txn: &RulesTxn, task: &Task, state: &StepProgress) -> Result<
     let StepProgress::Sample {
         remaining,
         chosen,
-        count,
+        counts,
         sampling: progress,
     } = state
     else {
@@ -524,24 +524,42 @@ fn validate_sample(txn: &RulesTxn, task: &Task, state: &StepProgress) -> Result<
         player,
         remaining,
         chosen,
-        count,
+        counts,
         (Some(amount), false),
     )?;
     if let Some(progress) = progress {
         let p = *remaining.first().ok_or("random selection without a seat")?;
         if txn.is_live(p) {
-            txn.validate_seat_sample(p, &txn.action_hand(p), count, progress)?;
+            let count = count_of(counts, p);
+            txn.validate_seat_sample(p, &txn.action_hand(p), &count, progress)?;
         }
     }
     Ok(())
 }
+/// Whether each saved number belongs to one of `players` in turn order, some
+/// of them asks for something, and `remaining` is where the asking has got to.
+pub(super) fn counts_fit(
+    txn: &RulesTxn,
+    counts: &[(PlayerId, Quantity)],
+    remaining: &[PlayerId],
+    players: &[PlayerId],
+) -> bool {
+    let asked: Vec<_> = counts.iter().map(|(player, _)| *player).collect();
+    let mut seats = txn.apnap_seats();
+    asked.iter().all(|player| seats.any(|seat| seat == *player))
+        && asked.ends_with(remaining)
+        && (asked.iter()).all(|player| players.contains(player) || !txn.is_live(*player))
+        && !counts.iter().any(|(_, count)| count.is_negative())
+        && !counts.iter().all(|(_, count)| count.is_zero())
+}
+
 fn validate_private_choices(
     txn: &RulesTxn,
     task: &Task,
     player: &PlayerExpr,
     remaining: &[PlayerId],
     chosen: &[(PlayerId, ObjectId)],
-    count: &Quantity,
+    counts: &[(PlayerId, Quantity)],
     (amount, up_to): (Option<&Amount>, bool),
 ) -> Result<(), String> {
     let live_remaining: Vec<_> = remaining
@@ -556,24 +574,29 @@ fn validate_private_choices(
         return Err("hidden choices without a live recipient".into());
     };
     if !players.ends_with(&live_remaining)
-        || *count <= Quantity::zero()
+        || !counts_fit(txn, counts, remaining, &players)
         || match amount {
             Some(
                 amount @ (Amount::Fixed { .. }
                 | Amount::Var {
                     of: Ref::AnnouncedX,
                 }),
-            ) => txn.number(task, amount)? != Resolved::Present(count.clone()),
+            ) => {
+                let Resolved::Present(expected) = txn.number(task, amount)? else {
+                    return Err("invalid hidden choice progress".into());
+                };
+                counts.iter().any(|(_, count)| *count != expected)
+            }
             Some(_) => false,
-            None => *count != any_number(),
+            None => counts.iter().any(|(_, count)| *count != any_number()),
         }
     {
         return Err("invalid hidden choice progress".into());
     }
     let processed = &players[..players.len() - live_remaining.len()];
-    let most = count.to_u32().unwrap_or(u32::MAX) as usize;
     let took = |p: PlayerId| chosen.iter().filter(|(q, _)| *q == p).count();
     let expected = processed.iter().copied().flat_map(|p| {
+        let most = count_of(counts, p).to_u32().unwrap_or(u32::MAX) as usize;
         let wanted = txn.action_hand(p).len().min(most);
         std::iter::repeat_n(p, if up_to { took(p).min(wanted) } else { wanted })
     });
@@ -736,15 +759,14 @@ fn perform_library_exile_until(
 fn perform_mill(
     txn: &mut RulesTxn,
     task: &Task,
-    players: Vec<PlayerId>,
-    amount: &Quantity,
+    counts: PlayerCounts,
     block: u32,
 ) -> Result<(), String> {
-    let mut occurrences = players
+    let mut occurrences = counts
         .into_iter()
-        .map(|player| {
+        .map(|(player, amount)| {
             // CR 614.6: the event names each card its replaced count takes.
-            let settled = txn.mill_event(player, amount);
+            let settled = txn.mill_event(player, &amount);
             txn.defer_replacement(settled)
         })
         .collect::<Result<Vec<_>, String>>()?;

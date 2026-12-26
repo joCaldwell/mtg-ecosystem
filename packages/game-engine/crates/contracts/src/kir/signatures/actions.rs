@@ -57,6 +57,10 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
             Some(AttackEntry::Player { player: Ref::BoundVar { id } }
                 | AttackEntry::Chosen { player: Some(Ref::BoundVar { id }) }) if *id == var)
     };
+    // CR 608.2h: the same number for all, or one read from each member.
+    let each_member = |amount: &Amount| {
+        amount.as_fixed().is_some() || crate::kir::check::member_amount(var, amount)
+    };
     let steps = match body {
         Node::Seq(steps) => steps.as_slice(),
         body => std::slice::from_ref(body),
@@ -99,7 +103,7 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                     member(player)
                         && amount
                             .as_ref()
-                            .is_none_or(|amount| amount.as_fixed().is_some())
+                            .is_none_or(|amount| each_member(amount))
                 }
                 // CR 120.3, 608.2h: once a hit's amount reads the member,
                 // the step is read once per member, so every hit deals its
@@ -112,14 +116,10 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                                 && hit.to.iter().all(|to| member_recipient(var, to))
                         })
                 }
-                Verb::LoseLife { player, amount } | Verb::SetLife { player, amount } => {
-                    member(player)
-                        && (amount.as_fixed().is_some()
-                            || crate::kir::check::member_amount(var, amount))
-                }
-                Verb::GainLife { player, amount } | Verb::Mill { player, amount, .. } => {
-                    member(player) && amount.as_fixed().is_some()
-                }
+                Verb::LoseLife { player, amount }
+                | Verb::GainLife { player, amount }
+                | Verb::SetLife { player, amount }
+                | Verb::Mill { player, amount } => member(player) && each_member(amount),
                 _ => false,
             }
         })
