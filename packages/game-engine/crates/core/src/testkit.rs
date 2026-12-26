@@ -42,7 +42,7 @@ mod traits;
 pub use board::*;
 pub use driver::{
     Driver, JournalCase, assert_recoverable, assert_recoverable_matrix, assert_recoverable_pending,
-    assert_restorable, restore_snapshot,
+    assert_restorable, assert_restorable_step, restore_snapshot,
 };
 pub use game_api::GameTestkit;
 pub use play::*;

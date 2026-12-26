@@ -394,6 +394,22 @@ pub fn restore_snapshot(game: &Game, snapshot: &str) -> Game {
     })
 }
 
+/// Whether `MTG_RESTORE_EACH_STEP=1` enables mid-step snapshot restoration at
+/// every open card question inside scenarios (`engine:batch`). Any value other
+/// than unset, empty, `"0"`, or `"1"` panics so a mistyped flag fails loudly.
+fn restore_each_step() -> bool {
+    static EACH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *EACH.get_or_init(|| match std::env::var("MTG_RESTORE_EACH_STEP") {
+        Ok(value) if value == "1" => true,
+        Ok(value) if value.is_empty() || value == "0" => false,
+        Ok(value) => {
+            panic!("MTG_RESTORE_EACH_STEP must be unset, \"0\", or \"1\", not {value:?}")
+        }
+        Err(std::env::VarError::NotPresent) => false,
+        Err(error) => panic!("MTG_RESTORE_EACH_STEP: {error}"),
+    })
+}
+
 /// A checkpoint inside a scenario: the state validates, and its snapshot
 /// restores (`restore_snapshot`) and re-encodes to the same bytes.
 pub fn assert_restorable(game: &Game) {
@@ -405,6 +421,16 @@ pub fn assert_restorable(game: &Game) {
         restore_snapshot(game, &snapshot).snapshot().unwrap(),
         snapshot
     );
+}
+
+/// Mid-step checkpoint at an open card question: runs `assert_restorable` when
+/// `MTG_RESTORE_EACH_STEP=1` is set (`engine:batch`); per-task runs skip the
+/// mid-step round-trip and still check scenario end states via `assert_restorable`.
+#[track_caller]
+pub fn assert_restorable_step(game: &Game) {
+    if restore_each_step() {
+        assert_restorable(game);
+    }
 }
 
 impl Game {
