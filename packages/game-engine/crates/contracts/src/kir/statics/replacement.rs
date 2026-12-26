@@ -66,7 +66,14 @@ pub(super) fn validate_replacement(
     definition: &crate::Definition,
     on_battlefield: bool,
 ) -> Result<bool, String> {
+    if replacement
+        .link
+        .is_some_and(|id| id != 0 || !replacement.exiles_card())
+    {
+        return Ok(false);
+    }
     let Replacement {
+        link: _,
         event,
         change,
         then,

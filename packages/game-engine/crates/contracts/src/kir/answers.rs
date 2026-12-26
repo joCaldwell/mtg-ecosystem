@@ -107,6 +107,7 @@ impl EntryChoice {
 /// CR 607.2d: what each choosing ability of a card answers with, by link.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Links {
+    pub(super) affected_player: bool,
     kinds: [Option<RefKind>; Links::MOST],
     /// The secret answers, which only the ability whose cost reveals one reads.
     secret: [bool; Links::MOST],
@@ -135,6 +136,11 @@ impl Links {
 
     pub fn of(definition: &crate::Definition) -> Self {
         let mut links = Self::default();
+        links.affected_player = definition
+            .triggered
+            .iter()
+            .flat_map(|a| &a.program.instructions)
+            .any(|crate::Instruction::Kernel { node, .. }| node.link() == Some(1));
         for (link, by, domain) in definition.kept_choices() {
             if let Some(kind) = links.kinds.get_mut(link as usize) {
                 *kind = domain.answer();

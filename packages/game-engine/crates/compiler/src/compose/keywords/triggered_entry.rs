@@ -159,7 +159,7 @@ pub(super) fn champion(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             what: SetExpr::Pool {
                 pool: kir::Ref::BoundVar { id: 0 },
             },
-            to: Destination::ExileLinkedToSource { face_down: false },
+            to: Destination::exile(),
         })),
         keep: None,
     };
@@ -503,7 +503,10 @@ fn hideaway(n: u32, block: u32) -> TriggeredAbility {
                 body: Box::new(Node::Seq(vec![
                     Node::Do(Verb::Move {
                         what: revealed(chosen, None),
-                        to: kir::Destination::ExileLinkedToSource { face_down: true },
+                        to: kir::Destination::Exile {
+                            counters: vec![],
+                            face_down: true,
+                        },
                     }),
                     Node::Do(Verb::Move {
                         what: revealed(looked, Some(chosen)),

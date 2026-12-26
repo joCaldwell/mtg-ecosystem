@@ -35,7 +35,7 @@ mod fuse;
 mod gated;
 pub(crate) mod inspection;
 pub(crate) mod keywords;
-pub(crate) mod linked_exile;
+pub(crate) mod links;
 mod mana_steps;
 pub(crate) mod meanings;
 mod modal;

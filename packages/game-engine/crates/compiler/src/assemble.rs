@@ -80,6 +80,7 @@ pub(crate) fn shell(
         face_down: None,
         rebound: None,
         delve: false,
+        payment_link: None,
         spend_only: None,
         convoke: false,
         improvise: false,

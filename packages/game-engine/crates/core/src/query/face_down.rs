@@ -27,6 +27,7 @@ static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
     face_down: None,
     // CR 708.2a: no text, so no delve, convoke or improvise.
     delve: false,
+    payment_link: None,
     spend_only: None,
     convoke: false,
     improvise: false,

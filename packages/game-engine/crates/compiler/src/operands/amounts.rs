@@ -325,7 +325,7 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
             stat: (measured_attribute(amount).map(|(_, stat)| stat))
                 .ok_or_else(|| operand("amount", "unsupported object measure"))?,
         },
-        A::Attribute(attribute) => match crate::compose::linked_exile::measured(amount) {
+        A::Attribute(attribute) => match crate::compose::links::measured(amount) {
             Some(exiled) => exiled,
             None => {
                 let (_, stat) = measured_attribute(amount)

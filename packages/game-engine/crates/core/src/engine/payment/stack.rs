@@ -331,6 +331,21 @@ fn record_tap_payment_receipt(
         )?,
         ..Default::default()
     };
+    if stack.kind.is_spell() && txn.stack_definition(stack)?.payment_link.is_some() {
+        for paid in occurrences {
+            if let ProposedEvent::Move {
+                destination: crate::engine::Zone::Exile,
+                ..
+            } = paid.proposed
+                && let Some(movement) = &paid.actual.movement
+                && movement.destination == crate::engine::Zone::Exile
+            {
+                receipt
+                    .exiles
+                    .extend(movement.landed().map(|id| (id, paid.id.clone())));
+            }
+        }
+    }
     let mut convoked_by = vec![];
     if let Some(before) = before {
         for paid in occurrences {

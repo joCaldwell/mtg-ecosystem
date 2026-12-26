@@ -30,7 +30,8 @@ pub fn uses_links(node: &Node) -> bool {
     // An operand the scan cannot inspect has no proof it reads no link.
     walk.node(node, false).is_err()
         || walk.reads_links
-        || node.any_verb(&mut |verb| *verb == Verb::ReturnFromLinkedExile || verb.exiles_linked())
+        || node.any_verb(&mut |verb| *verb == Verb::ReturnFromLinkedExile)
+        || node.link().is_some()
         || node.any_node(&mut |node| {
             let condition = match node {
                 Node::If { condition, .. } => condition,

@@ -182,7 +182,7 @@ fn trigger(a: &crate::TriggeredAbility, holder: &Definition, emblem: bool) -> Gi
     }
     let creates = statics::creates_trigger(&a.program);
     let admitted = match emblem {
-        false => !statics::granted_creator_refused(&a.program),
+        false => !statics::granted_creator_refused(&a.program, event),
         true => {
             matches!(
                 a.program.instructions.as_slice(),
@@ -391,7 +391,7 @@ pub(super) fn lends(affects: &Scope, of: &SetExpr, card: &Definition) -> bool {
         // CR 406.3: a card exiled face down has no abilities to give.
         && !card.face_programs().into_iter().any(|program| {
             (program.instructions.iter()).any(|crate::Instruction::Kernel { node, .. }| {
-                node.any_verb(&mut |verb| verb.exiles_linked_face_down())
+                node.link().is_some() && node.any_verb(&mut |verb| matches!(verb, Verb::Move { to: Destination::Exile { face_down: true, .. }, .. }))
             })
         })
 }

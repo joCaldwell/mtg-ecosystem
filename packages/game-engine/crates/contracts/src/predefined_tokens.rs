@@ -557,7 +557,6 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                                 player: you(),
                                 amount: Amount::fixed(1),
                                 until: None,
-                                linked: false,
                             })
                             .keep(0),
                             source_block: 0,
@@ -938,6 +937,7 @@ fn token_definition(
         face_down: None,
         rebound: None,
         delve: false,
+        payment_link: None,
         spend_only: None,
         convoke: false,
         improvise: false,

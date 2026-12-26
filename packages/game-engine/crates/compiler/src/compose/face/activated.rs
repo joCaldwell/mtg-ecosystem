@@ -440,13 +440,7 @@ fn lower_priced(
         definition.mana_abilities.push(mana);
         return Ok(true);
     }
-    let lower_all = |effects: &[ast::Sentence]| {
-        let mut ability = whole(&control::peel(effects)?)?;
-        if block.producer {
-            linked_exile::mark_producer(&mut ability.program.instructions)?;
-        }
-        Ok(ability)
-    };
+    let lower_all = |effects: &[ast::Sentence]| whole(&control::peel(effects)?);
     // CR 605.1a: nor is one whose cost moves a card from a library.
     let mills = costs
         .iter()

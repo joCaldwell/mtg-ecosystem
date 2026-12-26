@@ -298,15 +298,12 @@ pub enum Verb {
     /// The moved cards are the step's public result (CR 400.7). With
     /// `until`, cards are exiled one at a time until `amount` exiled cards
     /// match it or the library is empty; each card is tested as it is in
-    /// exile (CR 701.57a, 702.85a). `linked` cards are "exiled with" the
-    /// ability's source (CR 607.2a).
+    /// exile (CR 701.57a, 702.85a).
     ExileLibraryTop {
         player: PlayerExpr,
         amount: Amount,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<Pred>,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        linked: bool,
     },
     /// CR 406.3: `who` may look at the exiled cards of `what` that are face
     /// down for as long as each stays exiled, whatever becomes of the words
@@ -489,38 +486,26 @@ impl Verb {
         }
     }
 
-    /// CR 607.2a: whether the exiled cards are linked to the source.
-    pub fn exiles_linked(&self) -> bool {
-        self.linked_exile_face_down().is_some()
-    }
-
-    /// CR 406.3, 607.2a: [`Self::exiles_linked`], face down.
-    pub fn exiles_linked_face_down(&self) -> bool {
-        self.linked_exile_face_down() == Some(true)
-    }
-
-    /// CR 607.2a, 610.3: whether the cards this exiles are kept for its
-    /// source, which must then be an object.
-    pub(crate) fn exiles_for_source(&self) -> bool {
-        self.linked_exile_face_down().is_some()
-            || matches!(
-                self,
-                Self::Move {
-                    to: Destination::ExileUntilSourceLeaves,
-                    ..
-                }
-            )
-    }
-
-    fn linked_exile_face_down(&self) -> Option<bool> {
-        match self {
+    /// CR 406.1: cards put in exile by this step, whatever reads them.
+    pub fn exiles_cards(&self) -> bool {
+        matches!(
+            self,
             Self::Move {
-                to: Destination::ExileLinkedToSource { face_down },
+                to: Destination::Exile { .. },
                 ..
-            } => Some(*face_down),
-            Self::ExileLibraryTop { linked: true, .. } => Some(false),
-            _ => None,
-        }
+            } | Self::ExileLibraryTop { .. }
+        )
+    }
+
+    /// CR 610.3: the source's departure returns the cards this moved.
+    pub(crate) fn exiles_for_source(&self) -> bool {
+        matches!(
+            self,
+            Self::Move {
+                to: Destination::ExileUntilSourceLeaves,
+                ..
+            }
+        )
     }
 
     /// CR 108.3, 111.2: the owners of the objects bound to `var` create
@@ -735,7 +720,6 @@ impl Verb {
                 what,
                 to:
                     Destination::Exile { .. }
-                    | Destination::ExileLinkedToSource { .. }
                     | Destination::ExileUntilSourceLeaves
                     | Destination::OwnerHand
                     | Destination::Library { .. }

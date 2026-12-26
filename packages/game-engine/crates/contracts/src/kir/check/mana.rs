@@ -206,7 +206,6 @@ fn moves_library_card(verb: &Verb) -> Option<bool> {
         Destination::Library { .. } => true,
         Destination::Exile { .. }
         | Destination::ExileUntilSourceLeaves
-        | Destination::ExileLinkedToSource { .. }
         | Destination::OwnerHand
         | Destination::OwnerGraveyard
         | Destination::Command

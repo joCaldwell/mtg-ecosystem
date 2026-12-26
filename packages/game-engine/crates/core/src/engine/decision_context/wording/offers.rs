@@ -281,17 +281,14 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
                 "Put none into play",
             )
         }
-        Some(
-            ExileLinkedToSource { face_down: true }
-            | Exile {
-                face_down: true, ..
-            },
-        ) => (
+        Some(Exile {
+            face_down: true, ..
+        }) => (
             "Choose what to exile face down",
             "Exile face down",
             "Exile none",
         ),
-        Some(Exile { .. } | ExileUntilSourceLeaves | ExileLinkedToSource { .. }) => {
+        Some(Exile { .. } | ExileUntilSourceLeaves) => {
             // CR 608.2d: the instructed player acts on their own objects,
             // even while another player's spell or ability is resolving.
             let other = matches!(node, Some(Node::Choose {
@@ -443,9 +440,7 @@ fn plain_words(step: &Node) -> Option<Selection> {
     };
     let move_words = |to: &Destination| {
         let prompt = match to {
-            Destination::Exile { .. }
-            | Destination::ExileUntilSourceLeaves
-            | Destination::ExileLinkedToSource { .. } => "Exile?",
+            Destination::Exile { .. } | Destination::ExileUntilSourceLeaves => "Exile?",
             Destination::OwnerHand => "Put into hand?",
             Destination::OwnerGraveyard => "Put into the graveyard?",
             Destination::Battlefield { .. } => "Put into play?",

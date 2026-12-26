@@ -60,6 +60,9 @@ pub struct Definition {
     pub rebound: Option<kir::Node>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub delve: bool,
+    /// CR 607.2q: the permanent keeps the cards actually exiled to cast it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payment_link: Option<u32>,
     /// What mana may pay this spell, or its {X}.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend_only: Option<SpendOnly>,

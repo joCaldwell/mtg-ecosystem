@@ -493,6 +493,9 @@ pub(in crate::engine) struct PaidPermanent {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::engine) struct StackPaymentReceipt {
+    /// CR 607.2q: the exile incarnations paid by this spell and their actual moves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exiles: Vec<(ObjectId, crate::engine::OccurrenceId)>,
     /// CR 702.126a: the artifacts tapped to improvise.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub improvised: Vec<PaidPermanent>,
@@ -507,7 +510,10 @@ pub(in crate::engine) struct StackPaymentReceipt {
 
 impl StackPaymentReceipt {
     pub(in crate::engine) fn is_empty(&self) -> bool {
-        self.improvised.is_empty() && self.waterbent.is_empty() && self.counters.is_empty()
+        self.exiles.is_empty()
+            && self.improvised.is_empty()
+            && self.waterbent.is_empty()
+            && self.counters.is_empty()
     }
 }
 

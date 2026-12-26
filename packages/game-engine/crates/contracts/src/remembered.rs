@@ -220,13 +220,9 @@ fn collect_linked(value: &Value, facts: &mut BTreeSet<RememberedFact>) {
     if until {
         facts.insert(RememberedFact::ExiledUntilItLeaves);
     }
-    if has_form(
-        value,
-        "to",
-        &Destination::ExileLinkedToSource { face_down: false },
-    ) || !until && has_form(value, "past", &Past::Linked { link: 0 })
+    if !until && has_form(value, "past", &Past::Linked { link: 0 })
         || any_object(value, &|object| {
-            object.get("linked") == Some(&Value::Bool(true))
+            object.get("keep").is_some_and(|k| k.get("link").is_some())
         })
         || has_form(value, "verb", &Verb::ReturnFromLinkedExile)
         || has_form(value, "rule", &Rule::LinkedExileLook)

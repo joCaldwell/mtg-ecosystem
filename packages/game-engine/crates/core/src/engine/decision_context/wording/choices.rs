@@ -81,11 +81,10 @@ pub(super) fn destination(to: &Destination) -> &'static str {
         Command => "Put into the command zone",
         Battlefield { tapped: true, .. } => "Put into play tapped",
         Battlefield { .. } => "Put into play",
-        ExileLinkedToSource { face_down: true }
-        | Exile {
+        Exile {
             face_down: true, ..
         } => "Exile face down",
-        Exile { .. } | ExileUntilSourceLeaves | ExileLinkedToSource { .. } => "Exile",
+        Exile { .. } | ExileUntilSourceLeaves => "Exile",
     }
 }
 
@@ -125,7 +124,7 @@ pub(super) fn unmoved(to: &Destination) -> &'static str {
         OwnerGraveyard => "Don't put into the graveyard",
         Command => "Don't put into the command zone",
         Battlefield { .. } => "Don't put into play",
-        Exile { .. } | ExileUntilSourceLeaves | ExileLinkedToSource { .. } => "Don't exile",
+        Exile { .. } | ExileUntilSourceLeaves => "Don't exile",
     }
 }
 
@@ -378,8 +377,7 @@ fn counted_action(node: &Node, min: u32, max: u32) -> Option<String> {
             Destination::Exile {
                 face_down: false, ..
             }
-            | Destination::ExileUntilSourceLeaves
-            | Destination::ExileLinkedToSource { face_down: false } => ("Exile", what),
+            | Destination::ExileUntilSourceLeaves => ("Exile", what),
             _ => return None,
         },
         Verb::Untap { what } => ("Untap", what),
@@ -444,12 +442,7 @@ pub(super) fn pick_route<'a, S: Space>(
     };
     let to = movement(node)?;
     let whole = match to {
-        OwnerHand
-        | OwnerGraveyard
-        | Command
-        | Exile { .. }
-        | ExileUntilSourceLeaves
-        | ExileLinkedToSource { .. } => true,
+        OwnerHand | OwnerGraveyard | Command | Exile { .. } | ExileUntilSourceLeaves => true,
         // A search's entrant is always the searcher's (check/library.rs).
         Battlefield {
             controller,

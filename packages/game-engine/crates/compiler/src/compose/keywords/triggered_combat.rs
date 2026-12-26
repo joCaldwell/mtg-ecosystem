@@ -426,7 +426,6 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                     player,
                     amount: kir::Amount::fixed(1),
                     until: None,
-                    linked: false,
                 }],
                 "poisonous" => vec![Verb::GiveCounters {
                     player,

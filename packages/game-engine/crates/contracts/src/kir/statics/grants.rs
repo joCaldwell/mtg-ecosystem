@@ -59,9 +59,12 @@ pub(in crate::kir) fn creates_trigger(program: &crate::SpellProgram) -> bool {
 
 /// CR 603.7c, 603.7e, 603.12: a trigger a granted creator cannot make. Its
 /// delayed trigger takes the granted ability's source and controller and may
-/// take only the tokens this program creates; a reflexive trigger, a
+/// take tokens this program creates or a permanent supplied by its event; a reflexive trigger, a
 /// trigger inside a created trigger and every other take are refused.
-pub(in crate::kir) fn granted_creator_refused(program: &crate::SpellProgram) -> bool {
+pub(in crate::kir) fn granted_creator_refused(
+    program: &crate::SpellProgram,
+    event: &EventPattern,
+) -> bool {
     program
         .instructions
         .iter()
@@ -71,7 +74,7 @@ pub(in crate::kir) fn granted_creator_refused(program: &crate::SpellProgram) -> 
                 Node::Delayed { take, ability, .. } => {
                     (ability.programs()).any(creates_trigger)
                         || take.iter().any(|take| {
-                            !take.kept().is_some_and(|(_, of)| {
+                            !matches!(take.from, Past::Event {role} if event.supplies_battlefield_object(role)) && !take.kept().is_some_and(|(_, of)| {
                                 program.instructions.iter().any(
                                     |crate::Instruction::Kernel { node, .. }| {
                                         node.kept() == Some(of)

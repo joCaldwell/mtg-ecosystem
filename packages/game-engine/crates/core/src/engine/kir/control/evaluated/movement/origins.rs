@@ -88,9 +88,7 @@ pub(super) fn reads_filter(what: &SetExpr) -> bool {
 fn move_zone(txn: &RulesTxn, object: ObjectId, to: &Destination) -> Result<Zone, String> {
     let owner = txn.state.rules.cards[&object.card].owner;
     Ok(match to {
-        Destination::Exile { .. }
-        | Destination::ExileUntilSourceLeaves
-        | Destination::ExileLinkedToSource { .. } => Zone::Exile,
+        Destination::Exile { .. } | Destination::ExileUntilSourceLeaves => Zone::Exile,
         Destination::OwnerHand => Zone::Hand { owner },
         Destination::Library { .. } => Zone::Library { owner },
         Destination::OwnerGraveyard => Zone::Graveyard { owner },

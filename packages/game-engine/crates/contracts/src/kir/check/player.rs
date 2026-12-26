@@ -90,28 +90,29 @@ impl VerbDesc for Player {
                     // command zone.
                     if ability.program.instructions.iter().any(
                         |Instruction::Kernel { node, .. }| {
-                            node.any_verb(&mut |verb| {
-                                !matches!(
-                                    verb,
-                                    Verb::Draw { .. }
-                                        | Verb::GainLife { .. }
-                                        | Verb::LoseLife { .. }
-                                        | Verb::SetLife { .. }
-                                        | Verb::GameResult { .. }
-                                        | Verb::Discard { .. }
-                                        | Verb::Sacrifice { .. }
-                                        | Verb::Move { .. }
-                                        | Verb::Shuffle { .. }
-                                        | Verb::Mark {
-                                            on: MarkHolder::Player(_),
-                                            ..
-                                        }
-                                        | Verb::AddPhases { .. }
-                                        | Verb::AddTurns { .. }
-                                        | Verb::LoseMana { .. }
-                                        | Verb::Skip { .. }
-                                ) || verb.exiles_for_source()
-                            })
+                            node.link().is_some()
+                                || node.any_verb(&mut |verb| {
+                                    !matches!(
+                                        verb,
+                                        Verb::Draw { .. }
+                                            | Verb::GainLife { .. }
+                                            | Verb::LoseLife { .. }
+                                            | Verb::SetLife { .. }
+                                            | Verb::GameResult { .. }
+                                            | Verb::Discard { .. }
+                                            | Verb::Sacrifice { .. }
+                                            | Verb::Move { .. }
+                                            | Verb::Shuffle { .. }
+                                            | Verb::Mark {
+                                                on: MarkHolder::Player(_),
+                                                ..
+                                            }
+                                            | Verb::AddPhases { .. }
+                                            | Verb::AddTurns { .. }
+                                            | Verb::LoseMana { .. }
+                                            | Verb::Skip { .. }
+                                    ) || verb.exiles_for_source()
+                                })
                         },
                     ) {
                         return kind("emblem trigger requires card instruction source");

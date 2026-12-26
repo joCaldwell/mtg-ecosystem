@@ -38,7 +38,7 @@ pub(crate) fn public_set(
 ) -> Result<kir::SetExpr, Failure> {
     // CR 607.2a: the cards exiled with the condition's own source.
     if controller.is_none()
-        && let Some(set) = super::linked_exile::counted(filter)?
+        && let Some(set) = super::links::counted(filter)?
     {
         return Ok(set);
     }

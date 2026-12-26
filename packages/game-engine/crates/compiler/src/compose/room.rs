@@ -98,6 +98,7 @@ pub(super) fn states(root: &Definition, mut both: Definition) -> RoomStates {
         face_down: None,
         rebound: None,
         delve: false,
+        payment_link: None,
         spend_only: None,
         convoke: false,
         improvise: false,

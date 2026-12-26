@@ -280,7 +280,6 @@ pub(super) fn exile_object(
             player,
             amount,
             until: None,
-            linked: false,
         }));
     }
     if let Some(player) = mover {
@@ -418,7 +417,6 @@ pub(crate) fn exile_until_cast(
             player,
             amount: kir::Amount::fixed(1),
             until: Some(found.clone()),
-            linked: false,
         })
         .keep(id),
         cast_exiled(id, you, found.clone()),

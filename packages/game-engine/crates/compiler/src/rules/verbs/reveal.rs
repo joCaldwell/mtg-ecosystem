@@ -118,7 +118,6 @@ pub(super) fn until(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instructi
             player,
             amount: count,
             until: Some(filter),
-            linked: false,
         }));
     }
     // CR 701.20a: the cards it stops at are among those shown.

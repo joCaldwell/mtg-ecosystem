@@ -14,7 +14,7 @@ enum Place {
     /// CR 610.3: until the source leaves.
     ExileUntil,
     /// CR 607.2a, 406.3: linked and face down, or linked by a spell.
-    ExileLinked,
+    FaceDownExile,
     Hand,
     Graveyard,
     Command,
@@ -227,23 +227,22 @@ fn closed(from: &Origin<'_>, place: Place) -> bool {
 }
 
 impl Walk<'_, '_> {
-    /// CR 607.2a, 610.3: a triggered or activated ability's face-up linked
-    /// exile, or one until its source leaves, moves the same cards as its
+    /// CR 607.2a, 610.3: an exile until the source leaves moves the same cards as its
     /// plain exile; the link only records them.
     pub(in super::super) fn links(&self, to: &Destination) -> bool {
-        matches!(
-            to,
-            Destination::ExileLinkedToSource { face_down: false }
-                | Destination::ExileUntilSourceLeaves
-        ) && matches!(self.env.context, Context::Triggered | Context::Activated)
+        matches!(to, Destination::ExileUntilSourceLeaves)
+            && matches!(self.env.context, Context::Triggered | Context::Activated)
     }
 
     fn place(&self, to: &Destination) -> Place {
         match to {
             to if self.links(to) => Place::Exile,
+            Destination::Exile {
+                face_down: true, ..
+            } => Place::FaceDownExile,
             Destination::Exile { .. } => Place::Exile,
             Destination::ExileUntilSourceLeaves => Place::ExileUntil,
-            Destination::ExileLinkedToSource { .. } => Place::ExileLinked,
+
             Destination::OwnerHand => Place::Hand,
             Destination::OwnerGraveyard => Place::Graveyard,
             Destination::Command => Place::Command,
@@ -560,7 +559,7 @@ impl Walk<'_, '_> {
             }
             // CR 607.2a, 406.3: an ability exiles cards of a hand or that an
             // enclosing inspection shows face down, linked to its source.
-            Place::ExileLinked => {
+            Place::FaceDownExile => {
                 (from.named == Named::Shown || from.at == At::Hand)
                     && matches!(self.env.context, Context::Triggered | Context::Activated)
             }

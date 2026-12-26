@@ -341,9 +341,16 @@ fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String>
 /// rejecting self-cast announcements with turn restrictions along the way.
 /// A producer is an ability whose program links any exile; the chapters
 /// one Saga block prints share its program and are one producer (CR 715.2c).
-pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), String> {
+pub(in crate::kir) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), String> {
     let mut chapters: Vec<&SpellProgram> = vec![];
-    let mut linked_exiles = 0;
+    if d.payment_link.is_some_and(|id| {
+        id != 0 || !d.delve && !d.required_objects().any(|term| term.act == kir::Act::Exile)
+    }) {
+        return cell("trigger", "unbound payment link");
+    }
+    let mut linked_exiles = usize::from(d.payment_link.is_some()) + d.static_abilities.iter().filter(|a|
+        matches!(&a.effect, kir::StaticEffect::Rule { rule: kir::Rule::Replacement { replacement }, .. } if replacement.link.is_some())
+    ).count();
     let mut linked_reads = 0;
     let abilities = (d.triggered.iter())
         .map(|a| {
@@ -365,9 +372,7 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
                 .flat_map(|program| &program.instructions)
                 .map(|Instruction::Kernel { node, .. }| node)
         };
-        if nodes().any(|node| node.any_verb(&mut kir::Verb::exiles_linked))
-            && !(chapter && chapters.contains(&program))
-        {
+        if nodes().any(|node| node.link() == Some(0)) && !(chapter && chapters.contains(&program)) {
             linked_exiles += 1;
             if chapter {
                 chapters.push(program);

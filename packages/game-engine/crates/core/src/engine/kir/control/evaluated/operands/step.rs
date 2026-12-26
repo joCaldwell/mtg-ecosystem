@@ -517,6 +517,11 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         signature.verb,
         EvaluatedVerb::GainLife | EvaluatedVerb::LoseLife | EvaluatedVerb::SetLife
     ) {
+        if let [player] = players.as_slice()
+            && let Some(link @ 1) = txn.instruction_link()?
+        {
+            txn.keep_player(link, *player)?;
+        }
         let changes = life_changes(txn, signature.verb, players, &amount);
         if changes.is_empty() {
             return txn.complete_evaluated(&task, Some(result), [empty_outcome]);

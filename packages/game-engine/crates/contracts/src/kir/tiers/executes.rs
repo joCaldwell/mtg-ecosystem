@@ -21,7 +21,7 @@ mod programs;
 mod shells;
 mod statics;
 mod targets;
-mod triggers;
+pub(in crate::kir) mod triggers;
 
 pub(in crate::kir) use activated::given_activation;
 pub(in crate::kir) use costs::{alternative_mana, given_cost_admitted, given_terms};

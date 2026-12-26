@@ -15,19 +15,11 @@ pub(super) struct Library;
 impl VerbDesc for Library {
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            // CR 607.2a: only an ability of the source exiles cards with it.
-            Verb::ExileLibraryTop { linked: true, .. }
-                if !walk.scan
-                    && !matches!(walk.env.context, Context::Activated | Context::Triggered) =>
-            {
-                unaudited("linked library exile outside an ability of its object")
-            }
             // CR 701.57a, 702.85a: the found cards are counted.
             Verb::ExileLibraryTop {
                 player,
                 amount,
                 until: Some(until),
-                linked: _,
             } => {
                 walk.player(player)?;
                 walk.amount(amount)?;
@@ -41,7 +33,6 @@ impl VerbDesc for Library {
                 player,
                 amount,
                 until: None,
-                linked: _,
             }
             | Verb::PartitionLibraryTop { player, amount, .. } => {
                 walk.player(player)?;

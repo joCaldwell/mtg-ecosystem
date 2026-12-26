@@ -63,6 +63,9 @@ pub enum NamedTurn {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Replacement {
+    /// CR 607.2b: the link that keeps cards exiled directly by this replacement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<u32>,
     /// What would happen.
     pub event: ReplacedEvent,
     /// What happens instead.
@@ -284,8 +287,23 @@ impl ReplacementUses {
 }
 
 impl Replacement {
+    /// CR 607.2b: the replacement itself puts a card in exile.
+    pub fn exiles_card(&self) -> bool {
+        matches!(
+            (&self.event, &self.change),
+            (
+                ReplacedEvent::Move { .. },
+                EventChange::Destination {
+                    to: Destination::Exile { .. },
+                    ..
+                }
+            )
+        )
+    }
+
     pub fn each(event: ReplacedEvent, change: EventChange) -> Self {
         Self {
+            link: None,
             event,
             change,
             then: None,
@@ -468,6 +486,7 @@ impl Replacement {
                             },
                         reveal: false,
                     },
+                link: None,
                 then: None,
                 optional: false,
                 uses: ReplacementUses::Each,

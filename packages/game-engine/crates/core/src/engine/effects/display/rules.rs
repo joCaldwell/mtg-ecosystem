@@ -97,7 +97,7 @@ pub(in crate::engine) fn affected_players(
 
 pub(super) fn destination_text(to: &Destination, source: &str) -> Option<String> {
     Some(match to {
-        Destination::Exile { .. } | Destination::ExileLinkedToSource { .. } => "exile it".into(),
+        Destination::Exile { .. } => "exile it".into(),
         Destination::ExileUntilSourceLeaves => {
             format!("exile it until {source} leaves the battlefield")
         }
