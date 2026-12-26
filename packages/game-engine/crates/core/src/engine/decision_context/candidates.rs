@@ -36,15 +36,9 @@ fn stack_candidate_label(
         StackKind::Spell => object
             .and_then(|_| txn.stack_definition(entry).ok())
             .map_or_else(|| "Spell".into(), |definition| definition.name.clone()),
-        StackKind::Triggered {
-            ability: EffectiveTriggerAbility::Rule { ability },
-            ..
-        } => {
-            return CandidateLabel {
-                text: ability.label().into(),
-                source: None,
-                ..CandidateLabel::default()
-            };
+        StackKind::Triggered { .. } if entry.source.is_none() => {
+            sources::stack_trigger_name(txn, viewer, entry)
+                .unwrap_or_else(|| "Ability on the stack".into())
         }
         _ => source.as_ref().and_then(|s| s.object.as_ref()).map_or_else(
             || "Ability on the stack".into(),

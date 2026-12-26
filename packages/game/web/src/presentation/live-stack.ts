@@ -3,7 +3,7 @@ import { commanderTaxMark } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayFace, PlayStackInfo, PlayStackTarget, PlayZone } from '@multiverse/game-ui';
 import { COLOR_WORDS, faceOf } from './live-faces.ts';
 import { costText } from '../mana/cost.ts';
-import { anonymousTrigger, artOf, departedSource, emblemName, namedApart, seatHandle, sourceOracle, type CardImages, type Printings, type View, type VisibleObject } from './live-printings.ts';
+import { triggerTitle, artOf, departedSource, emblemName, namedApart, seatHandle, sourceOracle, type CardImages, type Printings, type View, type VisibleObject } from './live-printings.ts';
 import { MAX_NAMES } from './log-lines.ts';
 
 type CostChoiceAction = NonNullable<NonNullable<View['stack'][number]['bound']>['action']>;
@@ -84,7 +84,9 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
     const modes = modesOf(entry, spell ? faceOf(spell, printed, images).text : entry.ability?.text ?? entry.triggered?.text);
     const ability = entry.triggered?.ability, source = sourceFace(entry, byHandle, printed, images);
     // Core's text lists every mode; the chosen ones have their own lines.
-    const does = entry.chosen_mode_labels?.length ? undefined : triggerDoes(ability?.origin === 'emblem' ? ability.label : withReminder(entry.triggered?.text, source?.text), source?.name);
+    const does = entry.chosen_mode_labels?.length ? undefined
+      : ability?.origin === 'room' || ability?.origin === 'rule' ? ability.label
+      : triggerDoes(ability?.origin === 'emblem' ? ability.label : withReminder(entry.triggered?.text, source?.text), source?.name);
     return {
       ability: !entry.spell, tone: entry.controller === view.viewer ? 0 : tones.get(entry.controller) ?? 1, controller: name(entry.controller),
       targets: targetsOf(entry), casting: announcing(entry), copy: Boolean(entry.copy),
@@ -164,7 +166,7 @@ const modeLine = (label: string, chooser: string | null) => `${chooser ? `${choo
 function triggerLabel(entry: View['stack'][number], emblems: View['emblems'], printed: Printings): string | null {
   const ability = entry.triggered?.ability;
   if (ability?.origin === 'emblem') return emblemName(ability.label, emblems, printed);
-  return ability?.origin === 'rule' ? ability.label : anonymousTrigger(entry.triggered);
+  return triggerTitle(entry.triggered);
 }
 
 /** Group repeated payments by their public name at payment, including departed tokens. */
@@ -384,7 +386,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     art: artOf(source?.image),
     typeLine: entry.ability ? 'Activated ability' : 'Triggered ability',
     // Core's line for the ability as it was put on the stack; else its source's text.
-    text: entry.ability?.text ?? withReminder(entry.triggered?.text, source?.text) ?? (trigger?.origin === 'emblem' ? trigger.label : source?.text) ?? null,
+    text: entry.ability?.text ?? withReminder(entry.triggered?.text, source?.text) ?? (trigger && 'label' in trigger ? trigger.label : source?.text) ?? null,
   };
   return { id, seat: seatHandle(entry.controller), face, ...(facts.length ? { facts } : {}),
     onStack: { ...info, ...(source && !rule ? { name: source.name, kind } : {}), ...said, run: run(face) } };
@@ -406,9 +408,9 @@ function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, 
   // card (reverse of Undercity in the pinned Scryfall Default Cards).
   const rule = entry.triggered?.ability;
   if (rule?.origin === 'rule' && rule.designation === 'initiative') return {
-    name: 'The Initiative', image: images('https://cards.scryfall.io/normal/back/2/c/2c65185b-6cf0-451d-985e-56aa45d9a57d.jpg?1788840929', 'stack'),
+    name: rule.name, image: images('https://cards.scryfall.io/normal/back/2/c/2c65185b-6cf0-451d-985e-56aa45d9a57d.jpg?1788840929', 'stack'),
   };
-  if (anonymousTrigger(entry.triggered)) return null;
+  if (triggerTitle(entry.triggered)) return null;
   const source = entry.ability ?? entry.triggered;
   const handle = entry.ability?.source.current ?? entry.triggered?.source?.current;
   const object = handle ? byHandle.get(handle) : undefined;

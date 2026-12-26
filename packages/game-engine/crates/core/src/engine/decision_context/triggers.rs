@@ -203,10 +203,18 @@ pub(super) fn trigger_candidate_label(
             label.text = name.to_owned();
         }
     }
-    if let Ok(VisibleTriggerAbility::Followup { about }) =
+    if let Ok(ability) =
         txn.visible_trigger_ability::<_, EffectHandle>(row.ability, row.grantor.as_deref(), viewer)
     {
-        label.about = about;
+        if let Some(name) = ability.trigger_name() {
+            label.text = if label.source.is_some() {
+                name
+            } else {
+                format!("{name} — {}", label.text)
+            };
+        } else if let VisibleTriggerAbility::Followup { about } = ability {
+            label.about = about;
+        }
     }
     Some(label)
 }

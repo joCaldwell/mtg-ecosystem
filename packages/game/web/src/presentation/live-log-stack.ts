@@ -1,7 +1,7 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { ended, eventAt, ZONE_WORDS, type Lines, type ZoneName } from './live-log-drafts.ts';
 import { seatWords, type LogPart, type VisibleObject } from './log-lines.ts';
-import { anonymousTrigger, namedApart, sourceOracle, type View } from './live-printings.ts';
+import { triggerTitle, namedApart, sourceOracle, type View } from './live-printings.ts';
 import { lastSize, oncePerMove } from './live-stack.ts';
 
 type Moved = Extract<VisibleTableEvent, { kind: 'moved' }>;
@@ -15,8 +15,8 @@ const OUTCOME_WORDS: Record<Exclude<Departed['outcome']['result'], 'withdrawn'>,
 /** CR 113.7a: the source can be gone by the time its ability resolves. */
 export function stackName(entry: StackIdentity | undefined, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>): LogPart | undefined {
   const row = entry?.ability ?? entry?.triggered;
-  const anonymous = anonymousTrigger(entry?.triggered);
-  if (anonymous) return anonymous;
+  const title = triggerTitle(entry?.triggered);
+  if (title) return title;
   const handle = entry?.spell ?? row?.source?.current ?? row?.source?.announced;
   const object = handle ? now.get(handle) ?? was.get(handle) : undefined;
   // A printed ability keeps the card it was activated from (CR 113.7a); a
@@ -27,7 +27,7 @@ export function stackName(entry: StackIdentity | undefined, was: ReadonlyMap<str
   if (oracle) return { oracle_id: oracle, ...(row?.text ? { shows: { says: row.text } } : {}) };
   if (row?.source_name) return row.source_name;
   const trigger = entry?.triggered?.ability;
-  return trigger?.origin === 'emblem' || trigger?.origin === 'rule' ? trigger.label : undefined;
+  return trigger?.origin === 'emblem' ? trigger.label : undefined;
 }
 
 /** An emblem's trigger by its emblem, never by its text (CR 114): the emblem's own name, or the card that made it and "emblem" after it. */
@@ -65,7 +65,7 @@ function abilityLine(lines: Lines, view: View, entry: StackIdentity, name: LogPa
   if (entry.handle && called) lines.called.set(entry.handle, called);
   if (entry.copy || entry.ability) lines.add(entry.controller, [entry.copy ? 'Copied ' : 'Activated ', called ?? 'an ability', ...(emblem?.[1] ? [emblem[1]] : []), ...paidX(entry), ...about], {}, turn).pushes = entry.handle ?? undefined;
   else if (trigger?.origin === 'emblem' && emblem) lines.add(entry.controller, [emblem[0], `${emblem[1]} triggered — ${trigger.label}`, ...about], {}, turn);
-  else if (trigger?.origin === 'rule') lines.add(entry.controller, [`Triggered — ${trigger.label}`, ...about], {}, turn);
+  else if (trigger?.origin === 'room' || trigger?.origin === 'rule') lines.add(entry.controller, [called ?? 'An ability', ` triggered — ${trigger.label}`, ...about], {}, turn);
   else if (trigger) lines.add(entry.controller, [name ?? 'An ability', ' triggered', ...about], {}, turn);
 }
 
@@ -117,7 +117,8 @@ export function departures(lines: Lines, view: View, prior: PreviousStack, event
     const lights = [e.successor, ...(previous?.targets ?? []).map((t) => (t.entity === 'object' ? t.object.current : null))].flatMap((h) => (h && now.has(h) ? [h] : []));
     // A card's ability or copy reads as one, as its Resolve button names it, so it is not read as the card itself resolving.
     const rule = entry.triggered?.ability, emblem = rule?.origin === 'emblem' ? emblemOf(rule.label, view) : null;
-    const kind = emblem ? `${emblem[1]} trigger${entry.copy ? ' copy' : ''}` : name && typeof name !== 'string' ? `${entry.ability ? ' ability' : entry.triggered ? ' trigger' : ''}${entry.copy ? ' copy' : ''}` : '';
+    const namedTrigger = emblem || rule?.origin === 'room' || rule?.origin === 'rule';
+    const kind = namedTrigger ? `${emblem?.[1] ?? ''} trigger${entry.copy ? ' copy' : ''}` : name && typeof name !== 'string' ? `${entry.ability ? ' ability' : entry.triggered ? ' trigger' : ''}${entry.copy ? ' copy' : ''}` : '';
     const what = e.outcome.result === 'countered' ? { did: { what: 'countered' as const, cards: name && typeof name !== 'string' && 'object' in name ? [name.object] : [] } } : {};
     lines.add(entry.controller, [emblem?.[0] ?? name ?? 'An ability', `${kind} `, word, ...by, ...to, ...reads(entry, view)], { ...(lights.length ? { lights } : {}), ...what, resolved: entry.spell && e.outcome.result === 'resolved' ? e.handle : undefined }).departs = e.handle;
   }

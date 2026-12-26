@@ -406,7 +406,9 @@ pub(crate) fn named(entry: &VisibleStackEntry, view: &PermittedView) -> PilotNam
         named.source_name = t.source_name.clone();
         named.creator_oracle_id = t.creator_oracle_id.clone();
         match &t.ability {
-            VisibleTriggerAbility::Rule { label, .. } => named.label = Some(label.clone()),
+            VisibleTriggerAbility::Rule { .. } | VisibleTriggerAbility::Room { .. } => {
+                named.label = t.ability.trigger_name();
+            }
             VisibleTriggerAbility::Emblem { label } => named.emblem = Some(label.clone()),
             VisibleTriggerAbility::Intrinsic { .. } if t.oracle_id.is_none() => {
                 named.label = t.text.clone();
@@ -1168,7 +1170,9 @@ fn trigger_key(entry: &VisibleStackEntry, view: &PermittedView) -> Option<Trigge
         } => None,
         // The public label identifies the creating line, not a unique
         // trigger on it: no pass key.
-        VisibleTriggerAbility::Followup { .. } | VisibleTriggerAbility::Emblem { .. } => None,
+        VisibleTriggerAbility::Followup { .. }
+        | VisibleTriggerAbility::Room { .. }
+        | VisibleTriggerAbility::Emblem { .. } => None,
     }
 }
 fn matching_rule<'a>(item: &Item, viewer: PlayerId, rules: &'a [PassRule]) -> Option<&'a PassRule> {

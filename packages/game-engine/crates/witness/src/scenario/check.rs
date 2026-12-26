@@ -402,6 +402,16 @@ fn check_view_and_stack(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) ->
             assert_eq!(Some(&*row.oracle_id), permission(card), "{raw}");
             assert_eq!(row.source_oracle_id.as_deref(), permission(source), "{raw}");
         }
+        "trigger_origin" => {
+            let stack = g.observe_seat(parse_u8(arg)).view.stack;
+            let ability = json!(stack.last().unwrap().triggered.as_ref().unwrap().ability);
+            let fields = ["origin", "name", "dungeon", "room"];
+            let shown: Vec<_> = fields
+                .iter()
+                .filter_map(|key| ability[*key].as_str())
+                .collect();
+            assert_eq!(shown.join("/"), rhs, "{raw}");
+        }
         // `reads V=<role:c|role:pS|stack:c|amount:N|…:!|…:Grizzly Bears 3/3,…|->`: seat V's event reads
         // of the top entry (CR 603.3b), a stack read by its spell's card; one gone as `!` or what it `was`.
         "reads" => {

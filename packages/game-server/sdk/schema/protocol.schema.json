@@ -9762,7 +9762,7 @@
           "type": "boolean"
         },
         "label": {
-          "description": "A rule trigger's label, or an anonymous trigger's line (CR 708.2).",
+          "description": "A room or rule trigger's name, or an anonymous trigger's line (CR 708.2).",
           "type": [
             "string",
             "null"
@@ -18669,6 +18669,32 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 309.4c: the room that triggered, even after the dungeon has left.",
+          "properties": {
+            "dungeon": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "origin": {
+              "const": "room",
+              "type": "string"
+            },
+            "room": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "origin",
+            "dungeon",
+            "room",
+            "label"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "designation": {
               "anyOf": [
@@ -18684,6 +18710,9 @@
             "label": {
               "type": "string"
             },
+            "name": {
+              "type": "string"
+            },
             "origin": {
               "const": "rule",
               "type": "string"
@@ -18691,6 +18720,7 @@
           },
           "required": [
             "origin",
+            "name",
             "label"
           ],
           "type": "object"
