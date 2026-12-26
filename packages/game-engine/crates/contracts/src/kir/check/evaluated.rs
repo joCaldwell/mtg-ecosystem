@@ -12,7 +12,12 @@ impl Walk<'_, '_> {
             slot.check_class(class)?;
         }
         if let Some(amount) = operands.amount() {
-            self.counts(Read::Step, amount)?;
+            let read = if signature.verb == EvaluatedVerb::SetLife {
+                Read::SIGNED
+            } else {
+                Read::QUANTITY
+            };
+            self.counts(read, amount)?;
         }
         Ok(())
     }

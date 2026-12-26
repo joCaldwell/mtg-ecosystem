@@ -4,13 +4,11 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
 //! - `continuous`: continuous characteristic, type, control, copy and keyword changes.
-//! - `pump`: P/T pumps, base-stat reads, and P/T switches.
 //! - `replacements`: installed replacement and damage-prevention effects.
 //! - `rules`: installed rules.
 use super::*;
 
 mod continuous;
-mod pump;
 mod replacements;
 mod rules;
 
@@ -136,15 +134,7 @@ impl VerbDesc for Modify {
             },
             Verb::Attach { what, to } => {
                 walk.attachment_end(to)?;
-                match what {
-                    SetExpr::One { object } => walk.attachment_end(object),
-                    SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        filter,
-                    } if filter.only_attachments() => walk.reads(&ZoneExpr::Battlefield, filter),
-                    _ if walk.chosen_permanents(what) || walk.earlier_permanents(what) => Ok(()),
-                    _ => unaudited("attachment needs battlefield attachments"),
-                }
+                walk.recipients(what, Recipient::Attachment).map(|_| ())
             }
             _ => foreign(verb),
         }?;
@@ -197,7 +187,7 @@ impl VerbDesc for Modify {
 impl Walk<'_, '_> {
     /// CR 400.7, 608.2b, 701.3: one permanent, possibly absent at
     /// resolution, as an attachment or its host.
-    fn attachment_end(&self, object: &Ref) -> Result<(), KirError> {
+    pub(super) fn attachment_end(&self, object: &Ref) -> Result<(), KirError> {
         match object {
             Ref::Source
                 if self.env.context != Context::Spell
@@ -271,7 +261,10 @@ impl Walk<'_, '_> {
 
     /// CR 400.7, 611.2c: capture the incarnation named by the trigger.
     /// Every alternative must supply a battlefield object in that role.
-    fn audit_continuous_event_object(&self, role: EventObjectRole) -> Result<Tiers, KirError> {
+    pub(super) fn audit_continuous_event_object(
+        &self,
+        role: EventObjectRole,
+    ) -> Result<Tiers, KirError> {
         if matches!(
             role,
             EventObjectRole::Entered

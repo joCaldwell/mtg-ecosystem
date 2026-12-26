@@ -25,20 +25,19 @@ impl RulesTxn {
         task: &Task,
         shown: ShownCards<'_>,
     ) -> Result<Vec<ObjectId>, String> {
-        let known = revealed_objects(self, task, shown, false)?;
-        Ok(known.into_iter().map(|(id, _)| id).collect())
+        revealed_objects(self, task, shown)
     }
 
-    /// CR 608.2c, 701.20a: the cards that were shown, each with its facts,
-    /// wherever an instruction has put them since.
+    /// CR 400.7, 701.20: facts belong only to the inspected incarnation.
+    /// A historical quantity is calculated before a zone change.
     #[inline]
     pub(in crate::engine) fn shown_before(
         &self,
         task: &Task,
         shown: ShownCards<'_>,
     ) -> Result<Vec<(ObjectId, crate::ObjectBefore)>, String> {
-        (revealed_objects(self, task, shown, true)?.into_iter())
-            .map(|(id, now)| Ok((id, self.object_before(now)?)))
+        (revealed_objects(self, task, shown)?.into_iter())
+            .map(|id| Ok((id, self.object_before(id)?)))
             .collect()
     }
 
@@ -280,8 +279,7 @@ fn revealed_objects(
         filter,
         except,
     }: ShownCards<'_>,
-    moved: bool,
-) -> Result<Vec<(ObjectId, ObjectId)>, String> {
+) -> Result<Vec<ObjectId>, String> {
     let objects = |var| match task.bindings.get(&var) {
         Some(Binding::Inspected { cards, .. }) => Ok(cards.as_slice()),
         _ => Err("missing inspected binding"),
@@ -303,16 +301,11 @@ fn revealed_objects(
                 Zone::Library { .. } | Zone::Hand { .. } | Zone::Graveyard { .. }
             )
         });
-        if excluded.contains(&id) || !there && !moved {
-            continue;
-        }
-        let now = match txn.state.rules.objects.get(&id.card) {
-            Some(card) => card.id,
-            // CR 800.4a: its owner left the game with it.
-            None => continue,
-        };
-        if filter.is_empty() || is.held_by(txn, &txn.object_before(now)?)? {
-            selected.push((id, now));
+        if there
+            && !excluded.contains(&id)
+            && (filter.is_empty() || is.held_by(txn, &txn.object_before(id)?)?)
+        {
+            selected.push(id);
         }
     }
     Ok(selected)

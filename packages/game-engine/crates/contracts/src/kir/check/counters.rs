@@ -245,47 +245,9 @@ impl VerbDesc for Counters {
                             object: Ref::Source,
                         },
                     ) if walk.env.source_zone == FunctioningZone::Battlefield => {}
-                    (
-                        MarkName::Goaded,
-                        SetExpr::One {
-                            object: Ref::Target { slot, .. },
-                        },
-                    ) if walk.creature_target(*slot)? => {}
-                    (MarkName::Goaded, SetExpr::Targets { slots }) => {
-                        for slot in slots {
-                            if !walk.creature_target(*slot)? {
-                                return unaudited("goaded set of noncreatures");
-                            }
-                        }
+                    (MarkName::Goaded, on) => {
+                        walk.recipients(on, Recipient::Goad)?;
                     }
-                    (
-                        MarkName::Goaded,
-                        SetExpr::Matching {
-                            zone: ZoneExpr::Battlefield,
-                            filter,
-                        },
-                    ) if filter.only_creatures() => {}
-                    // CR 608.2c, 701.15a: "goad each creature that had
-                    // counters put on it this way" reads the placement.
-                    (
-                        MarkName::Goaded,
-                        on @ SetExpr::Past {
-                            of: Past::Step { .. },
-                            ..
-                        },
-                    ) if walk.acted_creatures(on) => {}
-                    (
-                        MarkName::Goaded,
-                        SetExpr::Past {
-                            of: Past::Step { .. },
-                            ..
-                        },
-                    ) => {
-                        return unaudited("goaded set of noncreatures");
-                    }
-                    // `bind_objects` proves a goaded snapshot is of creatures.
-                    (MarkName::Goaded, on)
-                        if walk.chosen_creatures(on) || walk.counted_permanents(on) => {}
                     _ => return unaudited("marked permanents"),
                 }
                 Ok(Tiers::EXECUTES)
@@ -301,7 +263,7 @@ impl VerbDesc for Counters {
                 } in parts
                 {
                     if !amount.reads_per_recipient() || amount.reads_recipient() {
-                        walk.counts(Read::Step, amount)?;
+                        walk.counts(Read::QUANTITY, amount)?;
                     }
                     tiers = tiers.meet(walk.audit_evaluated_counters(on, counter, amount)?);
                 }
@@ -315,7 +277,7 @@ impl VerbDesc for Counters {
                     // CR 122.8, 608.2h: the counters on an object as it last was.
                     Some(Ref::Source | Ref::EventObject { .. }) => {
                         walk.audit_counter_holder(on)?;
-                        walk.counts(Read::Step, amount)?;
+                        walk.counts(Read::QUANTITY, amount)?;
                     }
                     Some(_) => return unaudited("whose counters"),
                     None => {
@@ -334,7 +296,7 @@ impl VerbDesc for Counters {
             }
             (Verb::GiveCounters { player, amount, .. }, None) => {
                 walk.names(player)?;
-                walk.counts(Read::Step, amount)?;
+                walk.counts(Read::QUANTITY, amount)?;
                 Ok(Tiers::EXECUTES)
             }
             (Verb::RemovePlayerCounters { .. }, _) => unaudited("player counter removal"),
@@ -408,7 +370,7 @@ impl VerbDesc for Counters {
                 }
                 match amount {
                     None | Some(Amount::Share { .. }) => {}
-                    Some(amount) => walk.counts(Read::Step, amount)?,
+                    Some(amount) => walk.counts(Read::QUANTITY, amount)?,
                 }
                 Ok(Tiers::EXECUTES)
             }

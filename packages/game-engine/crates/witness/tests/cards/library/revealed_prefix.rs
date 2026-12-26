@@ -81,6 +81,27 @@ fn grisly_salvage_reveals_publicly_and_mills_the_rest() {
 fn revealed_prefix_table_scenarios() {
     run_cases(&[
         (
+            "parley counts the nonland before the draws and the empty library loses afterward",
+            &[record!(witness_only "e5e42293-ce01-4872-be2a-a79ff4312992")],
+            "any; players=3; empty; 0H Rousing of Souls; 0B Plains*3; 0L Plains; 1L Grizzly Bears",
+            "cast 0; pay 1..=3; settle",
+            "tok 0=1; zone 4=H0; zone 5=H1; live 2=n",
+        ),
+        (
+            "only the caster sees the top of each library after drawing",
+            &[record!(witness_only "575d067a-83a0-49e7-8a74-e3e46a946c8c")],
+            "any; empty; 0H Case the Joint; 0B Island*4; 0L Forest*2; 0L Grizzly Bears; 1L Island",
+            "cast 0; pay 1..=4; settle",
+            "zone 5=H0; zone 6=H0; known 0=0/0:1,1:1; known 1=0/",
+        ),
+        (
+            "the targeted opponent chooses from the public prefix after recovery",
+            &[record!(witness_only "78d2a3fd-864c-49f3-b531-c71dc3b35977")],
+            "any; empty; 0B Thran Tome; 0B Plains*5; 0L Grizzly Bears; 0L Forest; 0L Plains",
+            "act 0; t p1; pay 1..=5; choice; recover; chk reason=1:ResolveObjectChoice; chk offer_objs=6,7,8; pickc 7; settle",
+            "zone 7=G0; zone 6=H0; zone 8=H0",
+        ),
+        (
             "land to battlefield",
             &[COILING_ORACLE],
             "profile=top-card-otherwise; empty; 0H Coiling Oracle; 0B Forest; 0B Island; 0L Plains; 1L Forest",

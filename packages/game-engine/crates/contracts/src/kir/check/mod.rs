@@ -63,6 +63,7 @@ pub use reads::{
     reads_event_subject,
 };
 use scope::{AbsentRead, event_supplies};
+use sets::Recipient;
 pub(super) use target::TargetSite;
 #[doc(hidden)]
 pub use tokens::copy_capabilities;
@@ -717,7 +718,10 @@ impl<'a, 'e> Walk<'a, 'e> {
             } => self.inspect(*var, viewer, source, *visibility, body),
             Node::Choose { .. } => self.choose(node, in_control),
             Node::Pay(pay) => self.pay(pay),
-            Node::Read { amount } => self.amount(amount).map(|_| ()),
+            Node::Read { amount } => {
+                self.amount(amount)?;
+                self.counts(Read::SIGNED, amount)
+            }
             Node::Delayed {
                 ability,
                 waits,

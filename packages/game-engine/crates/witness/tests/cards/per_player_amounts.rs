@@ -235,6 +235,16 @@ fn natures_resurgence_fixes_every_count_before_the_first_draw() {
 fn life_totals_set_and_lost_in_thirds() {
     run_cases(&[
         (
+            "CR 107.1b, 701.10d: doubling a negative total loses life",
+            &[
+                record!(witness_only "7417bc73-a75a-4c3a-88d2-17b43e225c2c"),
+                record!("b148578c-c0bf-4785-b97c-4b6f83028008"),
+            ],
+            "any; life 0=-3; 0H Celestial Mantle; 0B Grizzly Bears; 0B Platinum Angel; 0B Plains*6; libs Plains*6",
+            "play 0 t=1 pay=3..=8; settle; atk 1->1; blk -; to Main2",
+            "life 0=-6",
+        ),
+        (
             "each player reaches the highest total",
             &[ARBITER],
             "life 0=12; life 1=31; life 2=52; life 3=7; 0H Arbiter of Knollridge; 0B Plains*7; libs Forest*6",

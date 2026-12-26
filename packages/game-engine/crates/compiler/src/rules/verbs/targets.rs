@@ -326,6 +326,26 @@ pub(super) fn bind(
             with: Some(player),
         });
     }
+    // CR 601.2c: “that player controls” relates two picks. The player's
+    // identity is not available while enumerating independent candidates.
+    if let [kind] = target.things.as_mut_slice()
+        && kind.place == kir::Place::Battlefield
+        && let Some((at, player)) = kind.is.0.iter().enumerate().find_map(|(at, atom)| {
+            let Atom::ControlledBy { player } = atom else {
+                return None;
+            };
+            Some((at, player.target_slot()?))
+        })
+    {
+        if target.together.is_some() || !target.number.is_one() {
+            return Err(operand("target", "group_constraints"));
+        }
+        kind.is.0.remove(at);
+        target.together = Some(Together::Same {
+            by: mtg_contracts::Compared::Controller,
+            with: Some(player),
+        });
+    }
     let prior = crate::operands::distinct_slot(what, cx.slots)?;
     crate::operands::distinguish(cx.program, &mut target, prior);
     crate::operands::bind_target_group(cx.program, cx.slots, target)

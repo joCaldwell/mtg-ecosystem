@@ -150,7 +150,7 @@ fn validate_together(p: &SpellProgram, target: &TargetSpec) -> Result<(), String
     };
     let battlefield = target.permanent().is_some();
     let graveyard = target.graveyard().is_some();
-    let countable = matches!(together, Together::Same { with: None, .. })
+    let countable = matches!(together, Together::Same { .. })
         && target.number.fixed().is_some()
         && target.distinct_from.is_empty()
         && !(p.targets.iter()).any(|other| other.distinct_from.contains(&target.slot));
@@ -165,8 +165,12 @@ fn validate_together(p: &SpellProgram, target: &TargetSpec) -> Result<(), String
             by,
             with: Some(player),
         } => {
-            *by == Compared::Owner
-                && graveyard
+            ((*by == Compared::Owner && graveyard)
+                || (*by == Compared::Controller
+                    && battlefield
+                    && target.number.is_one()
+                    && *player < target.slot
+                    && p.targets.len() == 2))
                 && (p.targets.get(*player as usize)).is_some_and(|spec| {
                     spec.is_player() && spec.number.is_one() && spec.mode == target.mode
                 })

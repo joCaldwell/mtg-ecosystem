@@ -103,7 +103,7 @@ pub(super) fn lower(
     }
     let count = match for_each.as_deref() {
         Some(_) if any => return Err(step("sacrifice", "choice")),
-        Some(each) => Some(amounts::board_for_each(cx, each, &selection.count)?),
+        Some(each) => Some(pilot_each_filter(cx, each, &selection.count, None)?),
         None => (!any).then(|| cx.number(&selection.count)).transpose()?,
     };
     let filter = cx.permanents(&selection.filter, None)?;

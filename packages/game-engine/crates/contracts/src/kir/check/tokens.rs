@@ -99,10 +99,10 @@ impl VerbDesc for Tokens {
                     if !entry.counter.valid() || walk.player_group.is_some() {
                         return unaudited("token entry counters");
                     }
-                    walk.counts(Read::Step, &entry.amount)?;
+                    walk.counts(Read::QUANTITY, &entry.amount)?;
                 }
                 parts.iter().try_fold(Tiers::ALL, |tiers, part| {
-                    walk.counts(Read::Step, &part.count)?;
+                    walk.counts(Read::QUANTITY, &part.count)?;
                     Ok(tiers.meet(walk.audit_evaluated_tokens(
                         controller,
                         &part.count,
@@ -263,7 +263,7 @@ impl Walk<'_, '_> {
                         if self.player_group.is_some() {
                             return unaudited("token stat read per member");
                         }
-                        self.counts(Read::Step, stat)?;
+                        self.counts(Read::QUANTITY, stat)?;
                     }
                 }
                 let abilities = &recipe.abilities;

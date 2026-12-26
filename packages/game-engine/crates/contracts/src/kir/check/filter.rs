@@ -30,7 +30,7 @@ impl<'w, 'a, 'e> Reading<'w, 'a, 'e> {
         let read = if self.thing.is_some() {
             Read::Question(Members::NONE)
         } else {
-            Read::Step
+            Read::SIGNED
         };
         Counting {
             walk: self.walk,

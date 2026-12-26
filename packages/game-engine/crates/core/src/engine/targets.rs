@@ -541,14 +541,46 @@ impl RulesTxn {
         }
         let program = self.program_for(entry)?;
         let by = Targeting::entry(self, entry);
-        (program.targets.iter().zip(entry.targets.groups()))
+        let mut legality: Vec<Vec<bool>> = (program.targets.iter().zip(entry.targets.groups()))
             .map(|(spec, group)| {
                 let legal = (group.iter())
                     .map(|pick| self.target_legal(&by, spec, &pick.target.candidate(), pick.player))
                     .collect::<Result<_, _>>()?;
                 self.legal_together(&by, spec, entry, legal)
             })
-            .collect()
+            .collect::<Result<_, _>>()?;
+        // CR 608.2b: an object must still belong to the legal player
+        // named by its restriction. Losing the object does not lose the player.
+        for spec in &program.targets {
+            let Some(slot) = spec.related_player() else {
+                continue;
+            };
+            let player = entry
+                .targets
+                .group(slot)
+                .first()
+                .and_then(|p| p.target.player())
+                .filter(|_| legality[slot as usize].first() == Some(&true));
+            for (pick, legal) in entry
+                .targets
+                .group(spec.slot)
+                .iter()
+                .zip(&mut legality[spec.slot as usize])
+            {
+                if *legal {
+                    *legal = if let Some(player) = player {
+                        self.holds_together(
+                            &by,
+                            spec,
+                            vec![pick.target.candidate(), Candidate::Player { player }],
+                        )?
+                    } else {
+                        false
+                    };
+                }
+            }
+        }
+        Ok(legality)
     }
 
     /// CR 608.2b: no pick of a group is legal once its legal ones don't
@@ -763,6 +795,30 @@ fn has_required_targets(
             rows.extend((0..least).map(|_| (slot, legal.clone())));
             continue;
         }
+        if let Some(slot) = spec.related_player() {
+            let legal = txn.legal_targets(by, spec, None)?;
+            let players = txn.legal_targets(by, &program.targets[slot as usize], None)?;
+            let mut possible = false;
+            for player in players {
+                let mut matches = 0;
+                for object in &legal {
+                    if txn.holds_together(by, spec, vec![player.clone(), object.clone()])? {
+                        matches += 1;
+                    }
+                    if matches >= least {
+                        possible = true;
+                        break;
+                    }
+                }
+                if possible {
+                    break;
+                }
+            }
+            if !possible {
+                return Ok(false);
+            }
+            continue;
+        }
         if spec.together.is_some() && least > 1 {
             let legal = txn.legal_targets(by, spec, None)?;
             let all = (0..legal.len() as u32).collect::<Vec<_>>();
@@ -936,8 +992,8 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
             .flat_map(|slot| slots[*slot as usize].allowed.iter().copied())
             .collect();
         let mut together = own.clone();
-        // The target that names the owner of these cards answers with them.
-        if let Some(player) = spec.owned_by().and_then(|player| player.target_slot()) {
+        // The player who owns or controls the objects is picked with them.
+        if let Some(player) = spec.related_player() {
             together.extend(asked.get(player as usize).ok_or("unasked target group")?);
         }
         rules.extend(txn.together_rule(&by, spec, together, &candidates, &members)?);

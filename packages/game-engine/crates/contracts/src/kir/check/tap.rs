@@ -8,15 +8,6 @@ pub(super) struct Status;
 impl VerbDesc for Status {
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::Tap {
-                what: SetExpr::Union { parts },
-            }
-            | Verb::Untap {
-                what: SetExpr::Union { parts },
-            } => {
-                union::status_parts(parts)?;
-                parts.iter().try_for_each(|part| walk.set(part))
-            }
             Verb::Tap { what } | Verb::PhaseOut { what } | Verb::ClearStatus { what, .. } => {
                 walk.set(what)
             }
@@ -41,52 +32,11 @@ impl VerbDesc for Status {
             foreign(verb)
         };
         match operands {
-            Evaluated::TapStatus {
-                what: SetExpr::Union { parts },
-                ..
-            } => {
-                for part in parts {
-                    walk.check_tap_status(part)?;
-                }
-                Ok(Tiers::EXECUTES)
-            }
-            // CR 400.7, 608.2c: the live battlefield object of the event,
-            // acted on only while it is the same incarnation.
-            Evaluated::TapStatus {
-                what:
-                    SetExpr::One {
-                        object: Ref::EventObject { role },
-                    },
-                ..
-            }
-            | Evaluated::ClearStatus {
-                what:
-                    SetExpr::One {
-                        object: Ref::EventObject { role },
-                    },
-                ..
-            }
-            | Evaluated::ChangeFace {
-                what:
-                    SetExpr::One {
-                        object: Ref::EventObject { role },
-                    },
-                ..
-            } if walk
-                .env
-                .event
-                .is_some_and(|event| event.supplies_battlefield_object(*role)) =>
-            {
-                Ok(Tiers::EXECUTES)
-            }
             // CR 702.26b: the same battlefield permanent operands as a tap.
             Evaluated::TapStatus { what, .. }
             | Evaluated::PhaseOut { what }
             | Evaluated::ChangeFace { what, .. }
-            | Evaluated::ClearStatus { what, .. } => {
-                walk.check_tap_status(what)?;
-                Ok(Tiers::EXECUTES)
-            }
+            | Evaluated::ClearStatus { what, .. } => walk.recipients(what, Recipient::Status),
             _ => foreign(verb),
         }
     }
@@ -137,28 +87,6 @@ impl Walk<'_, '_> {
         parts
             .iter()
             .try_fold(Tiers::ALL, |tiers, part| Ok(tiers.meet(audit(part)?)))
-    }
-
-    /// CR 701.26, 608.2b, 608.2h: read the same permanent operand for
-    /// either status change. A targeted-player filter uses the shared
-    /// status executor’s live query for that player’s creatures.
-    fn check_tap_status(&self, what: &SetExpr) -> Result<(), KirError> {
-        match what {
-            // CR 301.5f, 303.4m: the source's host.
-            SetExpr::One {
-                object: Ref::Source | Ref::AttachedTo,
-            } => Ok(()),
-            SetExpr::One {
-                object: Ref::Target { slot, .. },
-            } => self.battlefield_target_set(std::slice::from_ref(slot)),
-            SetExpr::Targets { slots } => self.battlefield_target_set(slots),
-            _ if self.chosen_permanents(what) || self.counted_permanents(what) => Ok(()),
-            SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
-                filter,
-            } => self.reads(&ZoneExpr::Battlefield, filter),
-            _ => unaudited("tap status needs a battlefield permanent set"),
-        }
     }
 }
 
