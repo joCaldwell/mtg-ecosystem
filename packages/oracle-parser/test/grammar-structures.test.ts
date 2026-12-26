@@ -39,12 +39,13 @@ test("special card structures: Case, Class, Level, Cleave, Station, Stickers, Pr
 test("audit and deck-grammar regressions", () => {
   runCases([
     ["Put up to four target basic land cards from a player's graveyard on top of their library in any order.", ([a]) => assert.ok(a.kind === "spell")],
+    ["Artifact creatures and Heroes you control get +1/+1.", a => assert.match(JSON.stringify(a), /"control":"you","anyOf":\[{"types":\["artifact","creature"\]},{"subtypes":\["Hero"\]}\]/)],
     ["Destroy target artifact, enchantment, or creature with flying.", ([a]) => assert.ok(a.kind === "spell")],
     ["{X}: Destroy each nonland permanent with mana value X whose controller was dealt combat damage by this creature this turn. Activate only once each turn.", ([a]) => assert.ok(a.kind === "activated")],
     ["Flying\nAs this creature enters, each player chooses war or peace.\nCreatures controlled by players who chose war get +3/+0.\nCreatures controlled by players who chose peace get +0/+3.", (abilities) => assert.equal(abilities.length, 4)],
   ]);
   runRejects([
-    ["Artifact creatures and Heroes you control get +1/+1.", "Enchantment"],
+    ["Snow creatures and Heroes you control get +1/+1.", "Enchantment"],
     ["Whenever this creature deals combat damage to a player, that player draws a card if they don't have any +1/+1 counters."],
     ["Destroy each creature whose controller dealt combat damage to you this turn."],
     ["{T}: Add {C}. If you control an Urza's Saga, add {C}{C} instead."],
