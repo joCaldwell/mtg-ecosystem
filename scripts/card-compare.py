@@ -135,21 +135,21 @@ def worktree_compiler_unchanged(base_commit, archive_sha, cwd=ROOT):
 
 
 def index_bulk_catalog(bulk_dir):
-    """Return `{oracle_id: [name, sha256_of_definition]}` from bulk/catalog.json."""
+    """Return `{oracle_id: [name, sha256_of_definition]}` from bulk/catalog.json.
+    Drops `provenance` (archive hash / parser revision) so an archive cut does
+    not mark unchanged card definitions as changed."""
     catalog_path = Path(bulk_dir) / 'catalog.json'
     if not catalog_path.is_file():
         raise CompareError(f'missing {catalog_path}')
     data = json.loads(catalog_path.read_text(encoding='utf-8'))
     defs = data.get('definitions', [])
-    if isinstance(defs, dict):
-        items = defs.values()
-    else:
-        items = defs
+    items = defs.values() if isinstance(defs, dict) else defs
     cards = {}
     for entry in items:
         oid = entry.get('oracle_id') or entry.get('id')
         name = entry.get('name', oid)
-        canonical = json.dumps(entry, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+        semantic = {k: v for k, v in entry.items() if k != 'provenance'} if isinstance(entry, dict) else entry
+        canonical = json.dumps(semantic, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
         cards[oid] = [name, hashlib.sha256(canonical).hexdigest()[:32]]
     return cards
 
@@ -242,7 +242,7 @@ def ensure_base_cache(ref, archive=None, keep=16, cwd=ROOT, allow_build=True, re
         if index_file.is_file():
             try:
                 data = json.loads(index_file.read_text(encoding='utf-8'))
-                if data.get('version') == 1 and data.get('compiler_key') == ckey and data.get('archive_sha256') == archive_sha:
+                if data.get('version') == 2 and data.get('compiler_key') == ckey and data.get('archive_sha256') == archive_sha:
                     os.utime(entry_dir)
                     return data, 'cache'
             except (OSError, ValueError):
@@ -259,7 +259,7 @@ def ensure_base_cache(ref, archive=None, keep=16, cwd=ROOT, allow_build=True, re
             source_kind = 'built'
 
         record = {
-            'version': 1,
+            'version': 2,
             'head': commit,
             'compiler_key': ckey,
             'archive_sha256': archive_sha,

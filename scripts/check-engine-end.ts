@@ -696,7 +696,7 @@ export async function runEngineBatch(argv: string[], root: string): Promise<numb
         builtTests = tb.binaries;
         buildOk = tb.step.status === "pass";
         if (buildOk) {
-          const bb = await runStep("build-bins", "cargo", ["build", ...SHAPE, "--bin", "mtg-sim", "--bin", "mtg-server"], "sh scripts/engine-env.sh cargo build --locked --workspace --features mtg-core/testkit --bin mtg-sim --bin mtg-server", { cwd: root, env: { ...env, MTG_ENGINE_RAW_CARGO: "1" }, logDir });
+          const bb = await runStep("build-bins", "cargo", ["build", ...SHAPE, "--bin", "mtg-sim"], "sh scripts/engine-env.sh cargo build --locked --workspace --features mtg-core/testkit --bin mtg-sim", { cwd: root, env: { ...env, MTG_ENGINE_RAW_CARGO: "1" }, logDir });
           steps.push(bb);
           if (bb.status === "fail") buildOk = false;
         }
@@ -787,7 +787,7 @@ export async function runEngineBatch(argv: string[], root: string): Promise<numb
               let totalGames = 0;
               const errs: string[] = [];
               for (let i = 0; i < info.pods.length; i++) {
-                const ps = await runStep(`seeded-games-new-${i}`, simBin, ["bench-pods", "--bulk-artifact", cs.bulk_dir, "--manifest-sha", cs.manifest_sha256, "--pod-decks", info.pods[i], "--games", "2", "--threads", "2", "--seed-start", String(i * 10)], `${simBin} bench-pods --bulk-artifact ${cs.bulk_dir} --manifest-sha ${cs.manifest_sha256} --pod-decks ${info.pods[i]} --games 2 --threads 2`, { cwd: root, env, logDir });
+                const ps = await runStep(`seeded-games-new-${i}`, simBin, ["bench-pods", "--bulk-artifact", cs.bulk_dir, "--manifest-sha", cs.manifest_sha256, "--pod-decks", info.pods[i], "--games", "2", "--threads", "2", "--seed-start", String(i * 10)], `sh scripts/engine-env.sh npm run engine:batch -- --base ${baseCommit}`, { cwd: root, env, logDir });
                 if (ps.status === "pass" && ps.stdout) {
                   const p = summarizePodRun(ps.stdout);
                   totalGames += p.games;

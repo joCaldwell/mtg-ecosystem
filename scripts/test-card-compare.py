@@ -77,7 +77,7 @@ class CardCompareTests(unittest.TestCase):
             entry = cache / f'{ckey}-{arch_sha[:12]}'
             entry.mkdir(parents=True)
             (entry / 'cards-index.json').write_text(json.dumps({
-                'version': 1, 'head': base_sha, 'compiler_key': ckey,
+                'version': 2, 'head': base_sha, 'compiler_key': ckey,
                 'archive_sha256': arch_sha, 'count': len(base_cards), 'cards': base_cards,
             }))
 
@@ -94,7 +94,7 @@ class CardCompareTests(unittest.TestCase):
                 (root / 'packages/game-engine/crates/compiler/src/lib.rs').write_text('pub fn v() -> u32 { 2 }\n')
                 fake_sim = Path(tmp) / 'mtg-catalog'
                 head_defs = [
-                    make_card('id-keep', 'Keep Bear'),
+                    {**make_card('id-keep', 'Keep Bear'), 'provenance': {'archive': 'new-cut'}},
                     make_card('id-gain', 'Gained Dragon'),
                     make_card('id-change', 'Changed Bolt', extra={'a': 2}),
                 ]
