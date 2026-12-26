@@ -21,12 +21,13 @@ impl Walk<'_, '_> {
             }
             Some(Subject::Held { what }) => self.set(what)?,
             // Its filter names no object ([`Self::live_readable`]).
-            Some(Subject::Live { except, .. }) => {
-                if let Some(object) = except {
-                    self.expect(object, &[RefKind::Object], "excepted permanent")?;
-                }
+            Some(Subject::Live {
+                except: Some(object),
+                ..
+            }) => {
+                self.expect(object, &[RefKind::Object], "excepted permanent")?;
             }
-            None => {}
+            Some(Subject::Live { except: None, .. }) | None => {}
         }
         match rule {
             Rule::PlayerKeywords {

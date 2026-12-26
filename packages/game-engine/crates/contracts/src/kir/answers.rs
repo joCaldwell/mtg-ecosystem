@@ -135,12 +135,15 @@ impl Links {
     }
 
     pub fn of(definition: &crate::Definition) -> Self {
-        let mut links = Self::default();
-        links.affected_player = definition
+        let affected_player = definition
             .triggered
             .iter()
             .flat_map(|a| &a.program.instructions)
             .any(|crate::Instruction::Kernel { node, .. }| node.link() == Some(1));
+        let mut links = Self {
+            affected_player,
+            ..Self::default()
+        };
         for (link, by, domain) in definition.kept_choices() {
             if let Some(kind) = links.kinds.get_mut(link as usize) {
                 *kind = domain.answer();

@@ -47,12 +47,14 @@ pub(super) fn quoted_ability(
     crate::references::quoted(|| quoted_frame(ability, site))
 }
 
+type ResolvingQuote = (ast::Ability, Result<Vec<GrantedAbility>, Failure>);
+
 thread_local! {
     /// CR 113.10a, 611.2c: the block's resolving quoted grants, lowered at
     /// the block's site ([`ResolvingQuotes::install`]), by their typed
     /// ability. A lowerer may read a registered copy of a step
     /// (`references::Copied`), so a quote is found by value, not address.
-    static RESOLVING: std::cell::RefCell<Vec<(ast::Ability, Result<Vec<GrantedAbility>, Failure>)>> =
+    static RESOLVING: std::cell::RefCell<Vec<ResolvingQuote>> =
         const { std::cell::RefCell::new(Vec::new()) };
     /// CR 111.3-111.4: the printed text of each quote of the one token the
     /// block creates ([`clauses::TokenQuotes`]), set and dropped with

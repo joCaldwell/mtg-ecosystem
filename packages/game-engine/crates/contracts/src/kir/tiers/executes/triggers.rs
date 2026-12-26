@@ -348,9 +348,12 @@ pub(in crate::kir) fn count_linked_exile(d: &Definition) -> Result<(usize, usize
     }) {
         return cell("trigger", "unbound payment link");
     }
-    let mut linked_exiles = usize::from(d.payment_link.is_some()) + d.static_abilities.iter().filter(|a|
-        matches!(&a.effect, kir::StaticEffect::Rule { rule: kir::Rule::Replacement { replacement }, .. } if replacement.link.is_some())
-    ).count();
+    let replacements = d.static_abilities.iter().filter(|a| {
+        matches!(&a.effect, kir::StaticEffect::Rule {
+            rule: kir::Rule::Replacement { replacement }, ..
+        } if replacement.link.is_some())
+    });
+    let mut linked_exiles = usize::from(d.payment_link.is_some()) + replacements.count();
     let mut linked_reads = 0;
     let abilities = (d.triggered.iter())
         .map(|a| {

@@ -92,13 +92,12 @@ pub(super) fn bind(face: &mut Definition) -> Result<(), Failure> {
             rule: kir::Rule::Replacement { replacement },
             ..
         } = &mut ability.effect
+            && replacement.exiles_card()
         {
-            if replacement.exiles_card() {
-                if copies {
-                    return Err(unsupported("compose.block", "link:copy-replacement"));
-                }
-                replacement.link = Some(0);
+            if copies {
+                return Err(unsupported("compose.block", "link:copy-replacement"));
             }
+            replacement.link = Some(0);
         }
     }
     let programs = face
@@ -142,10 +141,26 @@ pub(super) fn bind(face: &mut Definition) -> Result<(), Failure> {
                                                         .iter()
                                                         .all(|kind| only_spells(&kind.is))
                                             }),
-                                        SetExpr::Pool {pool:kir::Ref::BoundVar{id}} => node.any_along(kir::Edges::RESOLUTION,&mut |n| matches!(n,
-                                            Node::Choose {var,domain:kir::ChoiceDomain::Objects{set:SetExpr::Matching{filter,..},..},body,..}
-                                            if var == id && only_spells(filter) && body.verb()==Some(v)
-                                        )),
+                                        SetExpr::Pool {
+                                            pool: kir::Ref::BoundVar { id },
+                                        } => node.any_along(kir::Edges::RESOLUTION, &mut |n| {
+                                            let Node::Choose {
+                                                var,
+                                                domain:
+                                                    kir::ChoiceDomain::Objects {
+                                                        set: SetExpr::Matching { filter, .. },
+                                                        ..
+                                                    },
+                                                body,
+                                                ..
+                                            } = n
+                                            else {
+                                                return false;
+                                            };
+                                            var == id
+                                                && only_spells(filter)
+                                                && body.verb() == Some(v)
+                                        }),
                                         SetExpr::Matching { filter, .. } => only_spells(filter),
                                         _ => false,
                                     }

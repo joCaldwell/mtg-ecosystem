@@ -186,29 +186,22 @@ fn collect<'a>(
                         of: Past::Linked { .. },
                         filter,
                         ..
-                    } => txn
-                        .linked_cards(grantor)
-                        .into_iter()
-                        .filter(|&member| {
-                            txn.current(member).is_ok_and(|row| {
-                                row.exiled_face_down.is_none()
-                                    && txn
-                                        .face_definition(copiable_identity::ValuesKey::of_card(
-                                            member,
-                                        ))
-                                        .is_ok_and(|face| {
-                                            crate::query::matches_pred(
-                                                &crate::query::CharacteristicsFacts(
-                                                    &face.characteristics,
-                                                ),
-                                                row.controller,
-                                                filter,
-                                            )
-                                            .is_yes()
-                                        })
-                            })
-                        })
-                        .collect(),
+                    } => {
+                        let mut members = Vec::new();
+                        for member in txn.linked_cards(grantor) {
+                            let row = txn.current(member)?;
+                            if row.exiled_face_down.is_some() {
+                                continue;
+                            }
+                            let face =
+                                txn.face_definition(copiable_identity::ValuesKey::of_card(member))?;
+                            let facts = crate::query::CharacteristicsFacts(&face.characteristics);
+                            if crate::query::matches_pred(&facts, row.controller, filter).is_yes() {
+                                members.push(member);
+                            }
+                        }
+                        members
+                    }
                     set => txn
                         .static_members(source.into(), set, ReadAt::Below(Layer::Ability), &[])?
                         .into_iter()
