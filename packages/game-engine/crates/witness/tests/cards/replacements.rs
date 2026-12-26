@@ -87,6 +87,17 @@ fn printed_life_and_draw_replacements() {
             "hand 0=7; lib 0=2",
         ),
     ]);
+    // CR 702.52a: the offer says it is their draw and what a dredge does.
+    let mut g = setup(
+        &[DARKBLAST],
+        "step=Upkeep; empty; 0G Darkblast; 0L Island*3",
+    );
+    exec(&mut g, "choice; chk prompt 0=Draw, or dredge?");
+    let offered = g.observe_seat(0).decision_context.unwrap().candidates;
+    assert_eq!(
+        offered.iter().map(|row| &row.text).collect::<Vec<_>>(),
+        ["Darkblast: mill 3, return it to hand", "Draw a card"]
+    );
 }
 
 /// CR 614.6, 614.10, 121.6: what an instruction-bearing replacement does
