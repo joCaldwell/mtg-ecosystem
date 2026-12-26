@@ -344,27 +344,8 @@ impl Walker<'_> {
             Reference::Object(ObjectRef::ChoiceResult(choice))
                 if choice.which == ast::ObjectFilterChosenColorWhich::Chosen =>
             {
-                let declared: Vec<i64> = self
-                    .mentions
-                    .iter()
-                    .filter_map(|(named, at)| match named {
-                        Named::Target(slot)
-                            if discourse::mode_step(at).is_some_and(|step| {
-                                matches!(
-                                    self.paths.effect(step),
-                                    Some(ast::Effect::DeclareTarget(_))
-                                ) && after(step, path)
-                            }) =>
-                        {
-                            Some(*slot)
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                let [slot] = declared.as_slice() else {
-                    return Err(no("ref:choice-result"));
-                };
-                self.refer(path.to_owned(), target_ref(*slot));
+                let declared = self.declaration(path, false)?.ok_or_else(|| no("ref:choice-result"))?;
+                self.refer(path.to_owned(), declared);
             }
             // "They gain haste": a recipient pronoun is "them".
             Reference::Recipient => {

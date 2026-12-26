@@ -358,7 +358,7 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
         ) => txn.evaluate_step(task, verb, block)?,
         Node::Do(verb @ Verb::Continuous(_)) => {
             let verb = verb.clone();
-            txn.nested_continuous(task, &verb, block)?;
+            txn.apply_continuous(task, &verb, block)?;
         }
         Node::Do(verb @ (Verb::InstallReplacement { .. } | Verb::InstallRule { .. })) => {
             let verb = verb.clone();

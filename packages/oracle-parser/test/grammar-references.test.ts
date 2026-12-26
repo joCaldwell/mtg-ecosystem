@@ -38,6 +38,7 @@ test("quantified selections, any-player offers, villainous choice, for-each, and
     ["{B}, {T}, Sacrifice this artifact: Each equipped creature and Equipment you control gains deathtouch until end of turn."],
     ["For each opponent, you may pay {1}. If you do, draw a card."],
     ["Counter target spell unless its controller pays {X} for each card in your graveyard."],
+    ["Target creature and all creatures you control gain protection from the color of your choice until end of turn."],
     ["You and each permanent you control gain protection from the color of your choice until end of turn."],
     ["Tap X target creatures. ~ deals 2 damage to each of those creatures with flying."],
     ["When this creature enters, draw a card for each kind of counter on target permanent."],
@@ -48,6 +49,7 @@ test("object/player references, filters, branches, negated predicates, stat and 
   runCases([
     ["{G}, Sacrifice this creature: Exile target noncreature artifact or noncreature enchantment.", ([a]) => assert.ok(a.kind === "activated")],
     ["Return each creature that isn't a Kraken, Leviathan, Merfolk, Octopus, or Serpent to its owner's hand.", ([a]) => assert.ok(a.kind === "spell")],
+    ["Target creature and all creatures you control get +1/+1 until end of turn.", a => assert.match(JSON.stringify(a), /"effect":"simultaneous"/)],
     ["Destroy target creature that isn't a Demon.", ([a]) => assert.ok(a.kind === "spell")],
     ["Whenever a creature you control with a +1/+1 counter on it dies, draw a card.", ([a]) => assert.ok(a.kind === "triggered")],
     ["Choose target player with no cards in hand.", ([a]) => assert.ok(a.kind === "spell")],

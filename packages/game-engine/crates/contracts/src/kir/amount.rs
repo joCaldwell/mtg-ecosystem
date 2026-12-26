@@ -503,8 +503,35 @@ impl Amount {
     /// the change adds it or takes it away.
     pub fn as_change(&self, value: Quantity) -> Quantity {
         match self {
+            Self::Fixed { .. } => value,
             Self::Times { factor, .. } if factor.is_negative() => value.min(Quantity::zero()),
             _ => value.max(Quantity::zero()),
+        }
+    }
+    /// CR 107.1b: scale a fixed signed change by a nonnegative count.
+    pub fn scaled_change(&self, by: &Quantity) -> Self {
+        if *by == Quantity::zero() {
+            return Self::fixed(0);
+        }
+        let factor = if by.is_negative() {
+            let mut abs = Quantity::zero();
+            abs.subtract(by);
+            abs
+        } else {
+            by.clone()
+        };
+        let magnitude = if factor == Quantity::from(1) {
+            self.clone()
+        } else {
+            Self::Times {
+                factor,
+                of: Box::new(self.clone()),
+            }
+        };
+        if by.is_negative() {
+            Self::negated(magnitude)
+        } else {
+            magnitude
         }
     }
     /// The magnitude of a signed delta and whether it is negated.

@@ -275,6 +275,14 @@ impl TargetSpec {
         matches!(self.graveyard(), Some((ZoneExpr::Graveyard { of }, _)) if of.is_you())
     }
 
+    /// CR 601.2c: a player whose target slot constrains this occurrence.
+    pub fn related_player(&self) -> Option<u32> {
+        match &self.together {
+            Some(Together::Same { with, .. }) => *with,
+            _ => None,
+        }
+    }
+
     /// CR 404.1: the one player announced to own every card of this group.
     pub fn owned_by(&self) -> Option<PlayerExpr> {
         match (self.graveyard()?.0, &self.together) {

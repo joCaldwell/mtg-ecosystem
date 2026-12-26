@@ -10,14 +10,13 @@ use super::*;
 /// by a resolution count read once as the effect begins, either the
 /// sentence's bound X or "+1/+1 for each [filter]".
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-pub(super) fn lower(
-    cx: &mut StepCx<'_>,
-    what: &ast::ObjectRef,
-    power: &ast::SignedAmount,
-    toughness: &ast::SignedAmount,
-    duration: Option<&ast::Duration>,
-    for_each: Option<&ast::ObjectFilter>,
-) -> Result<Instruction, Failure> {
+pub(super) fn lower(cx: &mut StepCx<'_>, e: &ast::EffectPump) -> Result<Instruction, Failure> {
+    let (what, power, toughness, duration) =
+        (&*e.what, &*e.power, &*e.toughness, e.duration.as_deref());
+    let for_each = e.for_each.as_deref();
+    if e.for_each_beyond.is_some() && for_each.is_none() {
+        return Err(operand("forEachBeyond", "missing_count"));
+    }
     // CR 611.2a: the one duration mapping reads the printed words; the
     // checker admits a pump's durations (`Until::admits`).
     let unread = || operand("duration", duration.map_or_else(|| "none".into(), variant));
@@ -29,9 +28,28 @@ pub(super) fn lower(
         (Some(_), Some(_)) => return Err(operand("forEach", "bound_x")),
         (Some(for_each), None) => {
             // CR 608.2h: the count is read once, as the effect begins.
-            let one = ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 }));
-            let count = board_for_each(cx, for_each, &one)?;
-            (per_object(power, &count)?, per_object(toughness, &count)?)
+            let beyond = u32::from(e.for_each_beyond.is_some());
+            let count = if let Some(blocking) = for_each.blocking.as_deref()
+                && for_each
+                    .types
+                    .as_deref()
+                    .is_some_and(|types| types == ["creature"])
+                && crate::operands::present_fields(for_each).len() == 2
+                && referent::resolve(cx, blocking)? == Ref::Source
+            {
+                Amount::BlockersOf {
+                    object: Ref::Source,
+                    beyond,
+                }
+            } else if beyond == 0 {
+                amounts::pilot_count(cx, for_each, None)?
+            } else {
+                return Err(operand("forEachBeyond", "unsupported_count"));
+            };
+            (
+                count.scaled_change(&signed_fixed(power)?),
+                count.scaled_change(&signed_fixed(toughness)?),
+            )
         }
         (None, bound) => (
             delta(cx, power, bound.as_ref())?,
@@ -93,31 +111,6 @@ pub(super) fn switch(
     )))
 }
 
-/// CR 608.2h: "+N/+N for each [filter]" changes by N times the count; a
-/// zero part stays fixed.
-fn per_object(value: &ast::SignedAmount, count: &Amount) -> Result<Amount, Failure> {
-    let n = signed_fixed(value)?;
-    if n == Quantity::zero() {
-        return Ok(Amount::fixed(n));
-    }
-    let negative = n.is_negative();
-    let mut factor = n;
-    if negative {
-        let mut positive = Quantity::zero();
-        positive.subtract(&factor);
-        factor = positive;
-    }
-    let magnitude = if factor == Quantity::from(1) {
-        count.clone()
-    } else {
-        Amount::Times {
-            factor,
-            of: Box::new(count.clone()),
-        }
-    };
-    Ok(signed(magnitude, negative))
-}
-
 /// CR 107.3: "+X" reads the announced or bound X; "-X" is its negative.
 fn delta(
     cx: &mut StepCx<'_>,
@@ -132,7 +125,7 @@ fn delta(
             sign: value.sign.clone(),
             amount: Box::new(each.clone()),
         };
-        return per_object(&each, &cx.number(of)?);
+        return Ok(cx.number(of)?.scaled_change(&signed_fixed(&each)?));
     }
     if matches!(*value.amount, ast::Amount::X(_)) {
         let magnitude = bound.cloned().unwrap_or_else(Amount::announced_x);

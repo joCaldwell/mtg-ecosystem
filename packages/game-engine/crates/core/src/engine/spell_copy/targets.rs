@@ -369,7 +369,10 @@ pub(super) fn tuple_offer(
     let mut broken = std::collections::BTreeSet::new();
     for spec in &program.targets {
         let kept = (original.iter())
-            .filter(|(slot, pick)| *slot == spec.slot && stands(txn, &pick.target))
+            .filter(|(slot, pick)| {
+                (*slot == spec.slot || spec.related_player() == Some(*slot))
+                    && stands(txn, &pick.target)
+            })
             .map(|(_, pick)| pick.target.candidate())
             .collect();
         if spec.together.is_some() && !txn.holds_together(by, spec, kept)? {
@@ -431,7 +434,7 @@ pub(super) fn tuple_offer(
         let members: Vec<u32> = (own.iter())
             .flat_map(|index| slots[*index].allowed.iter().copied())
             .collect();
-        let owner = spec.owned_by().and_then(|player| player.target_slot());
+        let owner = spec.related_player();
         let own = (0..original.len())
             .filter(|index| own.contains(index) || Some(original[*index].0) == owner)
             .map(|index| index as u32)

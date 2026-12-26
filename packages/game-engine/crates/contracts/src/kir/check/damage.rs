@@ -165,7 +165,7 @@ impl Walk<'_, '_> {
         }
         let mut tiers = Tiers::SEARCH_HOSTING;
         for DamageHit { to, amount } in hits {
-            self.counts(Read::Step, amount)?;
+            self.counts(Read::QUANTITY, amount)?;
             self.audit_damage_source(source)?;
             if to.is_empty() {
                 return kind("empty damage recipients");

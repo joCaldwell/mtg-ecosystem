@@ -83,12 +83,20 @@ pub(super) enum Produced {
     Hand,
 }
 
+/// CR 608.2c: an actual total, or the acting member's own total.
+#[derive(Clone, Copy)]
+pub(super) struct QuantitySource<'a> {
+    pub actor: Option<&'a ast::PlayerRef>,
+    pub conditional: bool,
+}
+
 /// One printed instruction or cost.
 #[derive(Clone, Copy)]
 pub(super) struct Step<'a> {
     /// The word a printed "the [event]ed card" or "[event]ed this way" names
     /// its objects by.
     pub(super) done: Option<Event>,
+    pub(super) quantity: Option<QuantitySource<'a>>,
     pub(super) on: On<'a>,
     to: To,
     pub(super) makes: Option<Produced>,
@@ -107,6 +115,7 @@ impl<'a> Step<'a> {
     /// A step that names no object of its own to a later word.
     const NONE: Self = Self {
         done: None,
+        quantity: None,
         on: On::Nothing,
         to: To::Stays,
         makes: None,
@@ -216,55 +225,134 @@ impl<'a> Step<'a> {
 /// The row of a printed instruction.
 pub(super) fn effect(effect: &Effect) -> Step<'_> {
     use ast::Zone;
+    // A fixed printed amount can itself be the antecedent. Do not guess
+    // between that number and the actual result after replacement.
+    macro_rules! reported {
+        ($row:expr, $step:ident, $actor:expr, $admit:expr) => {{
+            let mut row = $row;
+            if $admit
+                && $step.starting_with.is_none()
+                && $step.for_each_beyond.is_none()
+                && $step.for_each_vote.is_none()
+                && $step.decided_by.is_none()
+                && $step.duration.is_none()
+            {
+                row.quantity = Some(QuantitySource {
+                    actor: $actor,
+                    conditional: $step.optional.is_some(),
+                });
+            }
+            row
+        }};
+    }
     match effect {
-        Effect::Exile(step) => Step::on(&step.what)
-            .done(Event::Exile)
-            .goes(Zone::Exile)
-            .leaving(Produced::Objects),
+        Effect::Number(step) => reported!(Step::NONE, step, Some(&step.who), true),
+        Effect::PayCost(step) => reported!(
+            Step::NONE,
+            step,
+            Some(&step.who),
+            matches!(step.costs.as_slice(), [ast::Cost::ManaAmount(_)])
+        ),
+        Effect::RemoveCounters(step) => reported!(Step::NONE, step, None, step.for_each.is_none()),
+        Effect::Variant98(step) => reported!(
+            Step::NONE,
+            step,
+            Some(&step.who),
+            step.for_each.is_some() || !matches!(*step.amount, ast::Amount::Fixed(_))
+        ),
+        Effect::Exile(step) => reported!(
+            Step::on(&step.what)
+                .done(Event::Exile)
+                .goes(Zone::Exile)
+                .leaving(Produced::Objects),
+            step,
+            step.who.as_deref(),
+            step.for_each.is_none()
+        ),
         Effect::ExileUntil(step) => Step {
             on: On::Several(&step.what),
             ..Step::makes(Produced::Objects)
         }
         .done(Event::Exile)
         .goes(Zone::Exile),
-        Effect::MoveZone(step) => {
-            let row = Step::on(&step.what)
-                .goes(step.to.zone)
-                .leaving(match step.to.zone {
-                    Zone::Battlefield => Produced::Battlefield,
-                    _ => Produced::Objects,
-                });
-            match step.to.zone {
-                Zone::Exile => row.done(Event::Exile),
-                Zone::Hand | Zone::Battlefield => row.done(Event::Return),
-                _ => row,
-            }
-        }
-        Effect::ReturnToHand(step) => Step::on(&step.what).done(Event::Return).goes(Zone::Hand),
-        Effect::Sacrifice(step) => Step::on(&step.what)
-            .done(Event::Sacrifice)
-            .goes(Zone::Graveyard)
-            .picked(),
+        Effect::MoveZone(step) => reported!(
+            {
+                let row = Step::on(&step.what)
+                    .goes(step.to.zone)
+                    .leaving(match step.to.zone {
+                        Zone::Battlefield => Produced::Battlefield,
+                        _ => Produced::Objects,
+                    });
+                match step.to.zone {
+                    Zone::Exile => row.done(Event::Exile),
+                    Zone::Hand | Zone::Battlefield => row.done(Event::Return),
+                    _ => row,
+                }
+            },
+            step,
+            step.who.as_deref(),
+            step.for_each.is_none()
+        ),
+        Effect::ReturnToHand(step) => reported!(
+            Step::on(&step.what).done(Event::Return).goes(Zone::Hand),
+            step,
+            step.who.as_deref(),
+            step.for_each.is_none()
+        ),
+        Effect::Sacrifice(step) => reported!(
+            Step::on(&step.what)
+                .done(Event::Sacrifice)
+                .goes(Zone::Graveyard)
+                .picked(),
+            step,
+            Some(&step.who),
+            step.for_each.is_none()
+        ),
         Effect::Discard(step) => {
-            let row = Step::discard(&step.what);
-            // CR 701.9b: it selects only when its player chooses the card and
-            // it is done once.
-            let once = step.optional.is_none()
-                && step.for_each.is_none()
-                && step.for_each_beyond.is_none()
-                && step.for_each_vote.is_none();
-            if once && step.random != Some(true) {
-                row.picked()
-            } else {
-                row
+            let mut row = reported!(
+                {
+                    let row = Step::discard(&step.what);
+                    // CR 701.9b: it selects only when its player chooses the card and
+                    // it is done once.
+                    let once = step.optional.is_none()
+                        && step.for_each.is_none()
+                        && step.for_each_beyond.is_none()
+                        && step.for_each_vote.is_none();
+                    if once && step.random != Some(true) {
+                        row.picked()
+                    } else {
+                        row
+                    }
+                },
+                step,
+                Some(&step.who),
+                step.for_each.is_none()
+            );
+            if let Some(total) = &mut row.quantity
+                && let ast::CostDiscardWhat::ObjectRef(what) = &*step.what
+                && let ast::ObjectRef::Filter(selection) = &**what
+                && matches!(&*selection.count, ast::Amount::Chosen(n) if n.minimum == 0 && n.maximum.is_none())
+            {
+                total.conditional = false;
             }
+            row
         }
-        Effect::Destroy(step) => Step::on(&step.what).done(Event::Destroy).to(To::Destroyed),
-        Effect::ShuffleIntoLibrary(step) => Step {
-            on: On::Several(&step.what),
-            ..Step::NONE
-        }
-        .goes(Zone::Library),
+        Effect::Destroy(step) => reported!(
+            Step::on(&step.what).done(Event::Destroy).to(To::Destroyed),
+            step,
+            None,
+            step.for_each.is_none()
+        ),
+        Effect::ShuffleIntoLibrary(step) => reported!(
+            Step {
+                on: On::Several(&step.what),
+                ..Step::NONE
+            }
+            .goes(Zone::Library),
+            step,
+            Some(&step.who),
+            step.for_each.is_none()
+        ),
         // CR 701.65a: exiled, and castable from there.
         Effect::Airbend(step) => Step::on(&step.what)
             .goes(Zone::Exile)
@@ -273,17 +361,27 @@ pub(super) fn effect(effect: &Effect) -> Step<'_> {
             ast::EffectVariant37Effect::PhaseOut => To::PhasedOut,
             ast::EffectVariant37Effect::PhaseIn => To::Stays,
         }),
-        Effect::Mill(_) => Step {
-            introduces: true,
-            finds: true,
-            ..Step::makes(Produced::Objects)
-        }
-        .done(Event::Mill),
-        Effect::Draw(_) => Step {
-            finds: true,
-            ..Step::makes(Produced::Objects)
-        }
-        .done(Event::Draw),
+        Effect::Mill(step) => reported!(
+            Step {
+                introduces: true,
+                finds: true,
+                ..Step::makes(Produced::Objects)
+            }
+            .done(Event::Mill),
+            step,
+            Some(&step.who),
+            step.for_each.is_some() || !matches!(*step.amount, ast::Amount::Fixed(_))
+        ),
+        Effect::Draw(step) => reported!(
+            Step {
+                finds: true,
+                ..Step::makes(Produced::Objects)
+            }
+            .done(Event::Draw),
+            step,
+            Some(&step.who),
+            step.for_each.is_some() || !matches!(*step.amount, ast::Amount::Fixed(_))
+        ),
         Effect::ScanLibrary(step) => Step {
             finds: true,
             done: match step.operation {
@@ -402,7 +500,6 @@ pub(super) fn effect(effect: &Effect) -> Step<'_> {
         | Effect::CardType(_)
         | Effect::CreatureType(_)
         | Effect::Variant20(_)
-        | Effect::Number(_)
         | Effect::Parity(_)
         | Effect::CardName(_)
         | Effect::Type(_)
@@ -420,7 +517,6 @@ pub(super) fn effect(effect: &Effect) -> Step<'_> {
         | Effect::Choice(_)
         | Effect::VillainousChoice(_)
         | Effect::Simultaneous(_)
-        | Effect::PayCost(_)
         | Effect::PlayCard(_)
         | Effect::GrantPlayPermission(_)
         | Effect::GrantLookPermission(_)
@@ -451,7 +547,6 @@ pub(super) fn effect(effect: &Effect) -> Step<'_> {
         | Effect::GainAbilities(_)
         | Effect::GrantCastKeyword(_)
         | Effect::PlayerGainAbilities(_)
-        | Effect::Variant98(_)
         | Effect::LoseUnspentMana(_)
         | Effect::SetLifeTotal(_)
         | Effect::DoubleLifeTotal(_)
@@ -461,7 +556,6 @@ pub(super) fn effect(effect: &Effect) -> Step<'_> {
         | Effect::Variant110(_)
         | Effect::Fateseal(_)
         | Effect::PutSticker(_)
-        | Effect::RemoveCounters(_)
         | Effect::MoveCounters(_)
         | Effect::DistributeCounters(_)
         | Effect::AddMana(_)

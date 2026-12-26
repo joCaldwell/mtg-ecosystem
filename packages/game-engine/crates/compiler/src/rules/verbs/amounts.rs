@@ -1,20 +1,5 @@
 use super::*;
 
-/// CR 608.2h: a set naming another object or a controller needs the
-/// step's references. Keep the ordinary "for each" rules for plain filters.
-pub(super) fn board_for_each(
-    cx: &mut StepCx<'_>,
-    filter: &ast::ObjectFilter,
-    factor: &ast::Amount,
-) -> Result<Amount, Failure> {
-    // CR 608.2h: "for each [card] [event] this way" counts the linked step's
-    // actual objects.
-    if let Some(linked) = card_result::linked_count(cx, filter)? {
-        return per_count(factor, linked);
-    }
-    per_count(factor, pilot_count(cx, filter, None)?)
-}
-
 /// CR 400.1, 608.2c: whose zone the account says `of`'s cards are in.
 fn zone_of(cx: &mut StepCx<'_>, of: &ast::ObjectFilter) -> Result<Option<PlayerExpr>, Failure> {
     use ast::ZoneRefOwner as Owner;
@@ -315,9 +300,15 @@ pub(crate) fn shown_card<'n>(
     steps: impl DoubleEndedIterator<Item = &'n kir::Node>,
     of: &ast::ObjectRef,
 ) -> Result<Option<SetExpr>, Failure> {
-    let Some(references::Shown { var: shown, .. }) = references::shown(of) else {
+    let Some(pool) = references::shown(of) else {
         return Ok(None);
     };
+    // CR 608.2e: one card per player is a plural collection. A singular
+    // attribute cannot be replaced with the sum across all owners.
+    if pool.owner.is_group() {
+        return Err(operand("amount", "shown_card:per_owner"));
+    }
+    let shown = pool.var;
     let shows = |node: &&kir::Node| {
         matches!(node.unnamed(),
             kir::Node::Inspect { var, .. } | kir::Node::Choose { var, .. } if *var == shown)
@@ -345,13 +336,11 @@ pub(super) fn contains_x(amount: &Amount) -> bool {
     amount.is_announced_x() || amount.parts().any(contains_x)
 }
 
-/// CR 107.3i, 608.2h: the X a sentence says a number is. It is read once, right
-/// before the first step that prints it, after that step has announced its
-/// targets (CR 601.2c); the steps after that one read what was kept.
-pub(crate) struct SentenceX<'a> {
+/// CR 608.2h: a calculation belongs to one invocation of its program.
+/// A saved result names its definition, never the action that used it.
+pub(crate) struct Calculation<'a> {
     printed: Option<&'a ast::Amount>,
-    /// Whether more than one step reads it.
-    several: bool,
+    shared: Option<String>,
     /// What a reader reads.
     value: std::cell::RefCell<Option<Amount>>,
     /// The name ([`Names::ahead`](crate::compose::names::Names::ahead)) and the
@@ -359,11 +348,11 @@ pub(crate) struct SentenceX<'a> {
     unplaced: std::cell::RefCell<Option<((u32, u32), Amount)>>,
 }
 
-impl<'a> SentenceX<'a> {
-    pub(super) fn printed(printed: &'a ast::Amount, several: bool) -> Self {
+impl<'a> Calculation<'a> {
+    pub(super) fn printed(printed: &'a ast::Amount, shared: Option<String>) -> Self {
         Self {
             printed: Some(printed),
-            several,
+            shared,
             value: None.into(),
             unplaced: None.into(),
         }
@@ -372,7 +361,7 @@ impl<'a> SentenceX<'a> {
     pub(super) fn is(amount: Amount) -> Self {
         Self {
             printed: None,
-            several: false,
+            shared: None,
             value: Some(amount).into(),
             unplaced: None.into(),
         }
@@ -395,6 +384,9 @@ impl<'a> SentenceX<'a> {
             .instructions
             .insert(start, Instruction::Kernel { node, source_block });
         references::shifted(start);
+        if let Some(path) = &self.shared {
+            references::lowered_at(path.clone(), start);
+        }
     }
 }
 
@@ -411,8 +403,11 @@ impl StepCx<'_> {
         }
         let printed = x.printed.expect("an unread X is printed");
         let amount = self.unbound(printed)?;
-        let value = match x.several {
+        let value = match x.shared.is_some() {
             true => {
+                if amount.reads_recipient() {
+                    return Err(operand("amount", "shared_member"));
+                }
                 let before = crate::compose::names::nodes(&self.program.instructions);
                 let (id, floor) = self.vars.names.ahead(before);
                 x.unplaced.replace(Some(((id, floor), amount)));

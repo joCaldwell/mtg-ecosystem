@@ -352,6 +352,15 @@ fn push_wrap(
     };
     // What shows cards has its readers here, or alone is read after.
     crate::compose::inspection::fold_members(&mut body)?;
+    // CR 118.12: a pure definition is independent of acceptance. Keep it
+    // before the offer, leaving the decision attached to the action itself.
+    if matches!(child.kind, Some(Kind::Optional { .. }))
+        && let [Node::Keep { node, .. }, _] = body.as_slice()
+        && matches!(**node, Node::Read { .. })
+    {
+        nodes.push(body.remove(0));
+        starts.push(moves.base + child.start);
+    }
     let (body, name) = match (body.pop(), body.is_empty()) {
         (
             Some(Node::Keep {

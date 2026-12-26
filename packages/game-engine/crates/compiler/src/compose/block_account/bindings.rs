@@ -104,7 +104,7 @@ impl Walker<'_> {
                     bound_var(self.priced_x.as_deref().unwrap_or_default()),
                 );
             } else {
-                let producer = self.quantity_antecedent(path)?;
+                let producer = self.settled_number(path)?;
                 self.refer(path.to_owned(), ResolvedRef::Past(Past::Number(producer)));
             }
         }
@@ -131,6 +131,13 @@ impl Walker<'_> {
                     )
                 });
         if amount_x {
+            if self
+                .bound_x
+                .as_ref()
+                .is_some_and(|binding| path.starts_with(binding))
+            {
+                return Err(no("binding:cycle"));
+            }
             let entry = match (&self.bound_x, self.x_announced, &self.result_x) {
                 (Some(id), false, None) => bound_var(id),
                 (None, true, None) => announced_x(),
@@ -138,6 +145,26 @@ impl Walker<'_> {
                 // CR 107.3f, 608.2h: what the payment came to.
                 (None, false, None) if self.payment_reader(path) => {
                     ResolvedRef::Past(Past::Number(self.priced_x.clone().unwrap_or_default()))
+                }
+                (None, false, None) => {
+                    let at = self
+                        .accepted_sentence(path)
+                        .ok_or_else(|| no("binding:x-unannounced"))?;
+                    let producer = self
+                        .paths
+                        .sentence(&at)
+                        .ok_or_else(|| no("binding:x-unannounced"))?;
+                    let [definition] = producer.bindings.as_deref().unwrap_or_default() else {
+                        return Err(no("binding:x-unannounced"));
+                    };
+                    if definition.as_of.is_some()
+                        || producer.steps.len() != 1
+                        || producer.condition.is_some()
+                        || !crate::step_shape::reads_x(&producer.steps[0])
+                    {
+                        return Err(no("binding:x-scope"));
+                    }
+                    bound_var(&format!("{at}/bindings/0"))
                 }
                 _ => return Err(no("binding:x-unannounced")),
             };

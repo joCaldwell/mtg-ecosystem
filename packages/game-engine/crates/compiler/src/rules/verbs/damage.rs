@@ -376,6 +376,11 @@ fn recipient_object(
     cx: &mut StepCx<'_>,
     object: &ast::ObjectRef,
 ) -> Result<kir::DamageTo, Failure> {
+    if let Some(what) = crate::operands::each_of(object)
+        && let Some(set @ SetExpr::Targets { .. }) = named::live(cx, what)?
+    {
+        return Ok(kir::DamageTo::Objects { set });
+    }
     if is_set(object) {
         return Ok(kir::DamageTo::Objects {
             set: pilot_board_set(cx, object, None)?,

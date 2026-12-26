@@ -64,7 +64,10 @@ impl Shown {
     }
 
     pub(crate) fn counted(self, count: &Amount) -> Self {
-        let count = count.as_fixed().and_then(mtg_contracts::Quantity::to_u32);
+        let count = count
+            .as_fixed()
+            .filter(|_| !self.owner.is_group())
+            .and_then(mtg_contracts::Quantity::to_u32);
         Self { count, ..self }
     }
 
@@ -152,11 +155,16 @@ pub(crate) fn picked_from(pool: u32) -> Vec<Shown> {
     find(|shown| shown.from == Some(pool))
 }
 
-/// CR 701.20a: the cards of "revealed this way", those the block's one
-/// public reveal shows.
-pub(crate) fn revealed_this_way() -> Option<Shown> {
-    let mut revealed = find(|shown| shown.looker.is_none() && shown.from.is_none());
-    revealed.pop().filter(|_| revealed.is_empty())
+/// CR 701.20a: only the public occurrence proved at this filter can supply it.
+pub(crate) fn revealed_this_way(filter: &ast::ObjectFilter) -> Option<Shown> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let table = block.as_ref()?;
+        let path = &table.held(super::Node::Filter(filter))?.path;
+        let reveal = table.revealed_by.get(path)?;
+        let pool = table.shown.get(reveal)?;
+        pool.looker.is_none().then(|| pool.clone())
+    })
 }
 
 /// The block's last inspection of `player`'s hand.
@@ -195,23 +203,6 @@ pub(crate) fn lowered_again<T>(lower: impl FnOnce() -> T) -> T {
     let again = lower();
     swap(first);
     again
-}
-
-/// CR 107.3i: whether more than one step reads the X of the sentence that
-/// begins with `first`, by its `readers` or, where only the start of it is
-/// lowered again, by those it had at first.
-pub(crate) fn reads_again(first: &ast::Effect, readers: usize) -> bool {
-    let Some(path) = step_path(first).filter(|_| readers > 0) else {
-        return readers > 1;
-    };
-    BLOCK.with(|block| match block.borrow_mut().as_mut() {
-        Some(table) if readers > 1 => {
-            table.rereads.insert(path);
-            true
-        }
-        Some(table) => table.rereads.contains(&path),
-        None => readers > 1,
-    })
 }
 
 /// CR 608.2c: the group `what`, when the account resolved it to "the rest",

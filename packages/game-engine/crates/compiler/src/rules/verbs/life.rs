@@ -36,6 +36,21 @@ pub(super) fn lower(
     Ok(cx.act(action(gain, player, amount)))
 }
 
+/// CR 119.5, 701.10d: double the signed total, proposing the difference.
+pub(super) fn double(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<Instruction, Failure> {
+    let player = cx.doer(who)?;
+    if !player.names_one() {
+        return Err(operand("player", "individual_life_total"));
+    }
+    let amount = Amount::Times {
+        factor: Quantity::from(2),
+        of: Box::new(Amount::LifeOf {
+            player: player.clone(),
+        }),
+    };
+    Ok(cx.act(Verb::SetLife { player, amount }))
+}
+
 /// CR 119.5: a life total becomes a number.
 pub(super) fn lower_set(
     cx: &mut StepCx<'_>,

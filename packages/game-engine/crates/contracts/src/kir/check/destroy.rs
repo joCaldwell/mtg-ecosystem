@@ -59,7 +59,12 @@ impl VerbDesc for Destroy {
                     what,
                     regeneration_forbidden,
                 },
-            )) => walk.audit_destroy(what, regeneration_forbidden),
+            )) => walk.recipients(
+                what,
+                Recipient::Destroy {
+                    no_regeneration: regeneration_forbidden,
+                },
+            ),
             _ => foreign(verb),
         }
     }
@@ -74,73 +79,6 @@ impl VerbDesc for Destroy {
 }
 
 impl Walk<'_, '_> {
-    fn audit_destroy(
-        &self,
-        what: &SetExpr,
-        regeneration_forbidden: bool,
-    ) -> Result<Tiers, KirError> {
-        match what {
-            // CR 603.7c, 701.8: the permanent the trigger took, if that
-            // incarnation is still present.
-            what if self.takes(what) && !regeneration_forbidden => Ok(Tiers::EXECUTES),
-            // CR 400.7, 603.7e, 701.8: a battlefield ability can destroy
-            // its own source if that incarnation is still a permanent.
-            SetExpr::One {
-                object: Ref::Source,
-            } if self.env.source_zone == FunctioningZone::Battlefield => Ok(Tiers::EXECUTES),
-            // CR 301.5f, 303.4m, 701.8: destroy the source's host.
-            SetExpr::One {
-                object: Ref::AttachedTo,
-            } => Ok(Tiers::EXECUTES),
-            // CR 400.7, 701.8: destroy the permanent the event names only
-            // if that incarnation is still present.
-            SetExpr::One {
-                object: Ref::EventObject { role },
-            } if (self.env.event).is_some_and(|event| event.supplies_battlefield_object(*role)) => {
-                Ok(Tiers::EXECUTES)
-            }
-            // CR 701.8, 608.2b: destroy one announced permanent or creature.
-            // CR 701.19c: forbidding regeneration is audited for a permanent.
-            SetExpr::One {
-                object: Ref::Target { slot, .. },
-            } if self.permanent_target(*slot)? => Ok(
-                if self.unqualified_creature_target(*slot)? && !regeneration_forbidden {
-                    Tiers::HOSTING
-                } else {
-                    Tiers::EXECUTES
-                },
-            ),
-            what if self.chosen_permanents(what) => Ok(Tiers::EXECUTES),
-            // CR 400.7, 608.2c: what an earlier step acted on or put there.
-            what if self.earlier_permanents(what) => Ok(Tiers::EXECUTES),
-            SetExpr::Targets { slots } if !regeneration_forbidden => {
-                self.battlefield_target_set(slots)?;
-                Ok(Tiers::EXECUTES)
-            }
-            // CR 701.8, 608.2h: destroy every battlefield permanent that
-            // satisfies the filter as the instruction is performed.
-            // CR 701.19c: each destruction in the batch has the same
-            // regeneration permission.
-            SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
-                filter,
-            } => {
-                self.reads(&ZoneExpr::Battlefield, filter)?;
-                Ok(if *filter == Pred::creatures() && !regeneration_forbidden {
-                    Tiers::HOSTING
-                } else {
-                    Tiers::EXECUTES
-                })
-            }
-            // CR 608.2c, 700.1: "destroy A and B" destroys each battlefield
-            // part this audit admits alone, in one event.
-            SetExpr::Union { parts } => Self::union_audit(parts, |part| {
-                self.audit_destroy(part, regeneration_forbidden)
-            }),
-            _ => unaudited("verb"),
-        }
-    }
-
     /// CR 701.21a: one designated permanent, or each denoted player's choice
     /// of permanents they control, collected in APNAP order (CR 101.4).
     fn audit_evaluated_sacrifice(

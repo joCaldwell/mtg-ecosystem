@@ -191,23 +191,3 @@ impl Walk<'_, '_> {
         Ok(())
     }
 }
-
-/// Whether `body` begins by moving every card the inspection `var` showed to
-/// `to`, and never reads those cards again. With several libraries shown,
-/// "that card" and "the rest" would each be one per player, which no binding
-/// holds; what follows may read only the move's result.
-pub(super) fn moves_every_revealed_card(var: u32, body: &Node, to: &Destination) -> bool {
-    match body.unnamed() {
-        Node::Seq(steps) => steps.split_first().is_some_and(|(first, rest)| {
-            moves_every_revealed_card(var, first, to)
-                && rest
-                    .iter()
-                    .all(|step| bound_reads(step).is_some_and(|reads| !reads.contains(&var)))
-        }),
-        Node::Do(Verb::Move {
-            what,
-            to: destination,
-        }) => what.shown_cards().is_some_and(|shown| shown.all_of(var)) && destination == to,
-        _ => false,
-    }
-}

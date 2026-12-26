@@ -274,7 +274,7 @@ impl Walk<'_, '_> {
             {
                 self.reads(&ZoneExpr::Graveyards, filter)?;
             } else if !linked {
-                self.audit_verb_count(set)?;
+                self.count_members(set)?;
             }
             // CR 120.1, 701.15a: the bound set is what the step would name.
             if matches!(first, Some(Node::Do(Verb::Damage { .. }))) {
@@ -287,9 +287,8 @@ impl Walk<'_, '_> {
                     ..
                 }) if *on == pool)
             });
-            if goads && !matches!(set, SetExpr::Matching { filter, .. } if filter.only_creatures())
-            {
-                return unaudited("goaded set of noncreatures");
+            if goads {
+                self.recipients(set, Recipient::Goad)?;
             }
         }
         self.bind(var, RefKind::Pool)?;
@@ -363,7 +362,7 @@ impl Walk<'_, '_> {
                 // Core reads the difference as an evaluated quantity.
                 self.amount(computed)?;
                 if !self.scan {
-                    self.counts(Read::Step, computed)?;
+                    self.counts(Read::QUANTITY, computed)?;
                 }
             }
             Some(_) => {

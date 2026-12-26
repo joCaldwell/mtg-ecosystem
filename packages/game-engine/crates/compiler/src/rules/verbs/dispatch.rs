@@ -129,6 +129,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::ForEach(_)
         | E::Variant98(_)
         | E::SetLifeTotal(_)
+        | E::DoubleLifeTotal(_)
         | E::ExchangeValues(_)
         | E::Variant103(_)
         | E::GetEmblem(_)
@@ -177,7 +178,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::ShufflePile(_)
         | E::SeparatePiles(_)
         | E::ChoosePile(_)
-        | E::DoubleLifeTotal(_)
         | E::DoubleManaPool(_)
         | E::Fateseal(_)
         | E::PutSticker(_)
@@ -778,15 +778,18 @@ fn dispatch_combat_and_counters(
             counters::remove(cx, e)
         }
         E::Pump(e) => {
-            reads_only(s, &["what", "power", "toughness", "duration", "forEach"])?;
-            pump::lower(
-                cx,
-                &e.what,
-                &e.power,
-                &e.toughness,
-                e.duration.as_deref(),
-                e.for_each.as_deref(),
-            )
+            reads_only(
+                s,
+                &[
+                    "what",
+                    "power",
+                    "toughness",
+                    "duration",
+                    "forEach",
+                    "forEachBeyond",
+                ],
+            )?;
+            pump::lower(cx, e)
         }
         E::MultiplyPt(e) => {
             reads_only(s, &["what", "stat", "factor", "times", "duration"])?;
@@ -837,6 +840,10 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
             for_each::lower(cx, &e.each, &e.effects)
         }
         E::Variant98(life) => life::lower(cx, life),
+        E::DoubleLifeTotal(e) => {
+            reads_only(s, &["who"])?;
+            life::double(cx, &e.who)
+        }
         E::SetLifeTotal(set) => life::lower_set(cx, name, set),
         E::ExchangeValues(exchange) => life::lower_exchange(cx, name, exchange),
         E::Variant103(result) => game_result::lower(cx, result),

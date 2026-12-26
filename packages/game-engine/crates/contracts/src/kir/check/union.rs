@@ -16,33 +16,6 @@ fn distinct_parts(parts: &[SetExpr]) -> Result<(), KirError> {
     Ok(())
 }
 
-/// CR 701.26, 608.2h: only status changes combine same-zone sets
-/// whose controllers must be read in the resolving frame. All other
-/// alternatives share one predicate. The executor deduplicates objects.
-pub(super) fn status_parts(parts: &[SetExpr]) -> Result<(), KirError> {
-    distinct_parts(parts)?;
-    let mut plain = 0;
-    for part in parts {
-        let filter = match part {
-            SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
-                filter,
-            } => filter,
-            // CR 701.26a: "tap [this] and all [others]": an object the text
-            // names is a part of its own.
-            SetExpr::One { .. } | SetExpr::Targets { .. } => continue,
-            _ => return unaudited("status union requires battlefield objects"),
-        };
-        if !filter.needs_controller_binding() {
-            plain += 1;
-        }
-    }
-    if plain > 1 {
-        return kind("combine status alternatives in one filter");
-    }
-    Ok(())
-}
-
 /// CR 608.2c, 700.1: a union holds two or more distinct, non-union parts
 /// that no simpler set denotes: announced parts are one `Targets` part and
 /// filters of one zone are one `Matching` part with `AnyOf`.
@@ -54,7 +27,7 @@ pub(in crate::kir) fn union_shape(parts: &[SetExpr]) -> Result<(), KirError> {
             part,
             SetExpr::Targets { .. }
                 | SetExpr::One {
-                    object: Ref::Target { .. }
+                    object: Ref::Target { member: None, .. }
                 }
         )
     });
@@ -64,6 +37,11 @@ pub(in crate::kir) fn union_shape(parts: &[SetExpr]) -> Result<(), KirError> {
     let zones: Vec<_> = parts
         .iter()
         .filter_map(|part| match part {
+            // Status filters that bind different players are evaluated apart.
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } if filter.needs_controller_binding() => None,
             SetExpr::Matching { zone, .. } => Some(zone),
             _ => None,
         })

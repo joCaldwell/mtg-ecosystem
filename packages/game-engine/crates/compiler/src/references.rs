@@ -43,14 +43,14 @@ pub(crate) use queries::{
     zone_owner,
 };
 pub(crate) use shown::{
-    Shown, lowered_again, picked_from, picks, reads_again, rest_of, revealed_this_way, shown,
-    shown_as, shown_hand, shown_past, shown_rest, shows,
+    Shown, lowered_again, picked_from, picks, rest_of, revealed_this_way, shown, shown_as,
+    shown_hand, shown_past, shown_rest, shows,
 };
 pub(crate) use tracking::{
     each_player_performs, enclosed, instruction_enclosing, instruction_of, is_payment, lowered,
     lowered_at, lowered_steps, name_event_spell, objects_step, own_program, payment,
-    payment_binds_x, performed_reflexive, printed_x, reflexive_event, selection_of, shares_subject,
-    shifted, slot_of_selection, step_path, target_player,
+    payment_binds_x, performed_reflexive, printed_x, reflexive_event, selection_of, shared_number,
+    shares_subject, shifted, slot_of_selection, step_path, target_player,
 };
 
 /// The account's entry for one node.
@@ -162,6 +162,8 @@ struct Table {
     /// The cards each step showed or picked, by where the text names them
     /// (CR 701.20a, 701.20e): a later "it" or "that card" reads them.
     shown: HashMap<String, Shown>,
+    /// CR 701.20a: each description of cards revealed this way and its producer.
+    revealed_by: HashMap<String, String>,
     /// CR 603.12: each "When you do" step (an archive path) that reads the
     /// action of the one-step sentence before it, and that action's step
     /// path ([`performed_reflexive`]).
@@ -182,9 +184,9 @@ struct Table {
     payments: HashSet<String>,
     /// CR 707.10: the operand of each "copy [spell]" step, by archive path.
     copied: HashSet<String>,
-    /// CR 107.3i: the first step of each sentence whose X several steps read
-    /// ([`reads_again`]).
-    rereads: HashSet<String>,
+    /// The original users of a printed definition, before prefixes are
+    /// copied or control steps are peeled. Placements live in `lowered`.
+    number_uses: HashMap<String, HashSet<String>>,
 }
 
 /// CR 107.3: what a payment prints about its X, or about how often it is
@@ -383,6 +385,26 @@ pub(crate) fn install<'a>(
         ),
         ..Table::default()
     };
+    for entry in refs {
+        if let RefEntry::Ref(row) = entry
+            && let Some(filter) = row.path.strip_suffix("/relation")
+            && let ResolvedRef::Past(Past::Step(at)) = &*row.r#ref
+        {
+            table.revealed_by.insert(filter.to_owned(), at.clone());
+        }
+        if let RefEntry::Ref(row) = entry
+            && let ResolvedRef::BoundVar(definition) = &*row.r#ref
+            && definition.id.ends_with("/bindings/0")
+            && let Some((sentence, tail)) = row.path.rsplit_once("/steps/")
+        {
+            let step = tail.split('/').next().unwrap_or_default();
+            table
+                .number_uses
+                .entry(definition.id.clone())
+                .or_default()
+                .insert(format!("{sentence}/steps/{step}"));
+        }
+    }
     let mut selections = HashMap::new();
     ability.visit_operands(|path, node| {
         let ast::AbilityNode::Cost(cost) = node else {

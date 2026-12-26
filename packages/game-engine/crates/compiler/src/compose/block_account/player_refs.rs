@@ -239,7 +239,7 @@ impl Walker<'_> {
                 }
             }
             // CR 607.2d: the lowerers name it by the choice that is open.
-            P::ChosenPlayer(_) => match self.declared_player(path) {
+            P::ChosenPlayer(_) => match self.declaration(path, true)? {
                 Some(target) => self.refer(path.to_owned(), target),
                 None => self.evaluated(path.to_owned()),
             },
@@ -303,22 +303,29 @@ impl Walker<'_> {
         Ok(false)
     }
 
-    /// CR 115.1, 608.2c: whom "the chosen player" names after "choose target
-    /// opponent": the one player an earlier step declared.
-    fn declared_player(&self, path: &str) -> Option<ResolvedRef> {
-        let mut declared = self.players().filter_map(|(player, at)| {
-            let step = at.strip_suffix("/what")?;
+    /// CR 115.1, 608.2c: resolve “chosen” against a unique earlier
+    /// declaration of the correct kind in the same instruction sequence.
+    pub(super) fn declaration(&self, path: &str, player: bool) -> Proof<Option<ResolvedRef>> {
+        let mut declarations = self.out.iter().filter_map(|entry| {
+            let RefEntry::Ref(row) = entry else {
+                return None;
+            };
+            let step = row.path.strip_suffix("/what")?;
             if !matches!(self.paths.effect(step), Some(ast::Effect::DeclareTarget(_)))
-                || self.before(at, path) != Some(true)
+                || self.paths.player(&row.path).is_some() != player
+                || self.untaken(&row.path, path, player)
+                || self.before(&row.path, path) != Some(true)
+                || !matches!(*row.r#ref, ResolvedRef::Target(_))
             {
                 return None;
             }
-            match &player.who {
-                Ok(Candidate::Named(player)) => Some(player.clone()),
-                _ => None,
-            }
+            Some((*row.r#ref).clone())
         });
-        declared.next().filter(|_| declared.next().is_none())
+        let first = declarations.next();
+        if declarations.next().is_some() {
+            return Err(no("ref:declaration-ambiguous"));
+        }
+        Ok(first)
     }
 }
 
