@@ -75,7 +75,7 @@ function CastList({ ref, casts: { groups, log, fold }, layout }: { casts: PlayCa
     if (!frame) return;
     // The hand, the board and the decision bar each move what is free.
     const observer = new ResizeObserver(() => measure.current());
-    for (const element of [frame, ...frame.querySelectorAll(`[data-play-hand], [data-play-hand] > [data-play-slot], [data-play-field], [data-lower] [data-play-slot], [data-lower] > button, [data-play-prompt], ${BAR}`)]) observer.observe(element);
+    for (const element of [frame, ...frame.querySelectorAll(`[data-play-hand], [data-play-hand] > [data-play-slot], [data-play-field], [data-lower-mat] [data-play-slot], [data-lower-mat] > button, [data-play-prompt], ${BAR}`)]) observer.observe(element);
     return () => observer.disconnect();
   }, [layout, play.cards]);
   const total = groups.reduce((n, g) => n + g.casts.length, 0);
