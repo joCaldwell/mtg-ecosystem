@@ -9,6 +9,8 @@
   background: #161616;
   box-shadow: 0 .625rem 2.25rem rgb(0 0 0 / .8);
 }
+@keyframes fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) { .answer { animation: fade 160ms ease-out; } }
 .answer[data-away] { display: none; }
 .answer [data-stack-text] { -webkit-line-clamp: none; line-clamp: none; }
 /* Little room: a low banner, then wider too. */

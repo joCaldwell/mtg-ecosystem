@@ -4,6 +4,7 @@ import { stepName } from '../../decisions/priority-stops.ts';
 import { askedPrompt } from '../../decisions/table-choice.ts';
 import { byName, seatName } from '../../presentation/seat-names.ts';
 import { roundOf, type Recording } from '../../presentation/replay.ts';
+import { arrivalMs } from '../../presentation/live-beats.ts';
 import { replayCasts } from '../../presentation/live-casts.ts';
 import { lineText } from '../../presentation/live-log-panel.ts';
 import { LivePlayTable } from './LivePlayTable.tsx';
@@ -72,10 +73,10 @@ export function ReplayTable({ endNote, recording, index, seek, exit, stackAt, pl
   useEffect(() => {
     if (!playing) return;
     if (next === undefined) { setPlaying(false); return; }
-    const duration = choice ? 1800 : casts.row ? 1250 : step.events?.length ? 950 : 450;
+    const duration = choice ? 1800 : step.events?.length ? 950 : 450;
     const timer = setTimeout(() => seek(next), duration / speeds[speed]!);
     return () => clearTimeout(timer);
-  }, [playing, next, speed, choice, seek, casts.row, step]);
+  }, [playing, next, speed, choice, seek, step]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       const target = event.target;
@@ -204,7 +205,7 @@ export function ReplayTable({ endNote, recording, index, seek, exit, stackAt, pl
           style={{ left: roundsWidth ? center : pct(at) }} onClick={() => go(at)}>{text}</button>)}</div>
     </div>
   </ReplayBar>;
-  return <LivePlayTable {...table} casts={{ ...casts, flight: playing ? 250 / speeds[speed]! : null }} onCastsSeen={() => setDismissed(index)}
+  return <LivePlayTable {...table} casts={casts} stackFlight={playing ? arrivalMs('normal') / speeds[speed]! : 0} onCastsSeen={() => setDismissed(index)}
     draft={null} request={null} enabled={false} onIntent={() => {}} checkDraft={async () => null}
     command={disabledCommand()} back={{ label: 'Back to recap', go: exit }} over="Replay" replay={controls} />;
 }

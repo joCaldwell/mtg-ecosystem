@@ -570,7 +570,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   }, [prints, images]);
   const beats = useMemo(() => ({ trail: playback.trail, recent: snapshot.trail, until: playback.until, onStackIdle: playback.onStackIdle, brief: playback.brief, liveDuringCombat: frame ? observation : null, stackAt, speed, onSpeedChange: (next: typeof speed) => { setSpeed(next); saveResolutionSpeed(account, next); } }),
     [playback.trail.at(-1), snapshot.trail, playback.until, playback.onStackIdle, playback.brief, frame, observation, stackAt, speed, account]);
-  const { casts, clear: clearCasts } = useCasts(snapshot.trail, coinScope, playback, stackAt, speed, textCards);
+  const { casts, clear: clearCasts } = useCasts(snapshot.trail, coinScope, playback, stackAt, textCards);
   const shownReveal = revealFeed?.scope === coinScope ? revealFeed.queue[0] : undefined;
   // A question about more than priority may need the cards its own step revealed.
   const asked = !frame && request?.player === view?.viewer && request?.reason.reason !== 'priority' ? snapshot.trail.at(-1)?.cursor ?? null : null;
@@ -671,7 +671,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         rules={rules.rules} onRulesChange={(next) => { setRules({ game, rules: next }); saveRules(account, game, next, ended); }}
         {...display} log={logPanel}
         checkDraft={session.checkDraft} findNames={findNames} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} over={frame ? null : over} endNote={frame ? null : endNote ?? null} company={company} cursor={snapshot.read?.next} ended={!frame && ended} winner={frame ? undefined : winner}
-        beats={beats} departed={departed} casts={casts} onCastsSeen={clearCasts}
+        beats={beats} departed={departed} stackFlight={playback.arrival} casts={casts} onCastsSeen={clearCasts}
         // The session, not the shown snapshot: a kept final table has no running seat to release.
         menu={[
           { kind: 'disclosure', id: 'connection', label: 'Connection', items: [

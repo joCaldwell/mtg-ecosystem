@@ -177,7 +177,7 @@ export function PlayStack({ zone, order, action, dots, onPoint, id, shares }: {
   }, [top?.id, Boolean(order), art, shares]);
   const fits = (height: number) => rows.length * height <= room;
   const all = [...(order?.cards ?? []), ...cards];
-  useFlip(section, all.map((card) => card.id).join(' '), (id) => all.find((card) => card.id === id)?.onStack?.source ?? null, top?.id);
+  useFlip(section, all.map((card) => card.id).join(' '), objects);
   function keyDown(e: KeyboardEvent<HTMLElement>) {
     if (e.defaultPrevented || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
     const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-play-card]')];
@@ -221,7 +221,7 @@ export function useTopArt(top: PlayCard | undefined) {
 
 /** The top object as a banner of its art, else its card, with its facts. */
 export function StackTop({ card: top, zone, art, onBroken }: { card: PlayCard; zone: string; art: string | null; onBroken: (art: string) => void }) {
-  return <div className={styles.top} style={seatStyle(top.onStack?.tone)} data-banner={art ? '' : undefined}>
+  return <div className={styles.top} data-stack-first="" style={seatStyle(top.onStack?.tone)} data-banner={art ? '' : undefined}>
     <span className={styles.topCard}>
       <PlayCardView card={top} zone={zone} size={art ? 'banner' : 'stack'}
         body={art ? <Banner key={art} card={top} art={art} onError={() => onBroken(art)} />
@@ -395,55 +395,37 @@ function OrderList({ order }: { order: PlayStackOrder }) {
   </div>;
 }
 
-/** Rows glide to their new places; a new object slides in, from its source
- * on the board when that is in view, the section's first top too (`lead`).
+/** The rows of `scope`, as `items` finds them, glide to their new places when `order` changes; a new one is simply there.
  * Nothing moves with reduced motion. */
-function useFlip(scope: RefObject<HTMLElement | null>, order: string, sourceOf: (id: string) => string | null, lead: string | undefined) {
+export function useFlip(scope: RefObject<HTMLElement | null>, order: string, items: (scope: HTMLElement) => Map<string, HTMLElement>) {
   const committed = useRef<string | null>(null);
   const before = useRef<Map<string, DOMRect> | null>(null);
-  if (order !== committed.current && scope.current && !before.current) before.current = rects(scope.current);
+  if (order !== committed.current && scope.current && !before.current) before.current = new Map([...items(scope.current)].map(([id, item]) => [id, item.getBoundingClientRect()]));
   useLayoutEffect(() => {
-    const from = before.current, element = scope.current, first = committed.current === null;
+    const from = before.current, element = scope.current;
     committed.current = order;
     before.current = null;
-    if ((!first && !from) || !element || typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const table = element.closest('[data-play-table]');
+    if (!from || !element || typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     for (const [id, item] of items(element)) {
-      if (first && id !== lead) continue;
-      const now = item.getBoundingClientRect(), was = from?.get(id);
-      if (was) {
-        const dx = was.left - now.left, dy = was.top - now.top;
-        // A row that becomes the top grows into its slot.
-        const sx = was.width / Math.max(1, now.width), sy = was.height / Math.max(1, now.height);
-        const grows = Math.abs(sx - 1) > .05 || Math.abs(sy - 1) > .05;
-        if (grows) item.animate?.([{ transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, transformOrigin: 'top left' }, { transform: 'none', transformOrigin: 'top left' }], { duration: 220, easing: 'cubic-bezier(.2, .7, .3, 1)' });
-        else if (Math.abs(dy) > .5) item.animate?.([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 180, easing: 'ease-out' });
-        continue;
-      }
-      // New: from its source on the board, else down from above.
-      const source = sourceOf(id);
-      const layout = table?.querySelector('[data-play-layout]');
-      const start = source && layout ? boardBox(layout, source) ?? undefined : undefined;
-      const frames = start && start.width > 0
-        ? [{ transform: `translate(${start.left - now.left}px, ${start.top - now.top}px) scale(${start.width / Math.max(1, now.width)})`, transformOrigin: 'top left', opacity: .6 },
-          { transform: 'none', transformOrigin: 'top left', opacity: 1 }]
-        : [{ transform: 'translateY(-.75rem)', opacity: 0 }, { transform: 'none', opacity: 1 }];
-      item.animate?.(frames, { duration: start ? 320 : 200, easing: 'cubic-bezier(.2, .7, .3, 1)' });
+      const now = item.getBoundingClientRect(), was = from.get(id);
+      if (!was) continue;
+      const dx = was.left - now.left, dy = was.top - now.top;
+      // A row that becomes the top grows into its slot.
+      const sx = was.width / Math.max(1, now.width), sy = was.height / Math.max(1, now.height);
+      const grows = Math.abs(sx - 1) > .05 || Math.abs(sy - 1) > .05;
+      if (grows) item.animate?.([{ transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, transformOrigin: 'top left' }, { transform: 'none', transformOrigin: 'top left' }], { duration: 220, easing: 'cubic-bezier(.2, .7, .3, 1)' });
+      else if (Math.abs(dy) > .5) item.animate?.([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 180, easing: 'ease-out' });
     }
   });
 }
 
-function items(scope: HTMLElement): Map<string, HTMLElement> {
+function objects(scope: HTMLElement): Map<string, HTMLElement> {
   const found = new Map<string, HTMLElement>();
   for (const item of scope.querySelectorAll<HTMLElement>('[data-play-slot], [data-order-id]')) {
     const id = item.dataset.playFirst ?? item.dataset.orderId;
     if (id) found.set(id, item);
   }
   return found;
-}
-
-function rects(scope: HTMLElement): Map<string, DOMRect> {
-  return new Map([...items(scope)].map(([id, item]) => [id, item.getBoundingClientRect()]));
 }
 
 /** Arrows from the `shown` stack objects, as drawn in `source` (the open

@@ -85,7 +85,7 @@ function Mat({ seat, rows, fronted, opponents, panorama, onHome, dragged }: {
     <div className={styles.felt} data-seat={seat ? '' : undefined} aria-hidden="true"><Playmat seat={seat ? 'opponent' : 'viewer'} /></div>
     {seat ? <OpponentPicker seat={seat} opponents={opponents} panorama={panorama} />
       : <button type="button" className={styles.matLabel} data-home-label="" aria-label="Show your board" onClick={onHome}>You <TableBarIcon name="focus" /></button>}
-    <div ref={area} className={styles.matArea} data-opponent-mat={!!seat || undefined}
+    <div ref={area} className={styles.matArea} data-opponent-mat={seat?.id}
       data-compact-mat={fit.card < FIT.min || undefined} style={{ '--game-card-w': `${fit.card}px` } as CSSProperties}>
       <Board key={seat?.id} seat={seat} rows={rows} fit={fit} mat />
     </div>

@@ -1,23 +1,18 @@
-import { firstSpellMs, maxCatchUp, newRoll, ROLL_MS, type BeatSpeed } from './live-beats.ts';
-import { answersViewer, newCasts, stackId, type CastRow } from './live-casts.ts';
+import { firstSpellMs, maxCatchUp, newRoll, nextSpellMs, ROLL_MS, type BeatSpeed } from './live-beats.ts';
+import { answersViewer, newCasts, stackId } from './live-casts.ts';
 import type { LogStep } from './live-log.ts';
 
 /** One thing the bots did, as the table shows it. */
 export interface Moment {
   readonly key: string;
-  /** `cast`: a card joins the row; `stand`: the whole row stands; `fly`: it
-   * leaves for the list. `stack`: its step's resolutions play on the stack;
+  /** `cast`: a spell or ability stands on the stack. `stack`: its step's resolutions play on the stack;
    * `art`: the wait for an attack's pictures. */
-  readonly kind: 'cast' | 'stand' | 'fly' | 'stack' | 'art' | 'attack' | 'damage';
+  readonly kind: 'cast' | 'stack' | 'art' | 'attack' | 'damage';
   /** What the table shows meanwhile. */
   readonly step: LogStep;
   readonly ms: number;
   /** Combat on the viewer: never shortened, and outside the shared budget. */
   readonly kept: boolean;
-  /** The row on the table meanwhile, by the cursor of its first cast. */
-  readonly row?: string | undefined;
-  /** What resolved after it with nothing else cast: the row's stand shows it. */
-  readonly then?: LogStep | undefined;
 }
 
 /** The one order everything on the table follows: the board, the stack, the
@@ -54,13 +49,9 @@ const scale = (speed: BeatSpeed) => speed === 'slow' ? 1.75 : 1;
 const left = ({ observation: { view } }: LogStep, player = view.viewer) => view.players.some(p => p.player === player && p.status === 'left');
 const from = (path: readonly LogStep[], step: LogStep) => path.slice(Math.max(0, path.findIndex(s => s.cursor === step.cursor)));
 
-/** A card joins the row, the full row stands, and it leaves for the list:
- * the last card stands .5 s, the first of four .86 s. */
-const CAST_MS = 120, STAND_MS = 380, FLY_MS = 250;
-
 /** The steps after the last one seen join the order. On the bots' turns
- * their casts line up in rows; triggers and resolutions take no time and
- * show with what follows them. What the viewer cast or was asked about, and
+ * each cast stands on the stack for its time; triggers and resolutions take
+ * none and show with what follows them. What the viewer cast or was asked about, and
  * what answers it, plays on the stack. The viewer's own turn plays on the
  * live table unless the bots' turns before it are still showing. */
 export function advance(state: Playback, trail: readonly LogStep[], pacing: Pacing): Playback {
@@ -89,19 +80,17 @@ function added(state: Playback, trail: readonly LogStep[], pacing: Pacing): Play
   // Out of the game, the viewer sees what put them out, then follows the live table.
   if (left(state.seen!)) return state.moments.length ? { ...state, seen } : live(seen, trail.slice(at));
   const speed = scale(pacing.speed);
-  // The ends of a row still to come are worked out again below.
-  const moments = state.moments.filter((m, i) => !i || (m.kind !== 'stand' && m.kind !== 'fly'));
+  const moments = [...state.moments];
   let fresh = false, brief = false;
   for (let i = at + 1; i < trail.length && !left(trail[i - 1]!); i++) {
     const step = trail[i]!, prev = trail[i - 1]!, before = prev.observation.view, { view } = step.observation, events = step.events ?? [];
     const theirs = view.turn_owner !== view.viewer;
-    const add = (kind: Moment['kind'], ms: number, kept = false, shown = settled(prev, step), row?: string) => {
+    const add = (kind: Moment['kind'], ms: number, kept = false, shown = settled(prev, step)) => {
       fresh = true;
-      moments.push({ key: `${step.cursor}:${kind}`, kind, step: shown, ms: ms * speed, kept, row });
+      moments.push({ key: `${step.cursor}:${kind}`, kind, step: shown, ms: ms * speed, kept });
     };
     const onViewer = (at: typeof view) => at.combat.filter(c => c.defender === view.viewer).length;
     const last = moments.at(-1), sameTurn = last?.step.observation.view.turn.number === view.turn.number;
-    const row = last?.row && last.kind !== 'fly' && sameTurn ? last.row : undefined;
     const departed = events.filter(e => e.kind === 'departed' && e.outcome.result !== 'withdrawn') as Extract<typeof events[number], { kind: 'departed' }>[];
     const roll = newRoll(before, view) !== undefined;
     const onStack = !theirs ? moments.length ? departed : [] : departed.filter(e => {
@@ -118,37 +107,17 @@ function added(state: Playback, trail: readonly LogStep[], pacing: Pacing): Play
     } else if (onStack.length) {
       const spells = onStack.reduce((ms, e) => ms + (e.outcome.result === 'countered' || e.outcome.result === 'fizzled' ? 650 : 0)
         + (pacing.opened?.has(e.handle) ? 450 : firstSpellMs), 0);
-      add('stack', roll ? Math.max(spells, ROLL_MS) : spells, false, undefined, row);
-    } else if (departed.length) {
-      if (row) moments[moments.length - 1] = last!.kind === 'stand' ? { ...last!, step: settled(prev, step) } : { ...last!, then: settled(prev, step) };
-      else brief ||= theirs;
-    } else if (last?.kind === 'attack' && sameTurn && events.some(e => e.kind === 'blockers_declared')) moments[moments.length - 1] = { ...last, step };
+      add('stack', roll ? Math.max(spells, ROLL_MS) : spells);
+    } else if (departed.length) brief ||= theirs;
+    else if (last?.kind === 'attack' && sameTurn && events.some(e => e.kind === 'blockers_declared')) moments[moments.length - 1] = { ...last, step };
     const casts = newCasts(before, view).length;
-    if (casts) add('cast', CAST_MS * casts, false, undefined, row ?? step.cursor);
+    if (casts) add('cast', nextSpellMs * casts);
   }
   const path = [...state.moments.length ? state.path : [state.seen!], ...trail.slice(at + 1)];
   if (!moments.length) return rest(seen, path, brief);
   const { now } = pacing;
-  return settle({ seen, path, moments: withEnds(moments, speed), until: 0, since: state.moments.length ? state.since : now,
+  return settle({ seen, path, moments, until: 0, since: state.moments.length ? state.since : now,
     arrived: fresh ? now : state.arrived, extra: fresh ? 0 : state.extra }, pacing);
-}
-
-/** Each row stands once its last card is there. It leaves for the list while
- * what follows shows, but an attack on the viewer, or their question, waits. */
-function withEnds(moments: readonly Moment[], speed: number): Moment[] {
-  return moments.flatMap((m, i) => {
-    const after = moments[i + 1];
-    if (!m.row || m.kind === 'fly' || after?.row === m.row) return [m];
-    const end = { step: m.then ?? m.step, kept: false, row: m.row };
-    return [m, ...(m.kind === 'stand' ? [] : [{ ...end, key: `${m.step.cursor}:stand`, kind: 'stand' as const, ms: STAND_MS * speed }]),
-      ...(!after || after.kept ? [{ ...end, key: `${m.step.cursor}:fly`, kind: 'fly' as const, ms: FLY_MS * speed }] : [])];
-  });
-}
-
-/** The row on the table, as far as it is known; none once it leaves. */
-export function rowOf({ moments }: Playback): CastRow | null {
-  const row = moments[0]?.kind === 'fly' ? undefined : moments[0]?.row;
-  return row ? { from: row, to: moments.findLast(m => m.row === row)!.step.cursor } : null;
 }
 
 /** The step as its moment shows it: a player it puts out is still at the
