@@ -719,7 +719,6 @@ fn validate_damage_entries(
         Some(hit) if source_rows => *hit as usize % width,
         _ => 0,
     };
-    let departure = txn.someone_left();
     for (n, (entry, row)) in tx.entries.iter().zip(recipients).enumerate() {
         // CR 120.3: a source member's row is dealt by that member.
         let source_id = match sources.get(row_source(row)) {
@@ -742,11 +741,7 @@ fn validate_damage_entries(
             .iter()
             .find(|each| each.recipient == row.recipient && each.source == row_source(row));
         if entry.id != DamageId(n as u32)
-            || (Some(entry.source.object) != source_id
-                // CR 608.2h, 800.4a: a source that left still deals the damage.
-                && !(departure
-                    && source_id.is_none()
-                    && txn.current(entry.source.object).is_err()))
+            || Some(entry.source.object) != source_id
             || entry.controller != controller.unwrap_or(entry.source.controller)
             || row.hits.is_empty()
             || entry.original_amount != sum
@@ -772,7 +767,7 @@ fn validate_damage_entries(
         .collect();
     // CR 800.4a: control a player's leaving ended can also move a permanent
     // into or out of the step's scope. Its damage was already proposed.
-    if departure {
+    if txn.someone_left() {
         let kept = |others: &[(usize, TargetEntity)], row: &(usize, TargetEntity)| {
             matches!(row.1, TargetEntity::Player { .. }) || others.contains(row)
         };

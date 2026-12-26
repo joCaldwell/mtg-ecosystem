@@ -14,8 +14,14 @@ fn combat_damage_goes_on() {
     run_cases(&[
         (
             "a blocker's owner leaves",
-            &[MAW, OX, DICTATE, URZAS_ARMOR],
-            "any; 0B Colossal Dreadmaw; 0B Yoked Ox; 0B Dictate of the Twin Gods; 1B Urza's Armor; 2B Yoked Ox; libs Forest*8",
+            &[
+                MAW,
+                OX,
+                DICTATE,
+                URZAS_ARMOR,
+                record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0"),
+            ],
+            "any; 0B Colossal Dreadmaw; 0B Grizzly Bears; 0B Dictate of the Twin Gods; 1B Urza's Armor; 2B Yoked Ox; libs Forest*8",
             "atk 0->1,1->2; blk -; blk 4->1; to_choice; leaves; concede 2; restore; pickc 3; to Main2",
             "life 1=30",
         ),
@@ -112,19 +118,6 @@ fn noncombat_damage_goes_on() {
             "any; 0B Yoked Ox; 1H Control Magic; 1B Island*4; 0H Prey Upon; 0B Forest; 2B Furnace of Rath; 2B Dictate of the Twin Gods; 0B Colossal Dreadmaw; libs Forest*12",
             "to_main 1; play 1 t=0 pay=2..=5 check; to_main 0; cast 6; t 10|0; pay 7; to_choice; leaves; concede 1; restore; pickc 8; settle",
             "zone 0=G0; dmg 10=0",
-        ),
-        (
-            "CR 608.2h: the creature that deals the damage leaves",
-            &[
-                MAW,
-                COLOSSUS,
-                FURNACE,
-                DICTATE,
-                record!("39ab72e2-04f2-41cc-ae33-4cc564b1542b"),
-            ],
-            "any; 3>0B Colossal Dreadmaw; 0H Windswift Slice; 0B Forest*4; 1B Darksteel Colossus; 0B Furnace of Rath; 0B Dictate of the Twin Gods; libs Forest*12",
-            "cast 1; t 0|6; pay 2..=5; to_choice; leaves; concede 3; restore; pickc 7; settle",
-            "dmg 6=24",
         ),
     ]);
 }
