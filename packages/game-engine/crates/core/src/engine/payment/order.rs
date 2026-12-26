@@ -41,7 +41,7 @@ impl BoundCostTerm {
         cause: &BatchCause,
         events: &mut [OccurrenceResult],
     ) -> Result<(), String> {
-        let Some(cost) = self.term.things().filter(|c| c.together.is_some()) else {
+        let Some(cost) = self.term.things().filter(|c| c.total().is_some()) else {
             return Ok(());
         };
         // Only a keyword ability's taps can count for more than they are.

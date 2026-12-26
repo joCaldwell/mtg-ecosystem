@@ -21,6 +21,7 @@ mod cast_windows;
 mod changed_programs;
 mod chosen_objects;
 mod chosen_reductions;
+mod compared_things;
 mod conditional_modes;
 mod cost_words;
 mod counter_placement;

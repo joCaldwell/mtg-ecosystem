@@ -201,7 +201,7 @@ fn complete_stack_payment(
     let mut tap_facts = vec![];
     let mut attacks = vec![];
     for (_, (term, cost)) in &chosen {
-        if cost.act == Act::Tap && cost.together.is_none() {
+        if cost.act == Act::Tap && cost.total().is_none() {
             for &id in &term.selected {
                 tap_facts.push(txn.object_before(id)?);
             }

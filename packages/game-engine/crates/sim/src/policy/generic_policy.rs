@@ -439,7 +439,7 @@ impl Strategy<'_> {
                         d.activated
                             .get(*ability as usize)
                             .and_then(|a| a.cost().terms.things())
-                            .is_some_and(|cost| cost.together.is_some())
+                            .is_some_and(|cost| cost.total().is_some())
                     })
             })
             .cloned()

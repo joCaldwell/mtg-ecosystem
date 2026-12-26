@@ -664,7 +664,7 @@ fn can_choose_cost<A: CostNumber>(
     }
     // CR 107.3a, 601.2b: offered before X is announced, an X term counts
     // at its least legal value 0.
-    if eligible.len() < cost.least_count() {
+    if group_rules(txn, cost, &eligible)?.is_none() {
         return Ok(false);
     }
     if let Some(mana) = mana.filter(|_| cost.act != Sacrifice) {
@@ -682,6 +682,35 @@ fn can_choose_cost<A: CostNumber>(
     } else {
         Ok(true)
     }
+}
+
+/// CR 601.2h: what picks among `eligible` for `cost` must satisfy together;
+/// `None` when no such picks are enough.
+pub(super) fn group_rules(
+    txn: &RulesTxn,
+    cost: &Things,
+    eligible: &[ObjectId],
+) -> Result<Option<Vec<JointRule>>, String> {
+    let least = cost.least_count();
+    if eligible.len() < least {
+        return Ok(None);
+    }
+    let Some(together) = cost.compared() else {
+        return Ok(Some(vec![]));
+    };
+    let all = (0..).zip(eligible).map(|(index, _)| index);
+    let least = u32::try_from(least).map_err(|_| "too many choices")?;
+    let slot = Slot {
+        role: SlotRole::Choice,
+        subject: None,
+        allowed: all.collect(),
+        min: least,
+        max: least,
+        repeat: false,
+    };
+    let rules = vec![targets::compared_rule(txn, together, eligible)?];
+    let feasible = mtg_view::pick_feasible(&[slot], &rules, &mut [vec![]], 0);
+    Ok(feasible.then_some(rules))
 }
 
 /// CR 601.2h: whether paying `a` with an object leaves it unable to pay `b`.
@@ -777,6 +806,11 @@ fn chosen_cost_payable(
     }
     if cost.takes_all() {
         return Ok(selected.len() == eligible.len());
+    }
+    if let Some(together) = cost.compared()
+        && !targets::compare(txn, together, selected)?
+    {
+        return Ok(false);
     }
     Ok(u32::try_from(selected.len()) == Ok(cost.locked_count()?))
 }

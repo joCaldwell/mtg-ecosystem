@@ -1,8 +1,8 @@
 //! Interactive chosen-object and counter-cost selection frames, offers, and stepping.
 use super::counters::{self, Taken, Taking};
 use super::{
-    ChoosingTerm, activation_label, add_settled, choosing, picks_payable, rivals, take_all,
-    total_choices,
+    ChoosingTerm, activation_label, add_settled, choosing, group_rules, picks_payable, rivals,
+    take_all, total_choices,
 };
 use crate::engine::payment::PaymentBinding;
 use crate::engine::{
@@ -285,7 +285,14 @@ fn chosen_cost_request(txn: &RulesTxn, taken: &[Taken]) -> Result<Option<Decisio
     }
     let eligible = eligible.objects;
     let count = cost.locked_count()? as usize;
-    Ok((eligible.len() >= count).then(|| txn.pick_objects(player, reason, eligible, count)))
+    let Some(joint) = group_rules(txn, cost, &eligible)? else {
+        return Ok(None);
+    };
+    let mut decision = txn.pick_objects(player, reason, eligible, count);
+    if let Shape::Pick { rules, .. } = &mut decision.shape {
+        rules.extend(joint);
+    }
+    Ok(Some(decision))
 }
 
 fn chosen_cost_step(

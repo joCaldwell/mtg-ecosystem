@@ -14,11 +14,11 @@ use crate::engine::{
     battlefield_entry, chosen_cost, face_down, payment, payments,
 };
 use mtg_contracts::kir::Stat;
+use mtg_contracts::{Compared, CostTerm, On, Together};
 use mtg_contracts::{
     CostCardZone, LockedTerm,
     kir::{CounterKind, Node, Pred, SetExpr, StaticEffect, Verb},
 };
-use mtg_contracts::{CostTerm, On};
 use std::borrow::Cow;
 
 /// What a payment pays for, in the words its action was offered with. A mana
@@ -385,7 +385,7 @@ fn chosen<C: PartialEq>(
         _ => None,
     };
     if let Some(cost) = cost.filter(|c| CostChoiceAction::<C>::from(c) == *action) {
-        if cost.together.is_some() {
+        if cost.total().is_some() {
             let program = txn.top().ok().and_then(|e| txn.entry_activated(e).ok());
             match program.and_then(|p| p.keyword) {
                 Some(KeywordAbility::Crew) => {
@@ -674,6 +674,37 @@ fn all_words(cost: &Things) -> String {
     format!("all {}", cost_noun(filter, base, base, whose).plural())
 }
 
+/// " that share a color": what the members of a group have in common.
+fn tie_words(together: &Together) -> String {
+    let (by, same) = match together {
+        Together::Same { by, .. } => (by, true),
+        Together::Different { by } => (by, false),
+        _ => return String::new(),
+    };
+    let name = match by {
+        Compared::Owner => return " from a single graveyard".into(),
+        Compared::Controller => return " with one controller".into(),
+        Compared::Name => "name",
+        Compared::Power => "power",
+        Compared::ManaValue => "mana value",
+        Compared::CardType => "card type",
+        Compared::PermanentType => "permanent type",
+        Compared::CreatureType => "creature type",
+        Compared::LandType => "land type",
+        Compared::Color => "color",
+    };
+    match (by, same) {
+        (Compared::Name | Compared::Power | Compared::ManaValue, true) => {
+            format!(" with the same {name}")
+        }
+        (Compared::Name | Compared::Power | Compared::ManaValue, false) => {
+            format!(" with different {name}s")
+        }
+        (_, true) => format!(" that share a {name}"),
+        (_, false) => format!(" that share no {name}"),
+    }
+}
+
 pub(super) fn object_cost_detail(cost: &Things, count: Option<u32>, detail: Detail) -> String {
     let (verb, _, item) = object_terms(cost, count == Some(1));
     let printed = cost.filter().unwrap_or(const { &Pred(vec![]) });
@@ -701,7 +732,8 @@ pub(super) fn object_cost_detail(cost: &Things, count: Option<u32>, detail: Deta
             _ => noun.spelled(count, cost.excludes_source()),
         };
         let at_random = if cost.random { " at random" } else { "" };
-        format!("{verb} {what}{at_random}")
+        let tie = cost.compared().map(tie_words).unwrap_or_default();
+        format!("{verb} {what}{at_random}{tie}")
     };
     if cost.act != Act::Tap || detail == Detail::Bare {
         return words(printed, &item, "");

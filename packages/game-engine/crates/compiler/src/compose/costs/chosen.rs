@@ -6,7 +6,7 @@ use super::*;
 use crate::operands::{Printed, Thing};
 use kir::Act::{Behold, Discard, Exile, Return, Reveal, Sacrifice, Tap, Untap};
 use kir::{CostCardZone, Part, Stat, Things};
-use mtg_contracts::Together;
+use mtg_contracts::{Compared, Together};
 
 pub(crate) fn lower(cost: &ast::Cost) -> Result<Things, Failure> {
     let gap = || match cost {
@@ -19,7 +19,7 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<Things, Failure> {
         Group {
             filter,
             n,
-            together,
+            mut together,
         },
     ) = match cost {
         ast::Cost::CollectEvidence(evidence) => {
@@ -60,6 +60,18 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<Things, Failure> {
         ast::Cost::Sacrifice(sacrifice) => (Sacrifice, group(&sacrifice.what).ok_or_else(gap)?),
         _ => return Err(gap()),
     };
+    // CR 404.1: "two cards from a single graveyard" have one owner.
+    let single = (filter.zone.as_deref())
+        .is_some_and(|zone| whose_graveyard(zone, &ast::ZoneRefOwner::AnySingle));
+    if single && n != CostN::of(1) {
+        let owner = Together::Same {
+            by: Compared::Owner,
+            with: None,
+        };
+        if together.replace(owner).is_some() {
+            return Err(gap());
+        }
+    }
     let mut any_of = vec![];
     for one in alternatives(act, filter).ok_or_else(gap)? {
         for (zone, card) in places(act, one, &n).ok_or_else(gap)? {
@@ -115,6 +127,19 @@ fn group(what: &ast::ObjectRef) -> Option<Group> {
     }
     match what {
         ast::ObjectRef::All(all) => Some(Group::of(&all.filter, CostN::All)),
+        // "Two cards that share a color".
+        ast::ObjectRef::Filter(some)
+            if some.up_to.is_none()
+                && some.random.is_none()
+                && let Some(count @ 2..) = fixed_count(&some.count) =>
+        {
+            let refused = &mut |_: &ast::Amount| Err(unsupported("cost", "a limited total"));
+            let ties = some.group_constraints.as_deref();
+            Some(Group {
+                together: Some(crate::operands::together(ties, refused).ok()??),
+                ..Group::of(&some.filter, CostN::of(i64::from(count)))
+            })
+        }
         // CR 702.122a: "any number of [creatures] with total power N or
         // greater".
         ast::ObjectRef::Filter(some)
@@ -185,7 +210,12 @@ fn places(
         Exile if card || all => match filter.zone.take().as_deref()? {
             zone if your_graveyard(zone) || all && theirs(zone) => Graveyard,
             zone if your_hand(zone) && !all => Hand,
-            zone if whose_graveyard(zone, &ast::ZoneRefOwner::Any) && !all => AnyGraveyard,
+            zone if !all
+                && (whose_graveyard(zone, &ast::ZoneRefOwner::Any)
+                    || whose_graveyard(zone, &ast::ZoneRefOwner::AnySingle)) =>
+            {
+                AnyGraveyard
+            }
             _ => return None,
         },
         // CR 701.21a: only its controller sacrifices a permanent.

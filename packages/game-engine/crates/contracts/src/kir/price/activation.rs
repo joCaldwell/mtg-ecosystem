@@ -91,10 +91,10 @@ fn payable<A: CostNumber>(
                         && !cost.random
                         && !(cost.any_of.iter()).any(|part| part.kind().has(&Atom::compares))
                 }
-                false => cost.valid_counting_x() && !cost.picked_count(),
+                false => cost.valid_counting_x() && !cost.picked_count() || cost.valid_compared(),
             };
             (counted || cost.valid_taking_all() && battlefield)
-                && (cost.act != Act::Tap || cost.together.is_none() || cost.excludes_source())
+                && (cost.act != Act::Tap || cost.total().is_none() || cost.excludes_source())
                 // CR 702.167a: craft alone takes from both zones at once.
                 && (!cost.only_from(CostCardZone::BattlefieldOrGraveyard)
                     || mana && terms.source_act(Act::Exile))

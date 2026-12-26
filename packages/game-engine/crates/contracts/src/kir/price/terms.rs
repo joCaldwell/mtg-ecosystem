@@ -7,7 +7,7 @@ use crate::kir::{
     OfPlayer, PlayerCounterKind, Pred, Ref, Stat, numbered,
 };
 use crate::{ColorHybridSymbol, FunctioningZone, HybridPayment, ManaCost, Quantity, SpendOnly};
-use crate::{Together, x_part};
+use crate::{Compared, Together, x_part};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::ops::{Deref, DerefMut};
@@ -563,6 +563,16 @@ impl Things {
         }
     }
 
+    /// "That share a color", "with different names": how its members compare.
+    pub fn compared(&self) -> Option<&Together> {
+        (self.together.as_ref()).filter(|together| {
+            matches!(
+                together,
+                Together::Same { with: None, .. } | Together::Different { .. }
+            )
+        })
+    }
+
     /// CR 107.1c: how many objects there are is picked as the cost is
     /// announced, with nothing else to tell.
     pub fn picked_count(&self) -> bool {
@@ -664,6 +674,25 @@ impl Things {
     /// CR 118.3, 601.2h: its act can take such things from where they are,
     /// and the payment can tell that they are what is described.
     fn takes(&self) -> bool {
+        self.takes_each()
+            && match (&self.together, self.any_of.as_slice()) {
+                (None, _) => true,
+                (Some(_), [part]) if matches!(self.n, CostN::Any) => {
+                    match (self.act, self.total()) {
+                        (Act::Tap, Some((Stat::Power, 1..))) => part.kind() == Pred::creatures(),
+                        (Act::Sacrifice, Some((Stat::Power, 1..))) => true,
+                        (Act::Exile, Some((Stat::ManaValue, 1..))) => {
+                            part.zone == CostCardZone::Graveyard && part.filter.is_empty()
+                        }
+                        _ => false,
+                    }
+                }
+                _ => false,
+            }
+    }
+
+    /// [`Self::takes`], whatever they must be together.
+    fn takes_each(&self) -> bool {
         use CostCardZone::{Battlefield, Hand};
         let reaches = |zone| match self.act {
             Act::Discard | Act::Reveal => zone == Hand,
@@ -681,17 +710,17 @@ impl Things {
                     }
                     .reads(&part.filter)
             })
-            && match (&self.together, self.any_of.as_slice()) {
-                (None, _) => true,
-                (Some(_), [part]) if matches!(self.n, CostN::Any) => {
-                    match (self.act, self.total()) {
-                        (Act::Tap, Some((Stat::Power, 1..))) => part.kind() == Pred::creatures(),
-                        (Act::Sacrifice, Some((Stat::Power, 1..))) => true,
-                        (Act::Exile, Some((Stat::ManaValue, 1..))) => {
-                            part.zone == CostCardZone::Graveyard && part.filter.is_empty()
-                        }
-                        _ => false,
-                    }
+    }
+
+    /// CR 118.3: "two cards that share a color": a stated number whose
+    /// members are compared with each other.
+    pub(crate) fn valid_compared(&self) -> bool {
+        self.takes_each()
+            && !self.random
+            && matches!(self.count(), Some(2..))
+            && match self.compared() {
+                Some(Together::Same { by, .. } | Together::Different { by }) => {
+                    *by != Compared::LandType
                 }
                 _ => false,
             }

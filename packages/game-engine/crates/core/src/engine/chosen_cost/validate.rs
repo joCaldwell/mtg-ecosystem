@@ -1,6 +1,7 @@
 //! Snapshot validation for chosen-cost frames, paid objects, and copied payments.
 use super::counters::Taken;
 use super::{CostOutcome, PaidObject, contribution, picks_payable};
+use crate::engine::targets;
 use crate::engine::{
     Act, CardKind, Casting, CostCardZone, Definition, KeywordAbility, ObjectId, PlayerId, Quantity,
     RulesTxn, StackInstance, Things, Zone, replacement, triggers,
@@ -125,6 +126,12 @@ fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<()
                 && chosen
                     .windows(2)
                     .all(|w| w[0].before.object.card < w[1].before.object.card)
+                && match cost.compared() {
+                    Some(together) => {
+                        targets::facts_compare(txn, together, chosen.iter().map(|one| &one.before))?
+                    }
+                    None => true,
+                }
         };
         if !payable {
             return Err("snapshot chosen-object cost count or order invariant".into());
@@ -187,7 +194,7 @@ fn validate_paid_objects(
                 contribution: Some(_),
                 ..
             }
-        ) && !(cost.act == Tap && cost.together.is_some())
+        ) && !(cost.act == Tap && cost.total().is_some())
         {
             return Err("unexpected contribution evidence".into());
         }
