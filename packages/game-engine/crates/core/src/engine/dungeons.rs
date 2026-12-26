@@ -19,9 +19,9 @@ pub(super) fn destinations(
             .map(|&room| Dungeon { name: d.name, room })
             .collect(),
         None => into
-            .as_slice()
+            .as_ref()
+            .map_or(DungeonName::OPEN, std::slice::from_ref)
             .iter()
-            .chain(DungeonName::OPEN.iter().filter(|_| into.is_none()))
             .map(|&name| Dungeon { name, room: 0 })
             .collect(),
     }

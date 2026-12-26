@@ -27,6 +27,16 @@ pub enum RuleTriggeredAbility {
 }
 
 impl RuleTriggeredAbility {
+    pub(super) fn designation(self) -> Option<MarkName> {
+        match self {
+            Self::MonarchDraws | Self::MonarchIsDealtDamage => Some(MarkName::Monarch),
+            Self::InitiativeUpkeep | Self::InitiativeTaken | Self::InitiativeIsDealtDamage => {
+                Some(MarkName::Initiative)
+            }
+            Self::Radiation | Self::SpeedRises => None,
+        }
+    }
+
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::MonarchDraws => "The monarch draws a card",

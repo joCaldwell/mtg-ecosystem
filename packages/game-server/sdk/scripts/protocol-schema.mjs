@@ -47,7 +47,7 @@ export function parseProtocolSchema(bytes, bootstrapBytes) {
     !protocol || typeof protocol !== 'object' || Array.isArray(protocol)
     || protocol.protocol_version !== 2
     || protocol.$schema !== 'http://json-schema.org/draft-07/schema#'
-    || Object.keys(protocol).sort().join(',') !== '$defs,$schema,protocol_version,roots,routes'
+    || Object.keys(protocol).sort().join(',') !== '$defs,$schema,dungeons,protocol_version,roots,routes'
     || !protocol.$defs || typeof protocol.$defs !== 'object' || Array.isArray(protocol.$defs)
     || !protocol.roots || typeof protocol.roots !== 'object' || Array.isArray(protocol.roots)
     || Object.keys(protocol.roots).sort().join(',') !== protocolRootNames.join(',')

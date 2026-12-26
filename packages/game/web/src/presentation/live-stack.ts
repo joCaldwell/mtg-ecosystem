@@ -402,6 +402,12 @@ function announcing(entry: View['stack'][number]): string | undefined {
  * names its active face; once it has gone or become a copy of another card
  * (`namedApart`), what the entry kept (`departedSource`). */
 function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, printed: Printings, images: CardImages): PlayFace | null {
+  // CR 727.2. The initiative has no source object. Show its reference
+  // card (reverse of Undercity in the pinned Scryfall Default Cards).
+  const rule = entry.triggered?.ability;
+  if (rule?.origin === 'rule' && rule.designation === 'initiative') return {
+    name: 'The Initiative', image: images('https://cards.scryfall.io/normal/back/2/c/2c65185b-6cf0-451d-985e-56aa45d9a57d.jpg?1788840929', 'stack'),
+  };
   if (anonymousTrigger(entry.triggered)) return null;
   const source = entry.ability ?? entry.triggered;
   const handle = entry.ability?.source.current ?? entry.triggered?.source?.current;

@@ -7,6 +7,7 @@ import type { SeatBootstrap } from '../generated/bootstrap.js';
 import { autopilotRequest, autopilotResult, cardNamesRequest, cardNamesResponse, command, commandIdentifier, counter, execution, stream, submission, resume, bootstrap, draftCheckRequest, draftCheckResponse, paymentAdviceRequest, paymentAdviceResponse, ProtocolError } from './validation.ts';
 import { strictJSON } from './strict-json.ts';
 import { requestJSON } from './transport.ts';
+export { DUNGEONS } from '../generated/dungeons.ts';
 export type { ResolvedEntry, ResolvedPage } from './views.ts';
 export { ViewMismatch, resolvePage } from './views.ts';
 export { parseClientConfig, readClientConfig } from './public.ts';

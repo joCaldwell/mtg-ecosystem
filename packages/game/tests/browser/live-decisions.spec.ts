@@ -7,6 +7,15 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 
 const ownSteps = (page: Page) => page.getByRole('group', { name: 'Steps of your turn: dots are your stops' });
 
+test('a room in the Effects panel is selected before Enter submits it', async ({ page }) => {
+  const { commands } = await host(page, 'room');
+  const panel = page.getByRole('region', { name: 'Dungeons' });
+  await panel.getByRole('button', { name: /^Dark Pool/ }).click();
+  expect(commands).toHaveLength(0);
+  await page.getByRole('button', { name: /^Enter Dark Pool/ }).click();
+  await expect.poll(() => commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
+});
+
 test('any card can be named', async ({ page }) => {
   const { commands } = await host(page, 'name');
   const found = (text: string) => text === 'tower' ? { names: [], total: 0, misfit: 'Command Tower is a land' } : { names: [{ name: 'Oblivion Stone', image_url: null }], total: 1 };

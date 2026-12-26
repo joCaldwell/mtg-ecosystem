@@ -255,6 +255,16 @@ pub enum VisibleTableEvent {
         player: PlayerId,
         change: VisibleScheduleChange,
     },
+    /// CR 309.4, 701.49: the marker entered this room.
+    Ventured {
+        player: PlayerId,
+        destination: mtg_contracts::dungeons::Dungeon,
+    },
+    /// CR 309.7, 704.5t: the dungeon left the command zone.
+    CompletedDungeon {
+        player: PlayerId,
+        dungeon: mtg_contracts::dungeons::DungeonName,
+    },
     /// CR 732.1: it became day or night, from the other one or from neither.
     DayNightChanged {
         to: mtg_contracts::kir::DayNight,

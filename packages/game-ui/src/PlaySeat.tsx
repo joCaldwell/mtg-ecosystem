@@ -277,10 +277,10 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
   const isDeadly = (badge: PlayBadge) => isPoison(badge) ? Number(badge.value) >= POISON_NEAR : badge.tone === 'bad' && seat.damage.includes(badge);
   const isTitle = ({ key }: { key: string }) => key === 'monarch' || key === 'initiative';
   const crownTag = (d: PlaySeat['designations'][number]): PlaySeatTag => ({ key: `designation:${d.key}`, label: d.label,
-    view: () => self ? <button type="button" className={styles.designation} aria-pressed="true"
+    view: () => self ? <button type="button" className={styles.designation} data-play-title={isTitle(d) ? d.key : undefined} data-play-first={d.key} aria-pressed="true"
       title={d.label} aria-label={d.label} disabled={!adapter.toggleDesignation} onClick={() => adapter.toggleDesignation?.(d.key, handle)}>
       {d.icon && <PlayIcon name={d.icon} />}
-    </button> : <span className={styles.designation} title={d.label}>
+    </button> : <span className={styles.designation} data-play-title={isTitle(d) ? d.key : undefined} data-play-first={d.key} title={d.label}>
       {d.icon && <PlayIcon name={d.icon} />}<span className={styles.hidden}>{d.label}</span>
     </span> });
   const titles = active.filter(isTitle).map(crownTag), crowns = active.filter((d) => !isTitle(d)).map(crownTag);

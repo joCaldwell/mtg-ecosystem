@@ -1,4 +1,4 @@
-import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
+import { DUNGEONS, type VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { DESIGNATED, rollLine } from '@multiverse/game-ui/badges';
 import { costText, costTotal } from '../mana/cost.ts';
 import { answerWords } from './live-faces.ts';
@@ -278,6 +278,11 @@ export function marked(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
       const object = now.get(e.object) ?? was.get(e.object);
       if (object) lines.group(e.player, DESIGNATED.plotted, object, { subject: true });
     }
+    if (e.kind === 'ventured') {
+      const card = DUNGEONS[e.destination.name];
+      lines.add(e.player, [`Entered ${card.rooms[e.destination.room]!.name} in ${card.name}`]);
+    }
+    if (e.kind === 'completed_dungeon') lines.add(e.player, [`Completed ${DUNGEONS[e.dungeon].name}`]);
     if (e.kind !== 'marked') continue;
     const { holder, mark } = e;
     if (holder.entity === 'player') {
@@ -294,7 +299,7 @@ export function marked(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
   }
   lines.at = undefined;
 }
-const PLAYER_LINES: Readonly<Record<string, string>> = { monarch: 'Became the monarch', citys_blessing: "Got the city's blessing", enduring_story: 'Got an enduring story' };
+const PLAYER_LINES: Readonly<Record<string, string>> = { monarch: 'Became the monarch', initiative: 'Took the initiative', citys_blessing: "Got the city's blessing", enduring_story: 'Got an enduring story' };
 
 /** Cards separated into piles and the pile chosen (CR 700.3), at core's
  * events: each pile by name to a seat shown it, else by its size. */

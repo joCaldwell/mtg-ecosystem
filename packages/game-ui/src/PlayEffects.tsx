@@ -5,6 +5,7 @@ import { PlayArrow } from './PlayArrow.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { usePlay } from './play-context.ts';
 import { PlayImg, PlayPanel, PlayReference, PlayPanelFeed, PlayPanelGroup, PlayPanelWords, panelNames, seatTone } from './PlayPanel.tsx';
+import { PlayDungeons, type PlayDungeonPanel } from './PlayDungeons.tsx';
 import styles from './PlayEffects.module.css';
 
 /** A source's full print, including its credit. Without an image, or once
@@ -33,7 +34,8 @@ export function effectSubline(effect: PlayEffect): string {
  * it reports them joined, so the table lights every source and target. A
  * host that keeps effects by hand passes `onRemove`, and each line gets its
  * own end control, which ends one of a line's effects. */
-export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove }: {
+export function PlayEffects({ dungeons, effects, active, seats, onHover, onShow, onRemove }: {
+  dungeons?: PlayDungeonPanel | null;
   effects: readonly PlayEffect[];
   /** The line the table lights. */
   active?: string | null | undefined;
@@ -48,9 +50,10 @@ export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove 
   const tones = (seats ?? []).map((seat) => `${seat.name}\u0000${seat.tone ?? 1}`).join('\n');
   const names = useMemo(() => panelNames((seats ?? []).map((seat) => [seat.name, seat.tone ?? 1] as const)), [tones]);
   // With none the open panel says so; a bare box reads as broken.
-  if (effects.length === 0) return <p className={styles.empty}>No ongoing effects</p>;
+  if (!dungeons && effects.length === 0) return <p className={styles.empty}>No ongoing effects</p>;
   return <PlayPanel>
-    <PlayPanelFeed label="Effects" onPointerLeave={() => onHover?.(null)}>
+    <PlayPanelFeed key={dungeons?.choosing ? 'choosing' : 'reading'} label="Effects" onPointerLeave={() => onHover?.(null)}>
+      {dungeons && <PlayDungeons panel={dungeons} />}
       {groupEffects(effects).map((group) => {
         const open = !folded[group.label];
         return <PlayPanelGroup key={group.label} aria-label={group.label} label={group.label} open={open}

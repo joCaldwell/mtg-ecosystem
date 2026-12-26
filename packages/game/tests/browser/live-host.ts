@@ -20,7 +20,7 @@ export const settled = (page: Page) => page.evaluate(async () => {
 /** Menu item locator matching both menuitem and plain focusgroup button roles. */
 export const menuItem = (page: Page, name: string | RegExp) => page.getByRole('menuitem', { name, exact: true }).or(page.getByRole('button', { name, exact: true }));
 
-export type HostMode = 'name' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'priority' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'type' | 'divide' | 'split' | 'replace' | 'triggers';
+export type HostMode = 'room' | 'name' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'priority' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'type' | 'divide' | 'split' | 'replace' | 'triggers';
 
 export interface HostOptions {
   signets?: boolean;
@@ -61,6 +61,8 @@ export async function host(page: Page, mode: HostMode, options: HostOptions = {}
     : mode === 'land' ? { ...base, reason: { reason: 'priority' }, shape: pick, candidates: [{ candidate: 'action', action: { action: 'play_land', object: hand[0]!.handle } }] }
     : options.yard ? { ...base, reason: { reason: 'priority' }, shape: { ...pick, slots: [{ ...pick.slots[0]!, allowed: [0, 1, 2, 3, 4] }] }, candidates: [{ candidate: 'action', action: { action: 'pass' } }, ...hand.slice(1, 3).map(object => ({ candidate: 'action' as const, action: { action: 'cast' as const, card: object.handle } })), ...(['play_land', 'play_land_back_face'] as const).map(action => ({ candidate: 'action' as const, action: { action, object: hand[0]!.handle } }))], mana_hint: { kind: 'short_casts', candidates: [2] } }
     : mode === 'priority' ? { ...base, reason: { reason: 'priority' }, shape: { ...pick, slots: [{ ...pick.slots[0]!, allowed: [0, 1] }] }, candidates: [{ candidate: 'action', action: { action: 'pass' } }, { candidate: 'action', action: { action: 'play_land', object: hand[0]!.handle } }] }
+    : mode === 'room' ? { ...base, reason: { reason: 'choose_value', kind: 'room' }, candidates: [0, 1].map(index => ({ candidate: 'instruction' as const, index })),
+      shape: { ...pick, slots: [{ ...pick.slots[0]!, allowed: [0, 1] }] } }
     : mode === 'name' ? { ...base, reason: { reason: 'choose_value', kind: 'card_name' }, candidates: [{ candidate: 'object', object: hand[1]!.handle }], shape: { shape: 'name', filter: { without: ['land'] }, suggestions: [{ candidate: 0, name: 'Seen Card' }], fallback: 'Seen Card' } }
     : mode === 'attack' ? { ...base, reason: { reason: 'attackers' }, candidates: [{ candidate: 'object', object: hand[0]!.handle }, { candidate: 'object', object: hand[1]!.handle }, { candidate: 'player', player: 1 }, { candidate: 'player', player: 2 }],
       shape: { shape: 'declare', act: 'attack', rows: [{ subject: 0, allowed: [2, 3], most: 1, wants: 0, others: 0 }, { subject: 1, allowed: [3], most: 1, wants: 0, others: 0 }], pairs: [], ends: [], limits: [] } }
@@ -122,6 +124,10 @@ export async function host(page: Page, mode: HostMode, options: HostOptions = {}
     })),
   };
   read.state.observation.decision = request;
+  if (mode === 'room') {
+    read.state.observation.view.players[0]!.dungeon = { name: 'lost_mine_of_phandelver', room: 1 };
+    read.state.observation.decision_context = { name: 'Dungeon Map', prompt: 'Choose the next room', candidates: [{ text: 'Storeroom' }, { text: 'Dark Pool' }] };
+  }
   if (options.floating) Object.assign(read.state.observation.view.players[0]!, { mana: [{ key: 'U', color: 'U', amount: '1', emptying: true }] });
   if (options.reserve) read.state.observation.view.players[0]!.mana = mana(options.reserve);
   if (mode === 'board') {
