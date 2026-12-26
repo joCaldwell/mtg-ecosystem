@@ -4,8 +4,8 @@ import { arrivalMs, type BeatSpeed } from '../presentation/live-beats.ts';
 import { advance, live, next, skip } from '../presentation/live-playback.ts';
 import type { TrailStep } from '../session/read-state.ts';
 
-/** The bar's own controls, menus and dialogs keep their clicks. */
-const CONTROLS = 'header :is(button, a, input), [role="menu"], [role="dialog"], dialog, [popover], aside';
+/** The bar's own controls, the list of others' actions, menus and dialogs keep their clicks. */
+const CONTROLS = 'header :is(button, a, input), [role="menu"], [role="dialog"], dialog, [popover], aside, [data-cast-list]';
 
 /** The table's bare felt: no card, control or notice. */
 const bareFelt = ({ target }: Event) => !!((target as Element).matches?.('[data-play-layout]') || (target as Element).closest?.('[data-play-field]'))

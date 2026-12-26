@@ -67,13 +67,13 @@ export function observeCasts(feed: CastFeed | null, scope: string | null, trail:
   return next;
 }
 
-/** The viewer acted on their own turn, or put the list away: what comes after the step on screen (`at`) is still to come. */
+/** The viewer acted on their own turn: what comes after the step on screen (`at`) is still to come. */
 export const clearCasts = (feed: CastFeed, at: string | null): CastFeed =>
   ({ ...feed, casts: at === null ? [] : feed.casts.filter(({ step }) => BigInt(step.cursor) > BigInt(at)) });
 
 /** The list as of the step on screen (`at`, else the latest): the same card
  * of one player's is one entry with its count. */
-export function castsAt({ end, last, casts }: CastFeed, at: string | null, cardsAt: (step: LogStep) => readonly PlayCard[] | null): PlayCasts {
+export function castsAt({ end, last, casts }: CastFeed, at: string | null, cardsAt: (step: LogStep) => readonly PlayCard[] | null): Pick<PlayCasts, 'groups'> {
   const view = last?.observation.view;
   if (!view || !casts.length) return { groups: [] };
   // Out of the game, the viewer has no turn left to clear it: the next turn does.
@@ -93,12 +93,12 @@ export function castsAt({ end, last, casts }: CastFeed, at: string | null, cards
 
 /** Rebuild only the visible stretch, so seeking backwards cannot reveal a
  * later cast or its outcome. A viewer who is out can still watch the bots. */
-export function replayCasts(steps: readonly LogStep[], index: number, decisions: readonly number[], dismissed: number,
-  cardsAt: Parameters<typeof castsAt>[2]): PlayCasts {
+export function replayCasts(steps: readonly LogStep[], index: number, decisions: readonly number[],
+  cardsAt: Parameters<typeof castsAt>[2]): Pick<PlayCasts, 'groups'> {
   const step = steps[index]!, { cursor } = step;
   const { turn: { round }, players, viewer } = step.observation.view, viewAt = (i: number) => steps[i]!.observation.view;
   const out = players.some((p) => p.player === viewer && p.status === 'left');
-  let start = Math.max(decisions.findLast((i) => i < index && putsCastsAway(viewAt(i))) ?? 0, dismissed <= index ? dismissed : 0);
+  let start = decisions.findLast((i) => i < index && putsCastsAway(viewAt(i))) ?? 0;
   for (let i = index; i > start; i--) {
     if (!steps[i]!.events || endsTurn(viewAt(i - 1), viewAt(i)) || (out && viewAt(i - 1).turn.round !== round)) {
       // The prior view establishes which spells are new.
