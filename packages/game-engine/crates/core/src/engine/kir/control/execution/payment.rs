@@ -34,9 +34,16 @@ impl RulesTxn {
         task: &Task,
         decision: StepDecision,
     ) -> Result<(), String> {
-        if decision != StepDecision::Accepted && self.node_at(task)?.0.pays_any() {
-            evaluated::record_number(self, task, Quantity::zero())?;
-            add_paid(self, task, Some(Quantity::zero()))?;
+        if decision != StepDecision::Accepted {
+            let node = self.node_at(task)?.0;
+            if node.pays_any() {
+                evaluated::record_number(self, task, Quantity::zero())?;
+                add_paid(self, task, Some(Quantity::zero()))?;
+            } else if node.projects_players() {
+                // CR 118.12a: everyone declined or was unable to pay. The
+                // empty set still answers "who didn't" for this step.
+                evaluated::record_players(self, task, vec![])?;
+            }
         }
         self.record_decision(task, decision)?;
         self.return_kernel(task.resume)
