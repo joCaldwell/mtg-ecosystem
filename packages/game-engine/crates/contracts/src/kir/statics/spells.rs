@@ -122,7 +122,8 @@ impl SpellRule {
     /// controller counts as the spell is cast.
     fn told_live(&self, definition: &crate::Definition) -> bool {
         let zero = |bound: &Amount| {
-            let known = bound.described_stat().is_some() || Counting::cost().supplies(bound);
+            let known = matches!(bound.candidate_bound(), Some((Amount::StatOf { .. }, _)))
+                || Counting::cost().supplies(bound);
             known
                 .then_some(Some(Resolved::Present(Quantity::zero())))
                 .ok_or(())

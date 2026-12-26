@@ -244,28 +244,20 @@ impl Walker<'_> {
         self.antecedent_at(anaphor).map(|(entry, _)| entry)
     }
 
-    /// "A creature with toughness greater than its power": inside a
-    /// description, power beside toughness is the described thing's own.
-    fn own_stat(&self, anaphor: &Anaphor<'_>) -> bool {
-        use ast::PropertyConstraintProperty::{BasePower, BaseToughness, Power, Toughness};
-        let Some((filter, property)) = (anaphor.path.strip_suffix("/comparison/value/of"))
-            .and_then(|at| at.rsplit_once("/properties/"))
-        else {
+    /// CR 608.2h: in a comparison "its" can name the candidate itself,
+    /// never a nested filter used only to count other objects.
+    fn candidate(&self, anaphor: &Anaphor<'_>) -> bool {
+        let Some((at, property)) = anaphor.path.rsplit_once("/properties/") else {
             return false;
         };
         anaphor.it
-            && (self.paths.filter(filter))
-                .and_then(|filter| {
-                    filter
-                        .properties
-                        .as_ref()?
-                        .get(property.parse::<usize>().ok()?)
-                })
-                .is_some_and(|property| {
-                    matches!(&*property.comparison.value, ast::Amount::Attribute(own)
-                        if matches!((property.property, own.attribute),
-                            (Power | BasePower, Toughness) | (Toughness | BaseToughness, Power)))
-                })
+            && self.paths.filter(at).is_some()
+            && property.split_once('/').is_some_and(|(_, tail)| {
+                matches!(
+                    tail,
+                    "comparison/value/of" | "comparison/value/of/zone/owner/of"
+                )
+            })
     }
 
     /// [`Self::antecedent`] with the path of the mention it picked, when
@@ -275,9 +267,6 @@ impl Walker<'_> {
         anaphor: &Anaphor<'_>,
     ) -> Proof<(ResolvedRef, Option<String>)> {
         let path = anaphor.path;
-        if self.own_stat(anaphor) {
-            return Ok((ResolvedRef::Described, None));
-        }
         if let Some((entry, at)) = self.dealt_by(anaphor).or_else(|| self.dealt_to(anaphor)) {
             self.live(path, &entry)?;
             super::super::meanings::note(|| self.meaning(anaphor, &entry, Some(&at), vec![]));
@@ -348,6 +337,12 @@ impl Walker<'_> {
             }
         }
         agreement.filter(&mut candidates);
+        if self.candidate(anaphor) {
+            if !candidates.is_empty() {
+                return Err(no("ref:ambiguous"));
+            }
+            return Ok((ResolvedRef::Described, None));
+        }
         // CR 201.5: "he" needs no mention before it to be the card.
         if candidates.is_empty() && local.is_none() && anaphor.it && self.personal(path) {
             candidates.extend(self.referent(anaphor, &Named::Source, path, false)?);

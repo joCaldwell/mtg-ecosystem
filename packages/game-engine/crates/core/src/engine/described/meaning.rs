@@ -136,6 +136,13 @@ impl<'a> Meaning<'a> {
         thing: Thing,
         atom: &Atom,
     ) -> Result<Option<Tri>, String> {
+        if let Some(fixed) = txn.controller_bound(thing.controller, atom) {
+            return Ok(Some(crate::query::matches_atom(
+                facts,
+                self.players,
+                &fixed,
+            )));
+        }
         if let Atom::Related {
             source: None,
             kind: mtg_contracts::kir::LinkKind::Paired,

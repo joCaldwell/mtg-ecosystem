@@ -435,17 +435,13 @@ impl Amount {
             counter: CounterPick::Named(kind),
         }
     }
-    /// "Its power" in "toughness greater than its power": the described
-    /// thing's own power or toughness, and what is added to it.
-    pub fn described_stat(&self) -> Option<(Stat, Quantity)> {
-        match self {
-            Self::StatOf {
-                object: Ref::Described,
-                stat: stat @ (Stat::Power | Stat::Toughness),
-            } => Some((*stat, Quantity::zero())),
+    /// CR 608.2h: a comparison that must be read separately for every
+    /// candidate, with the signed adjustment for a strict inequality.
+    pub fn candidate_bound(&self) -> Option<(&Self, Quantity)> {
+        let (leaf, adjustment) = match self {
             Self::Sum { terms } => match terms.as_slice() {
-                [of, more] => Some((of.described_stat()?.0, more.as_fixed()?.clone())),
-                _ => None,
+                [of, more] => (of, more.as_fixed()?.clone()),
+                _ => return None,
             },
             Self::Difference {
                 minuend,
@@ -453,12 +449,32 @@ impl Amount {
             } => {
                 let mut less = Quantity::zero();
                 less.subtract(subtrahend.as_fixed()?);
-                Some((minuend.described_stat()?.0, less))
+                (&**minuend, less)
             }
+            _ => (self, Quantity::zero()),
+        };
+        match leaf {
+            Self::StatOf {
+                object: Ref::Described,
+                stat: Stat::Power | Stat::Toughness,
+            } => Some((leaf, adjustment)),
+            Self::Count {
+                set:
+                    SetExpr::Matching {
+                        zone:
+                            ZoneExpr::Graveyard {
+                                of:
+                                    PlayerExpr::ControllerOf {
+                                        object: Ref::Described,
+                                    },
+                            },
+                        filter,
+                    },
+            } if filter.is_empty() => Some((leaf, adjustment)),
             _ => None,
         }
     }
-    /// CR 601.2d: the target group whose picks each read their announced share.
+
     pub fn divided_share(&self) -> Option<u32> {
         match self {
             Self::Var {

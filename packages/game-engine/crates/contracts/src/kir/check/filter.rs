@@ -247,7 +247,7 @@ impl Walk<'_, '_> {
                         self.expect(&of, &[RefKind::Value(what)], "chosen number")?;
                         continue;
                     }
-                    if value.described_stat().is_some() {
+                    if value.candidate_bound().is_some() {
                         continue;
                     }
                     self.amount(value)?

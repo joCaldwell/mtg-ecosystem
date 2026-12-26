@@ -323,7 +323,19 @@ impl<'a> Binder<'a> {
             entry.controller,
             self.you,
             &is,
-            &|atom| self.stack_answer(txn, entry, atom),
+            &|atom| {
+                if let Some(fixed) = txn.controller_bound(entry.controller, atom) {
+                    return crate::query::matches_stack_pred(
+                        facts.as_ref().map(|(spell, value)| (&**spell, value)),
+                        entry.controller,
+                        self.you,
+                        &Pred(vec![fixed]),
+                        &|_| Ok(None),
+                    )
+                    .map(Some);
+                }
+                self.stack_answer(txn, entry, atom)
+            },
         )
         .map(Tri::is_yes)
     }
@@ -419,6 +431,28 @@ impl<'a> Binder<'a> {
 }
 
 impl RulesTxn {
+    /// CR 404.2, 608.2b: read the public zone of the candidate's actual
+    /// controller. A spell copy need not have a card on the battlefield.
+    fn controller_bound(&self, controller: PlayerId, atom: &Atom) -> Option<Atom> {
+        let (Atom::Power { value, .. }
+        | Atom::Toughness { value, .. }
+        | Atom::ManaValue { value, .. }) = atom
+        else {
+            return None;
+        };
+        let (Amount::Count { .. }, mut bound) = value.candidate_bound()? else {
+            return None;
+        };
+        bound.add(&Quantity::from_u64(self.graveyard(controller).len() as u64));
+        let value = Amount::fixed(bound);
+        Some(match *atom {
+            Atom::Power { cmp, base, .. } => Atom::Power { cmp, base, value },
+            Atom::Toughness { cmp, base, .. } => Atom::Toughness { cmp, base, value },
+            Atom::ManaValue { cmp, .. } => Atom::ManaValue { cmp, value },
+            _ => return None,
+        })
+    }
+
     /// CR 115.1, 601.2c, 608.2b: whether `object` is a legal target of
     /// `spec`, for a target being chosen and again as the spell or ability
     /// starts to resolve. A missing object is not legal; a failed layer read

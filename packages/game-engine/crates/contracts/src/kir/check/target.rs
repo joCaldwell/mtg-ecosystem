@@ -166,7 +166,7 @@ impl Knows for Aimed<'_> {
         self.0.names(player)
     }
     fn number(&self, value: &Amount) -> bool {
-        numbered(self.0, value).is_ok()
+        value.candidate_bound().is_some() || numbered(self.0, value).is_ok()
     }
     fn object(&self, object: &Ref, names: Compared) -> bool {
         let card = self.1.card;
@@ -230,7 +230,7 @@ impl Knows for OnStack<'_> {
         self.0.names(player)
     }
     fn number(&self, value: &Amount) -> bool {
-        numbered(self.0, value).is_ok()
+        value.candidate_bound().is_some() || numbered(self.0, value).is_ok()
     }
     fn targets(&self, things: &[TargetKind]) -> Result<(), KirError> {
         self.0.targeted(things)

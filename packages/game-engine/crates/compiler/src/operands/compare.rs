@@ -11,6 +11,47 @@ pub(crate) fn held_keyword(name: &str) -> Option<KeywordAbility> {
     })
 }
 
+/// CR 613.4b: the base side reads layer 7b, the other the final value.
+/// Put the base on the left so both come from the same candidate.
+pub(super) fn property_bound(
+    property: &ast::PropertyConstraint,
+    at: &mut dyn Place,
+) -> Result<Atom, Failure> {
+    use ast::ComparisonOp::*;
+    use ast::PropertyConstraintProperty::{BasePower, BaseToughness, Power, Toughness};
+    if let ast::Amount::Attribute(own) = &*property.comparison.value
+        && crate::references::describes(&own.of)
+        && matches!(own.attribute, BasePower | BaseToughness)
+        && matches!(property.property, Power | Toughness)
+    {
+        let mut reversed = property.clone();
+        reversed.property = own.attribute;
+        reversed.comparison.op = match property.comparison.op {
+            Gt => Lt,
+            Ge => Le,
+            Lt => Gt,
+            Le => Ge,
+            Eq => Eq,
+        };
+        let stat = if property.property == Power {
+            kir::Stat::Power
+        } else {
+            kir::Stat::Toughness
+        };
+        return Ok(bound(
+            &reversed,
+            Amount::StatOf {
+                object: Ref::Described,
+                stat,
+            },
+        ));
+    }
+    Ok(bound(
+        property,
+        lower_number(at, &property.comparison.value)?,
+    ))
+}
+
 /// CR 208.1, 202.3, 608.2h: power, toughness or mana value compared with
 /// a number read as the description is. Integers: "greater than N" is
 /// "at least N+1" and "less than N" is "at most N-1" (CR 107.1).
@@ -118,6 +159,18 @@ pub(crate) fn comparison<P: Place + ?Sized>(
     use ast::{Compared, ComparedRanksAttribute as Attribute, ComparedRanksOp as Op};
     let refused = || operand("describe", "compared");
     let implied = match how {
+        Compared::Not(not) => return Ok(Atom::isnt(comparison(&not.of, at)?)),
+        Compared::Shares(shared)
+            if shared.among.is_none()
+                && shared.characteristic == ast::ComparedSharesCharacteristic::Controller =>
+        {
+            let SetExpr::One { object } = at.shared(&shared.with)? else {
+                return Err(refused());
+            };
+            return Ok(Atom::ControlledBy {
+                player: PlayerExpr::ControllerOf { object },
+            });
+        }
         Compared::Shares(shared) if shared.among.is_none() => {
             return Ok(Atom::SharesValue {
                 characteristic: characteristic(shared.characteristic).ok_or_else(refused)?,

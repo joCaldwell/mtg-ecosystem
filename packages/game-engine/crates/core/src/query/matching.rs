@@ -90,18 +90,22 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         let Some(c) = values else {
             return Ok(Tri::Unknown);
         };
-        let bound = match value.described_stat() {
-            Some((stat, more)) => (match stat {
-                Stat::Power => c.power.as_ref(),
-                Stat::Toughness => c.toughness.as_ref(),
-                Stat::ManaValue => None,
-            })
-            .map(|own| {
-                let mut bound = own.clone();
-                bound.add(&more);
-                bound
-            }),
-            None => object.try_stat_bound(value)?,
+        let bound = match value.candidate_bound() {
+            Some((Amount::StatOf { stat, .. }, mut bound)) => {
+                let derived = base.derived();
+                derived
+                    .as_deref()
+                    .and_then(|facts| match stat {
+                        Stat::Power => facts.power.as_ref(),
+                        Stat::Toughness => facts.toughness.as_ref(),
+                        Stat::ManaValue => None,
+                    })
+                    .map(|own| {
+                        bound.add(own);
+                        bound
+                    })
+            }
+            _ => object.try_stat_bound(value)?,
         };
         let Some(bound) = bound else {
             return Ok(Tri::No);

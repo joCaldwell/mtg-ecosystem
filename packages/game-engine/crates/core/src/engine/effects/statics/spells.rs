@@ -4,8 +4,8 @@ use crate::engine::described::Binder;
 use mtg_contracts::kir::AbilitySort;
 use mtg_contracts::kir::Resolved;
 use mtg_contracts::kir::{
-    CastOrigin, Deed, Pred, Priced, PricedAction, Rule, SpellRuleGift, StaticEffect, Subject,
-    ZoneExpr,
+    Amount, CastOrigin, Deed, Pred, Priced, PricedAction, Rule, SpellRuleGift, StaticEffect,
+    Subject, ZoneExpr,
 };
 use mtg_contracts::{CardFace, Characteristics, Definition, FunctioningZone, Quantity};
 use std::borrow::Cow;
@@ -524,7 +524,8 @@ fn spell_told(
     let (spell, values) = txn.spell_values(object, cast.caster, definition, values)?;
     let x = (cast.entry).and_then(|_| txn.spell_x_on_stack(object.id));
     // CR 611.3a: "mana value less than or equal to the number of ...".
-    let counted = (spells.computed_bounds()).any(|bound| bound.described_stat().is_none());
+    let counted = (spells.computed_bounds())
+        .any(|bound| !matches!(bound.candidate_bound(), Some((Amount::StatOf { .. }, _))));
     let told = match counted {
         false => Cow::Borrowed(spells),
         true => match spells.measured(&mut |bound| {

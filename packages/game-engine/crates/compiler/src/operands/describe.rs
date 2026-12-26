@@ -312,8 +312,7 @@ pub(super) fn terms(
         // CR 608.2h: a number its place reads.
         None => {
             for property in listed(properties, "properties")? {
-                let value = lower_number(at, &property.comparison.value)?;
-                is.push(bound(property, value));
+                is.push(compare::property_bound(property, at)?);
             }
         }
     }

@@ -182,7 +182,7 @@ fn terms(site: &impl Knows, is: &Pred, part: bool) -> Result<(), KirError> {
             | Atom::Toughness { value, .. }
             | Atom::ManaValue { value, .. } => {
                 value.as_fixed().is_some()
-                    || value.described_stat().is_some()
+                    || matches!(value.candidate_bound(), Some((Amount::StatOf { .. }, _)))
                     || site.number(value)
                     || (atom.answer_read()).is_some_and(|(of, what)| site.answer(what, &of))
             }
