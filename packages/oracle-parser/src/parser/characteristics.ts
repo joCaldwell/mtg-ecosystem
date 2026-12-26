@@ -104,12 +104,12 @@ export function parseSameIsTrueSubjects(c: Cursor, what: ObjectRef, modifiers: S
   });
 }
 
-export function parseCharacteristicModifiers(c: Cursor, _what: ObjectRef, parseAbilities: AbilityParser): StaticModifier[] | null {
+export function parseCharacteristicModifiers(c: Cursor, what: ObjectRef, parseAbilities: AbilityParser): StaticModifier[] | null {
   return c.attempt(c => {
     const start = c.pos;
     // A pronoun subject can carry its verb: "it's a creature in addition ...".
-    const verb = c.word("isn't", "aren't", 'is', 'are') ?? (_what.ref === 'it' ? c.word("it's") && 'is'
-      : _what.ref === 'them' ? c.word("they're") && 'are' : null);
+    const verb = c.word("isn't", "aren't", 'is', 'are') ?? (what.ref === 'it' ? c.word("it's") && 'is'
+      : what.ref === 'them' ? c.word("they're") && 'are' : null);
     if (!verb) return null;
     const negative = verb === "isn't" || verb === "aren't";
     const noLonger = c.words('no', 'longer');
@@ -192,7 +192,7 @@ export function parseCharacteristicModifiers(c: Cursor, _what: ObjectRef, parseA
     }
     let addTypes = also, addColors = false;
     if (c.words('in', 'addition', 'to')) {
-      if (c.word('its', 'their') === null || c.word('other') === null) return null;
+      if (!(what?.ref === 'self' && c.selfrefPossessive()) && c.word('its', 'their') === null || c.word('other') === null) return null;
       if (c.word('colors') !== null) {
         addColors = true;
         if (c.word('and') !== null) {
@@ -244,7 +244,7 @@ export function parseCharacteristicModifiers(c: Cursor, _what: ObjectRef, parseA
     // the subtypes of its own family (the linked choice supplies that family).
     // A source replacing its own subtypes with a linked choice is left
     // unsupported (pinned by static-characteristics.test.ts).
-    if (chosenSubtype && !addTypes && (_what.ref === 'self' || _what.ref === 'this')) return null;
+    if (chosenSubtype && !addTypes && (what.ref === 'self' || what.ref === 'this')) return null;
     if (chosenSubtype) change.chosenSubtype = { operation: addTypes ? 'add' : 'set', choice: chosenSubtype };
     const modifiers: StaticModifier[] = [];
     if (Object.keys(change).length) modifiers.push({ modifier: 'types', change });

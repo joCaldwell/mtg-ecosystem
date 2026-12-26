@@ -464,8 +464,15 @@ export function parseDelayedSuffix(c: Cursor, effects: Effect[]): Effect[] | nul
     if (effects.length === 0) return null;
     const header = parseDelayedTrigger(c);
     if (!header) return null;
-    // Qualified trailing conditions and durations must not be partially
-    // accepted as an unconditional next-occurrence trigger.
+    // "Sacrifice it at the beginning of the next end step if it has mana
+    // value 3 or less": the later instruction is tested as it is carried out
+    // (CR 603.7c), not as the trigger is made.
+    const test = c.attempt((c): Pick<Sentence, "condition" | "conditionKind"> | null => {
+      const condition = c.word("if") === null ? null : parseCondition(c);
+      return condition && { condition, conditionKind: "if" };
+    });
+    // Other qualifiers must not be partially accepted as an unconditional
+    // next-occurrence trigger.
     if (c.isWord("if", "unless", "this", "during", "until"))
       return c.fail("unqualified delayed trigger");
     if (!c.done() && !c.isPunct(".")) return c.fail("end of delayed instruction");
@@ -485,10 +492,10 @@ export function parseDelayedSuffix(c: Cursor, effects: Effect[]): Effect[] | nul
     const flipOutcome = effects.at(-1)?.effect === "flip-coin" && (startsWith("you", "win", "the", "flip")
       || startsWith("you", "lose", "the", "flip") || startsWith("it", "comes", "up"));
     if (c.isPunct(".") && following?.kind === "word" && ["if", "when", "then", "otherwise"].includes(following.value) && !prospective
-        && !(following.value === "if" && flipOutcome))
+        && !(following.value === "if" && (flipOutcome || startsWith("this", "spell", "was"))))
       return c.fail("unambiguous delayed instruction scope");
     return [{ effect: "create-delayed-trigger", ...header,
       ...(hasTarget(header.trigger) ? { triggerTargets: "enclosing-ability" as const } : {}),
-      effects: [{ steps: effects }], targets: "enclosing-ability" }];
+      effects: [{ ...test, steps: effects }], targets: "enclosing-ability" }];
   });
 }

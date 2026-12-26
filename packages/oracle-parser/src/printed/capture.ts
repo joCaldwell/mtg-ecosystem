@@ -209,6 +209,12 @@ export class PrintedCapture {
     if (target && this.entries.has(node)) this.write(node, { basis: "alias", target }, true);
   }
 
+  /** Origin a node no words of its own print as an alias of an equal one. */
+  repeat(node: object, of: object): void {
+    const target = this.canonical(of);
+    if (target) this.write(node, { basis: "alias", target });
+  }
+
   private canonical(node: object): object | undefined {
     const entry = this.entries.get(node);
     return entry && (entry.origin.basis === "alias" ? entry.origin.target : entry.identity);

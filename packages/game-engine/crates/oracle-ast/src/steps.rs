@@ -1764,7 +1764,7 @@ rewrite! { EffectLoseCounters, |this, path, f| { at(path, "decidedBy", |path| th
 rewrite! { ProtectionAttachmentExceptionSourceAura, |this, path, f| { at(path, "aura", |path| this.aura.rewrite(path, f))?; Ok(()) } }
 rewrite! { ProtectionAttachmentExceptionAlreadyAttached, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; at(path, "to", |path| this.to.rewrite(path, f))?; Ok(()) } }
 rewrite! { GrantedKeywordCost, |this, path, f| { at(path, "additional", |path| this.additional.rewrite(path, f))?; Ok(()) } }
-rewrite! { GainedAbilityKeyword, |this, path, f| { at(path, "keyword", |path| this.keyword.rewrite(path, f))?; at(path, "protectionAttachmentException", |path| this.protection_attachment_exception.rewrite(path, f))?; at(path, "costDefinition", |path| this.cost_definition.rewrite(path, f))?; Ok(()) } }
+rewrite! { GainedAbilityKeyword, |this, path, f| { at(path, "keyword", |path| this.keyword.rewrite(path, f))?; at(path, "protectionAttachmentException", |path| this.protection_attachment_exception.rewrite(path, f))?; at(path, "variantsAmong", |path| this.variants_among.rewrite(path, f))?; at(path, "costDefinition", |path| this.cost_definition.rewrite(path, f))?; Ok(()) } }
 rewrite! { GainedAbilityKeywordChoice, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "count", |path| this.count.rewrite(path, f))?; at(path, "options", |path| this.options.rewrite(path, f))?; Ok(()) } }
 rewrite! { GainedAbilityAbilitiesOf, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
 rewrite! { GainedAbilityQuoted, |this, path, f| { at(path, "ability", |path| this.ability.rewrite(path, f))?; Ok(()) } }
@@ -6923,6 +6923,7 @@ impl Visit for GainedAbilityKeyword {
         if self.cost_definition.is_some() { walk.member(path, "costDefinition", PrintedCarrier::Field); }
         at(path, "keyword", |path| self.keyword.visit(path, walk));
         at(path, "protectionAttachmentException", |path| self.protection_attachment_exception.visit(path, walk));
+        at(path, "variantsAmong", |path| self.variants_among.visit(path, walk));
         at(path, "costDefinition", |path| self.cost_definition.visit(path, walk));
     }
 }

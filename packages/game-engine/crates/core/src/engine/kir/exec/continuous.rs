@@ -122,7 +122,7 @@ fn fixed_resolved_change(
         },
         // CR 702.16a: listed colours are fixed; a chosen one is read only
         // by `nested_continuous_kind` (CR 608.2d).
-        Change::PlayerProtection { .. } => return Ok(None),
+        Change::PlayerProtection { .. } | Change::KeywordsAmong { .. } => return Ok(None),
         Change::QualityProtection { qualities } if qualities.iter().any(Pred::reads_answer) => {
             return Ok(None);
         }
@@ -174,6 +174,22 @@ fn fixed_resolved_change(
             return Err("resolving continuous change has no audited executor".into());
         }
     }))
+}
+/// CR 608.2h, 702.1c: each instance of `family` that `objects` have, once.
+pub(in crate::engine::kir) fn keywords_among(
+    txn: &RulesTxn,
+    objects: &[ObjectId],
+    family: KeywordAbility,
+) -> Result<ResolvedChange, String> {
+    let mut keywords: Vec<Keyword> = vec![];
+    for object in objects {
+        for keyword in txn.current_keyword_values(*object)? {
+            if keyword.name.counts_as(family) && !keywords.contains(&keyword) {
+                keywords.push(keyword);
+            }
+        }
+    }
+    Ok(ResolvedChange::AddKeywords { keywords })
 }
 fn grant_step(
     txn: &RulesTxn,
@@ -344,6 +360,9 @@ fn continuous_kind(
                     Some(set) => set,
                     None => return Ok(None),
                 }
+            }
+            Change::KeywordsAmong { keyword, among } => {
+                keywords_among(txn, &txn.kernel_set(frame, among)?, *keyword)?
             }
             // CR 113.10a, 611.2c: the grant names its step; the ability
             // stays in the face's KIR.

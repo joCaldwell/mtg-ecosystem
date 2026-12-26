@@ -272,6 +272,10 @@ fn printed(text: &str, statics: bool) -> Counts {
         })
         .count();
     let refused = offered.min(phrases(&["if", "no", "one", "does"]));
+    // CR 608.2c: "If it doesn't, ..." is the other branch of the test before.
+    let denied = (clauses.iter())
+        .filter(|words| matches!(words[..], ["if", "it", "doesn't" | "isn't" | "wasn't"]))
+        .count();
     let chosen_opponents = phrases(&["for", "any", "number", "of", "opponents"]);
     // CR 609.4b: "If you cast a spell this way, you may spend mana as though
     // ..." names the permission's own spell, not a condition.
@@ -305,7 +309,7 @@ fn printed(text: &str, statics: bool) -> Counts {
             + phrases(&["able", "to", "block"])
             + phrases(&["attacks", "or", "blocks", "each", "combat", "if", "able"])
             + phrases(&["attacks", "or", "blocks", "this", "turn", "if", "able"]))
-        .saturating_sub(would + refused + spent_this_way + paid_this_way + timed_this_way)
+        .saturating_sub(would + refused + denied + spent_this_way + paid_this_way + timed_this_way)
         .saturating_sub(phrases(&["or", "if"]))
             + while_would,
         would: would
@@ -1074,6 +1078,77 @@ fn entry_decline_printed(text: &str, ability: &ast::Ability) -> Result<(), Failu
     }
 }
 
+/// CR 702.1c: the sentences that "The same is true for [list]" repeats. Each
+/// says what the sentence before the list does, with only the keyword its own
+/// list item prints put in its place, so the words of that sentence print the
+/// tests of them all.
+fn repeats(
+    line: &str,
+    paths: &AbilityPaths<'_>,
+    segments: &[(Vec<String>, usize, usize)],
+) -> Result<Vec<String>, Failure> {
+    /// The sentence with `keyword` written as another.
+    fn put(value: &mut serde_json::Value, keyword: &str, with: &str) {
+        match value {
+            serde_json::Value::String(name) if name == keyword => *name = with.to_owned(),
+            serde_json::Value::Array(items) => items.iter_mut().for_each(|v| put(v, keyword, with)),
+            serde_json::Value::Object(fields) => {
+                fields.remove("variantsAmong");
+                fields.values_mut().for_each(|v| put(v, keyword, with));
+            }
+            _ => {}
+        }
+    }
+    const OPENING: &str = "the same is true for ";
+    let mut found = vec![];
+    let mut template = None;
+    for (index, (fields, start, end)) in segments.iter().enumerate() {
+        let text = rules_text(line.get(*start..*end).unwrap_or_default());
+        let text = text.trim();
+        if let Some(item) = text.strip_prefix(OPENING) {
+            template = index
+                .checked_sub(1)
+                .and_then(|at| segments[at].0.first())
+                .and_then(|field| paths.sentence(field))
+                .filter(|_| !item.is_empty());
+        }
+        let (Some(template), [field]) = (template, fields.as_slice()) else {
+            continue;
+        };
+        let item = text.strip_prefix(OPENING).unwrap_or(text);
+        let item = item.trim_matches([',', '.', ' ']);
+        let item = item.strip_prefix("and ").unwrap_or(item).trim();
+        let value = |sentence| serde_json::to_value(sentence).map_err(|_| disagrees());
+        let (first, repeated) = (
+            value(template)?,
+            value(paths.sentence(field).ok_or_else(disagrees)?)?,
+        );
+        let keyword = granted_keyword(template).ok_or_else(disagrees)?;
+        let (mut first, mut repeated) = (first, repeated);
+        put(&mut first, keyword, item);
+        put(&mut repeated, "", "");
+        if first != repeated {
+            return Err(disagrees());
+        }
+        found.push(field.clone());
+        if text.ends_with('.') {
+            break;
+        }
+    }
+    Ok(found)
+}
+
+/// The keyword a sentence's one grant gives.
+fn granted_keyword(sentence: &ast::Sentence) -> Option<&str> {
+    let [ast::Effect::GainAbilities(gain)] = sentence.steps.as_slice() else {
+        return None;
+    };
+    match gain.abilities.as_slice() {
+        [ast::GainedAbility::Keyword(grant)] => Some(&grant.keyword.keyword),
+        _ => None,
+    }
+}
+
 /// Every printed choice, limit and condition is carried by the AST exactly
 /// once, with its polarity, in the certified segment that prints it, and the
 /// AST carries no unprinted one. `segments` are the block's certified spans
@@ -1089,7 +1164,9 @@ pub(super) fn choices_printed(
     let carriers = Carriers::new(ability, &paths);
     quotes_printed(line, &paths, &carriers, segments, starts)?;
     let mut found = Counts::default();
-    carriers.add("", &[], &mut found);
+    let repeats = repeats(line, &paths, segments)?;
+    let repeated: Vec<&str> = repeats.iter().map(String::as_str).collect();
+    carriers.add("", &repeated, &mut found);
     let text = rules_text(line);
     entry_decline_printed(&text, ability)?;
     if own_turn_cast_limit(ability).is_some()
@@ -1127,6 +1204,7 @@ pub(super) fn choices_printed(
     for (index, (fields, ..)) in segments.iter().enumerate() {
         // A segment naming the whole block is the whole-block check above.
         if fields.iter().any(String::is_empty)
+            || fields.iter().any(|field| repeats.contains(field))
             || segments[..index]
                 .iter()
                 .any(|(earlier, ..)| earlier == fields)

@@ -82,6 +82,13 @@ pub enum Change {
     AddKeywords {
         keywords: Vec<Keyword>,
     },
+    /// Layer 6 (CR 702.1c, 608.2h): every instance of `keyword`, each with
+    /// its own quality, that the objects in `among` have as the effect
+    /// begins. What a resolution finds is saved as [`Change::AddKeywords`].
+    KeywordsAmong {
+        keyword: KeywordAbility,
+        among: SetExpr,
+    },
     /// Layer 6 (CR 702.16a, 702.16g): protection from each of `colors`, one
     /// separate quality per colour. A chosen colour is named as the effect
     /// is applied and saved with it (CR 608.2d, 105.4).
@@ -423,7 +430,7 @@ impl Change {
     pub fn grants_keywords(&self) -> bool {
         matches!(
             self,
-            Self::AddKeywords { .. } | Self::ColorProtection { .. }
+            Self::AddKeywords { .. } | Self::KeywordsAmong { .. } | Self::ColorProtection { .. }
         )
     }
 
@@ -433,6 +440,10 @@ impl Change {
         use crate::fixed_color_protection::{KEYWORDS, keyword_for_color};
         match self {
             Self::AddKeywords { keywords } => keywords.iter().map(|k| k.name).collect(),
+            // CR 702.11d.
+            Self::KeywordsAmong { .. } => {
+                vec![KeywordAbility::Hexproof, KeywordAbility::HexproofFrom]
+            }
             Self::ColorProtection {
                 colors: ColorsValue::Listed { colors },
             } => colors
@@ -454,6 +465,7 @@ impl Change {
             | Self::SwitchPowerToughness => Layer::PowerToughnessModify,
             Self::SetPowerToughness { .. } => Layer::PowerToughnessSet,
             Self::AddKeywords { .. }
+            | Self::KeywordsAmong { .. }
             | Self::ColorProtection { .. }
             | Self::QualityProtection { .. }
             | Self::PlayerProtection { .. }

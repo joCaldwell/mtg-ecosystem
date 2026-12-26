@@ -185,6 +185,14 @@ export class Cursor {
     }
   }
 
+  /** `node` says again what `of` printed. */
+  repeat(node: object, of: object): void {
+    if (!this.printed) return;
+    const checkpoint = this.printed.checkpoint();
+    this.printed.repeat(node, of);
+    this.noteWrite(checkpoint);
+  }
+
   implicit<const T extends object>(node: T, reason: ImplicitReason): T {
     if (this.printed) {
       const checkpoint = this.printed.checkpoint();

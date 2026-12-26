@@ -19,7 +19,7 @@ import { withinEmblem } from "./emblem-scope.ts";
 import { deferredHalf, parseHalfOwnLife, parseThirdOwnLife, resolveRoundingHere } from "./half-amounts.ts";
 import { parseAmount, parseAmountAdjustment, parseCount, parseCounterSpec, parseEqualTo, parseFilter, parseObjectRef, parseObjectSelection, parsePlayerRef, isTargetedPlayerRef, isPluralPlayerRef, targetSelectionProvenance } from "./refs.ts";
 import { parsePaidCosts } from "./paid-costs.ts";
-import { type EffectContext, type StepParser, followsEarlierSentence, parseActor, parseAnnouncementTime, parseObjectRefList, transactionalStep } from "./effect-core.ts";
+import { type EffectContext, type StepParser, skipAlso, parseActor, parseAnnouncementTime, parseObjectRefList, transactionalStep } from "./effect-core.ts";
 import { parseGainedAbilities, parseTokenSpecLike } from "./effect-modifiers.ts";
 
 export const parseDraw: StepParser = transactionalStep((c, ctx) => {
@@ -225,7 +225,7 @@ export const parseDamage: StepParser = transactionalStep((c, ctx) => {
   const source = parseObjectRef(c) ?? (c.isWord("deals", "deal") ? ctx.lastSubject ?? null : null);
   if (!source) return null;
   // "~ also deals …": one more instruction in sequence (CR 608.2c), as in parseActor.
-  if (c.isWord("also") && followsEarlierSentence(c)) c.pos++;
+  skipAlso(c);
   if (c.word("deal", "deals") === null) return null;
   let amount = c.attempt(parseAmount);
   if (c.word("damage") === null) return null;

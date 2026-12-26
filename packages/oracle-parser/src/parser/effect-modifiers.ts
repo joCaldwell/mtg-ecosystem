@@ -16,7 +16,7 @@ import { ownNameAsThisToken } from "./token-names.ts";
 import { parseCoordinatedSubjects } from "./subject-lists.ts";
 import { parseAbilitiesOf, parseBareSuspendGrant, parseDeferredCostKeyword, parseKeywordChoiceGrant, parseKeywordFamilyRemoval, parseProtectionChoiceGrant } from "./ability-grants.ts";
 import { parseAmount, parseDuration, parseObjectRef, parsePlayerRef } from "./refs.ts";
-import { type StepParser, followsEarlierSentence, lineParser, parseActor, transactionalStep } from "./effect-core.ts";
+import { type StepParser, followsEarlierSentence, skipAlso, lineParser, parseActor, transactionalStep } from "./effect-core.ts";
 
 export const parseGainControl: StepParser = transactionalStep((c, ctx) => {
   const who = parseActor(c, ctx, "gain", "gains");
@@ -336,6 +336,7 @@ export function parseTokenSpecLike(c: Cursor): { types?: string[]; subtypes?: st
 }
 
 export const parseRegenerate: StepParser = transactionalStep((c) => {
+  skipAlso(c);
   if (c.word("regenerate", "regenerates") === null) return null;
   const what = parseObjectRef(c);
   if (!what) return null;

@@ -12,6 +12,7 @@ pub(super) fn granted_protection(
         keyword: k,
         protection_attachment_exception,
         cost_definition,
+        variants_among,
     } = &**g;
     // CR 702.16c-d: "This effect doesn't remove <this Aura>" exempts an
     // attachment from the protection's SBA, which the printed keyword's
@@ -20,7 +21,7 @@ pub(super) fn granted_protection(
     if protection_attachment_exception.is_some() {
         return Err(gap("modifier:protection:attachment-exception"));
     }
-    if cost_definition.is_some() {
+    if cost_definition.is_some() || variants_among.is_some() {
         return Err(gap("modifier:grant:cost-definition"));
     }
     let k = &**k;

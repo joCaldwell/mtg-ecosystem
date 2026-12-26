@@ -59,14 +59,13 @@ export function parsePrinted(c: Cursor, ctx: EffectContext): PrintedPart[] | nul
     const sentence: Sentence = { steps: [] };
 
     // Leading duration: "Until end of turn, target creature gains flying."
-    const durationStart = c.pos;
-    const leadingDuration = c.attempt((c) => {
-      const d = parseDuration(c);
-      if (!d || !c.punct(",")) return null;
-      return d;
+    let durationStart = c.pos;
+    const readDuration = () => c.attempt(c => {
+      const duration = parseDuration(c);
+      return duration && c.punct(",") ? duration : null;
     });
-
-    const durationEnd = c.pos;
+    let leadingDuration = readDuration();
+    let durationEnd = c.pos;
     const prevention = parsePreventionSentence(c, ctx, parseSentences, { leadingDuration: leadingDuration ?? undefined });
     if (prevention) return [{ sentence: prevention, start }];
     const redirection = parseRedirectionSentence(c, { leadingDuration: leadingDuration ?? undefined });
@@ -85,6 +84,12 @@ export function parsePrinted(c: Cursor, ctx: EffectContext): PrintedPart[] | nul
       if (!c.punct(",")) return null;
       sentence.condition = condition;
       sentence.conditionKind = "if";
+      // "If you do, until end of turn, creatures you control …"
+      if (!leadingDuration) {
+        durationStart = c.pos;
+        leadingDuration = readDuration();
+        durationEnd = c.pos;
+      }
     } else {
       // "Unless any player pays {2}, search …, then shuffle.": a leading
       // payment offer governs the whole sentence (CR 118.12a), unlike a
@@ -285,7 +290,7 @@ function parseTestedPart(c: Cursor, ctx: EffectContext, previous: Effect, leadin
  * flying": the verb, and a source, are those of the instruction before. */
 function parseElidedVerb(c: Cursor, previous: Effect): Effect[] | null {
   if (previous.effect === "put-counters") return parseCounterGroup(c);
-  const hit = previous.effect === "damage" ? parseFurtherHit(c, previous.source) : null;
+  const hit = previous.effect === "damage" ? parseFurtherHit(c, c.alias(previous.source)) : null;
   return hit && [hit];
 }
 

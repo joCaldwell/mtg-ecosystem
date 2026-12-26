@@ -212,7 +212,7 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
           return c.fail("rider of the preceding permission");
       }
       // "Otherwise, …" attaches to the previous sentence.
-      if (sentences.length > 0 && c.attempt((c) => (c.word("otherwise") !== null ? true : null))) {
+      if (sentences.length > 0 && (c.attempt((c) => (c.word("otherwise") !== null ? true : null)) || parseNegatedTest(c))) {
         const previous = sentences[sentences.length - 1];
         if (!previous.condition || previous.otherwise) return c.fail("one otherwise branch after a condition");
         const neither = neitherChoice(sentences.at(-2), previous);
@@ -233,9 +233,9 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
           sentences.push({ condition: neither, steps });
           continue;
         }
-        const on = otherwiseScope(previous, steps);
-        if (!on) return c.fail("unambiguous otherwise condition or action outcome");
-        previous.otherwise = { on, steps };
+        const otherwise = otherwiseBranch(previous, steps);
+        if (!otherwise) return c.fail("unambiguous otherwise condition or action outcome");
+        previous.otherwise = otherwise;
         continue;
       }
       const previousSentence = sentences[sentences.length - 1];
@@ -533,6 +533,21 @@ function matchesCreatedTokens(ref: ObjectRef, create: Extract<Effect, { effect: 
     (!f.subtypes || f.subtypes.every(type => token.subtypes.includes(type)));
 }
 
+/** "Draw a card if that creature has a counter on it. If it doesn't, …": the
+ * bare auxiliary denies the test the sentence before printed last, so this is
+ * its other branch (CR 608.2c). A player who doesn't pay or act is asked about
+ * an action instead. */
+function parseNegatedTest(c: Cursor): boolean {
+  const DENIED: Record<string, string> = { has: "doesn't", is: "isn't", "it's": "isn't", was: "wasn't" };
+  return c.attempt(c => {
+    const words = c.tokens.slice(0, c.pos).map(token => token.kind === "word" && !token.possessive ? token.value : token.kind === "punct" && token.value === "." ? "." : "");
+    const test = words.lastIndexOf("if"), stop = words.lastIndexOf(".", words.length - 2);
+    if (test <= stop || !c.words("if", "it")) return null;
+    const verb = words.slice(test + 1).find(word => word in DENIED);
+    return verb && c.word(DENIED[verb]) !== null && c.isPunct(",") ? true : null;
+  }) === true;
+}
+
 /** Oracle's optional battlefield placement followed by another placement
  * tests whether the first action actually happened, not merely its condition.
  * Matter Reshaper explicitly covers failure for ANY reason; Aid from the
@@ -540,18 +555,21 @@ function matchesCreatedTokens(ref: ObjectRef, create: Extract<Effect, { effect: 
  * https://magic.wizards.com/en/news/feature/oath-gatewatch-release-notes-2016-01-13
  * https://magic.wizards.com/en/news/feature/aether-revolt-release-notes-2017-01-06
  * https://magic.wizards.com/en/news/feature/adventures-forgotten-realms-release-notes-2021-07-09
- * Other optional/grouped actions require a separately established scope. */
-function otherwiseScope(previous: Sentence, fallback: Effect[]): NonNullable<Sentence["otherwise"]>["on"] | null {
-  const hasOptional = previous.steps.some(step => step.optional || step.effect === "optional-group");
-  if (!hasOptional) return previous.conditionKind === "unless" ? "condition-true" : "condition-false";
-  if (previous.conditionKind !== "if" || previous.steps.length !== 1 || fallback.length !== 1) return null;
-  const action = previous.steps[0], alternative = fallback[0];
-  if (action.effect !== "move-zone" || !action.optional || action.forEach || action.to.zone !== "battlefield" ||
-      alternative.effect !== "move-zone" || alternative.forEach) return null;
+ * No rule or ruling says so for a card offered another place, so that fails.
+ * After anything else "otherwise" means only that the test failed. */
+function otherwiseBranch(previous: Sentence, steps: Effect[]): NonNullable<Sentence["otherwise"]> | null {
   const cardAnaphor = (ref: ObjectRef) => ref.ref === "it" ||
     (ref.ref === "that" && !ref.plural && ref.filter.cls === "card" && Object.keys(ref.filter).length === 1);
-  if (!cardAnaphor(action.what) || !cardAnaphor(alternative.what)) return null;
-  return "action-not-performed";
+  const moves = (step: Effect) => (step.effect === "optional-group" ? step.steps : [step])
+    .flatMap(step => step.effect === "move-zone" && cardAnaphor(step.what) ? [step] : []);
+  const offered = previous.steps.filter(step => step.optional || step.effect === "optional-group").flatMap(moves);
+  if (previous.conditionKind === "if" && offered.length > 0 && steps.some(step => moves(step).length > 0)) {
+    const [move] = offered;
+    if (previous.steps.length !== 1 || steps.length !== 1 || !move.optional || move.forEach || move.to.zone !== "battlefield" ||
+        moves(steps[0])[0].forEach) return null;
+    return { on: "action-not-performed", steps };
+  }
+  return { on: previous.conditionKind === "unless" ? "condition-true" : "condition-false", steps };
 }
 
 /** CR 608.2c explicitly names this look-ahead interpretation. The ban applies

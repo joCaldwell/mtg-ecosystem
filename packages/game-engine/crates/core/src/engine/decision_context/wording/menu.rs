@@ -74,6 +74,7 @@ fn given(change: &Change) -> Option<Vec<String>> {
     Some(match change {
         Change::PowerToughness { power, toughness } => vec![size_change(power, toughness)?],
         Change::AddKeywords { keywords } => keywords.iter().map(keyword_text).collect(),
+        Change::KeywordsAmong { keyword, .. } => vec![keyword_name(*keyword)],
         Change::ColorProtection {
             colors: ColorsValue::Listed { .. },
         } => change

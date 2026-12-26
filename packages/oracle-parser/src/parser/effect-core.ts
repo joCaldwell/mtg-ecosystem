@@ -126,7 +126,13 @@ const PRONOUN_SUBJECT_VERBS = ["doesn't", "don't", "can't", "deals", "deal", "ge
 
 /** "Also" is additive only after an earlier sentence of the same text. */
 export function followsEarlierSentence(c: Cursor): boolean {
-  return c.tokens.slice(0, c.pos).some(token => token.kind === "punct" && token.value === ".");
+  return c.tokens.slice(0, c.pos).some(token => token.kind === "punct" && token.value === "." || token.kind === "word" && token.value === "if");
+}
+
+/** "~ also deals …", "also regenerate …": one more instruction, after an
+ * earlier sentence or when a test holds (CR 608.2c); the word adds nothing. */
+export function skipAlso(c: Cursor): void {
+  if (c.isWord("also") && followsEarlierSentence(c)) c.pos++;
 }
 
 function hasSelectionPool(filter: ObjectFilter): boolean {
@@ -141,7 +147,7 @@ export function parseActor(c: Cursor, ctx: EffectContext, imperative: string, co
     const explicit = (allowGroup ? parsePlayerGroupActor(c, parsePlayerRef) : null) ?? parsePluralTargetPlayers(c) ?? parsePlayerRef(c);
     // "Also" marks an instruction as one more after the earlier ones, which
     // every instruction in sequence already is (CR 608.2c); no operand.
-    if (c.isWord("also") && followsEarlierSentence(c)) c.pos++;
+    skipAlso(c);
     const verb = c.word(imperative, conjugated);
     if (!verb) return null;
     const retainsPluralActor = ctx.lastPlayer?.player === "they" || ctx.lastPlayer?.player === "group" || ctx.lastPlayer?.player === "those-players"

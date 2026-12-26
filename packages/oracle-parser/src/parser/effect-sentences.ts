@@ -92,7 +92,9 @@ export function parseSteps(c: Cursor, ctx: EffectContext, leadingDuration?: Dura
       let optional: boolean;
       let decidedBy: PlayerRef | undefined;
       if (steps.length === 0) {
+        // "You may then": the order the sentences are in already says.
         optional = c.attempt((c) => (c.words("you", "may") ? true : null)) === true;
+        if (optional) c.word("then");
         body = c.pos;
         parsed = parseStep(c, ctx, { optionalConsumed: optional, leadingDuration });
         if (parsed) parsed = parseStepAlternatives(c, ctx, parsed, leadingDuration);
@@ -248,11 +250,8 @@ export function parseSteps(c: Cursor, ctx: EffectContext, leadingDuration?: Dura
 
 /** "Sacrifice an artifact or discard a card": complete alternative
  * instructions of one actor, who performs exactly one of them (CR 608.2d).
- * Only actions whose performer is unambiguous are coordinated this way; a
- * rider after the last alternative must be valid for the whole choice. */
-const ALTERNATIVE_ACTIONS = new Set<Effect["effect"]>(["sacrifice", "discard", "pay-cost", "tap", "untap", "damage", "destroy",
-  "exile", "return-to-hand", "move-zone", "draw", "mill", "gain-life", "lose-life", "put-counters", "remove-counters",
-  "create-token", "blight", "unlock-door"]);
+ * Each must be an action of that one player: a continuous effect or a
+ * permission has no performer, so nobody would be choosing it. */
 function parseStepAlternatives(c: Cursor, ctx: EffectContext, first: Effect[], leadingDuration?: Duration, mayActor?: PlayerRef): Effect[] | null {
   if (first.length !== 1) return first;
   const options = [first[0]];
@@ -271,8 +270,7 @@ function parseStepAlternatives(c: Cursor, ctx: EffectContext, first: Effect[], l
   if (options.length === 1) return first;
   const actor = (e: Effect): PlayerRef | undefined => "who" in e ? e.who : undefined;
   const who = actor(options[0]) ?? c.imperativeController();
-  if (isPluralPlayerRef(who) || options.some(option => !ALTERNATIVE_ACTIONS.has(option.effect) || option.optional ||
-      option.forEach || option.duration || JSON.stringify(actor(option) ?? { player: "you" }) !== JSON.stringify(who)))
+  if (isPluralPlayerRef(who) || options.some(option => option.optional || option.forEach || option.duration || isLasting(option) || JSON.stringify(actor(option) ?? { player: "you" }) !== JSON.stringify(who)))
     return c.fail("alternative instructions of one actor");
   return [{ effect: "choice", who: actor(options[0]) ? c.alias(who) : who, options }];
 }
@@ -345,6 +343,39 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
   }
 }
 
+// One member per line: parallel edits to this list merge cleanly.
+const CONTINUOUS = new Set([
+  "pump",
+  "set-pt",
+  "gain-abilities",
+  "player-gain-abilities",
+  "lose-abilities",
+  "gain-control",
+  "become",
+  "modify-characteristics",
+  "cant",
+  "combat-rule",
+  "player-combat-rule",
+  "prevent-damage",
+  "create-replacement",
+  "untap-step-suppression",
+  "grant-play-permission",
+  "grant-look-permission",
+  "prohibit",
+  "cast-limit",
+  "player-rule",
+  "legend-rule-exemption",
+  "skip-time",
+  "cost-modification",
+  "additional-land-plays",
+  "cant-have-abilities",
+  "change-text",
+  "targeting-as-though",
+]);
+/** Whether an instruction makes an effect that lasts (CR 611.2a, 603.7),
+ * rather than an action a player performs. */
+const isLasting = (effect: Effect) => effect.effect === "create-delayed-trigger" || CONTINUOUS.has(effect.effect) || quantityOpAcceptsDuration(effect);
+
 /** One-shot actions do not acquire continuous-effect semantics just because
  * a duration follows them. Delayed triggers with a stated lifetime recur
  * during that lifetime rather than firing only once (CR 603.7b, 611.2a).
@@ -365,36 +396,7 @@ export function setDuration(effect: Effect, duration: Duration): boolean {
   // "phases out until ~ leaves the battlefield": it stays phased out, skipping
   // its phasing in (CR 702.26b), until that object leaves (CR 611.2b).
   if (effect.effect === "phase-out") return duration.duration === "until-leaves-battlefield";
-  // One member per line: parallel edits to this list merge cleanly.
-  const continuous = new Set([
-    "pump",
-    "set-pt",
-    "gain-abilities",
-    "player-gain-abilities",
-    "lose-abilities",
-    "gain-control",
-    "become",
-    "modify-characteristics",
-    "cant",
-    "combat-rule",
-    "player-combat-rule",
-    "prevent-damage",
-    "create-replacement",
-    "untap-step-suppression",
-    "grant-play-permission",
-    "grant-look-permission",
-    "prohibit",
-    "cast-limit",
-    "player-rule",
-    "legend-rule-exemption",
-    "skip-time",
-    "cost-modification",
-    "additional-land-plays",
-    "cant-have-abilities",
-    "change-text",
-    "targeting-as-though",
-  ]);
-  if (effect.effect !== "create-delayed-trigger" && !continuous.has(effect.effect) && !quantityOpAcceptsDuration(effect)) return false;
+  if (!isLasting(effect)) return false;
   if (effect.duration && JSON.stringify(effect.duration) !== JSON.stringify(duration)) return false;
   if (effect.effect === "create-delayed-trigger") effect.occurrence = effect.nextOnly ? "next" : "each";
   effect.duration = duration;

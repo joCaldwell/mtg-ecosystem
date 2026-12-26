@@ -136,7 +136,8 @@ pub(crate) fn static_interference(
                     | Change::SwitchPowerToughness
                     | Change::SetPowerToughness { .. } => moves_power,
                     // CR 702.16: protection never changes what a tap can do.
-                    Change::ColorProtection { .. }
+                    Change::KeywordsAmong { .. }
+                    | Change::ColorProtection { .. }
                     | Change::QualityProtection { .. }
                     | Change::PlayerProtection { .. } => false,
                     Change::AddKeywords { .. }
@@ -344,6 +345,7 @@ pub(crate) fn own_change(effect: &StaticEffect, counters_move: bool) -> Option<O
             | Change::AbilitiesOf { .. } => return None,
             _ if settled => {}
             Change::AddKeywords { .. }
+            | Change::KeywordsAmong { .. }
             | Change::RemoveKeywords { .. }
             | Change::ForbidKeywords { .. } => found = found.max(OwnChange::Keywords),
             Change::RemoveCardTypes { kinds }
@@ -441,6 +443,7 @@ pub(crate) fn holds_mana_back(effect: &StaticEffect) -> bool {
                 | Change::GrantAbility { .. }
                 | Change::AbilitiesOf { .. }
                 | Change::AddKeywords { .. }
+                | Change::KeywordsAmong { .. }
                 | Change::ColorProtection { .. }
                 | Change::QualityProtection { .. }
                 | Change::PlayerProtection { .. } => false,
@@ -513,6 +516,7 @@ pub(crate) fn gives_mana_from_graveyard(definition: &Definition) -> bool {
         | Change::SetPowerToughness { .. }
         | Change::RemoveKeywords { .. }
         | Change::ForbidKeywords { .. }
+        | Change::KeywordsAmong { .. }
         | Change::ColorProtection { .. }
         | Change::QualityProtection { .. }
         | Change::PlayerProtection { .. } => false,

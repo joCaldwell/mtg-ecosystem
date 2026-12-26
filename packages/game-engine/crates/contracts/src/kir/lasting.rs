@@ -281,6 +281,10 @@ impl Change {
                 H::Exiled => *keywords == [KeywordAbility::Suspend.into()],
                 H::Elsewhere | H::Spell => false,
             },
+            // CR 702.11d: the one keyword whose variants are all values.
+            Self::KeywordsAmong { keyword, .. } => {
+                *keyword == KeywordAbility::Hexproof && at(&[H::Captured])
+            }
             // CR 702.16a, 903.4f: live protection is read in layer 6.
             Self::ColorProtection { colors } => {
                 creatures

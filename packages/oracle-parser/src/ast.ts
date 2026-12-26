@@ -1725,6 +1725,9 @@ export interface DamageRedirection {
 
 export type GainedAbility =
   | { gained: "keyword"; keyword: KeywordInstance; protectionAttachmentException?: ProtectionAttachmentException;
+      /** "The same is true for …" grants each variant of the keyword that these
+       * objects have ("hexproof from red"), not the plain keyword (CR 702.1c). */
+      variantsAmong?: ObjectFilter;
       /** The keyword's cost parameter, printed as its own sentence ("The
        * flashback cost is equal to its mana cost") instead of after the name. */
       costDefinition?: GrantedKeywordCost }

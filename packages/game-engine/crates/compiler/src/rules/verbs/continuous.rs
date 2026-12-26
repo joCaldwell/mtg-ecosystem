@@ -774,6 +774,7 @@ pub(super) fn lose_abilities(
                         keyword,
                         protection_attachment_exception: None,
                         cost_definition: None,
+                        variants_among: None,
                     } = &**k
                     else {
                         return Err(step("lose-abilities", "qualified_keyword"));
