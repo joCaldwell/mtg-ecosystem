@@ -52,13 +52,23 @@ fn hand_inspections_and_effect_discard_hide_physical_card_order() {
 
 #[test]
 fn distress_reveals_and_discards_castigate_exiles_and_extortion_looks_privately() {
-    run_cases(&[(
-        "castigate exiles chosen nonland",
-        &[CASTIGATE],
-        "profile=r4-library-witness; empty; 0H Castigate; 0B Plains; 0B Swamp; 1H Forest; 1H Grizzly Bears",
-        "cast 0; t p1; pay 1,2; choice; chk reason=0:ResolveObjectChoice; pickc 4; settle",
-        "zone 4=E; zone 3=H1",
-    )]);
+    run_cases(&[
+        (
+            "Only declining the nonland lets the opponent choose two discards",
+            &[record!("b9efd1bd-d82a-43ad-aba7-df172b9751ce")],
+            "any; 0H Nightsnare*2; 0B Swamp*8; 1H Forest; 1H Grizzly Bears*2; 1H Plains",
+            "cast 0; t p1; pay 2..=5; choice; pickc 11; settle; chk hand 1=3; \
+             cast 1; t p1; pay 6..=9; choice; chk offer_objs=12; restore; pickc -; choice; chk reason=1:ResolveDiscard; pickc 10,13; settle",
+            "zone 12=H1; gy 1=3",
+        ),
+        (
+            "castigate exiles chosen nonland",
+            &[CASTIGATE],
+            "profile=r4-library-witness; empty; 0H Castigate; 0B Plains; 0B Swamp; 1H Forest; 1H Grizzly Bears",
+            "cast 0; t p1; pay 1,2; choice; chk reason=0:ResolveObjectChoice; pickc 4; settle",
+            "zone 4=E; zone 3=H1",
+        ),
+    ]);
 
     let mut g = setup(
         &[DISTRESS],

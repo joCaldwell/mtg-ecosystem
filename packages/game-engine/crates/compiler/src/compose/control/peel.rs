@@ -546,6 +546,15 @@ pub(in super::super) fn encloses(step: &ast::Effect) -> bool {
 /// Otherwise, ...", whose steps hold no choice or condition of their own.
 pub(in super::super) fn tests_chosen(chooses: &ast::Sentence, sentence: &ast::Sentence) -> bool {
     let (chosen, may) = match chooses.steps.as_slice() {
+        // CR 608.2d: a choice among cards just inspected is folded
+        // together with its readers after the sentences have lowered.
+        [ast::Effect::ChooseObject(choice)]
+            if choice.optional.is_some()
+                && matches!(&*choice.what, ast::ConditionTargetsTarget::ObjectRef(what)
+                if matches!(&**what, ast::ObjectRef::Filter(pick) if pick.filter.from_among.is_some())) =>
+        {
+            return false;
+        }
         [ast::Effect::ChooseObject(choice)] => (true, choice.optional.is_some()),
         [ast::Effect::ChooseRandom(_)] => (true, false),
         _ => (false, false),

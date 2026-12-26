@@ -532,6 +532,46 @@ fn declinable(chooser: &kir::PlayerExpr, offered: &Node) -> Result<Option<Node>,
     Ok(Some(choice))
 }
 
+/// The choice of zero or one shown card, possibly followed by a
+/// sentence that read that same choice.
+pub(super) fn choice_made(steps: &[Node]) -> Option<kir::Cond> {
+    let (last, before) = steps.split_last()?;
+    let (choice, previous) = match last.unnamed() {
+        Node::If {
+            condition,
+            otherwise: None,
+            ..
+        } => (before.last()?, Some(condition)),
+        _ => (last, None),
+    };
+    let Node::Choose {
+        var,
+        chooser: kir::ChoiceBy::Decision { player, .. },
+        domain:
+            kir::ChoiceDomain::Objects {
+                set,
+                minimum,
+                maximum,
+                ..
+            },
+        ..
+    } = choice.unnamed()
+    else {
+        return None;
+    };
+    if !player.is_you()
+        || set.shown_cards().is_none()
+        || *minimum != kir::Amount::fixed(0)
+        || *maximum != kir::Amount::fixed(1)
+    {
+        return None;
+    }
+    let took = kir::Cond::Exists {
+        set: kir::SetExpr::shown(*var, kir::Pred::default()),
+    };
+    previous.is_none_or(|test| test == &took).then_some(took)
+}
+
 /// Fold every inspection of the block's instructions (`instructions[base..]`)
 /// around its readers.
 pub(crate) fn fold(instructions: &mut Vec<Instruction>, base: usize) -> Result<(), Failure> {
@@ -676,6 +716,29 @@ fn read_inside(binder: &mut Node, readers: Vec<Node>) -> Result<(), Failure> {
         reader
     };
     let mut readers: Vec<_> = readers.into_iter().map(inside).collect();
+    // CR 118.12, 400.7: both sentences ask about the same choice.
+    // Test it once, before discarding the card changes its identity.
+    if let [
+        Node::If {
+            condition,
+            otherwise,
+            ..
+        },
+        Node::If {
+            condition: kir::Cond::Not {
+                condition: declined,
+            },
+            then,
+            otherwise: None,
+        },
+    ] = readers.as_mut_slice()
+        && otherwise.is_none()
+        && **declined == *condition
+        && choice_made(std::slice::from_ref(binder)).as_ref() == Some(condition)
+    {
+        *otherwise = Some(std::mem::replace(then, Box::new(Node::Seq(vec![]))));
+        readers.pop();
+    }
     keep_out_of_shuffles(&mut readers);
     fill(binder, readers);
     Ok(())

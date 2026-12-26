@@ -29,6 +29,21 @@ impl Counting<'_, '_, '_> {
                     ..
                 },
             ) => Ok(()),
+            // CR 608.2d: whether a single pick was made. Never test
+            // the identity of a private card or filter an unseen hand.
+            (
+                Read::Question(_),
+                SetExpr::Past {
+                    of: Past::Shown { var },
+                    reached: None,
+                    filter,
+                },
+            ) if walk.single_vars.contains(var)
+                && walk.inspected_zone(*var).is_some_and(|zone| zone.hand)
+                && filter.is_empty() =>
+            {
+                Ok(())
+            }
             // CR 701.20a: every player sees them.
             (
                 Read::Step(_) | Read::Price,

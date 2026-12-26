@@ -284,6 +284,20 @@ impl Site<'_> {
         ),
         siblings: Option<&Siblings<'_>>,
     ) -> Result<Cond, Failure> {
+        // CR 608.2d, 118.12: choosing no card declines. Both sentences
+        // read the same selection, even after its card has been discarded.
+        if who.is_none()
+            && let Some(siblings) = siblings
+            && let Some(took) = crate::compose::inspection::choice_made(siblings.nodes)
+        {
+            return match outcome {
+                ast::ConditionPrecedingActionOutcome::Performed => Ok(took),
+                ast::ConditionPrecedingActionOutcome::NotPerformed => Ok(Cond::Not {
+                    condition: Box::new(took),
+                }),
+                _ => reject("decision:choice_unable"),
+            };
+        }
         // CR 107.1c, 608.2d: "you may discard any number of cards. If you do,
         // ...": they did when it was at least one.
         if let Some(took) = siblings.and_then(|siblings| {
