@@ -7,6 +7,7 @@ const MIRRORWEAVE: &str = record!("026b7221-0caf-4c8b-8c1b-e7de836797b7");
 const VRESTIN: &str = record!("1db6a042-303e-4b76-bb6c-63df846fd6c9");
 const VOHAR: &str = record!("4380df08-7be4-48ca-9783-d644fd2ea27d");
 const SELF_DESTRUCT: &str = record!("98bf6311-bc9b-4bf8-ac83-c041973b86d0");
+const DROWN: &str = record!("0f264e5b-264e-4e97-9a8d-8ae1d6a286ce");
 const RETHINK: &str = record!("ede61683-fa78-4103-8248-e0e64162ed49");
 const BOLT: &str = record!("4457ed35-7c10-48c8-9776-456485fdf070");
 const PIKER: &str = record!("50608184-90d3-43d2-a221-deb186c78323");
@@ -685,6 +686,20 @@ fn a_word_means_what_its_own_sentence_is_about() {
             "any; 0B Sarkhan the Masterless; libs Forest*8",
             "act 0.0; settle",
             "pt 0=4/4; has_kw 0=flying",
+        ),
+        (
+            "CR 601.2c, 608.2b: the spell's controller has two cards in their graveyard",
+            &[DROWN],
+            "any; 0H Grizzly Bears; 1H Drown in the Loch; 0B Forest*2; 1B Island; 1B Swamp; 0G Forest*2",
+            "cast 0; pay 2,3; pass 1; cast 1; mode 0; t s0; pay 4,5; settle",
+            "zone 0=G0; zone 1=G1",
+        ),
+        (
+            "CR 601.2c, 608.2b: a permanent reads its own controller's graveyard",
+            &[DROWN],
+            "any; 0H Drown in the Loch; 1B Grizzly Bears; 0B Island; 0B Swamp; 1G Forest*2",
+            "cast 0; mode 1; t 1; pay 2,3; settle",
+            "zone 1=G1",
         ),
         (
             "CR 202.3, 118.12a: its controller pays X, the mana value of the spell itself",

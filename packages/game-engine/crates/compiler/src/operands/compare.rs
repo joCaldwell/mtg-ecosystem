@@ -159,7 +159,18 @@ pub(crate) fn comparison<P: Place + ?Sized>(
     use ast::{Compared, ComparedRanksAttribute as Attribute, ComparedRanksOp as Op};
     let refused = || operand("describe", "compared");
     let implied = match how {
-        Compared::Not(not) => return Ok(Atom::isnt(comparison(&not.of, at)?)),
+        Compared::Not(not) => {
+            let Compared::Shares(shared) = &*not.of else {
+                return Err(refused());
+            };
+            // Excluding the candidate from a comparison set needs a separate
+            // binding. Do not let "another" exclude the source instead.
+            if matches!(&*shared.with, ast::CharacteristicOperand::MatchingSet(set) if set.filter.other.is_some())
+            {
+                return Err(refused());
+            }
+            return Ok(Atom::isnt(comparison(&not.of, at)?));
+        }
         Compared::Shares(shared)
             if shared.among.is_none()
                 && shared.characteristic == ast::ComparedSharesCharacteristic::Controller =>
