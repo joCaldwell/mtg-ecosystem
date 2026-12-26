@@ -421,6 +421,7 @@ pub(super) fn scan_env() -> Env<'static> {
         given: None,
         links: Links::any(),
         aura: true,
+        spell_grantor: false,
         granted: false,
         context: Context::Spell,
         source_zone: FunctioningZone::Stack,

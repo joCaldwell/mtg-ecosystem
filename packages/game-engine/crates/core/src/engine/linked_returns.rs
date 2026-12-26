@@ -39,7 +39,7 @@ fn borrowed_group(
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "row", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LinkRow {
     Player {
         group: LinkGroup,
@@ -51,6 +51,13 @@ pub enum LinkRow {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         movement: Option<OccurrenceId>,
         until_leaves: bool,
+    },
+    On {
+        kind: LinkKind,
+        card: ObjectId,
+        host: ObjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        movement: Option<OccurrenceId>,
     },
     Pair {
         a: ObjectId,
@@ -261,12 +268,50 @@ impl RulesTxn {
         Ok(true)
     }
 
+    /// CR 702.99b-c. Install only a real face-up exile arrival, never a token.
+    pub(in crate::engine) fn join_exile(
+        &mut self,
+        kind: LinkKind,
+        card: ObjectId,
+        host: ObjectId,
+        movement: Option<OccurrenceId>,
+    ) -> bool {
+        if kind == LinkKind::Paired
+            || self.linked_permanent(host).is_none()
+            || self
+                .linked_object(card, Zone::Exile)
+                .is_none_or(|o| o.exiled_face_down.is_some())
+            || self.state.rules.tokens.contains_key(&card.card)
+            || self
+                .state
+                .rules
+                .linked_exile
+                .iter()
+                .any(|row| row.card() == Some(card))
+        {
+            return false;
+        }
+        self.rules_mut().linked_exile.push(LinkRow::On {
+            kind,
+            card,
+            host,
+            movement,
+        });
+        true
+    }
+
     /// CR 702.95e, 702.26f. A subsequent return of control cannot restore a pair.
     pub(super) fn settle_relations(&mut self) -> Result<(), String> {
         for index in (0..self.state.rules.linked_exile.len()).rev() {
-            if let LinkRow::Pair { a, b, controller } = self.state.rules.linked_exile[index]
-                && !self.pair_live(a, b, controller)?
-            {
+            let expires = match self.state.rules.linked_exile[index] {
+                LinkRow::Pair { a, b, controller } => !self.pair_live(a, b, controller)?,
+                LinkRow::On { card, host, .. } => {
+                    self.linked_permanent(host).is_none()
+                        || self.linked_object(card, Zone::Exile).is_none()
+                }
+                _ => false,
+            };
+            if expires {
                 self.rules_mut().linked_exile.remove(index);
             }
         }
@@ -284,7 +329,8 @@ impl RulesTxn {
             LinkKind::Paired => self
                 .partner(source)
                 .is_some_and(|other| same(other, id) || ends == Ends::Both && same(id, source)),
-            _ => false,
+            _ => ends==Ends::Other && self.state.rules.linked_exile.iter().any(|row|matches!(row,
+                LinkRow::On{kind:held,host,card,..} if *held==kind && same(*host,id) && same(*card,source))),
         }
     }
 
@@ -705,7 +751,7 @@ fn valid_mana_sacrifice_links(
 pub(super) fn links_to(txn: &RulesTxn, exiled: ObjectId) -> Vec<LinkRow> {
     let links = txn.state.rules.linked_exile.iter();
     links
-        .filter(|link| link.exiled() == Some(exiled))
+        .filter(|link| link.card() == Some(exiled))
         .cloned()
         .collect()
 }
@@ -715,6 +761,15 @@ pub(super) fn links_to(txn: &RulesTxn, exiled: ObjectId) -> Vec<LinkRow> {
 pub(super) fn relink(txn: &mut RulesTxn, links: Vec<LinkRow>) {
     for link in links {
         let Some(exiled) = link.exiled() else {
+            if let LinkRow::On {
+                kind,
+                card,
+                host,
+                movement,
+            } = link
+            {
+                txn.join_exile(kind, card, host, movement);
+            }
             continue;
         };
         let looker = linked_looker(txn, &link);
@@ -732,10 +787,16 @@ pub(super) fn valid_links_to(txn: &RulesTxn, links: &[LinkRow], exiled: ObjectId
     links.len() <= 1
         && links
             .iter()
-            .all(|link| link.exiled() == Some(exiled) && link.known(txn))
+            .all(|link| link.card() == Some(exiled) && link.known(txn))
 }
 
 impl LinkRow {
+    fn card(&self) -> Option<ObjectId> {
+        match self {
+            Self::On { card, .. } => Some(*card),
+            _ => self.exiled(),
+        }
+    }
     fn exiled(&self) -> Option<ObjectId> {
         if let Self::Exile { card, .. } = self {
             Some(*card)
@@ -746,6 +807,25 @@ impl LinkRow {
 
     /// It names two of the game's cards and a move already made.
     fn known(&self, txn: &RulesTxn) -> bool {
+        if let Self::On {
+            kind,
+            host,
+            card,
+            movement,
+        } = self
+        {
+            return *kind != LinkKind::Paired
+                && host.card != card.card
+                && txn.state.rules.cards.contains_key(&host.card)
+                && txn.state.rules.cards.contains_key(&card.card)
+                && match movement {
+                    Some(id) => card.incarnation > 0 && id.batch < txn.state.rules.next_batch_id,
+                    None => txn
+                        .prepared
+                        .loaded_board()
+                        .is_some_and(|b| b.on(*host, *card, *kind)),
+                };
+        }
         let cards = &txn.state.rules.cards;
         self.group()
             .is_some_and(|g| cards.contains_key(&g.source.card))
@@ -974,6 +1054,16 @@ fn validate_linked_returns(txn: &RulesTxn) -> Result<(), String> {
         if links.is_empty()
             || links.iter().any(|link| {
                 let (card, group) = match link {
+                    LinkRow::On { card, host, .. } => {
+                        return waiting
+                            || !exiled.insert(*card)
+                            || !link.known(txn)
+                            || txn.linked_permanent(*host).is_none()
+                            || !txn.linked_card_present(*card)
+                            || txn
+                                .current(*card)
+                                .is_ok_and(|o| o.exiled_face_down.is_some());
+                    }
                     LinkRow::Pair { a, b, controller } => {
                         return waiting
                             || !paired.insert(a.card)

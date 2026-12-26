@@ -55,6 +55,23 @@ impl LoadedBoard {
         first.map_or_else(|| self.card(handle), Ok)
     }
 
+    pub(in crate::engine) fn on(
+        &self,
+        host: ObjectId,
+        card: ObjectId,
+        kind: mtg_contracts::kir::LinkKind,
+    ) -> bool {
+        kind == mtg_contracts::kir::LinkKind::Encoded
+            && host.incarnation == 0
+            && card.incarnation == 0
+            && self.links.contains(&LoadedLink {
+                source: host.card,
+                other: card.card,
+                kind: BoardLinkKind::Encoded,
+                until_leaves: false,
+            })
+    }
+
     /// CR 400.7: whether the board says `source` exiled `exiled`, both still
     /// the objects it loaded, which had not moved.
     pub(in crate::engine) fn links(
@@ -463,6 +480,7 @@ fn prepare(
                         .kind()
                         .ok_or("unproved exile")?,
                 ),
+                BoardLinkKind::Encoded => (loaded.card(&link.other)?, false),
                 BoardLinkKind::Paired => (loaded.row(&link.other)?, false),
             };
             loaded.links.push(LoadedLink {

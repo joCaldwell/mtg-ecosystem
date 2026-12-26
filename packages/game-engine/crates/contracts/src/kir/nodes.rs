@@ -558,6 +558,30 @@ impl Node {
         )
     }
 
+    /// CR 702.99a. The optional choice is the last instruction of a spell.
+    pub fn encode_choice() -> Self {
+        let you = PlayerExpr::you(Context::Spell);
+        let set = SetExpr::battlefield(Pred(vec![
+            Atom::Type {
+                kind: CardKind::Creature,
+            },
+            Atom::ControlledBy {
+                player: you.clone(),
+            },
+        ]));
+        Self::join_choice(
+            LinkKind::Encoded,
+            you,
+            set,
+            Self::Do(Verb::Move {
+                what: SetExpr::One {
+                    object: Ref::Source,
+                },
+                to: Destination::exile(),
+            }),
+        )
+    }
+
     fn join_choice(kind: LinkKind, player: PlayerExpr, set: SetExpr, body: Self) -> Self {
         Self::Keep {
             id: None,

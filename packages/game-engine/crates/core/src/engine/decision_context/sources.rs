@@ -146,6 +146,14 @@ pub(super) fn granted_line(
         Some(key) => txn.face_definition(key).ok()?,
         None => live_grant_definition(txn, grant)?,
     };
+    if let ability_layers::GrantKey::Static { static_ability, .. } = grant
+        && definition
+            .static_abilities
+            .get(static_ability as usize)
+            .is_some_and(|s| s.functioning_zone == mtg_contracts::FunctioningZone::Exile)
+    {
+        return Some(mtg_contracts::kir::ENCODED_TRIGGER.to_owned());
+    }
     let labels = definition.source_labels.as_ref()?;
     // CR 611.2c: an effect's grant reads its instruction's line.
     let block = match grant {

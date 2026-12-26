@@ -105,6 +105,8 @@ pub struct Env<'a> {
     /// CR 113.10a, 201.5a: the program is an activated ability a static
     /// grants in quotes, so `Ref::Grantor` names the granting object.
     pub granted: bool,
+    /// CR 707.12. The granting static is printed on an instant or sorcery in exile.
+    pub spell_grantor: bool,
     /// CR 506.1, 500.2: the program runs only inside a combat phase: its
     /// trigger event or activation window says so
     /// ([`crate::kir::EventPattern::only_in_combat`],
@@ -601,6 +603,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                             self.env.event == Some(&event) && *node == expected
                         })
                 }
+                crate::kir::LinkKind::Encoded => {
+                    last && self.env.context == Context::Spell && *node == Node::encode_choice()
+                }
                 _ => false,
             };
             if !valid {
@@ -630,12 +635,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                 .capabilities
                 .insert(crate::Capability::LinkedZoneReturnV1);
         }
+        self.departs = last && node.spell_departure().is_some();
         let node = if node.write().is_some() && node.kept().is_none() {
             node.unnamed()
         } else {
             node
         };
-        self.departs = last && node.spell_departure().is_some();
         if self.gathers(node) {
             self.gathering(node)?;
         } else if node.kept().is_some() || self.joins(node) {

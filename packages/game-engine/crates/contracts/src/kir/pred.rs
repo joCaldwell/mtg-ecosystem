@@ -1256,3 +1256,24 @@ pub(crate) fn bound_reads_announced_x(value: &Amount) -> bool {
         _ => value.is_announced_x(),
     }
 }
+
+impl Pred {
+    /// CR 707.12. Every nonempty alternative requires a nonpermanent spell.
+    pub fn requires_instant_or_sorcery(&self) -> bool {
+        let spell = |kinds: &[CardKind]| {
+            !kinds.is_empty()
+                && kinds
+                    .iter()
+                    .all(|kind| matches!(kind, CardKind::Instant | CardKind::Sorcery))
+        };
+        self.0.iter().any(|atom| match atom {
+            Atom::Type { kind } => spell(std::slice::from_ref(kind)),
+            Atom::AnyType { kinds } => spell(kinds),
+            Atom::AnyOf { alternatives } => {
+                !alternatives.is_empty()
+                    && alternatives.iter().all(Pred::requires_instant_or_sorcery)
+            }
+            _ => false,
+        })
+    }
+}

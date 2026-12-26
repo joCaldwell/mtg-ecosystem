@@ -71,6 +71,25 @@ pub(super) fn validate_continuous(
     }
     let replaces = changes.iter().any(|c| removes(c, Layer::Type));
     let removes = changes.iter().any(|c| removes(c, Layer::Ability));
+    if functioning_zone == crate::FunctioningZone::Exile {
+        return if admitted
+            && affects == &Scope::encoded_host()
+            && condition.is_none()
+            && matches!(
+                definition.characteristics.kind,
+                CardKind::Instant | CardKind::Sorcery
+            )
+            && matches!(
+                changes,
+                [Change::GrantAbility {
+                    ability: GrantedAbility::Triggered(_)
+                }]
+            ) {
+            Ok(())
+        } else {
+            invalid("exile-grant")
+        };
+    }
     let scope_ok = if matches!(affects,Scope::Matching {zone:ZoneExpr::Battlefield,filter,member:None}
         if matches!(filter.0.as_slice(),[Atom::Type {kind:CardKind::Creature}, Atom::Related {kind:crate::kir::LinkKind::Paired,ends:crate::kir::Ends::Both,source:Some(Ref::Source)}]))
     {

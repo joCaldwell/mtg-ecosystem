@@ -48,13 +48,13 @@ pub(super) use borrowed::lending_chain;
 pub use grants::granted_triggered;
 pub(super) use grants::order_grant_offers;
 pub(in crate::engine) use grants::{
-    GrantedBy, capture_grant, grant_origin, grant_place, grant_source, granted_activated,
-    granted_programs, quoted_origin, valid_grant_record,
+    GrantedBy, capture_grant, grant_origin, grant_place, grant_source, grant_zone,
+    granted_activated, granted_programs, quoted_origin, valid_grant_record,
 };
 pub(in crate::engine) use held::{GivenStatics, HeldRule, HeldStatic, Maker};
 pub(in crate::engine) use removals::{Removal, first_layer};
 pub(in crate::engine) use summary::is_self_pt_only_continuous;
-pub(super) use summary::{graveyard_grantor, graveyard_static};
+pub(super) use summary::{public_grantor, public_static, public_zone};
 
 /// One static ability of one functioning object incarnation, or of one
 /// emblem in the command zone (CR 114.4).

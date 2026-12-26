@@ -714,6 +714,25 @@ impl Export<'_> {
                 other,
             });
         }
+        for row in &self.txn.state.rules.linked_exile {
+            if let linked_returns::LinkRow::On {
+                kind: mtg_contracts::kir::LinkKind::Encoded,
+                host,
+                card,
+                ..
+            } = row
+                && self
+                    .txn
+                    .linked_permanent(*host)
+                    .is_some_and(|o| o.id == *id)
+                && let Some(At::Card(other)) = self.row(*card)
+            {
+                links.get_or_insert_with(Vec::new).push(BoardLink {
+                    kind: BoardLinkKind::Encoded,
+                    other,
+                });
+            }
+        }
         let merged = parts.split_off(1);
         let BoardComponent {
             handle,
@@ -944,7 +963,7 @@ impl Export<'_> {
     fn ability_order(&mut self, permanents: &[&Object]) -> Result<(), String> {
         let is_keyword = |stack: &CounterStack| matches!(stack.kind, CounterKind::Keyword { .. });
         let grants = |object: &Object| {
-            object.keyword_timestamp.is_some() && matches!(object.zone, Zone::Graveyard { .. })
+            object.keyword_timestamp.is_some() && ability_layers::public_zone(object.zone).is_some()
         };
         let mut objects = self.txn.state.rules.objects.values();
         if !objects.any(|object| {

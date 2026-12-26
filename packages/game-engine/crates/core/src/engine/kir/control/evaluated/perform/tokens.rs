@@ -364,8 +364,11 @@ pub(in crate::engine::kir::control::evaluated) fn perform_card_copies(
                 face: CardFace::Front,
                 incarnation: 0,
             };
-            let object =
+            let mut object =
                 txn.new_zone_object(id, controller, Zone::Exile, None, None, &Default::default());
+            if crate::engine::ability_layers::public_grantor(&printed, Zone::Exile) {
+                object.keyword_timestamp = Some(txn.allocate_timestamp(None)?);
+            }
             txn.rules_mut().objects.insert(card, object);
             result.objects.push(ResultObject {
                 components: Vec::new(),

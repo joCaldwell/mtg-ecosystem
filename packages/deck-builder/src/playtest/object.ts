@@ -155,7 +155,7 @@ export interface TableObject {
   /** The cards a rules game knew it exiled, those still in exile, and what the
    * permanent showed then (CR 607.2a, 610.3). Recorded, never enforced; only on
    * the battlefield. */
-  links?: { rows: { kind: "paired" | "exiled"; other: string }[]; shown: string; controller: number; known: boolean };
+  links?: { rows: { kind: "paired" | "exiled" | "encoded"; other: string }[]; shown: string; controller: number; known: boolean };
   /** The oracle id of what this card is a copy of, `face` then being that card's
    * (CR 707.2). The table shows the card itself. Only on the battlefield. */
   copied?: string;
@@ -387,7 +387,7 @@ export const objectSchema = z.object({
   goaded: z.array(seat).min(1).max(MAX_OPPONENTS + 1).refine((a) => new Set(a).size === a.length).optional(),
   monstrous: z.literal(true).optional(),
   remembered: rememberedMark.optional(),
-  links: z.object({ rows: z.array(z.object({ kind: z.enum(["paired", "exiled"]), other: z.string() })).max(1000), shown: z.string(), controller: z.number(), known: z.boolean() }).optional(),
+  links: z.object({ rows: z.array(z.object({ kind: z.enum(["paired", "exiled", "encoded"]), other: z.string() })).max(1000), shown: z.string(), controller: z.number(), known: z.boolean() }).optional(),
   copied: z.string().optional(),
   row: z.enum(ROWS),
   // Names that differ only by case or spelling merge into one kind. A merged

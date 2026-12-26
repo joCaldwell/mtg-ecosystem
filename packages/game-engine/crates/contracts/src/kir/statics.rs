@@ -741,3 +741,37 @@ fn validate_rule(
         invalid("rule-scope")
     }
 }
+
+impl Scope {
+    /// CR 702.99c: the same object, even once it stops being a creature.
+    pub fn encoded_host() -> Self {
+        Self::matching(Pred(vec![Atom::Related {
+            kind: LinkKind::Encoded,
+            ends: Ends::Other,
+            source: Some(Ref::Source),
+        }]))
+    }
+}
+
+impl crate::StaticAbility {
+    /// An exile grant belongs to this exact printed instant or sorcery.
+    pub fn grants_from_exile(
+        &self,
+        definition: &crate::Definition,
+        program: &crate::SpellProgram,
+    ) -> bool {
+        if self.functioning_zone != crate::FunctioningZone::Exile
+            || !matches!(
+                definition.characteristics.kind,
+                CardKind::Instant | CardKind::Sorcery
+            )
+        {
+            return false;
+        }
+        matches!(&self.effect,StaticEffect::Continuous(e) if e.hold.scope==Scope::encoded_host() &&
+            matches!(e.changes.as_slice(),[Change::GrantAbility{ability:GrantedAbility::Triggered(a)}] if std::ptr::eq(&a.program,program)))
+    }
+}
+
+/// CR 702.99a. The grant is not the printed keyword line.
+pub const ENCODED_TRIGGER: &str = "Whenever this creature deals combat damage to a player, you may copy the encoded card and you may cast the copy without paying its mana cost.";

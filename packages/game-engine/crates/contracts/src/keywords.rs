@@ -137,6 +137,7 @@ macro_rules! keywords {
 }
 
 keywords! {
+    Cipher "cipher" made();
     /// CR 702.131b: static ascend on a permanent.
     Ascend "ascend" printed(Permanent, PlayerDesignationV1);
     /// CR 702.195a: any time you control three artifacts, Sagas and legendary

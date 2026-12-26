@@ -1683,6 +1683,7 @@
     "BoardLinkKind": {
       "description": "CR 607.2a, 610.3, 702.95. The host names the other endpoint once.\nFor an exile result, duration is proved from the host's text.",
       "enum": [
+        "encoded",
         "exiled",
         "paired"
       ],
@@ -7143,6 +7144,7 @@
       "oneOf": [
         {
           "enum": [
+            "cipher",
             "nightbound",
             "hexproof",
             "shroud",

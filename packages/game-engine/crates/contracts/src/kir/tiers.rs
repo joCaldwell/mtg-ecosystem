@@ -452,6 +452,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             paid,
             exiles_source,
             chosen_counter_removal,
+            spell_grantor: granted && d.static_abilities.iter().any(|s| s.grants_from_exile(d, p)),
             granted,
         };
         let mut names = Names::default();

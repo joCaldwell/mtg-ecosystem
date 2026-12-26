@@ -69,7 +69,7 @@ use kir::nouns::COUNT_WORDS as NUMBERS;
 pub(super) use printed::{Evidence, LineToken, lex_line};
 pub(crate) use protection::protection;
 use recipes::Piece;
-pub(crate) use recipes::{Instance, Recipe, alone, expand, named};
+pub(crate) use recipes::{Instance, Recipe, alone, expand, for_face, named};
 pub(super) use recipes::{casts, once_each_turn, quality_phrase};
 pub(crate) use triggered_cast::cast_keyword_trigger;
 pub(super) use triggered_cast::paid_copies;

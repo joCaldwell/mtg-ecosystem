@@ -411,6 +411,7 @@ impl Walk<'_, '_> {
             given: None,
             links: Links::default(),
             aura: false,
+            spell_grantor: false,
             granted: false,
             context: Context::Triggered,
             source_zone: self.env.source_zone,

@@ -19,6 +19,7 @@ pub struct BoardHandle(pub String);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BoardLinkKind {
+    Encoded,
     Exiled,
     Paired,
 }

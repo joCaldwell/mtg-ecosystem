@@ -308,6 +308,7 @@ fn control_env<'a>(
         },
         exiles_source: false,
         chosen_counter_removal: false,
+        spell_grantor: false,
         granted: false,
     }
 }

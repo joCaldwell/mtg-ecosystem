@@ -420,6 +420,17 @@ impl Node {
     /// outright or under one "if".
     pub fn spell_departure(&self) -> Option<&crate::kir::Destination> {
         match self.unnamed() {
+            Self::Choose { body, .. }
+                if matches!(
+                    self.write(),
+                    Some(LinkWrite::Join {
+                        kind: crate::kir::LinkKind::Encoded,
+                        ..
+                    })
+                ) =>
+            {
+                body.verb()
+            }
             Self::If {
                 then,
                 otherwise: None,

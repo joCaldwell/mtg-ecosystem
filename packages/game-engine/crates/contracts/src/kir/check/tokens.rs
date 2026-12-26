@@ -115,6 +115,9 @@ impl VerbDesc for Tokens {
             // moved, or the source's linked exile, a fixed number of times.
             Evaluated::CopyCard { what, count } => {
                 let exiled = match what {
+                    SetExpr::One {
+                        object: Ref::Grantor,
+                    } => walk.env.spell_grantor,
                     SetExpr::Past {
                         of: Past::Step { .. },
                         reached,

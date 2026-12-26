@@ -59,6 +59,11 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
             BoardLinkKind::Exiled => {
                 txn.link_exile_return(source, 0, other, None, link.until_leaves)
             }
+            BoardLinkKind::Encoded => {
+                if !txn.join_exile(mtg_contracts::kir::LinkKind::Encoded, other, source, None) {
+                    return Err("invalid encoded card".into());
+                }
+            }
             BoardLinkKind::Paired => {
                 let controller = txn.current(source)?.controller;
                 // Opening inspection refuses any pair that could not be installed.
@@ -124,7 +129,7 @@ fn load_player(
         txn.grant_ring(seat)?;
     }
     // CR 613.7e: a card whose static works in its graveyard has a timestamp.
-    for card in &facts.graveyard {
+    for card in facts.graveyard.iter().chain(&facts.exile) {
         let card = loaded.card(&card.handle)?;
         if object_mut(txn, card)?.keyword_timestamp.is_some() {
             let time = txn.allocate_timestamp(None)?;
@@ -155,6 +160,7 @@ fn load_player(
             }
             Some(BoardExile::Foretold { this_turn }) => {
                 object.exiled_face_down = Some(FaceDownExile::seen_by(seating, seat));
+                object.keyword_timestamp = None;
                 object.exile_permission = Some(permission(
                     ExileDesignation::Foretold,
                     PlayAction::Cast,

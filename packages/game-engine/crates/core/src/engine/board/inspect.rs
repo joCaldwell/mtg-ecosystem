@@ -609,6 +609,18 @@ fn exiled_facts(
             out.unless(count == 1, at, Code::BadValue);
         }
     }
+    let named_once = |card: &BoardHandle| {
+        let lists = board.battlefield.iter().filter_map(|p| p.links.as_ref());
+        lists.flatten().filter(|named| &named.other == card).count() == 1
+    };
+    for link in links.iter().filter(|l| l.kind == BoardLinkKind::Encoded) {
+        let proved=board.players().flat_map(|(_,p)|&p.exile).any(|card|{
+            card.handle==link.other && matches!(card.exiled,None|Some(BoardExile::FaceUp)) &&
+            lookup(&card.oracle_id).is_ok_and(|d|d.spell.as_ref().is_some_and(|p|
+                matches!(p.instructions.last(),Some(mtg_contracts::Instruction::Kernel{node,..}) if *node==mtg_contracts::kir::Node::encode_choice())))
+        });
+        out.unless(proved && named_once(&link.other), at, Code::BadValue);
+    }
     if !memory.any() {
         return out.unless(
             permanent.links.is_none()
@@ -622,10 +634,6 @@ fn exiled_facts(
         .filter(|card| memory.names(card.exiled, lookup(&card.oracle_id).ok()))
         .map(|card| card.handle.clone())
         .collect();
-    let named_once = |card: &BoardHandle| {
-        let lists = board.battlefield.iter().filter_map(|p| p.links.as_ref());
-        lists.flatten().filter(|named| &named.other == card).count() == 1
-    };
     let answered = (permanent.links.as_ref()).is_some_and(|cards| {
         cards
             .iter()

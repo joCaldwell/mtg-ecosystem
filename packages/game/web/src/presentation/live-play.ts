@@ -266,6 +266,12 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, block
       link(source, card, relation);
       continue;
     }
+    if (row.kind === 'encoded' && card.zone.zone === 'exile') {
+      const consequence = card.face_down || source.face_down ? '' : row.gives.map(line => line.text).join(' ');
+      link(card, source, { kind: 'Encoded on', ...(consequence ? { consequence } : {}) });
+      link(source, card, { kind: 'Encoded', ...(consequence ? { consequence } : {}) });
+      continue;
+    }
     if (card.zone.zone !== 'exile' || (row.kind !== 'exiled_with' && row.kind !== 'exiled_until_it_leaves')) continue;
     const until = row.kind === 'exiled_until_it_leaves';
     const title = link(source, card, { kind: 'Exiled', ...(until ? { duration: 'until this leaves the battlefield' } : {}) });

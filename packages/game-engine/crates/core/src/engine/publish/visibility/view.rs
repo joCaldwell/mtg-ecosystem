@@ -702,6 +702,17 @@ fn visible_links<O: for<'a> From<&'a HandleId<b'o'>>>(
     let mut links = Vec::new();
     for link in &txn.state.rules.linked_exile {
         let (kind, from, to) = match link {
+            LinkRow::On {
+                kind, card, host, ..
+            } => (
+                match kind {
+                    LinkKind::Encoded => Kind::Encoded,
+                    LinkKind::Haunting => Kind::Haunting,
+                    LinkKind::Paired => continue,
+                },
+                txn.linked_object(*card, Zone::Exile),
+                txn.linked_permanent(*host),
+            ),
             LinkRow::Player { .. } => continue,
             LinkRow::Pair { a, b, .. } => (
                 Kind::Paired,
@@ -736,6 +747,10 @@ fn visible_links<O: for<'a> From<&'a HandleId<b'o'>>>(
             continue;
         };
         let mut lines = BTreeMap::new();
+        if kind==Kind::Encoded && a.exiled_face_down.is_none() && b.face_down.is_none() && b.present_on_battlefield()
+            && txn.granted_abilities(b.id,None)?.iter().any(|(key,_)|matches!(key,ability_layers::GrantKey::Static{grantor,..} if *grantor==a.id)){
+            lines.insert((from,0),VisibleAbilityLine(mtg_contracts::kir::ENCODED_TRIGGER.into()));
+        }
         if kind == Kind::Paired {
             if a.face_down.is_none() && b.face_down.is_none() {
                 for held in txn.held_statics(None)? {

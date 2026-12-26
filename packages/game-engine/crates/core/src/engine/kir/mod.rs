@@ -194,6 +194,24 @@ fn execute_kernel(
     node: Node,
     source_block: u32,
 ) -> Result<(), String> {
+    if matches!(
+        node.write(),
+        Some(mtg_contracts::kir::LinkWrite::Join {
+            kind: mtg_contracts::kir::LinkKind::Encoded,
+            ..
+        })
+    ) {
+        let entry = txn.entry(frame.stack_id)?;
+        if txn.is_spell_copy(entry)
+            || txn
+                .state
+                .rules
+                .tokens
+                .contains_key(&entry.source_id()?.card)
+        {
+            return txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
+        }
+    }
     if let Node::Delayed { take, .. } = &node {
         txn.create_delayed_trigger(&frame, take)?;
         return txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
@@ -203,7 +221,7 @@ fn execute_kernel(
     if let Some(to) = node.verb().and_then(Verb::spell_departure)
         && txn.entry(frame.stack_id)?.kind.is_spell()
     {
-        return txn.move_resolving_spell(frame, source_block, to);
+        return txn.move_resolving_spell(frame, source_block, to, None);
     }
     // CR 608.2c, 603.7c: only a replacement or rule begins here,
     // and only when it reads nothing an earlier step did or the trigger took.
