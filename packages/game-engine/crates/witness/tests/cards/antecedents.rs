@@ -721,5 +721,20 @@ fn a_word_means_what_its_own_sentence_is_about() {
             "cast 0; hyb W,W; t 2; pay 3,4,5,6; settle",
             "pt 1=2/1; pt 2=2/1",
         ),
+        (
+            // The token was made one step earlier, and the red planeswalker is the dealer.
+            "CR 120.2b, 201.5c: \"he\" is the card itself",
+            &[
+                record!(witness_only "2588f348-d7a3-46c8-9ace-dca53ed5ef99"),
+                record!(witness_only "65ddd04c-7207-4f6c-ae1b-c5e02a520a51"),
+                record!("95e94dea-5ac0-4d6f-adec-ca147aee861f"),
+                BOLT,
+                PIKER,
+            ],
+            "any; 0B Ajani, Nacatl Pariah; 0B Ajani's Pridemate; 0B Goblin Piker; 0G Chandra's Phoenix; \
+             0H Lightning Bolt; 0B Mountain; libs Forest*8",
+            "play 4 t=1 pay=5 prio; to_choice; opt y; settle; act 0.1; to_choice; t p1; settle",
+            "life 1=38; zone 3=H0",
+        ),
     ]);
 }

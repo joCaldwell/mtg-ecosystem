@@ -58,18 +58,13 @@ fn family_contains(family: SubtypeFamily, subtype: &str) -> bool {
 }
 
 /// CR 702.103b: it becomes an Aura enchantment and loses its other card types.
-pub(in crate::engine) fn become_aura(facts: &mut Characteristics, printed: &Characteristics) {
-    set_card_types(facts, &[CardKind::Enchantment], printed);
+pub(in crate::engine) fn become_aura(facts: &mut Characteristics) {
+    set_card_types(facts, &[CardKind::Enchantment]);
     facts.subtypes.push("Aura".into());
 }
 
 /// CR 205.1a: canonical primary type, then the others in order.
-pub(in crate::engine) fn set_card_types(
-    facts: &mut Characteristics,
-    kinds: &[CardKind],
-    printed: &Characteristics,
-) {
-    let had_creature = facts.has_type(CardKind::Creature);
+pub(in crate::engine) fn set_card_types(facts: &mut Characteristics, kinds: &[CardKind]) {
     let Some(primary) = [
         CardKind::Creature,
         CardKind::Land,
@@ -87,16 +82,12 @@ pub(in crate::engine) fn set_card_types(
     facts.additional_types.sort_unstable();
     facts.additional_types.dedup();
     retain_correlated_subtypes(facts);
+    // CR 208.1: a creature has power and toughness; a later 7b setter of the
+    // same effect supplies them for a card printed without. CR 208.3, 301.7b:
+    // any other card keeps those it has for when it is a creature.
     if facts.has_type(CardKind::Creature) {
-        // CR 208.1: a creature has power and toughness; a later 7b setter of
-        // the same effect supplies them for a card printed without.
-        if !had_creature {
-            facts.power = Some(printed.power.clone().unwrap_or_default());
-            facts.toughness = Some(printed.toughness.clone().unwrap_or_default());
-        }
-    } else {
-        facts.power = None;
-        facts.toughness = None;
+        facts.power.get_or_insert_default();
+        facts.toughness.get_or_insert_default();
     }
 }
 
@@ -112,7 +103,6 @@ fn supertype_of(facts: &mut Characteristics, supertype: Supertype) -> &mut bool 
 pub fn apply_type_change(
     facts: &mut Characteristics,
     change: &Change,
-    printed: &Characteristics,
     rules_text_removed: &mut bool,
 ) {
     match change {
@@ -120,18 +110,11 @@ pub fn apply_type_change(
         Change::AddSupertype { supertype } => *supertype_of(facts, *supertype) = true,
         Change::RemoveSupertype { supertype } => *supertype_of(facts, *supertype) = false,
         Change::AddTypes { kinds } => {
-            let had_creature = facts.has_type(CardKind::Creature);
             for kind in kinds {
                 if !facts.has_type(*kind) {
                     facts.additional_types.push(*kind);
                     facts.additional_types.sort_unstable();
                 }
-            }
-            // CR 208.3, 301.7b: a permanent that becomes a creature has its
-            // printed power and toughness until a 7b setter replaces them.
-            if !had_creature && facts.has_type(CardKind::Creature) && facts.power.is_none() {
-                facts.power = printed.power.clone();
-                facts.toughness = printed.toughness.clone();
             }
         }
         // CR 205.1a-b, 205.3d, 305.7: only replacement clears the
@@ -161,14 +144,14 @@ pub fn apply_type_change(
         Change::AllCreatureTypes if facts.can_have_creature_types() => {
             facts.all_creature_types = true
         }
-        Change::SetCardTypes { kinds } => set_card_types(facts, kinds, printed),
+        Change::SetCardTypes { kinds } => set_card_types(facts, kinds),
         Change::RemoveCardTypes { kinds } => {
             let remaining: Vec<_> = std::iter::once(facts.kind)
                 .chain(facts.additional_types.iter().copied())
                 .filter(|k| !kinds.contains(k))
                 .collect();
             if !remaining.is_empty() {
-                set_card_types(facts, &remaining, printed);
+                set_card_types(facts, &remaining);
             }
         }
         _ => {}
@@ -744,12 +727,11 @@ fn layer4_application(
     };
     let mut out = vec![];
     for object in recipients {
-        let printed = &*layer4_printed(txn, state, object)?;
         let mut now = facts(object)?.into_owned();
         let effective = (effect.changes.iter())
             .map(|change| {
                 let takes = change_takes_effect(change, &now);
-                apply_type_change(&mut now, change, printed, &mut false);
+                apply_type_change(&mut now, change, &mut false);
                 takes
             })
             .collect();
@@ -793,11 +775,11 @@ fn apply_layer4_effect(
             applied: vec![],
         });
         for change in &effect.changes {
-            apply_type_change(&mut entry.facts, change, printed, &mut entry.removed);
+            apply_type_change(&mut entry.facts, change, &mut entry.removed);
         }
         match &effect.kind {
             EffKind::Resolved { .. } => {}
-            EffKind::Bestowed { .. } => become_aura(&mut entry.facts, printed),
+            EffKind::Bestowed { .. } => become_aura(&mut entry.facts),
             EffKind::Static { key, .. } => entry.applied.push(*key),
         }
     }

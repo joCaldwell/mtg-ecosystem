@@ -215,3 +215,18 @@ fn crew_tap_triggers_affect_the_vehicle_before_animation() {
         ),
     ]);
 }
+
+#[test]
+fn a_vehicle_copy_of_a_creature_keeps_its_size_for_crewing() {
+    mtg_witness::run_cases(&[(
+        "CR 208.3, 301.7b, 707.3, 707.9b: the copy, and a copy of that copy, crew as 2/2s",
+        &[
+            record!(witness_only "f434e266-d9d6-4058-96ff-a1bd4029d8dc"),
+            record!("6c85271c-c711-49b0-a72e-9e576c33714d"), // Sculpting Steel
+        ],
+        "any; 0H Imposter Mech; 0H Sculpting Steel; 1B Grizzly Bears; 0B Colossal Dreadmaw*2; 0B Island*5; libs Forest*8",
+        "play 0 pay=5,6 prio; choice; pickc 2; settle; play 1 pay=7..=9 prio; choice; pickc 0; settle; \
+         chk no_pt 0=y; chk no_pt 1=y; act 0.g0; pickc 3; settle; chk pt 0=2/2; act 1.g0; pickc 4; settle",
+        "pt 0=2/2; pt 1=2/2",
+    )]);
+}

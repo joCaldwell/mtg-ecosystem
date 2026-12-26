@@ -194,8 +194,7 @@ fn validate_characteristic_identity(
         && !c.has_type(CardKind::Creature)
         && c.subtypes.iter().any(|subtype| subtype == "Aura")
     {
-        let printed = base.clone();
-        crate::engine::layers::types::become_aura(&mut base, &printed);
+        crate::engine::layers::types::become_aura(&mut base);
     }
     // CR 208.3: on the battlefield only a creature has power and toughness;
     // elsewhere an object has its printed values.

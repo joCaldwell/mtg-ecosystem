@@ -27,6 +27,9 @@ pub(super) struct RowCopy {
     pub(super) payer: bool,
 }
 
+/// CR 201.5c: [`crate::ingest::SourceLine::printed_names`].
+type PrintedNames = [(std::ops::Range<usize>, String)];
+
 #[derive(Clone)]
 pub(super) struct Walker<'a> {
     pub(super) paths: &'a AbilityPaths<'a>,
@@ -43,6 +46,8 @@ pub(super) struct Walker<'a> {
     pub(super) starts: &'a BTreeMap<String, Option<usize>>,
     /// The printed line those starts are places in.
     pub(super) text: &'a str,
+    /// The self-names and pronouns that line prints otherwise.
+    pub(super) printed_names: &'a PrintedNames,
     /// The block's player anaphors, resolved after the walk, in walk order.
     pub(super) player_anaphors: Vec<PlayerAnaphor>,
     /// Rows copied from another path once the anaphors are resolved.
@@ -150,7 +155,7 @@ pub(super) struct XCosts {
 pub(super) fn refs(
     paths: &AbilityPaths<'_>,
     tree: &Tree<'_>,
-    (starts, text): (&BTreeMap<String, Option<usize>>, &str),
+    (starts, text, printed_names): (&BTreeMap<String, Option<usize>>, &str, &PrintedNames),
     permanent: bool,
     line: Option<&str>,
     x_costs: XCosts,
@@ -295,6 +300,7 @@ pub(super) fn refs(
         grouped: trigger.is_some_and(ast::Trigger::grouped),
         starts,
         text,
+        printed_names,
         player_anaphors: vec![],
         copies: vec![],
         delayed: vec![],
