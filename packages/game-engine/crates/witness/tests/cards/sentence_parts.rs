@@ -186,3 +186,19 @@ fn when_you_do_follows_what_was_done() {
         "zone 2=H1; zone 13=G0; ctr 0:+1=1; pt 0=5/4",
     )]);
 }
+
+#[test]
+fn damage_can_become_something_else() {
+    run_cases(&[(
+        "CR 614.6, 616.1e: the damaged player or controller picks one replacement, the damage is never dealt, and what happens instead reads its amount",
+        &[
+            record!(witness_only "009240f3-b7f8-4cbe-a3e9-974da66fb62c"),
+            record!(witness_only "4f5a7b65-b7f4-4bad-acfd-35edfb8f86a7"),
+            record!(witness_only "f9269fda-e1e6-4e10-9a64-26e8c0f38b0c"),
+            BOLT,
+        ],
+        "any; 0H Lightning Bolt*3; 0B Soul-Scar Mage; 1B Phytohydra; 0B Crumbling Sanctuary; 0B Mountain*3; libs Forest*8",
+        "cast 0; t 4; pay 6; to_choice; pickc 4; restore; settle; chk ctr 4:+1=3; cast 1; t p1; pay 7; settle; chk life 1=40; cast 2; t 4; pay 8; to_choice; pickc 3; settle; recover",
+        "zone 4=B; pt 4=1/1; life 1=40; lib 1=5",
+    )]);
+}

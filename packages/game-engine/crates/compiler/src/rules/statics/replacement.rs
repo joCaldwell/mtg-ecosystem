@@ -155,7 +155,8 @@ fn half(x: &ast::ReplacementInstructionReplaceModifyQuantityChangeHalf) -> Quant
 }
 
 /// CR 614.1a, 120.8: "If [a source] would deal damage to [recipients], it
-/// deals double/triple/that much plus N damage instead."
+/// deals double/triple/that much plus N damage instead." CR 614.6: or
+/// something else happens instead.
 fn damage_replacement(
     r: &ast::ReplacementInstruction,
     event: &ast::ReplacementEventDamage,
@@ -165,8 +166,35 @@ fn damage_replacement(
     let (Some(uses), None, None) = (uses, &r.optional, &event.quantity) else {
         return Err(gap("replacement:damage:qualifier"));
     };
-    let ast::ReplacementInstructionReplace::ModifyQuantity(modify) = &*r.replace else {
-        return Err(gap("replacement:damage:replace"));
+    use ast::ReplacementInstructionReplace as R;
+    let of_event = kir::DamageEvent {
+        by: (event.source.as_deref())
+            .map(|what| by.source(what))
+            .transpose()?
+            // "A source" says nothing about it.
+            .filter(|by| *by != Scope::matching(Pred::default())),
+        to: (event.to.as_deref())
+            .map(|to| by.recipients(to))
+            .transpose()?,
+        ..kir::DamageEvent::new(super::verbs::damage_kind(event.kind))
+    };
+    let replaced = |event, change| Replacement {
+        uses,
+        ..Replacement::each(ReplacedEvent::Damage(event), change)
+    };
+    let modify = match &*r.replace {
+        R::ModifyQuantity(modify) => modify,
+        // CR 614.6: the damage is never dealt; the instructions happen
+        // instead, for each source's damage to each recipient.
+        R::Effects(result) => {
+            let each = kir::DamageEvent {
+                each_source: true,
+                each_recipient: true,
+                ..of_event
+            };
+            return by.body(replaced(each, EventChange::Nothing), &result.effects);
+        }
+        _ => return Err(gap("replacement:damage:replace")),
     };
     use ast::ReplacementInstructionReplaceModifyQuantityChange as M;
     let change = match &*modify.change {
@@ -184,21 +212,7 @@ fn damage_replacement(
         }
         _ => return Err(gap("replacement:damage:change")),
     };
-    let event = kir::DamageEvent {
-        by: (event.source.as_deref())
-            .map(|what| by.source(what))
-            .transpose()?
-            // "A source" says nothing about it.
-            .filter(|by| *by != Scope::matching(Pred::default())),
-        to: (event.to.as_deref())
-            .map(|to| by.recipients(to))
-            .transpose()?,
-        ..kir::DamageEvent::new(super::verbs::damage_kind(event.kind))
-    };
-    Ok(Replacement {
-        uses,
-        ..Replacement::each(ReplacedEvent::Damage(event), EventChange::Amount { change })
-    })
+    Ok(replaced(of_event, EventChange::Amount { change }))
 }
 
 /// CR 614.1a, 701.19b: "If this creature would be destroyed, regenerate it."

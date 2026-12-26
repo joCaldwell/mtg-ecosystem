@@ -105,6 +105,11 @@ impl Walker<'_> {
                     )),
                 );
             }
+            // CR 614.6: "that player" in what happens instead names the
+            // player of the replaced event; its description names nobody.
+            P::APlayer(_) if path.starts_with("/effect/replacement/event/") => {
+                self.evaluated(path.to_owned());
+            }
             // CR 608.2c: a player chosen or evaluated as the
             // instruction resolves needs a bound variable; a trigger's
             // player other than its event's has no accounted role.
@@ -251,7 +256,8 @@ impl Walker<'_> {
                     .ability("")
                     .and_then(|block| affected_player(self.paths, block, player, path)) =>
             {
-                self.refer(path.to_owned(), affected);
+                self.refer(path.to_owned(), affected.clone());
+                self.player_mention(path, Ok(Candidate::Named(affected)));
             }
             // CR 615.5: the player the prevented damage would have been
             // dealt to.

@@ -21,6 +21,7 @@ import { parseAmount, parseAmountAdjustment, parseCount, parseCounterSpec, parse
 import { parsePaidCosts } from "./paid-costs.ts";
 import { type EffectContext, type StepParser, skipAlso, parseActor, parseAnnouncementTime, parseObjectRefList, beginsNextInstruction, transactionalStep } from "./effect-core.ts";
 import { parseGainedAbilities } from "./effect-modifiers.ts";
+import { parseChosenKeywordGrant } from "./ability-grants.ts";
 
 export const parseDraw: StepParser = transactionalStep((c, ctx) => {
   const who = parseActor(c, ctx, "draw", "draws", true);
@@ -138,6 +139,8 @@ export const parseChoose: StepParser = transactionalStep((c, ctx, options) => {
       ...targetSelectionProvenance(token) } } satisfies Effect;
   });
   if (pair) return options?.optionalConsumed ? null : [pair];
+  const granted = who.player === "you" ? parseChosenKeywordGrant(c) : null;
+  if (granted) return [granted];
   const value = parseValueChoice(c, parseFilter);
   if (value) return [{ effect: "choose-value", who, ...value }];
   const named = parseNamedOptions(c);
