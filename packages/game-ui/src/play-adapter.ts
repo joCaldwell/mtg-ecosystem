@@ -157,6 +157,9 @@ export interface PlayAdapter {
   /** The candidates are only what the viewer may do now, not a decision the
    * host asks for: a player's chip neither counts them nor lights for them. */
   readonly optional?: boolean;
+  /** A question waits for the viewer's answer: a click on a player whose board
+   * already shows keeps it there. Off at plain priority and while attacking. */
+  readonly deciding?: boolean;
   /** `'menu'`: the card's choices open in its menu, at the card. `group` is
    * the stack clicked. */
   choose?(id: string, group?: readonly string[]): void | 'menu';

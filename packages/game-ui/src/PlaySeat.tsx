@@ -234,8 +234,8 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
       onSelect: () => { if (opened.current) setPanel(opened.current); } },
   ];
   // A click on the card shows its board. Only a host that says so has it choose the seat instead
-  // (PlayCandidate.surface); while the seat can be chosen, a board already in view stays.
-  const press = candidate?.surface ? () => host.choose?.(seat.id) : candidate && (showing || visible) ? undefined : onShow;
+  // (PlayCandidate.surface); while a question is open or the seat can be chosen, a board already in view stays.
+  const press = candidate?.surface ? () => host.choose?.(seat.id) : (host.deciding || candidate) && (showing || visible) ? undefined : onShow;
   // The count leaves once its board shows.
   function showChoices() {
     const table = drop.ref.current?.closest<HTMLElement>('[data-play-table]');
