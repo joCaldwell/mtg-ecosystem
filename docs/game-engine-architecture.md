@@ -36,24 +36,19 @@ Roll back the failing step. Never invent a rules outcome.
 
 ## Catalogs and build identity
 
-Review capability derivation for new IR fields. Never hand-edit generated catalogs or `Definition.source_labels`. Require exact engine build and catalog identities for recovery, search, simulation and private artifacts. The host owns `SERVER_BUILD_ID`.
+Review capability derivation for new IR fields. Never hand-edit `Definition.source_labels`. Fixture catalogs build on demand (in memory for compiler-linked tools and via `mtg-catalog build --all` for core tests). Require exact engine build and catalog identities for recovery, search, simulation and private artifacts. The host owns `SERVER_BUILD_ID`.
+
+After parser changes, refresh any affected fixture cards without cutting an archive:
 
 ```sh
-npm run engine:dev -- build -p mtg-catalog
-CAT=target/engine/debug/mtg-catalog
-F=packages/game-engine/tests/fixtures
-$CAT build "$F/catalogs/composition.json" [--write]
-$CAT extract ARCHIVE.jsonl "$F/provenance.json" NAME_OR_ORACLE_ID
-$CAT verify ARCHIVE.jsonl "$F/provenance.json"
+sh scripts/engine-env.sh node scripts/refresh-card-fixtures.ts
+sh scripts/engine-env.sh node scripts/refresh-card-fixtures.ts --add [--witness-only] NAME_OR_ID
 ```
 
-Commit parser changes before building a cut.
+The locked full archive in `inputs.lock.json` is refreshed on `main` during batch runs (releases build an on-demand archive automatically via `scripts/inputs.py ensure-archive` if the lock predates a merged parser change):
 
 ```sh
-PREVIOUS_ARCHIVE=$(python3 -B scripts/inputs.py current-archive)
-python3 -B scripts/archive-cut.py build "$CUT"
-python3 -B scripts/archive-cut.py register "$CUT" --fixture "$ORACLE_ID" --sim "$CAT"
-python3 -B scripts/archive-cut.py report "$PREVIOUS_ARCHIVE" "oracle-ast-${CUT}.jsonl"
+python3 -B scripts/archive-cut.py refresh
 ```
 
-For a new Scryfall snapshot run `sh scripts/engine-env.sh node scripts/build-paper-evidence.ts DEFAULT_CARDS BULK_MANIFEST OUTPUT`. Manually lock Oracle Cards, Default Cards and evidence. Import each with `python3 scripts/inputs.py import FILE`, commit and add `--oracle NAME --paper-evidence NAME` to the cut build.
+For a new Scryfall snapshot run `sh scripts/engine-env.sh node scripts/build-paper-evidence.ts DEFAULT_CARDS BULK_MANIFEST OUTPUT`. Manually lock Oracle Cards, Default Cards and evidence. Import each with `python3 scripts/inputs.py import FILE`, commit and add `--oracle NAME --paper-evidence NAME` to `archive-cut.py build`.
