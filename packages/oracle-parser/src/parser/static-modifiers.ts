@@ -1,6 +1,6 @@
 // Static subjects, multipliers, continuous modifier groups, and state-predicate/unless guards.
 
-import type { Condition, ObjectRef, StaticModifier } from "../ast.ts";
+import type { Amount, Compared, Condition, ObjectFilter, ObjectRef, StaticModifier } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseAbilityRemoval, parseBasePt, parseCantAction, parseGainedAbilities, parsePtModifier } from "./effects.ts";
 import { parseCombatEffect } from "./combat.ts";
@@ -141,7 +141,8 @@ function parseStaticModifierQualifiers(c: Cursor, what: ObjectRef, modifier: Sta
       const multiplier = modifier.modifier === "pt" ? parseUnit(c) : null;
       if (multiplier) {
         modifier.multiplier = multiplier;
-        modifier.valueScope = "each-affected-object";
+        if ((what.ref === "each" || what.ref === "all") && readsIt(multiplier))
+          modifier.valueScope = "each-affected-object";
         continue;
       }
       const forEach = parseCounted(c);
@@ -149,7 +150,7 @@ function parseStaticModifierQualifiers(c: Cursor, what: ObjectRef, modifier: Sta
       // "Each creature gets +1/+1 for each other creature that shares a
       // creature type with it": "it" is each affected object in turn, so
       // the count is taken per affected object (CR 611.3a).
-      if ((what.ref === "each" || what.ref === "all") && rebindItToAffected(forEach))
+      if ((what.ref === "each" || what.ref === "all") && memberFilter(forEach))
         modifier.valueScope = "each-affected-object";
       modifier.forEach = forEach;
       continue;
@@ -160,7 +161,8 @@ function parseStaticModifierQualifiers(c: Cursor, what: ObjectRef, modifier: Sta
         const condition = parseCondition(c);
         if (!condition) return null;
         modifier.condition = condition;
-        modifier.conditionScope = "each-affected-object";
+        if ((what.ref === "each" || what.ref === "all") && readsIt(condition))
+          modifier.conditionScope = "each-affected-object";
         continue;
       }
       const turn = c.attempt(parseTurnState);
@@ -174,7 +176,7 @@ function parseStaticModifierQualifiers(c: Cursor, what: ObjectRef, modifier: Sta
         modifier.condition = duration.condition;
         // "Each creature you control gets +0/+2 as long as it's not
         // attacking": "it" is each affected object in turn (CR 611.3a).
-        if ((what.ref === "each" || what.ref === "all") && JSON.stringify(duration.condition).includes('{"ref":"it"}'))
+        if ((what.ref === "each" || what.ref === "all") && readsIt(duration.condition))
           modifier.conditionScope = "each-affected-object";
         continue;
       }
@@ -184,14 +186,8 @@ function parseStaticModifierQualifiers(c: Cursor, what: ObjectRef, modifier: Sta
       const unless = c.attempt((c): Condition | null => {
         if (c.word("unless") === null) return null;
         const condition = parseCondition(c, { purpose: "unless" });
-        // Only a continuously checkable game state, never a payment,
-        // an action outcome, a roll or any event history.
-        if (!condition || !isStatePredicate(condition) || !isAllowlistedUnlessState(condition)) return null;
-        // "it" must provably name the one subject: "this creature …
-        // unless it's attacking". After a group subject ("Creatures you
-        // control …", "Each creature …") it could be each member or the
-        // source, so it is rejected.
-        if (JSON.stringify(condition).includes('"ref":"it"') && what.ref !== "self" && what.ref !== "this") return null;
+        if (!condition || actionResult(condition)) return null;
+        if (readsIt(condition) && !["this", "self", "enchanted", "equipped"].includes(what.ref)) return null;
         return condition;
       });
       if (unless) {
@@ -250,7 +246,7 @@ export function parseStaticModifiers(c: Cursor, what: ObjectRef, allowFreshChoic
       // it's green": each item has the verb of the first and its own test.
       const listed = c.attempt((c): StaticModifier[] | null => {
         const items: StaticModifier[] = [];
-        for (let last = modifier; last.modifier === "abilities" && last.conditionScope;) {
+        for (let last = modifier; last.modifier === "abilities" && last.condition;) {
           const item = c.attempt((c): StaticModifier | null => {
             const comma = c.punct(",");
             if (c.word("and") === null && !comma) return null;
@@ -291,55 +287,51 @@ export function parseStaticModifiers(c: Cursor, what: ObjectRef, allowFreshChoic
   });
 }
 
-/** Rebinds "it" in a per-object count of an "each"/"all" static to the
- * affected object (CR 611.3a), in place so printed spans stay attached.
- * Quoted abilities keep their own "it". Returns whether any ref changed. */
-function rebindItToAffected(node: unknown): boolean {
-  if (Array.isArray(node)) return node.map(rebindItToAffected).some(Boolean);
-  if (!node || typeof node !== "object") return false;
-  const record = node as Record<string, unknown>;
-  if (record.ref === "it" && Object.keys(record).length === 1) { record.ref = "affected-object"; return true; }
-  return Object.entries(record).filter(([key]) => key !== "abilities" && key !== "ability")
-    .map(([, value]) => rebindItToAffected(value)).some(Boolean);
-}
-
-/** Current-state predicates a static ability can check continuously (CR
- * 611.3a). Anything scoped to an event, a roll, a choice or a history is a
- * resolution outcome, not a state. */
-const STATE_CONDITIONS = new Set(["control", "count", "status", "compare", "is-filter", "has-keyword",
-  "not", "any-of", "all-of", "designation", "most-common-color", "life-total", "completed-dungeon",
-  "player-counters", "turn", "day-night", "paired", "current-phase"]);
-/** Quantities of the current game state, never of an event, payment, choice
- * or history (e.g. "the amount of mana spent to cast it"). */
-const STATE_AMOUNTS = new Set(["fixed", "count", "attribute", "attribute-extremum", "attribute-sum", "counter-count", "devotion",
-  "distinct-count", "life-total", "life-total-extremum", "opponent-count", "party-size", "player-count", "speed",
-  "starting-life-total", "plus", "minus", "half", "twice", "product", "per-player-extremum", "commander-color-identity-count"]);
-
-function isStatePredicate(condition: Condition): boolean {
-  let state = true;
-  const visit = (value: unknown): void => {
-    if (!state || !value || typeof value !== "object") return;
-    if (Array.isArray(value)) { value.forEach(visit); return; }
-    const node = value as Record<string, unknown>;
-    if (typeof node.condition === "string" && !STATE_CONDITIONS.has(node.condition)) state = false;
-    if (typeof node.amount === "string" && !STATE_AMOUNTS.has(node.amount)) state = false;
-    if ("scope" in node || "roll" in node || "window" in node || "during" in node) state = false;
-    Object.values(node).forEach(visit);
-  };
-  visit(condition);
-  return state;
-}
-
-/** The exact states a static "unless" accepts: the object's own combat or
- * tap status ("unless it's attacking [or blocking]", Tadeas, Juniper
- * Ascendant) and the turn or phase ("unless it's your main phase"). */
-function isAllowlistedUnlessState(condition: Condition): boolean {
-  if (condition.condition === "any-of") return condition.conditions.every(isAllowlistedUnlessState);
-  if (condition.condition === "status") {
-    const ref = (condition.what as { ref?: unknown }).ref;
-    return Object.keys(condition).length === 3 && (ref === "it" || ref === "self" || ref === "this") &&
-      ["attacking", "blocking", "tapped", "untapped"].includes(condition.status as string);
+// Only visit the operands of this clause. Descriptions with their own
+// subject, choices, and quoted abilities start another binding.
+function readsIt(term: Condition | Amount): boolean {
+  if ("condition" in term) {
+    switch (term.condition) {
+      case "not": return readsIt(term.of);
+      case "all-of": case "any-of": return term.conditions.some(readsIt);
+      case "compare": return readsIt(term.value);
+      default: return "what" in term && !!term.what && "ref" in term.what && term.what.ref === "it";
+    }
   }
-  const of = condition.condition === "not" ? condition.of : condition;
-  return of.condition === "turn" && of.who.player === "you" || condition.condition === "current-phase";
+  switch (term.amount) {
+    case "attribute": return term.of.ref === "it";
+    case "counter-count": return "ref" in term.on && term.on.ref === "it";
+    case "plus": case "minus": return readsIt(term.a) || readsIt(term.b);
+    case "twice": case "half": return readsIt(term.of);
+    default: return false;
+  }
+}
+
+// CR 611.3a: change just the reference in place to preserve printed spans.
+function memberFilter(filter: ObjectFilter): boolean {
+  let member = false;
+  function bind(ref: ObjectFilter["otherThan"]): void {
+    if (ref?.ref === "it") Object.assign(ref, { ref: "affected-object" });
+    if (ref?.ref === "affected-object") member = true;
+  }
+  function comparison(test: Compared): void {
+    if (test.compared === "not") comparison(test.of);
+    else if ((test.compared === "shares" || test.compared === "differs") && test.with.operand === "object")
+      bind(test.with.what);
+  }
+  bind(filter.otherThan);
+  filter.compared?.forEach(comparison);
+  return member;
+}
+
+// A payment or instruction outcome cannot be an “unless” state. The
+// continuous reader checks which game facts are available at its layer.
+function actionResult(test: Condition): boolean {
+  switch (test.condition) {
+    case "not": return actionResult(test.of);
+    case "all-of": case "any-of": return test.conditions.some(actionResult);
+    case "pays": case "you-do": case "you-dont": case "preceding-action":
+    case "vote-result": case "clash-result": case "dice-result": return true;
+    default: return false;
+  }
 }

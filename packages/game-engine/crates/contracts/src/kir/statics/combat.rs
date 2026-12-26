@@ -575,7 +575,9 @@ pub(super) fn validate_combat_rule(
                 return false;
             };
             on_battlefield
-                && declaration_scope_valid(affects, definition, kind)
+                && (declaration_scope_valid(affects, definition, kind)
+                    || rules.iter().all(|rule| rule.banned().is_some())
+                        && permanents_valid(affects, definition))
                 && !rules.is_empty()
                 && rules.iter().all(|rule| {
                     rule.valid(

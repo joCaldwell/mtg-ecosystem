@@ -3,7 +3,7 @@
 //! the engine as it creates an effect and restore ask too.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::given::{given, lends};
-use super::statics::{Counting, member_mana_value};
+use super::statics::Counting;
 use super::*;
 
 /// CR 611.1: one continuous effect. Each change applies in its own layer,
@@ -237,7 +237,7 @@ impl Change {
                 H::Source | H::Attached | H::Set => {
                     (power.is_some() || toughness.is_some())
                         && (power.iter().chain(toughness))
-                            .all(|n| n.as_fixed().is_some() || member_mana_value(to.scope, n))
+                            .all(|n| Counting::setting(to.printed, to.scope.member()).supplies(n))
                 }
                 // CR 611.2d: a value is read once, as the effect begins.
                 H::Captured => power.is_some() || toughness.is_some(),

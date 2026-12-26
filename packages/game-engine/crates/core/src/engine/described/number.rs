@@ -367,6 +367,13 @@ impl<'a> Binder<'a> {
     /// CR 107.3: the X announced for what is asking, or for the spell its
     /// source or event was.
     pub(super) fn announced_x(&self, txn: &RulesTxn) -> Result<Option<Quantity>, String> {
+        if let Some((_, spell)) = self.entering {
+            return Ok(Some(
+                spell
+                    .and_then(|spell| spell.declaration.x.clone())
+                    .unwrap_or_default(),
+            ));
+        }
         if let Some((x, _)) = self.x {
             return Ok(match x {
                 XBound::Entry(x) => x.cloned(),
@@ -725,6 +732,16 @@ impl<'a> Binder<'a> {
         query: &HistoryQuery,
     ) -> Result<Quantity, String> {
         use history_query::HistoryContext;
+        if let Some((entrant, spell)) = self.entering {
+            return txn.read_history(
+                query,
+                HistoryContext {
+                    cast: spell.map(|spell| spell.id),
+                    entrant: Some(entrant),
+                    ..HistoryContext::for_controller(self.you)
+                },
+            );
+        }
         if let Some(PaidOptions::Own(options)) = query.paid_options()
             && let Some(holder) = self.holder.and_then(Maker::object)
         {

@@ -65,9 +65,7 @@ use prohibitions::{
 use protection::granted_protection;
 use replacement::*;
 pub(super) use replacement::{Replacing, stated_replacement};
-use scope::{
-    and, graveyard_zone, matching, on_host, qualified_condition, reached, same_host, scope,
-};
+use scope::{and, graveyard_zone, matching, qualified_condition, qualify, reached, scope};
 pub(super) use scope::{spells, whom};
 pub(crate) use spell_grants::*;
 use turn_steps::*;
@@ -151,22 +149,13 @@ fn lower_conditional(
     }
     // CR 611.3a: "Otherwise" is the same condition failing.
     if let Some(otherwise) = &x.otherwise {
-        if let ast::Condition::IsFilter(is) = x.condition.as_ref()
-            && !names_source_subject(&is.what)
-        {
-            let mut abilities = on_host(is, &x.effect, site, false)?;
-            let failed = on_host(is, otherwise, site, true)?;
-            abilities.extend(same_host(failed, &lower_static(&x.effect, site)?));
-            return Ok(abilities);
-        }
-        let held = condition(&x.condition)?;
-        let abilities = lower_static(&x.effect, site)?;
-        let otherwise = same_host(lower_static(otherwise, site)?, &abilities);
-        let failed = Cond::Not {
-            condition: Box::new(held.clone()),
-        };
-        let mut abilities = guarded(abilities, &held)?;
-        abilities.extend(guarded(otherwise, &failed)?);
+        let mut abilities = qualify(lower_static(&x.effect, site)?, &x.condition, None, false)?;
+        abilities.extend(qualify(
+            lower_static(otherwise, site)?,
+            &x.condition,
+            None,
+            true,
+        )?);
         return Ok(abilities);
     }
     // CR 614.12: read as the permanent would enter.
@@ -186,13 +175,6 @@ fn lower_conditional(
     }
     if matches!(&*x.condition, ast::Condition::Kicked(_)) {
         return Err(gap("conditional:kicked-entry-rider"));
-    }
-    // A condition on the source itself is read as a guard
-    // ([`source_counters`]).
-    if let ast::Condition::IsFilter(is) = x.condition.as_ref()
-        && !names_source_subject(&is.what)
-    {
-        return on_host(is, &x.effect, site, false);
     }
     if let S::Modify(modification) = &*x.effect
         && !crate::references::in_quoted()
@@ -251,8 +233,7 @@ fn lower_conditional(
         *targets = Some(wanted);
         return Ok(abilities);
     }
-    let guard = condition(&x.condition)?;
-    guarded(lower_static(&x.effect, site)?, &guard)
+    qualify(lower_static(&x.effect, site)?, &x.condition, None, false)
 }
 
 /// `abilities`, each applying only while `guard` holds.
@@ -406,7 +387,12 @@ pub(crate) fn lower_static(
                         Battlefield,
                         Rule::Combat {
                             affects: scope(&x.what, false)?.into(),
-                            rules: against_defenders(x).ok_or(refused)??,
+                            rules: against_defenders(
+                                &x.action,
+                                x.condition.as_deref(),
+                                x.condition_kind != Some(ast::SentenceConditionKind::Unless),
+                            )
+                            .ok_or(refused)??,
                         },
                         None,
                     )]);

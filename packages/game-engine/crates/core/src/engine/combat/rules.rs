@@ -260,20 +260,18 @@ where
         return Ok(on);
     };
     let asked = &mut AskedObject::now(target, sources);
+    // CR 508.1a, 509.1a: either origin may name a permanent that
+    // becomes a creature only after the rule starts applying.
     let mut creature = None;
     for rules in live {
-        // A resolved rule may hold a permanent that is no creature now.
-        if matches!(rules.by.by, RuleBy::Effect(..)) {
-            let is_creature = match creature {
-                Some(value) => value,
-                None => *creature.insert(
-                    txn.structural_characteristics(object)?
-                        .has_type(CardKind::Creature),
-                ),
-            };
-            if !is_creature {
-                continue;
-            }
+        if !match creature {
+            Some(value) => value,
+            None => *creature.insert(
+                txn.structural_characteristics(object)?
+                    .has_type(CardKind::Creature),
+            ),
+        } {
+            break;
         }
         if rules.by.reaches(txn, asked)? {
             on.push(rules);

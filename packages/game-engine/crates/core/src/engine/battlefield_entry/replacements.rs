@@ -592,17 +592,7 @@ fn own_entry_statics(
                 gained = (keywords, *instead);
                 // CR 400.7d, 614.12: only this entrant's spell can supply a
                 // cast. Spell copies carry choices without a cast.
-                let cast = resolving_cast(txn, previous, modifiers)?.map(|spell| spell.id);
-                let history = |query| {
-                    txn.read_history(
-                        query,
-                        history_query::HistoryContext {
-                            cast,
-                            entrant: Some(entrant),
-                            ..history_query::HistoryContext::for_controller(entrant.controller)
-                        },
-                    )
-                };
+                let read = Binder::entering(entrant, resolving_cast(txn, previous, modifiers)?);
                 if let Some(Cond::ChoseWord { of, word }) = condition {
                     if !txn.kept(&*entrant).has_word(of, word) {
                         continue;
@@ -610,7 +600,7 @@ fn own_entry_statics(
                 } else if let Some(condition) = condition {
                     let holds = match condition.entry_history_test() {
                         Some((query, cmp, value, positive)) => {
-                            condition::compare(&history(query)?, cmp, value) == positive
+                            condition::compare(&read.history(txn, query)?, cmp, value) == positive
                         }
                         None => txn.entry_condition(entrant, condition)?,
                     };
@@ -622,16 +612,7 @@ fn own_entry_statics(
                 // an entry without a cast spent no mana. CR 614.12: other
                 // dynamic amounts read the common prior, relative to the
                 // incoming controller checked by entry_rules.
-                let count = match amount {
-                    Amount::History { query } => history(query)?,
-                    amount if amount.is_announced_x() => spell_x(txn, modifiers)?,
-                    Amount::Times { factor, of } if let Amount::History { query } = &**of => {
-                        let mut count = history(query)?;
-                        count.multiply(factor);
-                        count
-                    }
-                    _ => Binder::holding(&*entrant, effects::ReadAt::Now).amount(txn, amount)?,
-                };
+                let count = read.amount(txn, amount)?;
                 (kind, count)
             }
             _ => continue,

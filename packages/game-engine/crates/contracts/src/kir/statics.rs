@@ -16,7 +16,7 @@ mod spells;
 pub(in crate::kir) use amounts::condition_supported;
 use amounts::entry_condition;
 pub use amounts::size_reads;
-pub(super) use amounts::{Counting, Read, member_mana_value};
+pub(super) use amounts::{Counting, Read};
 use combat::validate_combat_rule;
 pub use combat::{
     CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays, CombatWanted,

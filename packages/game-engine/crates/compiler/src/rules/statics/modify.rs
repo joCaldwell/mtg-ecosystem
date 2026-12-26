@@ -2,7 +2,10 @@
 use super::*;
 
 /// CR 611.3a: a recipient read must refer to the very set this static describes.
-fn refers_to_member(object: &ast::ObjectRef, set: &ast::ObjectRef) -> Result<bool, Failure> {
+pub(super) fn refers_to_member(
+    object: &ast::ObjectRef,
+    set: &ast::ObjectRef,
+) -> Result<bool, Failure> {
     let Some(crate::references::Resolved {
         entry: crate::resolution::RefEntry::Ref(entry),
     }) = crate::references::object(object)
@@ -68,7 +71,6 @@ fn own_color_protection(
     changes: Vec<Change>,
     rules: Vec<StaticAbility>,
     every_type: Vec<StaticAbility>,
-    condition: Option<Cond>,
     reads_member: bool,
 ) -> Result<Vec<StaticAbility>, Failure> {
     let Scope::Matching {
@@ -96,7 +98,7 @@ fn own_color_protection(
                             member: None,
                             zone: kir::ZoneExpr::Battlefield,
                         },
-                        condition: condition.clone(),
+                        condition: None,
                     },
                     changes: vec![kir::ProtectionFrom::colors([color]).grant()],
                 }),
@@ -107,12 +109,7 @@ fn own_color_protection(
 
 macro_rules! plain {
     ($m:ident) => {
-        if $m.for_each.is_some()
-            || $m.multiplier.is_some()
-            || $m.value_scope.is_some()
-            || $m.condition.is_some()
-            || $m.condition_scope.is_some()
-        {
+        if $m.for_each.is_some() || $m.multiplier.is_some() || $m.value_scope.is_some() {
             return Err(gap("modifier:qualified"));
         }
     };
@@ -128,10 +125,7 @@ fn pt_modifier(
     reads_member: &mut bool,
 ) -> Result<Change, Failure> {
     match &m.for_each {
-        None if let Some(multiplier) = m.multiplier.as_deref()
-            && m.condition.is_none()
-            && m.condition_scope.is_none() =>
-        {
+        None if let Some(multiplier) = m.multiplier.as_deref() => {
             let count = match multiplier {
                 ast::Amount::CounterCount(count)
                     if let ast::ConditionTargetsTarget::ObjectRef(on) = &*count.on
@@ -162,9 +156,7 @@ fn pt_modifier(
                 toughness: scaled(&m.toughness, count)?,
             })
         }
-        Some(each)
-            if m.multiplier.is_none() && m.condition.is_none() && m.condition_scope.is_none() =>
-        {
+        Some(each) if m.multiplier.is_none() => {
             let changed = match affects {
                 Scope::Source => Ref::Source,
                 _ if affects.attachment().is_some() => Ref::AttachedTo,
@@ -209,46 +201,41 @@ fn base_pt_modifier(
     what: &ast::ObjectRef,
     member_id: u32,
     reads_member: &mut bool,
+    bound: Option<&Amount>,
+    bound_read: &mut bool,
 ) -> Result<Change, Failure> {
-    if m.for_each.is_some()
-        || m.multiplier.is_some()
-        || m.condition.is_some()
-        || m.condition_scope.is_some()
+    if m.for_each.is_some() || m.multiplier.is_some() || m.power.is_none() && m.toughness.is_none()
     {
-        return Err(gap("modifier:qualified"));
+        return Err(gap("modifier:base-pt"));
     }
-    if m.power.is_none() && m.toughness.is_none() {
-        return Err(gap("modifier:missing-base-pt"));
-    }
-    // "each equal to its mana value": the grammar's value scope
-    // and the account's member answer must agree.
-    let each = m.value_scope.is_some();
     let mut base = |n: &ast::Amount| {
-        // CR 202.3, 613.4b: the member's own mana value.
+        if let ast::Amount::X(_) = n
+            && let Some(value) = bound
+        {
+            *bound_read = true;
+            return Ok(value.clone());
+        }
         if let ast::Amount::Attribute(of) = n
             && refers_to_member(&of.of, what)?
         {
-            if of.attribute != ast::PropertyConstraintProperty::ManaValue {
-                return Err(gap("modifier:member-stat"));
-            }
-            if !each {
+            if m.value_scope.is_none() {
                 return Err(gap("modifier:member-scope"));
             }
             *reads_member = true;
+            if of.attribute != ast::PropertyConstraintProperty::ManaValue {
+                return Err(gap("modifier:member-stat"));
+            }
             return Ok(Amount::StatOf {
                 object: Ref::BoundVar { id: member_id },
                 stat: kir::Stat::ManaValue,
             });
         }
-        Ok(Amount::fixed(fixed_value(n)?))
+        number(n)
     };
     let change = Change::SetPowerToughness {
         power: m.power.as_deref().map(&mut base).transpose()?,
         toughness: m.toughness.as_deref().map(&mut base).transpose()?,
     };
-    if each && !*reads_member {
-        return Err(gap("modifier:qualified"));
-    }
     Ok(change)
 }
 
@@ -319,8 +306,11 @@ pub(super) fn modify(
     x: &ast::StaticEffectModify,
     site: &StaticSite<'_>,
 ) -> Result<Vec<StaticAbility>, Failure> {
-    if x.condition_scope.is_some() || x.duration.is_some() || x.modifiers.is_empty() {
-        return Err(gap("modifier:qualifier"));
+    if x.duration.is_some()
+        || x.modifiers.is_empty()
+        || (x.condition_scope.is_some() && x.condition.is_none())
+    {
+        return Err(gap("modifier:duration-or-missing-term"));
     }
     // CR 611.3a, 613.4c: "where X is [a number]" is read again whenever the
     // static's changes are applied. One binding, read by a +X/+X bonus.
@@ -379,12 +369,77 @@ pub(super) fn modify(
 /// The changes `x` makes to what `affects` names.
 fn reaching(
     x: &ast::StaticEffectModify,
+    affects: Scope,
+    bound: Option<Amount>,
+    site: &StaticSite<'_>,
+) -> Result<Vec<StaticAbility>, Failure> {
+    use ast::StaticModifier as M;
+    fn local(modifier: &M) -> Result<Option<&ast::Condition>, Failure> {
+        let (test, marked) = match modifier {
+            M::CombatRule(m) => (m.condition.as_deref(), m.condition_scope.is_some()),
+            M::Cant(m) => (m.condition.as_deref(), m.condition_scope.is_some()),
+            M::Goaded(m) => (m.condition.as_deref(), m.condition_scope.is_some()),
+            M::Pt(m) => (m.condition.as_deref(), m.condition_scope.is_some()),
+            M::BasePt(m) => (m.condition.as_deref(), m.condition_scope.is_some()),
+            M::Colors(m) => (m.condition.as_deref(), m.condition_scope.is_some()),
+            M::Types(m) => (m.condition.as_deref(), m.condition_scope.is_some()),
+            M::LoseAbilities(m) => (m.condition.as_deref(), m.condition_scope.is_some()),
+            M::CantHaveAbilities(m) => (m.condition.as_deref(), m.condition_scope.is_some()),
+            M::CantHaveCounters(m) => (m.condition.as_deref(), m.condition_scope.is_some()),
+            M::Abilities(m) => (m.condition.as_deref(), m.condition_scope.is_some()),
+        };
+        if marked && test.is_none() {
+            return Err(gap("modifier:missing-condition"));
+        }
+        Ok(test)
+    }
+    let mut out = Vec::new();
+    let mut start = 0;
+    while start < x.modifiers.len() {
+        let guard = local(&x.modifiers[start])?;
+        let mut end = start + 1;
+        while end < x.modifiers.len() && guard.is_none() && local(&x.modifiers[end])?.is_none() {
+            end += 1;
+        }
+        let terms = &x.modifiers[start..end];
+        if bound.is_some() && terms.len() != x.modifiers.len() {
+            return Err(gap("modifier:bindings"));
+        }
+        let mut tests: Vec<_> = x.condition.as_deref().into_iter().chain(guard).collect();
+        let mut abilities = if let [M::Cant(m)] = terms
+            && let [test] = tests.as_slice()
+            && let Some(rules) = against_defenders(&m.action, Some(test), true)
+        {
+            plain!(m);
+            tests.clear();
+            vec![rule(
+                FunctioningZone::Battlefield,
+                Rule::Combat {
+                    affects: affects.clone().into(),
+                    rules: rules?,
+                },
+                None,
+            )]
+        } else {
+            group(x, terms, affects.clone(), bound.clone(), site)?
+        };
+        for test in tests {
+            abilities = qualify(abilities, test, Some(&x.what), false)?;
+        }
+        out.extend(abilities);
+        start = end;
+    }
+    Ok(out)
+}
+
+fn group(
+    x: &ast::StaticEffectModify,
+    terms: &[ast::StaticModifier],
     mut affects: Scope,
     bound: Option<Amount>,
     site: &StaticSite<'_>,
 ) -> Result<Vec<StaticAbility>, Failure> {
     let mut bound_read = false;
-    let condition = x.condition.as_deref().map(condition).transpose()?;
     // CR 611.3a, 613.1: the variable bound to each object the effect applies
     // to while its changes are read; it is the static's only binder.
     let vars = crate::compose::vars::VarIds::default();
@@ -397,7 +452,7 @@ fn reaching(
     // A modifier's value or condition may refer to each recipient rather
     // than the source. Those forms need their own binding and admission.
     use ast::StaticModifier as M;
-    for modifier in &x.modifiers {
+    for modifier in terms {
         let change = match modifier {
             M::Pt(m) => pt_modifier(
                 m,
@@ -408,7 +463,14 @@ fn reaching(
                 &mut bound_read,
                 &mut reads_member,
             )?,
-            M::BasePt(m) => base_pt_modifier(m, &x.what, member.id(), &mut reads_member)?,
+            M::BasePt(m) => base_pt_modifier(
+                m,
+                &x.what,
+                member.id(),
+                &mut reads_member,
+                bound.as_ref(),
+                &mut bound_read,
+            )?,
             M::Abilities(m) => {
                 abilities_modifier(m, &x.what, &affects, site, &mut changes, &mut own_colors)?;
                 continue;
@@ -437,9 +499,7 @@ fn reaching(
                     _ if affects.is_set() => affects.clone(),
                     _ => return Err(gap("modifier:all-creature-types:scope")),
                 };
-                if condition.is_some() {
-                    return Err(gap("modifier:all-creature-types:condition"));
-                }
+
                 every_type.push(ability(
                     FunctioningZone::Battlefield,
                     StaticEffect::Continuous(kir::Lasting {
@@ -501,7 +561,7 @@ fn reaching(
                         rules: prohibition(&m.action)?,
                     },
                 };
-                rules.push(rule(FunctioningZone::Battlefield, said, condition.clone()));
+                rules.push(rule(FunctioningZone::Battlefield, said, None));
                 continue;
             }
             M::Goaded(m) => {
@@ -512,20 +572,13 @@ fn reaching(
                         affects: affects.clone(),
                         name: kir::MarkName::Goaded,
                     },
-                    condition.clone(),
+                    None,
                 ));
                 continue;
             }
             M::CombatRule(m) => {
                 plain!(m);
-                let mut ability = combat_rule(&x.what, &m.rule, site.vars)?;
-                if let StaticEffect::Rule {
-                    condition: guard, ..
-                } = &mut ability.effect
-                {
-                    *guard = and(guard.take(), condition.clone());
-                }
-                rules.push(ability);
+                rules.push(combat_rule(&x.what, &m.rule, site.vars)?);
                 continue;
             }
             other => return Err(gap(&format!("modifier:{}", variant(other)))),
@@ -545,7 +598,7 @@ fn reaching(
         return Err(gap("modifier:mixed-selection-layer"));
     }
     if own_colors {
-        return own_color_protection(affects, changes, rules, every_type, condition, reads_member);
+        return own_color_protection(affects, changes, rules, every_type, reads_member);
     }
     if reads_member {
         // Only the effect's own changes read the member, so only its
@@ -564,7 +617,7 @@ fn reaching(
                 StaticEffect::Continuous(kir::Lasting {
                     hold: kir::Open {
                         scope: affects,
-                        condition,
+                        condition: None,
                     },
                     changes,
                 }),

@@ -688,7 +688,7 @@ impl<'a> Binder<'a> {
         };
         if let (Some(holder), Some(zone)) = (self.holder, zone) {
             // CR 614.12: what is there before it enters.
-            let members = match self.entering && *zone == ZoneExpr::Battlefield {
+            let members = match self.entering.is_some() && *zone == ZoneExpr::Battlefield {
                 true => (txn
                     .entry_candidates(holder.object().ok_or("no emblem enters")?, filter)?)
                 .into_iter()
