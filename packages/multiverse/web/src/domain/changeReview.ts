@@ -21,9 +21,6 @@ export interface Change {
   cuts: ProposalItem[];
   /** Every pending item, cuts first. */
   items: ProposalItem[];
-  /** The proposer's reason, once even when every item repeats it. */
-  /** Each distinct reason, cut's first. */
-  why: string[];
 }
 
 /** Proposals with something still waiting, oldest first. */
@@ -47,7 +44,7 @@ export function changesOf(proposal: Proposal): Change[] {
     const cuts = items.filter((i) => i.action === "cut");
     const ordered = [...cuts, ...adds, ...items.filter(i => i.action === "printing")];
     const kind = items.length === 1 ? items[0].action : adds.length === 1 && cuts.length === 1 ? "swap" : "group";
-    return { key, proposalId: proposal.id, kind, adds, cuts, items: ordered, why: [...new Set(ordered.map((i) => i.reason.trim()).filter(Boolean))] };
+    return { key, proposalId: proposal.id, kind, adds, cuts, items: ordered };
   });
 }
 

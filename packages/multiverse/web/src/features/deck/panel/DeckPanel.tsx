@@ -53,6 +53,7 @@ export function DeckPanel({ edits }: { edits: ReturnType<typeof deckEdits> }) {
   const links = useRef(new Map<string, HTMLButtonElement>());
   const back = useRef<HTMLButtonElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const [reviewHeader, setReviewHeader] = useState<HTMLDivElement | null>(null);
   const reviewBody = useRef<HTMLDivElement>(null);
   const cardBody = useRef<HTMLDivElement>(null);
   const deckScroll = useRef(0);
@@ -124,12 +125,12 @@ export function DeckPanel({ edits }: { edits: ReturnType<typeof deckEdits> }) {
     </div>
     {showReview && <div className={styles.reviewHeader}>
       <PanelBack backRef={back} fromReview />
-      <h2>Review changes</h2>
+      <div ref={setReviewHeader} className={styles.reviewActions} />
     </div>}
     {(reviewVisited || ui.reviewing) && <div ref={reviewBody} className={styles.body} role="region" aria-label="Review changes" tabIndex={0}
       hidden={!showReview} inert={!showReview} data-panel-body={showReview || undefined} data-reviewing
       onScroll={event => { if (showReview) reviewScroll.current = event.currentTarget.scrollTop; }}>
-      <Suspense fallback={<Loading />}><ChangeReview heading="h2" embedded /></Suspense>
+      <Suspense fallback={<Loading />}><ChangeReview heading="h2" header={reviewHeader} /></Suspense>
     </div>}
     {ui.openCard && (ui.openCard.token
       ? <Suspense fallback={<Loading />}><TokenPanel key={ui.openCard.oracleId} token={ui.openCard} backRef={back} bodyRef={cardBody} /></Suspense>

@@ -29,6 +29,7 @@ const PATHS = {
   sidebarExpand: "M3 2.5h10a1 1 0 011 1v9a1 1 0 01-1 1H3a1 1 0 01-1-1v-9a1 1 0 011-1z M6 2.5v11 M9 6l2 2-2 2",
   pencil: "M2 14l3.5-.8L14 4.7 11.3 2 2.8 10.5z M9.5 3.8l2.7 2.7",
   close: "M4 4l8 8 M12 4l-8 8",
+  skip: "M4 4l4 4-4 4M12 3v10",
   check: "M3 8.5l3.2 3.2L13 4.8",
   plus: "M8 3v10 M3 8h10",
   minus: "M3 8h10",

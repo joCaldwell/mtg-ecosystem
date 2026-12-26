@@ -175,10 +175,11 @@ try {
   if (out) await shoot(page, join(out, "deck-review-panel-1280.png"), { full: false });
 
   // Keep all but the Dark Ritual cut; 100 → 100, applied in one act.
-  await bar.getByRole("button", { name: "Keep all open" }).click();
+  await page.getByRole("button", { name: "Keep all (5)" }).click();
+  await row("Dark Ritual").getByRole("button", { name: /^Kept/ }).click();
   await row("Dark Ritual").getByRole("button", { name: "Skip" }).click();
-  await bar.getByText("Deck 100 → 100").waitFor();
-  await bar.getByRole("button", { name: "Apply 4 kept, skip 1" }).click();
+  await bar.getByText("Deck stays at 100 cards").waitFor();
+  await bar.getByRole("button", { name: "Apply 5 decisions" }).click();
   await settle(page, watch);
   const done = await deck();
   assert.equal(done.computed.card_count, 100);
