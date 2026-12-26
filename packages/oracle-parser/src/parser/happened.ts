@@ -620,13 +620,16 @@ function shareComplement(first: Part, second: Part): void {
   if (first.other && second.other && JSON.stringify(first.other.thing) === JSON.stringify(second.other.thing)) first.other.thing = second.other.thing;
 }
 
+/** "A player", "an opponent who …": whichever player it is true of. */
+const anyOne = (who: PlayerRef): boolean => who.player === "filtered" ? anyOne(who.base) : ["a-player", "an-opponent", "any-one-of"].includes(who.player);
+
 /** Two events in one clause are asked one by one, which is what it says only
  * when nothing ties them together: "a creature attacked and died" is one
  * creature that did both, "an opponent cast … and …" one player, and "two or
  * more creatures entered or died" counts both events at once. */
 function joinable(subject: Subject, parts: [Part, Told][], join?: "and" | "or"): boolean {
   if (!join || subject.is === "object") return true;
-  if (join === "and") return subject.is === "player" && (subject.who === "candidate" || ["you", "that-player"].includes(subject.who.player));
+  if (join === "and") return subject.is === "player" && (subject.who === "candidate" || !anyOne(subject.who));
   return subject.is === "player" || parts.every(([{ comparison }]) => !comparison || comparison.op === "ge" && comparison.value.amount === "fixed" && comparison.value.value === 1);
 }
 
