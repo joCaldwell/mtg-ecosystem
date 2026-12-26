@@ -6,12 +6,13 @@ use crate::engine::decision_context::{
 };
 use crate::engine::{
     Candidate, CandidateLabel, DamageEffectKind, Decision, DecisionContext, DecisionSource,
-    DecisionSourceKind, Flag, Frame, MoveRule, ObjectHandle, ObjectId, PlayerId,
+    DecisionSourceKind, EffectKey, Flag, Frame, MoveRule, ObjectHandle, ObjectId, PlayerId,
     PlayerTargetEntity, Reason, ReplacementKey, ReplacementOption, ResolutionChoice, Rules,
     RulesTxn, Shape, Things, Viewer, Zone, battlefield_entry, kir, merge,
-    replacement::{ReplacementAnswer, ReplacementChoice},
+    replacement::{self, QuantityOrder, ReplacementAnswer, ReplacementChoice},
 };
-use mtg_contracts::kir::{ChoiceDomain, EntryChoice, ValueDomain};
+use mtg_contracts::Quantity;
+use mtg_contracts::kir::{ChoiceDomain, EntryChoice, EventChange, ValueDomain};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -27,13 +28,8 @@ pub(super) fn describe(
         unreachable!("non-replacement reason routed to replacement::describe");
     };
     let (mut prompt, action) = replacement(frame);
-    for (candidate, label) in d.candidates.iter().zip(&mut ctx.candidates) {
-        if let Candidate::Flag {
-            flag: Flag::Decline,
-        } = candidate
-        {
-            label.text = "Don't replace it".into();
-        }
+    if let Some(asked) = instead_of(txn, d, frame, &mut ctx.candidates) {
+        prompt = asked;
     }
     if let Some(recipient) = affected
         && let Some(hit) = damage(txn, viewer, recipient, &mut ctx.candidates)
@@ -53,6 +49,86 @@ pub(super) fn describe(
         direction: None,
         place: None,
     }
+}
+
+/// CR 702.52a: the cards `effect`'s dredge mills, if it is a dredge.
+pub(in crate::engine::decision_context) fn dredge(
+    txn: &RulesTxn,
+    effect: EffectKey,
+) -> Option<Quantity> {
+    let EffectKey::StaticAbility { ability } = effect else {
+        return None;
+    };
+    txn.held_static(ability)
+        .ok()??
+        .ability
+        .dredge_amount()
+        .cloned()
+}
+
+/// CR 614.1a, 616.1: an offer of "you may \u{2026} instead" names the draw or the
+/// life gain it replaces, in its question and in each answer.
+fn instead_of(
+    txn: &RulesTxn,
+    d: &Decision<Viewer>,
+    frame: &Frame,
+    labels: &mut [CandidateLabel],
+) -> Option<&'static str> {
+    let ReplacementChoice::Order {
+        detail, optional, ..
+    } = request(frame)?
+    else {
+        return None;
+    };
+    let (mut prompt, kept, instead) = match detail {
+        QuantityOrder::Draw => ("Replace your draw?", "Draw a card".into(), "drawing"),
+        QuantityOrder::GainLife { amount, .. } => (
+            "Replace your life gain?",
+            format!("Gain {amount} life"),
+            "gaining life",
+        ),
+        // CR 614.1a: no static may offer to replace another event.
+        _ => return None,
+    };
+    let (mut may, mut dredges) = (false, true);
+    for (candidate, label) in d.candidates.iter().zip(labels) {
+        match candidate {
+            Candidate::Flag {
+                flag: Flag::Decline,
+            } => label.text.clone_from(&kept),
+            Candidate::Replacement {
+                choice: ReplacementOption::Effect { effect, .. },
+            } => {
+                let effect = txn.resolve_effect_handle(d.player, effect).ok()?;
+                let key = ReplacementKey::Effect { effect };
+                let rule = replacement::applied_replacement(txn, &key)
+                    .ok()??
+                    .replacement;
+                may |= rule.optional;
+                if dredge(txn, effect).is_none() {
+                    dredges = false;
+                    if rule.optional {
+                        label.text = match (&rule.change, &rule.then, detail) {
+                            (EventChange::Nothing, None, QuantityOrder::Draw) => {
+                                format!("{}: skip the draw", label.text)
+                            }
+                            _ => format!("{}: instead of {instead}", label.text),
+                        };
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    // CR 616.1: beside one that must apply, only the order is asked.
+    if !*optional {
+        return (may && matches!(detail, QuantityOrder::Draw))
+            .then_some("Which applies to your draw first?");
+    }
+    if dredges && matches!(detail, QuantityOrder::Draw) {
+        prompt = "Draw, or dredge?";
+    }
+    Some(prompt)
 }
 
 pub(super) fn request(frame: &Frame) -> Option<&ReplacementChoice> {
@@ -356,8 +432,6 @@ fn replacement(frame: &Frame) -> (&'static str, &'static str) {
         Some(EntryCopy { .. }) => ("Choose what to copy", "Copy"),
         // CR 616.1: regeneration or a shield counter replaces the destroy.
         Some(Destroy { .. }) => ("Which effect replaces the destroy?", "Apply"),
-        // CR 614.1a: each of them is a "you may".
-        Some(Order { optional: true, .. }) => ("Replace this event?", "Apply"),
         _ => ("Which effect applies first?", "Apply"),
     }
 }

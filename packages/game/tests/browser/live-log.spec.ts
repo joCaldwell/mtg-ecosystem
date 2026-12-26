@@ -174,7 +174,7 @@ test('the Log tab reads the game from its committed views, by turn and seat', as
   await expect(panel.getByText('Played Plains')).toHaveCount(1);
 });
 
-test('a round of bot spells shows them in a row, then lists them until the viewer acts on their own turn', async ({ page }) => {
+test('a round of bot spells stands on the stack one by one, and is listed until the viewer acts on their own turn', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const { publish, last } = await host(page);
   await expect(page.getByText('Round 3', { exact: false }).first()).toBeVisible();
@@ -196,11 +196,13 @@ test('a round of bot spells shows them in a row, then lists them until the viewe
   });
   ask('asked', 1);
   const pass = page.getByRole('button', { name: 'Pass', exact: true });
-  // The same card twice is one in the row. No question while it stands.
-  await expect(page.locator('[data-cast-row] [data-cast]')).toHaveCount(2);
+  // Each stands on the stack as its line joins the list, though the next step already resolved it. No question meanwhile.
+  const stack = page.getByRole('button', { name: /^Stack, / });
+  await expect(stack).toHaveAccessibleName(/^Stack, 1 object: Isamaru/);
+  await expect(list.getByRole('button', { name: 'Isamaru, Hound of Konda', exact: true })).toBeVisible();
   await expect(pass).toHaveCount(0);
   await expect(pass).toBeVisible();
-  await expect(page.locator('[data-cast-row]')).toHaveCount(0);
+  await expect(stack).toHaveAccessibleName('Stack, empty');
   await expect(list.getByRole('group', { name: 'Seat 2' }).getByRole('button')).toHaveCount(2);
   await expect(list.getByRole('button', { name: 'Isamaru, Hound of Konda, ×2' })).toBeVisible();
   await list.getByRole('button', { name: 'Yargle and Multani, Countered' }).focus();
@@ -213,16 +215,6 @@ test('a round of bot spells shows them in a row, then lists them until the viewe
   await expect(list.getByRole('button')).toHaveCount(2);
   await pass.click();
   await expect(list).toHaveCount(0);
-  // A click on bare felt skips the round, what the bots have yet to cast too: that goes straight to the list.
-  const again = (card: string, handle: string) => act((next) => { next.decision = next.decision_context = null; next.view.stack = []; next.view.active = next.view.turn_owner = 1; cast(next.view, card, handle, 1); }, { kind: 'pushed', handle, controller: 1, spell: handle });
-  again('one-done', 'four');
-  await expect(page.locator('[data-cast-row] [data-cast]')).toHaveCount(1);
-  await page.getByRole('group', { name: /battlefield$/i }).first().click({ position: { x: 4, y: 4 } });
-  await expect(page.locator('[data-cast-row]')).toHaveCount(0);
-  await page.evaluate(() => new MutationObserver(() => { if (document.querySelector('[data-cast-row]')) document.body.dataset.rowSeen = ''; }).observe(document.body, { childList: true, subtree: true }));
-  again('three-done', 'five');
-  await expect(list.getByRole('button')).toHaveCount(2);
-  await expect(page.locator('body')).not.toHaveAttribute('data-row-seen');
 });
 
 test("an opponent's combat lands damage before the next spell", async ({ page }) => {

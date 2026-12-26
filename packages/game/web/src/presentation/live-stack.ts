@@ -90,7 +90,6 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
     return {
       ability: !entry.spell, tone: entry.controller === view.viewer ? 0 : tones.get(entry.controller) ?? 1, controller: name(entry.controller),
       targets: targetsOf(entry), casting: announcing(entry), copy: Boolean(entry.copy),
-      source: entry.ability?.source.current ?? entry.triggered?.source?.current ?? null,
       ...(modes ? { modes } : {}), ...(does ? { does } : {}),
     };
   };

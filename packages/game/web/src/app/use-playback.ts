@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSkipBeats } from '../features/live/use-stack-beats.ts';
-import type { BeatSpeed } from '../presentation/live-beats.ts';
-import { advance, live, next, rowOf, skip } from '../presentation/live-playback.ts';
+import { arrivalMs, type BeatSpeed } from '../presentation/live-beats.ts';
+import { advance, live, next, skip } from '../presentation/live-playback.ts';
 import type { TrailStep } from '../session/read-state.ts';
 
 /** The bar's own controls, menus and dialogs keep their clicks. */
@@ -97,7 +97,9 @@ export function usePlayback(trail: readonly TrailStep[], speed: BeatSpeed, halte
   }, [done, stack, until]);
 
   const shown = head ? now.path.findIndex(s => s.cursor === head.step.cursor) : -1;
-  return { step: head?.step, stack, row: rowOf(now), brief: !head && !!now.brief, onStackIdle: stack ? done as () => void : undefined, until: stack ? until : undefined,
+  return { step: head?.step, stack, brief: !head && !!now.brief, onStackIdle: stack ? done as () => void : undefined, until: stack ? until : undefined,
+    // What arrives in a moment has at most half of it to travel; after a skip nothing does.
+    arrival: now.skips ? 0 : head ? Math.min(arrivalMs(speed), (until === undefined ? head.ms : until - now.since) / 2) : arrivalMs(speed),
     // Every step since the table last caught up, and those of them it has shown.
     all, past: head ? all.slice(0, all.findIndex(s => s.cursor === head.step.cursor) + 1) : all,
     trail: head ? [...now.path.slice(0, Math.max(0, shown)), head.step] : now.path };

@@ -267,6 +267,9 @@ export function remainingLandings(queue: readonly StackBeat[], landed: boolean):
 /** Resolution speed: Instant plays no beats. */
 export type BeatSpeed = 'instant' | 'normal' | 'slow';
 
+/** How long a new object travels to the stack. */
+export const arrivalMs = (speed: BeatSpeed) => speed === 'instant' ? 0 : 320 * (speed === 'slow' ? 1.75 : 1);
+
 /** Travel and landing are separate. Give simultaneous changes one shared
  * landing, with more time for visible results than hand bookkeeping.
  * Reduced motion keeps these times: each part shows as long, without moving. */
@@ -277,7 +280,7 @@ export function beatPhases(beat: StackBeat, speed: BeatSpeed) {
   const fresh = beat.fills.filter((p) => !beat.passed.includes(p)).length;
   const tagged = beat.departing?.outcome === 'countered' || beat.departing?.outcome === 'fizzled';
   return {
-    arrive: beat.arrives ? 320 * slow : 0,
+    arrive: beat.arrives ? arrivalMs(speed) : 0,
     dot: beat.passes ? 200 : 80, dots: fresh,
     tag: tagged ? 650 * (speed === 'slow' ? 1.5 : 1) : 0,
     fly: beat.departing ? (beat.own ? 270 : 330) * slow : 0,
@@ -294,6 +297,8 @@ export const maxCatchUp = (speed: BeatSpeed) => 3000 * (speed === 'slow' ? 1.75 
 
 /** Nominal time for one unseen spell at Normal, before sharing the cap. */
 export const firstSpellMs = 1500;
+/** And for each further one, or one a bot casts on its own turn: its arrival, then time to read it. */
+export const nextSpellMs = 600;
 
 /** How long the queued beats may still play once a decision of the viewer's
  * is waiting, its controls held meanwhile. Objects the viewer had a decision
@@ -306,7 +311,7 @@ export const firstSpellMs = 1500;
 export function decisionBudget(queue: readonly StackBeat[], seen: ReadonlySet<string>, speed: BeatSpeed): number {
   const unseen = new Set(queue.flatMap((beat) => beat.top !== null && !seen.has(beat.top) ? [beat.top] : []));
   if (!unseen.size) return 250;
-  const cap = Math.min(maxCatchUp(speed), (firstSpellMs + 600 * (unseen.size - 1)) * (speed === 'slow' ? 1.75 : 1));
+  const cap = Math.min(maxCatchUp(speed), (firstSpellMs + nextSpellMs * (unseen.size - 1)) * (speed === 'slow' ? 1.75 : 1));
   return Math.min(cap, queue.reduce((sum, beat) => sum + beatLength(beat, speed), 0));
 }
 

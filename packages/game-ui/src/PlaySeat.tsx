@@ -69,7 +69,7 @@ export function usePlainSeats(band: RefObject<HTMLElement | null>, layoutKey: st
  * shows the seat's board at full size, and only that chip carries a line of
  * the seat's colour; the player whose turn it is reads amber (`aria-current`),
  * independently of which board shows. While it is not shown, the host's candidates on it are counted on
- * the chip. `self` is the viewer's own chip: counters and designations step
+ * the chip, but not those only optional. `self` is the viewer's own chip: counters and designations step
  * and toggle in place. */
 export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, plain = false, lit = false, self = false, attached = [], shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
   seat: PlaySeat;
@@ -205,8 +205,8 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
   const attackers = seat.attackers ?? 0;
   // The host's offer, such as this player as a target; the viewer's own act.
   const candidate = host.candidate?.(seat.id) ?? null;
-  // Candidates on a board, or in piles, the field does not show: the chip shows it.
-  const choices = onShow && !showing ? (visible ? 0 : candidateCount(seat.cards, host)) + pileCandidates(seat.piles, host) : 0;
+  // A decision's candidates on a board, or in piles, the field does not show: the chip shows it.
+  const choices = onShow && !showing && !host.optional ? (visible ? 0 : candidateCount(seat.cards, host)) + pileCandidates(seat.piles, host) : 0;
   // A narrow seat gives its life steps' room to its name and choices. The
   // total still edits on click. The name may still be cut short: its title
   // holds it whole.
