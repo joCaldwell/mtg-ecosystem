@@ -114,6 +114,13 @@ impl crate::operands::Place for Step<'_, '_> {
     fn object(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure> {
         measured_object(self.cx, what)
     }
+    fn target_player(
+        &mut self,
+        who: &ast::PlayerRef,
+        among: PlayerExpr,
+    ) -> Result<PlayerExpr, Failure> {
+        self.cx.target_players(who, among)
+    }
     fn that_one(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
         self.cx.that_player(who)
     }
@@ -156,7 +163,10 @@ impl crate::operands::Place for Step<'_, '_> {
         Ok(Some(Ref::Source))
     }
     fn than(&mut self) -> Option<Ref> {
-        than(self.cx)
+        self.cx
+            .event
+            .subject()
+            .map(|role| Ref::EventObject { role })
     }
     fn that_player(&mut self, of: &ast::ObjectFilter) -> Result<PlayerExpr, Failure> {
         referent::filter_controller(self.cx, of)
@@ -178,6 +188,33 @@ impl crate::operands::Place for Step<'_, '_> {
         }
     }
     fn among(&mut self, among: &ast::ObjectRef) -> Result<SetExpr, Failure> {
+        // CR 400.7j, 608.2h: measure what the earlier action actually
+        // produced, including a short or empty result, before any
+        // single-object fallback. The set checker requires public facts.
+        if let ast::ObjectRef::That(mention) = among
+            && mention.plural.is_some()
+            && let Some(earlier) = named::earlier(self.cx, among)?
+        {
+            let filter = if card_result::bare_card_filter(&mention.filter) {
+                Pred::default()
+            } else {
+                crate::operands::describe(&mention.filter, Thing::said(&mention.filter), self)?
+            };
+            return Ok(SetExpr::Past {
+                of: kir::Past::Step {
+                    id: earlier.name(self.cx),
+                },
+                reached: None,
+                filter,
+            });
+        }
+        if let ast::ObjectRef::That(mention) = among
+            && mention.plural.is_some()
+            && card_result::bare_card_filter(&mention.filter)
+            && let Some(group @ SetExpr::Targets { .. }) = named::live(self.cx, among)?
+        {
+            return Ok(group);
+        }
         match among {
             ast::ObjectRef::Each(each) => crate::operands::counted(self.count(&each.filter)?),
             ast::ObjectRef::Related(related) if related.filter.relation.is_none() => {

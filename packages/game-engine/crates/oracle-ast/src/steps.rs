@@ -2326,7 +2326,7 @@ rewrite! { PlayRider, |this, path, f| match this { PlayRider::Entry(member) => m
 rewrite! { EffectGrantPlayPermissionDuration, |this, path, f| match this { EffectGrantPlayPermissionDuration::AsLongAs(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::UntilCast(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::UntilNextLinkedExile(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::DuringNextTurnOf(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::DuringNextCombatOf(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::UntilLeavesBattlefield(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { LandPlayAllowanceAdditional, |this, path, f| match this { LandPlayAllowanceAdditional::Amount(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { VoteChoices, |this, path, f| match this { VoteChoices::Objects(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { DamageTarget, |this, path, f| match this { DamageTarget::Object(member) => member.rewrite(path, f), DamageTarget::Player(member) => member.rewrite(path, f), DamageTarget::Attacked(member) => member.rewrite(path, f), DamageTarget::Each(member) => member.rewrite(path, f), DamageTarget::Divided(member) => member.rewrite(path, f), _ => Ok(()), } }
+rewrite! { DamageTarget, |this, path, f| match this { DamageTarget::Object(member) => member.rewrite(path, f), DamageTarget::Player(member) => member.rewrite(path, f), DamageTarget::Attacked(member) => member.rewrite(path, f), DamageTarget::Each(member) => member.rewrite(path, f), DamageTarget::Divided(member) => member.rewrite(path, f), } }
 rewrite! { EffectExileUntilUntil, |this, path, f| match this { EffectExileUntilUntil::LeavesBattlefield(member) => member.rewrite(path, f), EffectExileUntilUntil::BecomesMonarch(member) => member.rewrite(path, f), } }
 rewrite! { AbilityRemoval, |this, path, f| match this { AbilityRemoval::Listed(member) => member.rewrite(path, f), AbilityRemoval::Choice(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { EffectGainAbilitiesWhat, |this, path, f| match this { EffectGainAbilitiesWhat::ObjectRef(member) => member.rewrite(path, f), _ => Ok(()), } }
@@ -8848,13 +8848,6 @@ impl Visit for EffectConnive {
     }
 }
 
-impl Visit for DamageTargetAnyTarget {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if !walk.operands { return; }
-        if let Some(value) = self.selection_id.spelling() { at(path, "selectionId", |path| walk.scalar(path, value)); }
-    }
-}
-
 impl Visit for DamageTargetObject {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
@@ -14696,7 +14689,6 @@ impl Visit for DamageTarget {
         if walk.steps_only { return; }
         walk.node(path, AbilityNode::DamageTarget(self));
         match self {
-            Self::AnyTarget(_) => { at(path, "to", |path| walk.scalar(path, "any-target")); }
             Self::Object(_) => { at(path, "to", |path| walk.scalar(path, "object")); }
             Self::Player(_) => { at(path, "to", |path| walk.scalar(path, "player")); }
             Self::Attacked(_) => { at(path, "to", |path| walk.scalar(path, "attacked")); }
@@ -14704,7 +14696,6 @@ impl Visit for DamageTarget {
             Self::Divided(_) => { at(path, "to", |path| walk.scalar(path, "divided")); }
         }
         match self {
-            Self::AnyTarget(member) => member.visit(path, walk),
             Self::Object(member) => member.visit(path, walk),
             Self::Player(member) => member.visit(path, walk),
             Self::Attacked(member) => member.visit(path, walk),

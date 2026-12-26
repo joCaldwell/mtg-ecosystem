@@ -570,6 +570,15 @@ fn finish(txn: &mut RulesTxn, mut task: Task, choice: &Choice<'_>) -> Result<(),
     if vote.is_some() && matches!(choice.domain, ChoiceDomain::Objects { .. }) {
         answers = votes::leading(&answers);
     }
+    // CR 609.3: an impossible selection of one player skips its body only.
+    if matches!(choice.domain, ChoiceDomain::Players { minimum, maximum, .. }
+        if !choice.yes_or_no() && minimum == maximum && *minimum == Amount::fixed(1))
+        && answers
+            .iter()
+            .all(|answer| answer.picked == Picked::Nothing)
+    {
+        return txn.return_kernel(task.resume);
+    }
     // CR 609.3: a value nobody could name is read by nothing.
     if answers.is_empty() && matches!(choice.domain, ChoiceDomain::Value { .. }) {
         return txn.return_kernel(task.resume);

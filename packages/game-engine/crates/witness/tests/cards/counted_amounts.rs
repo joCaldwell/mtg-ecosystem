@@ -305,3 +305,40 @@ fn parties_and_counts_of_different_values() {
         ),
     ]);
 }
+
+/// CR 400.7d,j, 608.2h, 701.17. Resolve only the actual mill, keep
+/// the search private, and read the cast that produced the entrant.
+#[test]
+fn measured_descriptions() {
+    let reclaimer = record!("bb956492-e3ed-483a-9169-5b795a8e619e");
+    run_cases(&[
+        (
+            "short mill deals the total of the two cards",
+            &[record!("3494a575-f68e-4e78-9f6b-142cd8a0edea"), reclaimer],
+            "any; 0H Combustible Gearhulk; 0B Mountain*6; 0L Grizzly Bears; 0L Astelli Reclaimer",
+            "play 0 pay=1..=6 prio; choice; t p1; choice; opt n; settle",
+            "gy 0=2; life 1=33",
+        ),
+        (
+            "the searcher sees only affordable mana values",
+            &[record!("1caa7fa2-a881-4a65-a87e-12a974520c83")],
+            "any; 0H Grim Servant; 0B Swamp*4; 0L Sol Ring; 0L Grizzly Bears",
+            "play 0 pay=1..=4 prio; choice; chk offer_objs=5; recover; pickc 5; settle",
+            "zone 5=H0; zone 6=L0; life 0=37",
+        ),
+        (
+            "an entry trigger with no target within its cast X leaves no choice",
+            &[record!("b32649cb-bf5c-45fa-86f0-8bf4e8555f06")],
+            "any; 0H Dune Drifter; 0B Plains*2; 0B Swamp; 0G Grizzly Bears; libs Island*4",
+            "cast 0; x 1; pay 1,2,3; settle_stack; recover",
+            "zone 0=B; zone 4=G0",
+        ),
+        (
+            "the entry trigger uses mana spent on this permanent",
+            &[reclaimer],
+            "any; 0H Astelli Reclaimer; 0B Plains*5; 0G Sol Ring; 0G Grizzly Bears",
+            "cast 0; add_cost -; pay 1..=5; choice; chk no_offer=7; t 6; recover; settle",
+            "zone 6=B; zone 7=G0",
+        ),
+    ]);
+}

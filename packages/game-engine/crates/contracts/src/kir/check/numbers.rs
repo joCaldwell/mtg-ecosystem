@@ -87,6 +87,15 @@ impl Counting<'_, '_, '_> {
         }
         let step = matches!(self.read, Read::Step(_) | Read::Question(_));
         match (set, fact) {
+            // CR 608.2b,h: measure only public object targets that
+            // survived the single check at the start of resolution.
+            (SetExpr::Targets { slots }, OfThings::Total(_)) if step => {
+                self.open(slots.iter().all(|&slot| {
+                    self.walk
+                        .target(slot)
+                        .is_ok_and(|target| target.object_zones().is_some())
+                }))
+            }
             // CR 404.2: every graveyard is public.
             (
                 SetExpr::Matching {
@@ -171,6 +180,7 @@ impl Counting<'_, '_, '_> {
             }
             // The event object's or the paid object's facts are recorded.
             (OfThing::Stat(_), Ref::EventObject { .. }) => Ok(()),
+            (OfThing::Stat(_), Ref::AttachedTo) => self.open(step),
             (OfThing::Stat(_), Ref::Target { slot, .. }) => self.open(match self.read {
                 Read::Step(NumberUse::Magnitude | NumberUse::Signed) => {
                     walk.target_has_facts(*slot)

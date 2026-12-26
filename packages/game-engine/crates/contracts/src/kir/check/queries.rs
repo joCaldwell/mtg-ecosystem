@@ -70,44 +70,187 @@ pub(crate) fn reads_linked_cards(node: &Node) -> bool {
     walk.linked_cards || node.any_verb(&mut |verb| *verb == Verb::ReturnFromLinkedExile)
 }
 
-/// CR 608.2b: a missing object may suppress a whole instruction only if
-/// every action in it needs that object. Several operands can be jointly
-/// necessary (both fighters), even when only one of them is optional.
+/// CR 608.2b: what losing one announced pick does to this operand.
+/// A group can become empty. An independent sibling still resolves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    Required(TargetUse),
+    LegalMembers(u32),
+    Independent,
+}
+
+/// Whether the action can be applied once to all the surviving members.
+pub fn group_action(program: &SpellProgram, node: &Node) -> bool {
+    let node = match node.unnamed() {
+        Node::Seq(steps) => match Node::sole_target_reader(steps) {
+            Some(step) => step,
+            None => return false,
+        },
+        _ => node,
+    };
+    node.batches_targets()
+        && target_slots(node).into_iter().all(|slot| {
+            program.targets.get(slot as usize).is_some_and(|spec| {
+                shuffler(node) == Some(slot)
+                    || spec.route() == Some(TargetRoute::Object)
+                    || spec.route() == Some(TargetRoute::Entity)
+                        && matches!(node.verb(), Some(Verb::Damage { .. }))
+            })
+        })
+}
+
+fn shuffler(node: &Node) -> Option<u32> {
+    match node.verb()? {
+        Verb::Move { to, .. } => to.shuffles()?.target_slot(),
+        _ => None,
+    }
+}
+
 pub fn requires_target(node: &Node, target: TargetUse) -> bool {
+    matches!(target_need(node, target), Some(Need::Required(_)))
+}
+
+/// `None` means the action mixes uses for which no partial result is proved.
+pub fn target_need(node: &Node, target: TargetUse) -> Option<Need> {
+    use Need::*;
+    let env = scan_env();
+    let mut uses = Walk::scan(&env, None);
+    uses.node(node, false).ok()?;
+    if !uses.out.target_uses.contains(&target) {
+        return Some(Independent);
+    }
+    if target.member.is_none() && !uses.reads.contains(&target.reference()) {
+        return Some(LegalMembers(target.slot));
+    }
+    let required = Some(Required(target));
+    let subset = Some(LegalMembers(target.slot));
+    if shuffler(node) == Some(target.slot) {
+        return required;
+    }
+    if node.batches_targets() || node.acts_without_target(target) {
+        return subset;
+    }
+    let needs = |child: &Node| target_need(child, target);
+    let reads_player = |player: &PlayerExpr| {
+        target_uses(&Node::Do(Verb::shuffle(player.clone()))).contains(&target)
+    };
     match node.unnamed() {
-        Node::Do(_) => {
+        Node::Do(verb) => {
+            // CR 608.2b: without its sole actor the action cannot happen,
+            // even if a second operand also measures that player.
+            let actor = match verb {
+                Verb::Sacrifice { player, .. }
+                | Verb::GainLife { player, .. }
+                | Verb::LoseLife { player, .. }
+                | Verb::SetLife { player, .. }
+                | Verb::Draw { player, .. }
+                | Verb::Discard { player, .. }
+                | Verb::CreateTokens {
+                    controller: player, ..
+                } => Some(player),
+                _ => None,
+            };
+            if matches!(actor, Some(PlayerExpr::Is { who }) if *who == target.reference()) {
+                return required;
+            }
             let env = scan_env();
             let mut walk = Walk::scan(&env, None);
             walk.required_target = Some(target);
-            walk.node(node, false).is_ok() && walk.out.target_uses.contains(&target)
+            walk.node(node, false).ok()?;
+            walk.out
+                .target_uses
+                .contains(&target)
+                .then_some(Required(target))
         }
-        // CR 701.65a: a permission on what an earlier step moved needs what
-        // that step needs.
-        Node::Seq(steps) => steps.iter().enumerate().all(|(index, step)| {
-            requires_target(step, target)
-                || matches!(step.verb(), Some(Verb::Permit { permit, .. })
+        Node::Seq(steps) => {
+            let mut all = true;
+            for (index, step) in steps.iter().enumerate() {
+                // CR 701.65a: permission on the result of a missing move
+                // cannot outlive the move that grants it.
+                let dependent = matches!(step.verb(), Some(Verb::Permit { permit, .. })
                     if permit.cards.kept_id().and_then(|id| kept_step(&steps[..index], id))
-                        .is_some_and(|moved| requires_target(moved, target)))
-        }),
+                        .is_some_and(|moved| requires_target(moved, target)));
+                all &= dependent || needs(step)? == Required(target);
+            }
+            if all { required } else { Some(Independent) }
+        }
         Node::If {
+            condition,
             then,
-            otherwise: None,
-            ..
-        } => requires_target(then, target),
-        Node::Optional { node, .. } | Node::Attempt { node, .. } => requires_target(node, target),
-        // CR 701.23a: with no one to search, or no one's cards to search,
-        // nothing is found.
+            otherwise,
+        } => {
+            let env = scan_env();
+            let mut walk = Walk::scan(&env, None);
+            walk.condition(condition).ok()?;
+            if walk.out.target_uses.contains(&target) {
+                return required;
+            }
+            let a = needs(then)?;
+            let b = match otherwise {
+                Some(other) => needs(other)?,
+                None => Required(target),
+            };
+            if a == b { Some(a) } else { Some(Independent) }
+        }
+        Node::Optional { chooser, node, .. }
+        | Node::Attempt {
+            actor: chooser,
+            node,
+        } => {
+            if reads_player(chooser) {
+                required
+            } else {
+                needs(node)
+            }
+        }
         Node::Inspect {
             viewer,
             source: InspectSource::Search { of, .. },
             ..
-        } => [viewer, of].into_iter().any(|player| {
-            let player = player.clone();
-            target_uses(&Node::Do(Verb::shuffle(player))).contains(&target)
-        }),
-        // A payment, choice, alternative or iteration can have work of
-        // its own even if a contained action requires the missing target.
-        _ => false,
+        } if reads_player(viewer) || reads_player(of) => required,
+        Node::Choose {
+            domain:
+                ChoiceDomain::Instructions {
+                    options,
+                    may_be_impossible: false,
+                },
+            ..
+        } => {
+            let uses = options.iter().map(needs).collect::<Option<Vec<_>>>()?;
+            if uses.iter().all(|n| *n == Required(target)) {
+                required
+            } else {
+                Some(Independent)
+            }
+        }
+        Node::Choose { body, .. } | Node::ForEach { body, .. } => {
+            if target_uses(&node.bare()).contains(&target) {
+                if matches!(
+                    node.unnamed(),
+                    Node::ForEach {
+                        over: Domain::Objects {
+                            set: SetExpr::Targets { .. }
+                        },
+                        ..
+                    }
+                ) {
+                    return subset;
+                }
+                return required;
+            }
+            needs(body)?;
+            Some(Independent)
+        }
+        // CR 118.12a: an absent payer cannot pay. The unpaid branch
+        // still runs, and its own operands are checked when reached.
+        Node::Pay(pay) => {
+            let other = Pay {
+                who: PlayerExpr::you(Context::Spell),
+                ..pay.clone()
+            };
+            (!target_uses(&Node::Pay(other)).contains(&target)).then_some(Independent)
+        }
+        _ => None,
     }
 }
 
@@ -118,17 +261,11 @@ pub(crate) fn reads_recipient(amount: &Amount) -> bool {
     walk.amount(amount).is_ok() && walk.reads.contains(&Ref::Recipient)
 }
 
-/// CR 608.2b: a batch condition must not depend on an absent target.
-pub(crate) fn target_free_condition(condition: &Cond) -> bool {
-    let env = scan_env();
-    let mut walk = Walk::scan(&env, None);
-    walk.condition(condition).is_ok() && walk.out.target_slots.is_empty()
-}
-
 impl Walk<'_, '_> {
     /// Whether all the scan met is its controller, its event and the game.
     pub(super) fn source_free(&self) -> bool {
         !self.reads_links
+            && self.out.target_uses.is_empty()
             && self.reads.iter().all(|reference| {
                 matches!(
                     reference,

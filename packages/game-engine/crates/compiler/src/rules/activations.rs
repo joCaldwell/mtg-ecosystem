@@ -46,9 +46,8 @@ pub(crate) fn adds_mana(ability: &ast::Ability) -> Result<bool, Failure> {
             N::GainedAbility(_) | N::TriggeredAbility(_) | N::RiderEntry(_) => {
                 separate_bodies.push(path.to_string());
             }
-            N::Object(ast::ObjectRef::Target(_))
+            N::Object(ast::ObjectRef::Target(_) | ast::ObjectRef::AnyTarget(_))
             | N::Player(ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_))
-            | N::DamageTarget(ast::DamageTarget::AnyTarget(_))
             | N::Effect(E::DeclareTarget(_)) => targets = true,
             N::Effect(E::AddMana(added)) => {
                 adds = true;

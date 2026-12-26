@@ -2,14 +2,8 @@
 use super::*;
 use crate::compose::links;
 
-/// CR 111.1-111.4, 111.10, 608.2f, 608.2h: the resolving controller, or the
-/// players the step names, create tokens of one exact recipe: a
-/// predefined artifact (Treasure, Gold, Food, Clue) or a creature token with
-/// printed characteristics, entering tapped if printed. The number, and a
-/// recipe's computed power and toughness, are fixed, the announced X, the
-/// sentence's bound X or another shared amount, read once when the step is
-/// performed (CR 608.2h). Copies lower in [`copy_of`].
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+/// CR 111.2, 608.2d, 707.2: bind the creator independently of the
+/// recipe or copiable values. Entry modifiers belong to the creation.
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     who: Option<&ast::PlayerRef>,
@@ -17,30 +11,82 @@ pub(super) fn lower(
     token: &ast::TokenSpec,
     for_each: Option<&ast::ObjectFilter>,
 ) -> Result<Instruction, Failure> {
-    if let ast::TokenSpec::CopyOf(copy) = token {
-        return copy_of(cx, who, count, for_each, copy);
-    }
     let count = amount(cx, count, for_each)?;
-    let (token, tapped, attacking) = recipe(cx, token)?;
-    let create = |controller| Verb::CreateTokens {
-        controller,
-        parts: vec![kir::TokenPart { count, token }],
+    let create =
+        |cx: &mut StepCx<'_>, token, tapped, attacking, counters| -> Result<Instruction, Failure> {
+            let make = |controller| Verb::CreateTokens {
+                controller,
+                parts: vec![kir::TokenPart { count, token }],
+                tapped,
+                attacking,
+                counters,
+                attached: None,
+            };
+            let node = match who {
+                None => kir::Node::Do(make(PlayerExpr::you(cx.context))),
+                Some(actor) if links::owner_is_read(actor) => links::owner_acts(cx.vars, make),
+                Some(actor) => cx.acting(actor, None, |_, controller| {
+                    Ok(kir::Node::Do(make(controller)))
+                })?,
+            };
+            Ok(cx.act_node(node))
+        };
+    let ast::TokenSpec::CopyOf(copy) = token else {
+        let (token, tapped, attacking) = recipe(cx, token)?;
+        return create(cx, token, tapped, attacking, vec![]);
+    };
+    let ast::TokenSpecCopyOf {
+        copy_of,
+        copy_exceptions,
+        entry_exceptions,
         tapped,
         attacking,
-        counters: vec![],
-        attached: None,
+        attacking_defender,
+        or_planeswalker_they_control,
+        blocking,
+    } = copy.as_ref();
+    let attacking = entry_attack(
+        cx,
+        *attacking,
+        attacking_defender.as_deref(),
+        or_planeswalker_they_control.is_some(),
+        blocking.is_some(),
+    )?;
+    let exceptions = copy_changes(copy_exceptions.iter().flatten(), &|code| {
+        operand("token", format!("copy_of:except:{code}"))
+    })?;
+    let counters = (entry_exceptions.iter().flatten())
+        .map(|item| copy_entry_counter(item, &mut |count| amount(cx, count, None)))
+        .collect::<Result<_, _>>()?;
+    let copy = |cx: &mut StepCx<'_>, original| {
+        create(
+            cx,
+            kir::TokenSpec::Copy {
+                original,
+                exceptions,
+            },
+            *tapped == Some(true),
+            attacking,
+            counters,
+        )
     };
-    let controller = match who {
-        None | Some(ast::PlayerRef::You(_)) => PlayerExpr::you(cx.context),
-        Some(who) if links::owner_is_read(who) => {
-            return Ok(Instruction::Kernel {
-                node: links::owner_acts(cx.vars, create),
-                source_block: cx.source_block,
-            });
-        }
-        Some(who) => cx.doer(who)?,
-    };
-    Ok(cx.act(create(controller)))
+    // CR 607.2a, 607.3: "the exiled card" reads each linked card.
+    if let Some(cards) = links::cards(copy_of) {
+        let set = named::linked(cx, cards)?;
+        let member = cx.vars.bind();
+        let Instruction::Kernel { node, .. } = copy(cx, Ref::BoundVar { id: member.id() })?;
+        return Ok(cx.act_node(kir::Node::ForEach {
+            var: member.id(),
+            over: kir::Domain::Objects { set },
+            body: Box::new(node),
+        }));
+    }
+    if matches!(copy_of.as_ref(), ast::ObjectRef::Filter(_))
+        && !matches!(who, None | Some(ast::PlayerRef::You(_)))
+    {
+        return Err(operand("token", "original chooser"));
+    }
+    copying(cx, copy_of, "token", copy)
 }
 
 /// CR 111.10j-r, 303.4i: "create a [name] Role token attached to [creature]".
@@ -67,98 +113,6 @@ pub(super) fn role(cx: &mut StepCx<'_>, e: &ast::EffectCreateRole) -> Result<Ins
     }))
 }
 
-/// CR 111.1, 707.2, 608.2b: "you create a token that's a copy of target
-/// [permanent]", "of this [permanent]", "of that card" or "of enchanted
-/// creature": an object ([`copied_object`]) whose copiable values the engine
-/// reads as the step is performed (CR
-/// 707.2-707.3, 707.8a, 708.2), with the printed exceptions (CR 707.9,
-/// [`copy_changes`]). Entering tapped or attacking is the token's
-/// entry, not a copied value (CR 707.2, 508.4, 614.1c). Copies of any other
-/// object reject by name.
-fn copy_of(
-    cx: &mut StepCx<'_>,
-    who: Option<&ast::PlayerRef>,
-    count: &ast::Amount,
-    for_each: Option<&ast::ObjectFilter>,
-    copy: &ast::TokenSpecCopyOf,
-) -> Result<Instruction, Failure> {
-    let ast::TokenSpecCopyOf {
-        copy_of,
-        copy_exceptions,
-        entry_exceptions,
-        tapped,
-        attacking,
-        attacking_defender,
-        or_planeswalker_they_control,
-        blocking,
-    } = copy;
-    let attacking = entry_attack(
-        cx,
-        *attacking,
-        attacking_defender.as_deref(),
-        or_planeswalker_they_control.is_some(),
-        blocking.is_some(),
-    )?;
-    if !matches!(who, None | Some(ast::PlayerRef::You(_))) || for_each.is_some() {
-        return Err(operand("token", "copy_of:creator"));
-    }
-    let exceptions = copy_changes(copy_exceptions.iter().flatten(), &|code| {
-        operand("token", format!("copy_of:except:{code}"))
-    })?;
-    let counters = (entry_exceptions.iter().flatten())
-        .map(|item| copy_entry_counter(item, &mut |count| amount(cx, count, None)))
-        .collect::<Result<_, _>>()?;
-    let count = amount(cx, count, None)?;
-    let you = PlayerExpr::you(cx.context);
-    let create = |original| Verb::CreateTokens {
-        controller: you.clone(),
-        parts: vec![kir::TokenPart {
-            count,
-            token: kir::TokenSpec::Copy {
-                original,
-                exceptions,
-            },
-        }],
-        tapped: *tapped == Some(true),
-        attacking,
-        counters,
-        attached: None,
-    };
-    // CR 607.2a, 607.3: "the exiled card" is each card exiled with this, "a
-    // card exiled with this" one that you choose.
-    if let Some(cards) = links::cards(copy_of) {
-        let set = named::linked(cx, cards)?;
-        let member = cx.vars.bind();
-        return Ok(cx.act_node(kir::Node::ForEach {
-            var: member.id(),
-            over: kir::Domain::Objects { set },
-            body: Box::new(kir::Node::Do(create(Ref::BoundVar { id: member.id() }))),
-        }));
-    }
-    if let ast::ObjectRef::Filter(chosen) = &**copy_of
-        && crate::operands::fixed_count(&chosen.count) == Some(1)
-        && let Some(cards) = links::matching(&chosen.filter)
-    {
-        let set = named::linked(cx, cards)?;
-        let picked = cx.vars.bind();
-        return Ok(cx.act_node(kir::Node::Choose {
-            var: picked.id(),
-            chooser: kir::ChoiceBy::decision(you.clone()),
-            domain: kir::ChoiceDomain::Objects {
-                set,
-                minimum: Amount::fixed(1),
-                maximum: Amount::fixed(1),
-                together: None,
-            },
-            body: Box::new(kir::Node::Do(create(Ref::BoundVar { id: picked.id() }))),
-            keep: None,
-        }));
-    }
-    copying(cx, copy_of, "token", |cx, original| {
-        Ok(cx.act(create(original)))
-    })
-}
-
 /// CR 608.2d, 707.2: the copying of `what`: a permanent the text only
 /// describes is one its controller chooses as they do it.
 pub(super) fn copying(
@@ -179,8 +133,11 @@ pub(super) fn copying(
     ) else {
         return Err(operand(verb, "copy_of:original"));
     };
-    let set = choose_object::public_pool(cx, &chosen.filter)?
-        .ok_or_else(|| operand(verb, "copy_of:original"))?;
+    let set = match links::matching(&chosen.filter) {
+        Some(cards) if verb == "token" => named::linked(cx, cards)?,
+        _ => choose_object::public_pool(cx, &chosen.filter)?
+            .ok_or_else(|| operand(verb, "copy_of:original"))?,
+    };
     let picked = cx.vars.bind();
     let id = picked.id();
     let Instruction::Kernel { node, .. } = copy(cx, Ref::BoundVar { id })?;
@@ -211,10 +168,13 @@ pub(super) fn copied_object(
     verb: &str,
 ) -> Result<kir::Ref, Failure> {
     if let ast::ObjectRef::Target(_) = what {
-        let (printed, ..) = crate::operands::target_occurrence(what)?;
+        let ast::ObjectRef::Target(t) = what else {
+            unreachable!()
+        };
+        let printed = &t.filter;
         let zone = crate::operands::target_zone(printed).map(|zone| zone.zone);
         let slot = if zone == Some(ast::Zone::Graveyard) {
-            super::targets::graveyard_target(cx, what, false)?
+            super::targets::card_slot(cx, what, Cards::Graveyard, false, None)?
         } else {
             printed_target(cx, what, TargetRequirement::Permanent)?
         };

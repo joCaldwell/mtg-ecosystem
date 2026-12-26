@@ -48,6 +48,27 @@ pub(super) fn lower(
             .ok_or_else(|| step("return-to-hand", "mover_selection"));
     }
     let to = to.as_str();
+    // CR 400.3: "their" is the owner of the named graveyard.
+    // "Your" from exile needs an independent ownership restriction.
+    if from.is_none()
+        && let ast::ObjectRef::Target(t) = what.as_ref()
+        && let Some(zone) = printed_target_zone(what)
+        && (to == "their"
+            && zone.zone == ast::Zone::Graveyard
+            && matches!(
+                zone.owner.as_deref(),
+                Some(ast::ZoneRefOwner::AnOpponent | ast::ZoneRefOwner::PlayerRef(_))
+            )
+            || to == "your"
+                && zone.zone == ast::Zone::Exile
+                && t.filter.own == Some(ast::ObjectFilterOwn::You))
+    {
+        let slot = card_slot(cx, what, Cards::Public, true, None)?;
+        return Ok(cx.act(Verb::Move {
+            what: announced_set(cx, slot),
+            to: Destination::OwnerHand,
+        }));
+    }
     if to == "owner"
         && from.is_none()
         && let Some(moved) = selection::earlier_cards(cx, what, |_, _| Ok(Destination::OwnerHand))?
@@ -120,7 +141,7 @@ pub(super) fn lower(
             {
                 printed_target(cx, what, TargetRequirement::Permanent)?
             }
-            _ => graveyard_target(cx, what, true)?,
+            _ => card_slot(cx, what, Cards::YourGraveyard, false, None)?,
         };
         return Ok(Instruction::move_target(
             slot,

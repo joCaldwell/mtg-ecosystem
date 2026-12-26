@@ -164,10 +164,13 @@ fn move_members(
             _ => Resolved::Absent(AbsentReason::NoEventMember),
         });
     }
-    if let Some(spell) = stack_spell_target(txn, txn.kernel_root()?, what)? {
-        return Ok(Resolved::Present(vec![spell.source_id()?]));
-    }
     let origin = txn.move_origin(task, what)?;
+    if let MoveOrigin::Spell(spell) = origin {
+        return Ok(match spell {
+            Some(id) => Resolved::Present(vec![id]),
+            None => Resolved::Absent(AbsentReason::IllegalTarget),
+        });
+    }
     let objects = match what {
         // CR 608.2c-d: the objects an enclosing choice named; one that
         // changed zones since is a new object and is not moved (CR 400.7).

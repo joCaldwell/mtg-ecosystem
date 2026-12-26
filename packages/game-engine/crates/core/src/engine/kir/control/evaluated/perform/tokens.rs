@@ -2,7 +2,7 @@
 
 use mtg_contracts::{
     CardFace, CardKind,
-    kir::{self, Amount, Evaluated, Node, Resolved, SetExpr, Verb},
+    kir::{self, Amount, Evaluated, Node, Resolved, SetExpr},
 };
 
 use super::super::super::Task;
@@ -74,8 +74,10 @@ pub(in crate::engine::kir::control::evaluated) fn token_creations(
             if count <= Quantity::zero() {
                 continue;
             }
-            let Some(spec) = token_spec(txn, reader, &part.token)? else {
-                return Ok(false);
+            let spec = match token_spec(txn, reader, &part.token)? {
+                Resolved::Absent(_) => return Ok(false),
+                Resolved::Present(None) => continue,
+                Resolved::Present(Some(spec)) => spec,
             };
             recipes.push((count.to_u32().unwrap_or(u32::MAX), spec));
         }
@@ -139,24 +141,8 @@ fn validate_token_group(
     };
     let (_, operands) = verb.row().evaluated.ok_or("missing creation operands")?;
     let frame = txn.kernel_root()?;
-    let payer = txn.entry(frame.stack_id)?.controller;
     let wave = token_creations(txn, task, operands)?.ok_or("absent creation operands")?;
-    // CR 119.4, 614.12a: only a copy's entry payment can precede the group.
-    let group = if let EventGroup::Ordered { children } = group {
-        let (last, payments) = children.split_last().ok_or("empty copy payment")?;
-        let copy = matches!(verb, Verb::CreateTokens { parts, .. } if kir::TokenPart::sole_copy(parts).is_some());
-        let paid = |g: &EventGroup| {
-            matches!(g, EventGroup::Occurrence {
-            proposed: ProposedEvent::LoseLife { player, .. }
-        } if *player == payer)
-        };
-        if !copy || payments.is_empty() || !payments.iter().all(paid) {
-            return Err("invalid token entry payment".into());
-        }
-        last
-    } else {
-        group
-    };
+    let group = txn.token_payments.creation(group)?;
     if *cause != txn.instruction_cause(frame, block)?
         || !matches!(group, EventGroup::Simultaneous { occurrences } if *occurrences == wave.events)
     {
@@ -169,10 +155,9 @@ fn token_spec(
     txn: &RulesTxn,
     task: &Task,
     token: &kir::TokenSpec,
-) -> Result<Option<TokenCreationSpec>, String> {
-    // CR 111.1, 707.2: a copy reads its original as the step is performed
-    // (`RulesTxn::copied_original`). The checker admits a copy for its one
-    // controller only.
+) -> Result<Resolved<Option<TokenCreationSpec>>, String> {
+    // CR 707.2: a missing original supplies no value. CR 111.5: a
+    // present instant or sorcery supplies an actual creation of zero.
     let spec = match token {
         kir::TokenSpec::Copy {
             original,
@@ -180,14 +165,14 @@ fn token_spec(
         } => {
             let original = txn.copied_original(txn.kernel_root()?, Some(task), original)?;
             let Some(original) = original else {
-                return Ok(None);
+                return Ok(Resolved::Absent(kir::AbsentReason::NotPerformed));
             };
             // CR 111.5: no token is a copy of an instant or sorcery card.
             let view = txn.token_copy_view(original)?;
             let face = (view.definition.face(view.face)).ok_or("card has no selected face")?;
             let kinds = [CardKind::Instant, CardKind::Sorcery];
             if (kinds.iter()).any(|kind| face.characteristics.has_type(*kind)) {
-                return Ok(None);
+                return Ok(Resolved::Present(None));
             }
             TokenCreationSpec::Copy {
                 original,
@@ -216,7 +201,7 @@ fn token_spec(
             token: Box::new(recipe.clone()),
         },
     };
-    Ok(Some(spec))
+    Ok(Resolved::Present(Some(spec)))
 }
 
 pub(in crate::engine::kir::control::evaluated) fn perform_tokens(

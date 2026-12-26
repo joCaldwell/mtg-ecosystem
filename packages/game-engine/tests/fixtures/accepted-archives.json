@@ -1,28 +1,28 @@
 [
   {
     "cut": "r7",
-    "manifest_file": "archive-manifest-r7-candidate-fb88d4b58cde68dbff71b2423ff71b5234b7eb82a90feca7ffde2bb46140c713.json",
-    "manifest_sha256": "fb88d4b58cde68dbff71b2423ff71b5234b7eb82a90feca7ffde2bb46140c713",
-    "file_sha256": "6dd4a13334cb760a82f1525e26da017d7c50ea7d0c1cf441ff7d2d530f12eb28",
-    "parser_revision": "73330e36aec79bdfa30374e0b0e143763c86fc27",
-    "parser_source_sha256": "0ec2176bb788d219ebb1922f76d524c539f399a741bfe8d242d3e4de154e6985",
+    "manifest_file": "archive-manifest-r7-candidate-a13a1005cbf687a65728a9553984e069d8c23e02f86315a07ca66ef9864f68e1.json",
+    "manifest_sha256": "a13a1005cbf687a65728a9553984e069d8c23e02f86315a07ca66ef9864f68e1",
+    "file_sha256": "95fc050ac2c323754fcd303ecae0880fdb2099e1d88592c7baab055fe8cc2541",
+    "parser_revision": "13b1962031cd0ea76323d29e0462576449309cb1",
+    "parser_source_sha256": "ae024c15ffe86c6479bd9b484cb1c72b124aaa4d28e3e90877e9334264f48f71",
     "corpus_sha256": "6d478a565f622ff23d8373e31914fe5bcc141b521d5a2f4d23fcdfee90aa20f4",
     "r6": {
-      "file_bytes": 436347018,
+      "file_bytes": 436454328,
       "max_line_bytes": 96190,
       "input_records": 39412,
       "canonical_records_sha256": "b1782c85d8e00f4ca518671fc6767d5618db6f3e8468dfbf9bae37ea7cb7f1c3",
       "printed_schema_sha256": "372726596d541248b2b2caf0bfe2797b8b98ab19d513ec4a251044e0585dcf35",
       "printed_vocabulary_sha256": "9cb5c98e08b292d267afa16e657a2f5f58aa4ca9af7ff31d05c31ab78b379d3e",
-      "printed_generator_sha256": "8a5a04a09fd0e19eb645b66d34c649965425b27623aee11c199182b71a2bf2a5",
-      "printed_records_sha256": "acf5e9c88913df4bacec12469f904fff79351cfbf6e9da0beac88d9930e061fc",
+      "printed_generator_sha256": "841c7812820c7b052473a5fff6abf8a3215777f609688573f6f9cc269c765f1a",
+      "printed_records_sha256": "77d43219d095f5a8521994bdde4b001fed52f443829031b16a404ac5975bd8dd",
       "name_catalog_sha256": "0230b777080c7f7b07ce063bd939888cf54e8782b76972540d1e51e0a70cd173",
       "name_catalog_names": 40753
     },
     "baseline": {
       "cut": "r7",
-      "manifestSha256": "4efda0e4f75ebd3403390446fa4aa1701f1a1a8bd34e94373824068b49f1a9c6",
-      "fileSha256": "a26ebdb8167e945fecb51a35eb027109fe753d2a14241daf76c0b1263bbb1fa9"
+      "manifestSha256": "fb88d4b58cde68dbff71b2423ff71b5234b7eb82a90feca7ffde2bb46140c713",
+      "fileSha256": "6dd4a13334cb760a82f1525e26da017d7c50ea7d0c1cf441ff7d2d530f12eb28"
     }
   }
 ]

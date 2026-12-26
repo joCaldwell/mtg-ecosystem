@@ -72,7 +72,12 @@ pub(in super::super) fn per_player(
     let entry = reanimation(step);
     let member = cx.vars.bind_named(path);
     let outer = cx.pick_player.replace(member.id());
+    let group = cx.group.replace((
+        selection.clone(),
+        TargetNumber::one_for_each(players.clone()),
+    ));
     let leaf = lower_step(cx, entry.as_deref().unwrap_or(step));
+    cx.group = group;
     cx.pick_player = outer;
     drop(member);
     let leaf = leaf?;
@@ -88,7 +93,7 @@ pub(in super::super) fn per_player(
     if !picked {
         return Err(operand("target_count", "per_player:pick_unbound"));
     }
-    slot.number = TargetNumber::one_for_each(players.clone());
+
     Ok(Some(instruction))
 }
 
@@ -132,7 +137,7 @@ fn chosen_entry(
         },
         |what| kir::Node::Do(Verb::Move { what, to }),
     );
-    if !cx.program.whole_target_set(&node) {
+    if !kir::group_action(cx.program, &node) {
         return Err(operand("target_count", "per_player:offer"));
     }
     Ok(Instruction::Kernel {

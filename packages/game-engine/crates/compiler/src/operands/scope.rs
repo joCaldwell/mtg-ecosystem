@@ -35,6 +35,7 @@ pub(crate) struct EventRoles {
     /// CR 607.2d: the answer whose color the event's mana has.
     chosen_mana: Option<Ref>,
     amount: Option<kir::EventAmountRole>,
+    subject: Option<kir::EventObjectRole>,
 }
 
 impl EventRoles {
@@ -65,7 +66,30 @@ impl EventRoles {
                 }
             }
         }
+        // An implicit comparison needs one subject, the same role on
+        // every alternative. Other roles, such as a damage source, are
+        // evidence for explicit references only.
+        let subject = |leaf: &kir::EventPattern| {
+            use kir::EventObjectRole as Role;
+            let mut roles = [
+                Role::Entered,
+                Role::Died,
+                Role::Sacrificed,
+                Role::Attacked,
+                Role::DealtDamage,
+                Role::CastSpell,
+            ]
+            .into_iter()
+            .filter(|&role| leaf.supplies_object(role));
+            roles.next().filter(|_| roles.next().is_none())
+        };
+        let first = pattern.alternatives().next().and_then(subject);
         Self {
+            subject: first.filter(|&role| {
+                pattern
+                    .alternatives()
+                    .all(|leaf| subject(leaf) == Some(role))
+            }),
             players,
             objects,
             battlefield_objects,
@@ -97,17 +121,7 @@ impl EventRoles {
 
     /// The one object the event is about, for "with lesser power".
     pub(crate) fn subject(self) -> Option<kir::EventObjectRole> {
-        use kir::EventObjectRole as Role;
-        [
-            Role::Entered,
-            Role::Died,
-            Role::Sacrificed,
-            Role::Attacked,
-            Role::DealtDamage,
-            Role::CastSpell,
-        ]
-        .into_iter()
-        .find(|&role| self.supplies_object(role))
+        self.subject
     }
 
     pub(crate) fn supplies_members(self, role: kir::EventObjectRole) -> bool {

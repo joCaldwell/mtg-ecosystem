@@ -4,7 +4,7 @@
 //! chooses picks one of the two, and the rest of the block reads that pile and
 //! the other one as a choice of objects and its rest.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::choose_object::decide;
+
 use super::*;
 use kir::{ChoiceBy, ChoiceDomain, Node};
 
@@ -60,9 +60,9 @@ pub(super) fn lower<'a>(
         .or_else(|| steps.iter().find_map(pile_chooser))
         .or_else(|| (sentences.clone().flat_map(|next| &next.steps)).find_map(pile_chooser));
     let chooser = chooser.ok_or_else(|| reject("chooser"))?;
-    let node = named_by(cx, &split.who, |cx, separator| {
+    let node = cx.acting(&split.who, None, |cx, separator| {
         let first = cx.vars.bind();
-        let body = named_by(cx, chooser, |cx, player| {
+        let body = cx.acting(chooser, None, |cx, player| {
             let pile = cx.vars.bind();
             let scope = crate::operands::open_choice(
                 pile.id(),
@@ -120,19 +120,6 @@ fn pile_chooser(effect: &ast::Effect) -> Option<&ast::PlayerRef> {
         }
     });
     chooser
-}
-
-/// `body` for the one player `who` names, chosen first when it is an opponent.
-fn named_by(
-    cx: &mut StepCx<'_>,
-    who: &ast::PlayerRef,
-    body: impl FnOnce(&mut StepCx<'_>, PlayerExpr) -> Result<Node, Failure>,
-) -> Result<Node, Failure> {
-    if matches!(who, ast::PlayerRef::AnOpponent(_)) {
-        return decide(cx, who, None, body);
-    }
-    let player = cx.doer(who)?;
-    body(cx, player)
 }
 
 /// The set to separate: the cards just revealed, or the permanents or

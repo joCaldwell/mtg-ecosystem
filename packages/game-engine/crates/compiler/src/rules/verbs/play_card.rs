@@ -126,7 +126,7 @@ pub(in crate::rules) fn offered_target(
     let owner = crate::references::possessive(owner)
         .map(|owner| referent::answer(cx, &owner))
         .transpose()?;
-    let slot = owned_graveyard_target(cx, printed, false, owner)?;
+    let slot = card_slot(cx, printed, Cards::Graveyard, false, owner)?;
     Ok(SetExpr::One {
         object: Ref::Target { slot, member: None },
     })

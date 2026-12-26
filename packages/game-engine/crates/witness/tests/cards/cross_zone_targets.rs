@@ -124,3 +124,38 @@ fn cross_zone_spell_or_permanent_targets_and_color_changes() {
         ),
     ]);
 }
+
+/// CR 406.3a, 608.2b, 702.62b. Check suspended status and the
+/// identity of the card in exile again at resolution.
+#[test]
+fn surviving_target_zones() {
+    run_cases(&[
+        (
+            "the card is no longer suspended after the first removal",
+            &[
+                record!("b86b1878-65a9-48df-9727-1e80683d7e86"),
+                record!("9cdc9f99-c6fa-40cd-90b0-e47d43a8cc3c"),
+            ],
+            "any; 0H Search for Tomorrow; 0H Fury Charm*2; 0B Mountain*4; 0B Forest; libs Island*5",
+            "req; exile_hand 0; pay 7; cast 1; t 0; pay 3,4; cast 2; t 0; pay 5,6; choice; chk ctr 0:time=0; recover; flag decline; settle",
+            "zone 0=E; zone 1=G0; zone 2=G0",
+        ),
+        (
+            "one choice covers both a suspended card and a nonland permanent",
+            &[
+                record!("9cdc9f99-c6fa-40cd-90b0-e47d43a8cc3c"),
+                record!("048f4bb9-c5da-42d4-9af0-bd8754afce1a"),
+            ],
+            "any; 0H Search for Tomorrow; 0H Venser's Diffusion; 0B Island*3; 0B Forest; 1B Grizzly Bears; libs Island*4",
+            "req; exile_hand 0; pay 5; cast 1; chk offer_objs=6,0; t 0; pay 2,3,4; recover; settle",
+            "zone 0=H0; zone 6=B",
+        ),
+        (
+            "only a face-up card in exile goes to its owner's graveyard",
+            &[record!("2903bd66-6948-445b-a18a-12e2ce1a86c3")],
+            "any; 0H Pull from Eternity; 0B Plains; 1E Grizzly Bears; 1G Llanowar Elves; libs Forest*4",
+            "cast 0; chk offer_objs=2; t 2; pay 1; settle; recover",
+            "zone 2=G1",
+        ),
+    ]);
+}

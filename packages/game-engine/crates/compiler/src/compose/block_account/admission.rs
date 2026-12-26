@@ -65,7 +65,9 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
         // CR 615.5: only a prevention's follow-up reads what it prevented.
         N::Amount(ast::Amount::PreventionEventQuantity(_))
             if path.contains("/prevention/after/") => {}
-        N::Amount(amount) if !admitted_amount(amount) => return Err(tag("amount")),
+        N::Amount(ast::Amount::PreventionEventQuantity(_)) => return Err(tag("amount")),
+        // The consuming operand lowers the entire expression, including
+        // each child, or refuses it. An amount alone admits no instruction.
         N::Duration(duration) if !admitted_duration(duration) => {
             return Err(tag("duration"));
         }
@@ -257,52 +259,6 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::Variant37(_)
         ),
     }
-}
-
-fn admitted_amount(amount: &ast::Amount) -> bool {
-    use ast::Amount as A;
-    matches!(
-        amount,
-        A::Attribute(_)
-            | A::AttributeExtremum(_)
-            | A::AttributeSum(_)
-            | A::Chosen(_)
-            | A::ChosenNumber(_)
-            | A::CommanderColorIdentityCount(_)
-            | A::Count(_)
-            | A::CounterCount(_)
-            | A::Devotion(_)
-            | A::DiceResult(_)
-            | A::DistinctCount(_)
-            | A::Fixed(_)
-            | A::GreaterOf(_)
-            | A::Half(_)
-            | A::Happened(_)
-            | A::Third(_)
-            | A::LifeTotalExtremum(_)
-            | A::KickerCount(_)
-            | A::LifeTotal(_)
-            | A::ManaSpent(_)
-            | A::ManaSymbols(_)
-            | A::Minus(_)
-            | A::MutationCount(_)
-            | A::OpponentCount(_)
-            | A::PartySize(_)
-            | A::PerPlayerExtremum(_)
-            | A::PlayerCount(_)
-            | A::Plus(_)
-            | A::Product(_)
-            | A::ReplacementEventQuantity(_)
-            | A::Speed(_)
-            | A::UnlockedDoorCount(_)
-            | A::StartingLifeTotal(_)
-            | A::ThatMuch(_)
-            | A::Twice(_)
-            | A::Variant(_)
-            | A::VoteCount(_)
-            | A::X(_)
-            | A::TargetCount(_)
-    )
 }
 
 fn admitted_duration(duration: &ast::Duration) -> bool {

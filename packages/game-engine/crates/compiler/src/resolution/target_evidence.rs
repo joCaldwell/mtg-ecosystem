@@ -391,6 +391,7 @@ pub(super) fn verify(
                         ast::PlayerRef::ThatPlayer(_)
                             | ast::PlayerRef::They(_)
                             | ast::PlayerRef::ChosenPlayer(_)
+                            | ast::PlayerRef::ThePlayer(_)
                     )
             )
         ) && !player

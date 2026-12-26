@@ -35,17 +35,14 @@ pub(super) fn announce<'a>(
             if count.per_payment().is_none_or(|count| count.base == 0) {
                 return Err(reject());
             }
-            let ast::ObjectRef::AnyTarget(target) = &**object else {
-                return Err(reject());
-            };
-            let selection = target.selection_id.as_deref().unwrap_or("");
-            crate::operands::bind_target_group(
-                cx.program,
-                cx.slots,
-                selection,
-                kir::TargetKind::any_target(),
-                &TargetNumber::computed(count, false),
-            )?;
+            let occurrence = crate::operands::target_occurrence(object)?;
+            let things = targets::aimed_at(cx, object, None)?;
+            let previous = cx
+                .group
+                .replace((occurrence.id.into(), TargetNumber::computed(count, false)));
+            let bound = targets::bind(cx, object, things, None);
+            cx.group = previous;
+            bound?;
         }
         ObjectRef(object) if matches!(**object, ast::ObjectRef::Target(_)) => {
             zoned_target(cx, object, TargetRequirement::Permanent)?;

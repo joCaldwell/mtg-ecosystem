@@ -9,6 +9,52 @@ impl<'a> StepCx<'a> {
             .ok_or_else(|| operand("player", variant(who)))
     }
 
+    /// CR 608.2d: bind an indefinite actor at the point their action is reached.
+    /// An explicit "choose an opponent" keeps the binding through its block.
+    pub(super) fn acting(
+        &mut self,
+        who: &ast::PlayerRef,
+        block: Option<&str>,
+        body: impl FnOnce(&mut Self, PlayerExpr) -> Result<kir::Node, Failure>,
+    ) -> Result<kir::Node, Failure> {
+        use crate::operands::Who;
+        let (chooser, players) = match who {
+            ast::PlayerRef::PlayerOfChoice(choice) => {
+                let Who::One(chooser) =
+                    crate::operands::players(&choice.chooser, &mut self.at(None))?
+                else {
+                    return Err(operand("player", "chooser"));
+                };
+                (chooser, PlayerExpr::EachPlayer)
+            }
+            _ => match crate::operands::players(who, &mut self.at(None))? {
+                Who::One(player) | Who::Each(player) => return body(self, player),
+                Who::Some(players) => (PlayerExpr::you(self.context), players),
+            },
+        };
+        let chosen = self.vars.bind();
+        let var = chosen.id();
+        let named = PlayerExpr::Is {
+            who: Ref::BoundVar { id: var },
+        };
+        let node = kir::Node::Choose {
+            var,
+            chooser: kir::ChoiceBy::decision(chooser),
+            domain: kir::ChoiceDomain::Players {
+                players,
+                minimum: Amount::fixed(1),
+                maximum: Amount::fixed(1),
+            },
+            body: Box::new(body(self, named)?),
+            keep: None,
+        };
+        if let Some(path) = block {
+            chosen.name_opponent(path);
+            chosen.hold();
+        }
+        Ok(node)
+    }
+
     /// CR 608.2c, 608.2h: the player a result or a member of the instruction
     /// around it is, before the words are read.
     pub(super) fn known_player(
@@ -63,45 +109,40 @@ impl<'a> StepCx<'a> {
                 Ref::Target { slot, member: None } => Ok(PlayerExpr::target_or_controller(slot)),
                 _ => Err(operand("player", "CR 115.4:target")),
             },
-            P::TargetPlayer(target) => {
-                let target = target.as_ref();
-                self.target_players(
-                    (&target.count, target.up_to.is_some()),
-                    (target.random, &target.selection_id),
-                    PlayerExpr::EachPlayer,
-                )
-            }
-            P::TargetOpponent(target) => {
-                let target = target.as_ref();
-                self.target_players(
-                    (&target.count, target.up_to.is_some()),
-                    (target.random, &target.selection_id),
-                    PlayerExpr::opponents(self.context),
-                )
-            }
+            P::TargetPlayer(_) => self.target_players(who, PlayerExpr::EachPlayer),
+            P::TargetOpponent(_) => self.target_players(who, PlayerExpr::opponents(self.context)),
             who => Err(operand("player", variant(who))),
         }
     }
 
     /// CR 115.1, 601.2c: one announced group of players.
-    fn target_players(
+    pub(super) fn target_players(
         &mut self,
-        (count, up_to): (&Option<Box<ast::Amount>>, bool),
-        (random, id): (Option<ast::True>, &Option<String>),
+        who: &ast::PlayerRef,
         among: PlayerExpr,
     ) -> Result<PlayerExpr, Failure> {
-        let (None, Some(id)) = (random, id) else {
-            return Err(operand("player", "target_player:qualified"));
+        use crate::operands::Occurrence;
+        let occurrence = match who {
+            ast::PlayerRef::TargetPlayer(t) => Occurrence::new(
+                &t.selection_id,
+                t.count.as_deref(),
+                t.up_to.map(|_| true),
+                t.random,
+                false,
+            )?,
+            ast::PlayerRef::TargetOpponent(t) => Occurrence::new(
+                &t.selection_id,
+                t.count.as_deref(),
+                t.up_to.map(|_| true),
+                t.random,
+                false,
+            )?,
+            _ => return Err(operand("player", "target occurrence")),
         };
-        let number = match count {
-            None => mtg_contracts::TargetNumber::exactly(1),
-            Some(count) => {
-                crate::operands::target_number(count, up_to.then_some(true), self.bound_x()?)?
-            }
-        };
-        let things = vec![kir::TargetKind::player(among)];
-        let slot =
-            crate::operands::bind_target_group(self.program, self.slots, id, things, &number)?;
+        let number = targets::occurrence_number(self, occurrence)?;
+        let mut target = TargetSpec::new(0, occurrence.id, vec![kir::TargetKind::player(among)]);
+        target.number = number.clone();
+        let slot = crate::operands::bind_target_group(self.program, self.slots, target)?;
         Ok(match !number.is_several() {
             true => PlayerExpr::target(slot),
             false => PlayerExpr::Targets { slot },

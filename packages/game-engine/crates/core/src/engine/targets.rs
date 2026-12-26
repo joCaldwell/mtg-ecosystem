@@ -245,9 +245,12 @@ impl Resolving {
     }
 
     pub(super) fn facts(&self, at: TargetUse) -> Option<&TargetFacts> {
-        (self.target_facts.get(at.slot as usize)?)
-            .get(at.member.unwrap_or(0) as usize)?
-            .as_ref()
+        let facts = self.target_facts.get(at.slot as usize)?;
+        match at.member {
+            Some(index) => facts.get(index as usize)?.as_ref(),
+            None if facts.len() == 1 => facts.first()?.as_ref(),
+            None => None,
+        }
     }
 
     /// The object a legal pick names.

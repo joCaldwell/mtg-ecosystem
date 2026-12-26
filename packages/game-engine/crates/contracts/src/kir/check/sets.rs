@@ -288,10 +288,24 @@ impl Walk<'_, '_> {
     }
 
     pub(super) fn set(&mut self, set: &SetExpr) -> Result<(), KirError> {
-        if matches!(set, SetExpr::Union { .. } | SetExpr::Matching { .. })
-            || matches!(set, SetExpr::Targets { slots } if slots.len() > 1)
-        {
-            self.partial_operand(|part| part.set(set))?;
+        if let Some(target) = self.required_target {
+            // CR 608.2b: a zone owner or positive ownership/control
+            // conjunct is necessary for every member of this set. A
+            // negation or one arm of a union cannot prove that.
+            let names = |player: &PlayerExpr| matches!(player, PlayerExpr::Is { who } if *who == target.reference());
+            let partial = match set {
+                SetExpr::Union { .. } => true,
+                SetExpr::Targets { slots } => slots.len() > 1,
+                SetExpr::Matching { zone, filter } => {
+                    !matches!(zone, ZoneExpr::Graveyard { of } | ZoneExpr::Hand { of } | ZoneExpr::Library { of } if names(of))
+                        && !filter.0.iter().any(|atom| matches!(atom,
+                            Atom::ControlledBy { player } | Atom::OwnedBy { player } if names(player)))
+                }
+                _ => false,
+            };
+            if partial {
+                self.partial_operand(|part| part.set(set))?;
+            }
         }
         match set {
             // An event's members are read whole.

@@ -678,6 +678,28 @@ impl<'a> Binder<'a> {
                 filter,
                 ..
             } => (None, filter),
+            SetExpr::Targets { slots } => {
+                let frame = self.frame.ok_or("targets outside resolution")?;
+                let entry = txn.entry(frame.stack_id)?;
+                let mut members = Vec::new();
+                for pick in frame.legal_picks(entry, slots) {
+                    let object = pick
+                        .target
+                        .object()
+                        .ok_or("nonobject in measured targets")?;
+                    if let Ok(row) = txn.current(object) {
+                        if row.exiled_face_down.is_some() {
+                            return Ok(Resolved::Absent(AbsentReason::NotPerformed));
+                        }
+                        members.push(Found::Now(row));
+                    } else if let Some(last) = last_known::known(txn, object) {
+                        members.push(Found::Last(Cow::Owned(last)));
+                    } else {
+                        return Ok(Resolved::Absent(AbsentReason::NotPerformed));
+                    }
+                }
+                return Ok(Resolved::Present(members));
+            }
             SetExpr::One { object } => return self.found_one(txn, object),
             SetExpr::Past {
                 of: Past::Cost { term },

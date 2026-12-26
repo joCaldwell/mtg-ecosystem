@@ -17,6 +17,43 @@ use crate::engine::{
     copiable_identity, entry_gift, kir, publish,
 };
 
+/// CR 119.4, 614.12a: the trial reserves life across all simultaneous
+/// occurrences. Only its actual entrants authorize ordered payments.
+#[derive(Clone, Default)]
+pub struct TokenPayments {
+    rows: Vec<(ObjectId, PlayerId, Quantity)>,
+    settled: bool,
+}
+
+impl TokenPayments {
+    fn events(&self) -> impl Iterator<Item = EventGroup> + '_ {
+        self.rows
+            .iter()
+            .map(|(_, player, amount)| EventGroup::Occurrence {
+                proposed: ProposedEvent::LoseLife {
+                    player: *player,
+                    amount: amount.clone(),
+                },
+            })
+    }
+
+    pub(in crate::engine) fn creation<'a>(
+        &self,
+        group: &'a EventGroup,
+    ) -> Result<&'a EventGroup, String> {
+        if !self.settled || self.rows.is_empty() {
+            return Ok(group);
+        }
+        if let EventGroup::Ordered { children } = group
+            && let Some((last, payments)) = children.split_last()
+            && self.events().eq(payments.iter().cloned())
+        {
+            return Ok(last);
+        }
+        Err("invalid token entry payments".into())
+    }
+}
+
 /// How a token enters attacking, and which of those made together it is.
 type Attacking = (EntryAttack, mtg_view::TokenOf);
 
@@ -39,9 +76,8 @@ impl RulesTxn {
         controller: PlayerId,
         identity: TokenIdentity,
         entry: TokenEntry<'_>,
-        paying: &mut Quantity,
     ) -> Result<Option<(ObjectId, Option<AttackDefender>)>, String> {
-        enter_token(self, arg0, card, controller, identity, entry, paying)
+        enter_token(self, arg0, card, controller, identity, entry)
     }
 
     /// CR 111.1–2, 608.2f: each creator's share is a separate occurrence
@@ -97,7 +133,7 @@ fn ask_token_entry(
     draft: &Object,
     identity: &TokenIdentity,
     (attached, modifiers): (Option<ObjectId>, &mut battlefield_entry::EntryModifiers),
-    paying: &mut Quantity,
+    paying: &mut TokenPayments,
 ) -> Result<bool, RuleError> {
     let (id, controller) = (draft.id, draft.controller);
     // CR 707.8a: the face the copy enters with up.
@@ -139,8 +175,18 @@ fn ask_token_entry(
         // Only an affordable payment is asked (CR 119.4). A later run of
         // this creation, after the life is lost, reads the given answer.
         battlefield_entry::EntryChoice::Life(amount) => {
-            let mut total = paying.clone();
-            total.add(&amount);
+            if paying.settled {
+                modifiers.accepted = Some(paying.rows.iter().any(|(object, player, life)| {
+                    (*object, *player, life) == (id, controller, &amount)
+                }));
+                return Ok(true);
+            }
+            let mut total = amount.clone();
+            for (_, payer, reserved) in &paying.rows {
+                if *payer == controller {
+                    total.add(reserved);
+                }
+            }
             let question = kir::EntryQuestion::Pay { entrant: id };
             let answer = match prior.recorded_token_entry_answer(id, controller, question.clone()) {
                 Some(answer) => Some(answer),
@@ -151,7 +197,10 @@ fn ask_token_entry(
             };
             match answer {
                 Some(kir::EntryAnswer::Pay { pays: true }) => {
-                    *paying = total;
+                    if !prior.can_pay_entry_life(controller, &total)? {
+                        return Err("unaffordable token entry".into());
+                    }
+                    paying.rows.push((id, controller, amount));
                     true
                 }
                 Some(kir::EntryAnswer::Pay { pays: false }) | None => false,
@@ -187,7 +236,6 @@ fn enter_token(
     controller: PlayerId,
     identity: TokenIdentity,
     (face, tapped, attacking, counters, attached): TokenEntry<'_>,
-    paying: &mut Quantity,
 ) -> Result<Option<(ObjectId, Option<AttackDefender>)>, String> {
     // CR 707.8a: a copy of a double-faced permanent with its back face up
     // enters with its back face up.
@@ -209,13 +257,14 @@ fn enter_token(
         Some(timestamp),
         &modifiers,
     );
-    if !txn.defer_replacement(ask_token_entry(
+    let answer = ask_token_entry(
         prior,
         &draft,
         &identity,
         (attached, &mut modifiers),
-        paying,
-    ))? {
+        &mut txn.token_payments,
+    );
+    if !txn.defer_replacement(answer)? {
         return Ok(None);
     }
     let mut entrant = prior.new_zone_object(
@@ -284,39 +333,30 @@ fn create_evaluated_tokens(
     else {
         return Err("token creation outside an instruction".into());
     };
-    let copy = occurrences.iter().find_map(|event| match event {
-        ProposedEvent::CreateTokens {
-            spec: TokenCreationSpec::Copy { original, .. },
-            ..
-        } => Some(*original),
-        _ => None,
-    });
-    let gives = occurrences.iter().any(|event| match event {
-        ProposedEvent::CreateTokens {
-            spec: TokenCreationSpec::Recipe { token },
-            ..
-        } => token
-            .abilities
-            .static_abilities
-            .iter()
-            .any(entry_gift::asks),
-        _ => false,
-    });
+    // CR 614.12: all questions use the board before the wave. A later
+    // occurrence can ask even if the first one has no entry ability.
+    let mut asks = false;
+    for event in &occurrences {
+        if let ProposedEvent::CreateTokens { spec, .. } = event {
+            asks |= match spec {
+                TokenCreationSpec::Copy { original, .. } => {
+                    let view = txn.token_copy_view(*original)?;
+                    let entered = view
+                        .definition
+                        .face(view.face)
+                        .ok_or("card has no selected face")?;
+                    RulesTxn::printed_entry_choice(entered).is_some()
+                        || entry_gift::may_ask(entered)
+                }
+                TokenCreationSpec::Recipe { token } => token
+                    .abilities
+                    .static_abilities
+                    .iter()
+                    .any(entry_gift::asks),
+            };
+        }
+    }
     let mut group = EventGroup::Simultaneous { occurrences };
-    // CR 119.4, 614.12a: life a copy pays as it enters is lost before it is
-    // created, in the same batch, as for a moved card; what it is given
-    // leaves in the batch before. A trial creation asks
-    // the questions; the batch applies exactly those answers.
-    let asks = match copy {
-        Some(original) => txn.token_copy_view(original).and_then(|view| {
-            let entered = view
-                .definition
-                .face(view.face)
-                .ok_or("card has no selected face")?;
-            Ok(RulesTxn::printed_entry_choice(entered).is_some() || entry_gift::may_ask(entered))
-        })?,
-        None => gives,
-    };
     let trial = match asks {
         true => {
             let mut trial = txn.fork();
@@ -338,13 +378,15 @@ fn create_evaluated_tokens(
                         }
                         txn.remember_revealed_hand_cards(player, &cards)?;
                     }
-                    if !payments.is_empty() {
-                        let mut children: Vec<_> = payments
-                            .into_iter()
-                            .map(|(player, amount)| EventGroup::Occurrence {
-                                proposed: ProposedEvent::LoseLife { player, amount },
-                            })
-                            .collect();
+                    if payments != trial.token_payments.rows {
+                        return Err("token payments differ from actual entrants".into());
+                    }
+                    txn.token_payments = TokenPayments {
+                        rows: payments,
+                        settled: true,
+                    };
+                    if !txn.token_payments.rows.is_empty() {
+                        let mut children: Vec<_> = txn.token_payments.events().collect();
                         children.push(group);
                         group = EventGroup::Ordered { children };
                     }
@@ -362,6 +404,7 @@ fn create_evaluated_tokens(
         false => None,
     };
     let batch = txn.commit_step_batch(cause, group, task)?;
+    txn.token_payments = TokenPayments::default();
     if trial.is_some_and(|objects| objects != created_tokens(&batch)) {
         return Err("token entry answers changed between trial and creation".into());
     }
@@ -416,7 +459,7 @@ fn token_entry_payments(
     batch: &CommittedBatch,
 ) -> Result<
     (
-        Vec<(PlayerId, Quantity)>,
+        Vec<(ObjectId, PlayerId, Quantity)>,
         BTreeMap<PlayerId, Vec<(ObjectId, ObjectId)>>,
     ),
     String,
@@ -445,7 +488,10 @@ fn token_entry_payments(
                     if txn.recorded_token_entry_answer(object, player, question)
                         == Some(kir::EntryAnswer::Pay { pays: true })
                     {
-                        payments.push((player, amount));
+                        if !txn.is_live(player) || payments.iter().any(|(id, _, _)| *id == object) {
+                            return Err("invalid token entry payer".into());
+                        }
+                        payments.push((object, player, amount));
                     }
                 }
                 Some(battlefield_entry::EntryChoice::Reveal(filter)) => {
@@ -528,7 +574,7 @@ fn apply_token_creation(
         .collect();
     let mut objects = Vec::new();
     let mut attackers = Vec::new();
-    let mut paying = Quantity::zero();
+
     for number in 1..=count {
         let place = mtg_view::TokenOf { number, of: count };
         let card = txn.next_token_card()?;
@@ -565,7 +611,6 @@ fn apply_token_creation(
                 &counters,
                 attached,
             ),
-            &mut paying,
         )? {
             objects.push(object);
             attackers.push(defender);

@@ -108,7 +108,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn trigger_ctx<'a>(
+    pub(super) fn trigger_ctx<'a>(
         &'a self,
         instance: &TriggerInstance<'a>,
         stage: TriggerStage,

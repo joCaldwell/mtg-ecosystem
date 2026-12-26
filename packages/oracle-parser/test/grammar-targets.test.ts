@@ -21,6 +21,8 @@ test("optional token and target selection provenance", () => {
     ["up to two other target creatures", { ref: "target", filter: { types: ["creature"], other: true }, count: { amount: "fixed", value: 2 }, upTo: true, selectionId: "example:4" }],
     ["another target creature", { ref: "target", filter: { types: ["creature"], other: true }, count: { amount: "fixed", value: 1 }, selectionId: "example:1" }],
     ["one or two target creatures", { ref: "target", filter: { types: ["creature"] }, count: { amount: "chosen", minimum: 1, maximum: { amount: "fixed", value: 2 } }, selectionId: "example:3" }],
+    ["any target", { ref: "any-target", selectionId: "example:1" }],
+    ["any target that isn't a Dinosaur", { ref: "any-target", excluding: { subtypes: ["Dinosaur"] }, selectionId: "example:1" }],
     ["any number of targets", { ref: "any-target", count: { amount: "chosen", minimum: 0 }, selectionId: "example:3" }],
   ];
   for (const [src, expected] of cases) {
@@ -38,6 +40,9 @@ test("optional token and target selection provenance", () => {
 
 test("target pool grammar, pass2 constructs, paradox haze, and secret-choice outcomes", () => {
   const positive: [string, string, string?][] = [
+    ["~ deals 3 damage to any target.", "Instant"],
+    ["~ deals 3 damage to any target chosen at random.", "Instant"],
+    ["~ deals 3 damage to any target that isn't a Dinosaur.", "Instant"],
     ["Put one, two, or three target creature cards from graveyards onto the battlefield under your control. Each of them enters with an additional -1/-1 counter on it.", "Sorcery"],
     ["Return that card under your control with a finality counter on it.", "Sorcery"],
     ["Enchant player\nAt the beginning of enchanted player's first upkeep each turn, that player gets an additional upkeep step after this step.", "Enchantment — Aura", "Paradox Haze"],
@@ -49,6 +54,8 @@ test("target pool grammar, pass2 constructs, paradox haze, and secret-choice out
     assert.equal(res.ok, true, `${text}: ${JSON.stringify(res.lines.filter(l => !l.ok))}`);
   }
   const negative: [string, string][] = [
+    ["~ deals 3 damage to any target that isn't.", "Instant"],
+    ["~ deals 3 damage to any target chosen at random at random.", "Instant"],
     ["Each of those tokens fights a different one of those creatures.", "Sorcery"],
     ["Whenever a land or ability is put onto the stack, draw a card.", "Enchantment"],
     ["Enchant player\nAt the beginning of enchanted player's upkeep, that player gets an additional upkeep step after this step.", "Enchantment — Aura"],

@@ -400,6 +400,16 @@ pub(super) fn distribute(
     cx: &mut StepCx<'_>,
     d: &ast::EffectDistributeCounters,
 ) -> Result<Instruction, Failure> {
+    if cx.group.is_some() && plain_distribution(d) && matches!(*d.among, ast::ObjectRef::Target(_))
+    {
+        let slot = printed_target(cx, &d.among, TargetRequirement::Permanent)?;
+        let counter = object_counter_kind(&d.counter.r#type)?;
+        return Ok(cx.act(Verb::put_counters(
+            SetExpr::target(slot),
+            counter,
+            Amount::fixed(1),
+        )));
+    }
     let ast::ObjectRef::Filter(among) = &*d.among else {
         return Err(step("distribute-counters", "among"));
     };

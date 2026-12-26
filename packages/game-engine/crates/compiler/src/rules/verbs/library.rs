@@ -337,7 +337,7 @@ fn shuffle_part(
         (ast::PlayerRef::You(_), ast::ObjectRef::Target(target))
             if into(Owner::Your) && crate::operands::target_zone(&target.filter).is_some() =>
         {
-            let slot = graveyard_target(cx, what, true)?;
+            let slot = card_slot(cx, what, Cards::YourGraveyard, false, None)?;
             if cx.program.targets[slot as usize].number.is_optional() {
                 SetExpr::group(slot)
             } else {
@@ -349,7 +349,7 @@ fn shuffle_part(
             if into(Owner::Their) && crate::operands::target_zone(&target.filter).is_some() =>
         {
             let player = cx.doer(who)?;
-            let slot = graveyard_group(cx, what, false)?;
+            let slot = card_slot(cx, what, Cards::Graveyard, true, None)?;
             if cx.program.targets[slot as usize].owned_by() != Some(player) {
                 return Err(reject());
             }

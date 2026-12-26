@@ -4,7 +4,7 @@ use super::tracking::{selection_of, step_path};
 use super::{BLOCK, Node, Owned, Owner, Resolved, in_quoted, lookup, selection, typed_node};
 use crate::ast;
 use crate::resolution::vocabulary::{Past, RefEntry, ResolvedRef};
-use mtg_contracts::kir::Past as Paid;
+use mtg_contracts::kir::{Past as Paid, Ref};
 
 /// The account's entry for an object node of the block lowering now.
 pub(crate) fn object(node: &ast::ObjectRef) -> Option<Resolved> {
@@ -210,6 +210,25 @@ pub(crate) fn path(node: &ast::ObjectRef) -> Option<String> {
     })
 }
 
+/// CR 115.4: the account determines the identity excluded by "other".
+pub(crate) fn other_damage_recipient(node: &ast::ObjectRef) -> Option<Ref> {
+    BLOCK.with(|block| {
+        let table = block.borrow();
+        let table = table.as_ref()?;
+        let held = table.held(Node::Object(node))?;
+        let RefEntry::Ref(entry) = &held.other.as_ref()?.entry else {
+            return None;
+        };
+        let object = match entry.r#ref.as_ref() {
+            ResolvedRef::Source(_) => Ref::Source,
+            ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
+            _ => return None,
+        };
+        table.excluded(&held.path);
+        Some(object)
+    })
+}
+
 pub(crate) fn distinct_target(node: &ast::ObjectRef) -> Option<String> {
     BLOCK.with(|block| {
         let block = block.borrow();
@@ -305,9 +324,18 @@ pub(crate) fn removed_as_cost(
     BLOCK.with(|block| {
         let block = block.borrow();
         let table = block.as_ref()?;
-        let mut own = (table.removals.iter())
-            .filter(|(at, kind)| at.starts_with("/costs/") != quoted && kind == counter);
-        let (at, _) = own.next().filter(|_| own.next().is_none())?;
+        // The paid amount is aggregate. A second removal cannot be
+        // partitioned by kind, even when only one kind was requested.
+        let mut own = table
+            .removals
+            .iter()
+            .filter(|(at, _)| at.starts_with("/costs/") != quoted);
+        let (at, kind) = own.next().filter(|_| own.next().is_none())?;
+        if !matches!(counter, ast::ObjectFilterCounterConstraintsItemCounter::Any)
+            && kind != counter
+        {
+            return None;
+        }
         table.paid_at(at)
     })
 }
