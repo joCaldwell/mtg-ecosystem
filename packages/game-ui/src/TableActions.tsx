@@ -330,6 +330,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
       const more = zone('extra') && zone('extra') + (r ? gap : 0), roomy = more > 0 && !tight && words <= 640 && chrome + l + c + r + 2 * more <= room;
       setFit({ key: layoutKey, room, voided, width: Math.min(room, chrome + l + (tight ? toggle : c) + r + (roomy ? more : 0)), tray: tight, stacked: null, extra: roomy, ...(roomy && { shift: more }) });
     }
+    refocus.current = !!zc?.querySelector(':focus-visible');
     // Measured again, a tray the player opened stays so.
     setOpen((was) => shut && was !== layoutKey ? null : layoutKey);
   });
@@ -349,6 +350,12 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   // table's prompt row keeps its room, so the board fits above it, not under
   // it. A longer list lies over the table.
   const trayRef = useRef<HTMLDivElement>(null);
+  // The button pressed by key goes with the options into the tray: the focus follows to their first.
+  const refocus = useRef(false);
+  useLayoutEffect(() => {
+    if (refocus.current && tray) (trayRef.current ?? bar.current?.querySelector('[data-zone="c"]'))?.querySelector('button')?.focus();
+    refocus.current = false;
+  }, [tray]);
   useLayoutEffect(() => {
     const own = trayRef.current, row = bar.current?.closest<HTMLElement>('[data-play-prompt]');
     if (!own || !row) return;

@@ -132,6 +132,9 @@
 .rowSub, .facts { --game-mana-size: 1em; }
 .rows[data-compact] .rowText:not(:has([data-paid])) { display: flex; align-items: baseline; gap: .5em; }
 .rows[data-compact] .rowText:not(:has([data-paid])) .rowName { flex: 0 0 auto; max-inline-size: 65%; }
+/* With a count beside it, the name keeps its room before the line it does. */
+.rows[data-compact] .rowText:not(:has([data-paid])):has(.times) .identity { flex: none; max-inline-size: 65%; }
+.rows[data-compact] .rowText:not(:has([data-paid])) .rowName:has(.times) { flex: 0 1 auto; max-inline-size: none; }
 .rows[data-wraps] :is([data-play-slot], [data-play-card]) { block-size: auto; }
 .rows[data-wraps] :is([data-play-card], .row) { position: relative; }
 .rows[data-wraps] .row { min-block-size: 2.75rem; padding-block: .625rem; }
