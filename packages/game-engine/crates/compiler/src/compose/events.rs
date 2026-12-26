@@ -56,6 +56,7 @@ mod zones;
 use super::*;
 use crate::operands::{Printed, Thing};
 use ast::ZoneRefOwner as GraveyardOwner;
+use mtg_contracts::kir::{EventAct, Happening};
 
 pub(super) use actions::{became, beginning};
 pub(super) use combat::attack_player;
@@ -63,6 +64,11 @@ pub(super) use damage_life::damage_to_opponent;
 pub(super) use intervening::intervening;
 use intervening::{gate_reject, gated};
 pub(super) use zones::{leave_destination, put_into_exile};
+
+/// Whether `put` takes a permanent off the battlefield.
+pub(crate) fn leaves_to(put: &ast::TriggerPutIntoZone) -> bool {
+    leave_destination(put).is_some()
+}
 
 /// CR 603.2: the trigger forms the typed rows read, and the fields each
 /// reads. A trigger outside them, or printing a field its form does not
@@ -192,55 +198,6 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
     Ok(())
 }
 
-/// The kind of an object event an alternative names (CR 603.2).
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
-    Enters(Option<kir::HistoryZone>),
-    Dies,
-    Attacks,
-    Leaves,
-    LeavesWithoutDying,
-    /// CR 603.6c: "is put into [zone] from the battlefield".
-    LeavesTo(kir::HistoryZone),
-    Blocks,
-}
-
-impl Kind {
-    fn event(self, object: Pred) -> EventPattern {
-        match self {
-            Self::Enters(from) => EventPattern::Enters {
-                object,
-                from,
-                created: false,
-            },
-            Self::Dies => EventPattern::Dies { object },
-            Self::Attacks => EventPattern::Attacks {
-                attacker: object,
-                defender: None,
-            },
-            Self::Leaves => EventPattern::LeavesBattlefield {
-                object,
-                without_dying: false,
-                to: None,
-            },
-            Self::LeavesWithoutDying => EventPattern::LeavesBattlefield {
-                object,
-                without_dying: true,
-                to: None,
-            },
-            Self::LeavesTo(zone) => EventPattern::LeavesBattlefield {
-                object,
-                without_dying: false,
-                to: Some(zone),
-            },
-            Self::Blocks => EventPattern::Blocks {
-                blocker: object,
-                attackers: None,
-            },
-        }
-    }
-}
-
 fn only(event: &ast::Trigger, read: &[&str]) -> bool {
     event.first_unread_field(read).is_none()
 }
@@ -273,11 +230,12 @@ fn tiers(
 
 /// CR 603.2c, 603.6c, 509.3a: one alternative of an any-of event, read
 /// as the object event the alternatives share.
-fn alternative(card: &Card<'_>, event: &ast::Trigger) -> Result<Option<(Kind, Pred)>, Failure> {
+fn alternative(card: &Card<'_>, event: &ast::Trigger) -> Result<Option<Happening>, Failure> {
     use ast::Trigger as T;
     let mut status = None;
     let mut owner = None;
-    let (kind, what) = match event {
+    let bare = EventAct::happens;
+    let (event, what) = match event {
         T::Enters(enters)
             if only(event, &["what", "from", "tapped", "untapped"])
                 && !(enters.tapped.is_some() && enters.untapped.is_some()) =>
@@ -299,10 +257,10 @@ fn alternative(card: &Card<'_>, event: &ast::Trigger) -> Result<Option<(Kind, Pr
                     Some(origin)
                 }
             };
-            (Kind::Enters(from), &enters.what)
+            (bare(EventAct::Enters).from(from), &enters.what)
         }
-        T::Dies(died) if only(event, &["what"]) => (Kind::Dies, &died.what),
-        T::Attacks(attack) if only(event, &["what"]) => (Kind::Attacks, &attack.what),
+        T::Dies(died) if only(event, &["what"]) => (bare(EventAct::Dies), &died.what),
+        T::Attacks(attack) if only(event, &["what"]) => (bare(EventAct::Attacks), &attack.what),
         // CR 702.134c observes a mentor ability resolving.
         T::Recipient(recipient) if recipient.trigger == ast::TriggerRecipientTrigger::Mentors => {
             return Err(unsupported("trigger", "trigger:mentors"));
@@ -311,15 +269,15 @@ fn alternative(card: &Card<'_>, event: &ast::Trigger) -> Result<Option<(Kind, Pr
             if !only(event, &["what", "withoutDying"]) {
                 return Ok(None);
             }
-            (Kind::LeavesWithoutDying, &leaves.what)
+            (bare(EventAct::LeavesWithoutDying), &leaves.what)
         }
-        T::Leaves(leaves) if only(event, &["what"]) => (Kind::Leaves, &leaves.what),
-        T::Blocks(blocks) if only(event, &["what"]) => (Kind::Blocks, &blocks.what),
+        T::Leaves(leaves) if only(event, &["what"]) => (bare(EventAct::Leaves), &leaves.what),
+        T::Blocks(blocks) if only(event, &["what"]) => (bare(EventAct::Blocks), &blocks.what),
         T::PutIntoZone(put) if only(event, &["what", "from", "to"]) => {
             let Some(zone) = leave_destination(put) else {
                 return Ok(None);
             };
-            (Kind::LeavesTo(zone), &put.what)
+            (bare(EventAct::Leaves).to(zone), &put.what)
         }
         T::PutIntoGraveyard(put) if only(event, &["what", "from", "to"]) => {
             let ast::ZoneRef {
@@ -343,18 +301,18 @@ fn alternative(card: &Card<'_>, event: &ast::Trigger) -> Result<Option<(Kind, Pr
                 };
                 owner = Some(atom);
             }
-            (Kind::Dies, &put.what)
+            (bare(EventAct::Dies), &put.what)
         }
         _ => return Ok(None),
     };
     let mut object = subject(card, what)?;
     object.0.extend(status);
     object.0.extend(owner);
-    Ok(Some((kind, object)))
+    Ok(Some(event.what(object)))
 }
 
 fn single(card: &Card<'_>, event: &ast::Trigger) -> Result<Option<EventPattern>, Failure> {
-    Ok(alternative(card, event)?.map(|(kind, object)| kind.event(object)))
+    Ok(alternative(card, event)?.map(EventPattern::from))
 }
 
 /// CR 603.2c: account for and lower each printed branch using the same
@@ -392,10 +350,13 @@ fn any_of(
             .map(|event| alternative(card, event))
             .collect::<Result<Option<Vec<_>>, _>>()?;
         if let Some(parts) = object_alternatives {
-            let kind = parts[0].0;
-            if parts.iter().all(|(candidate, _)| *candidate == kind) {
-                let alternatives = parts.into_iter().map(|(_, pred)| pred).collect();
-                return Ok(Some(kind.event(Pred(vec![Atom::AnyOf { alternatives }]))));
+            let one_of = |alternatives| Pred(vec![Atom::AnyOf { alternatives }]);
+            let merged = (parts.iter()).map(|part| part.clone().what(Pred::default()));
+            let mut merged = merged.collect::<Vec<_>>();
+            merged.dedup();
+            if let [event] = merged.as_slice() {
+                let each = parts.iter().map(|part| part.thing().clone()).collect();
+                return Ok(Some(event.clone().what(one_of(each)).into()));
             }
         }
         // CR 603.2c: a gated branch beside an ungated sibling can't be
@@ -447,10 +408,7 @@ pub(super) fn pattern(
         && matches!(t.who.as_ref(), ast::PlayerRef::You(_))
     {
         return Ok((
-            EventPattern::KeywordAction {
-                subject: kir::ActionSubject::Player(PlayerExpr::you(Context::Triggered)),
-                action: kir::KeywordAction::Tempt,
-            },
+            (EventAct::Tempts.by(PlayerExpr::you(Context::Triggered))).into(),
             Some(kir::Cond::Satisfies {
                 object: kir::Ref::EventObject {
                     role: kir::EventObjectRole::Chosen,
@@ -485,23 +443,20 @@ pub(super) fn pattern(
         T::YouAttack(_) => tiers(
             trigger,
             None,
-            Ok(EventPattern::AttackDeclaration {
-                player: you(),
-                attackers: Pred::default(),
-                including: None,
-                cmp: kir::Cmp::AtLeast,
-                count: 1,
-                defender: None,
-                per_defender: false,
-                unblocked: false,
-            }),
+            Ok(combat::declaration(
+                you(),
+                Pred::default(),
+                kir::Much::at_least(1),
+                None,
+                kir::AttackDetail::default(),
+            )),
             none,
         ),
         T::Copy(copy) => tiers(trigger, None, copy_trigger(copy), none),
         T::Plays(plays) => tiers(trigger, None, plays_trigger(plays), none),
         T::Draws(draw) => {
             let typed = crate::operands::event_player(&draw.who)
-                .map(|player| EventPattern::Draws { player })
+                .map(|player| EventAct::Draws.by(player).into())
                 .ok_or_else(|| trigger_field(name, "who"));
             tiers(trigger, None, typed, none)
         }
@@ -526,12 +481,8 @@ pub(super) fn pattern(
             damage_life::damage_to_player_prevented(trigger, prevented)
         }
         T::PlayerDealtDamage(damaged) => damage_life::player_dealt_damage(trigger, damaged),
-        T::GainsLife(gains) => damage_life::life_changes(trigger, &gains.who, |player| {
-            EventPattern::GainsLife { player }
-        }),
-        T::LosesLife(loses) => damage_life::life_changes(trigger, &loses.who, |player| {
-            EventPattern::LosesLife { player }
-        }),
+        T::GainsLife(gains) => damage_life::life_changes(trigger, &gains.who, EventAct::GainsLife),
+        T::LosesLife(loses) => damage_life::life_changes(trigger, &loses.who, EventAct::LosesLife),
         T::Sacrifices(sacrificed) => actions::sacrifices(card, trigger, sacrificed),
         T::Discards(discard) => zones::discards(trigger, discard),
         T::Cycle(cycle) => zones::cycles(trigger, cycle),
@@ -542,8 +493,9 @@ pub(super) fn pattern(
             if !only(trigger, &["to"]) {
                 return Ok(None);
             }
-            let to = crate::operands::day_night(change.to);
-            Ok(Some(EventPattern::DayNightChanged { to }))
+            let to = crate::operands::day_night(change.to).into();
+            let event = EventAct::DayNightChanges.happens();
+            Ok(Some(event.detail(kir::Detail::Turned { to }).into()))
         }),
         T::Mills(mill) => zones::mills(trigger, mill),
         T::Variant34(done) => actions::keyword_action_object(card, trigger, done),
@@ -587,21 +539,9 @@ pub(super) fn acting_player(trigger: &ast::Trigger) -> Option<&ast::PlayerRef> {
 }
 
 fn event_alternative(first: EventPattern, second: EventPattern) -> EventPattern {
-    match (first, second) {
-        (
-            EventPattern::Grouped { pattern: first, by },
-            EventPattern::Grouped {
-                pattern: second,
-                by: other,
-            },
-        ) if by == other => EventPattern::Grouped {
-            pattern: Box::new(event_alternative(*first, *second)),
-            by,
-        },
-        (first, second) => EventPattern::AnyOf {
-            first: Box::new(first),
-            second: Box::new(second),
-        },
+    EventPattern::AnyOf {
+        first: Box::new(first),
+        second: Box::new(second),
     }
 }
 
@@ -655,15 +595,12 @@ pub(super) fn host_of(who: &ast::PlayerRef) -> Option<&ast::ObjectRefVariant29> 
 }
 
 /// CR 603.2c: “one or more” observes one simultaneous publication.
-fn group_if_needed(pattern: EventPattern, grouped: bool) -> EventPattern {
+fn group_if_needed(event: impl Into<EventPattern>, grouped: bool) -> EventPattern {
+    let mut event = event.into();
     if grouped {
-        EventPattern::Grouped {
-            pattern: Box::new(pattern),
-            by: kir::EventGroupBy::Event,
-        }
-    } else {
-        pattern
+        event.each_happening(&mut |one| one.together = Some(kir::EventGroupBy::Event));
     }
+    event
 }
 
 /// The object an event names: the source (by "this" noun or by name), the
@@ -703,10 +640,9 @@ pub(super) fn object_effect(
     sentence: &ast::Sentence,
     block: usize,
 ) -> Result<Option<Instruction>, Failure> {
-    if !matches!(
-        pattern,
-        EventPattern::Enters { .. } | EventPattern::Attacks { .. }
-    ) || pattern.object() != Some(&Pred::source())
+    let own = |act| pattern.is_own(act) && pattern.together().is_none();
+    let entered = own(EventAct::Enters) || own(EventAct::IsCreated);
+    if !(entered || own(EventAct::Attacks))
         || !sentence.bindings.as_ref().is_none_or(Vec::is_empty)
         || sentence.condition.is_some()
         || sentence.condition_kind.is_some()

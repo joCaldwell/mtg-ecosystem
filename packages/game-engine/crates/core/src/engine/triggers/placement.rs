@@ -32,14 +32,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine) fn followup_event_binding(
-        &self,
-        witness: &TriggerEventWitness,
-    ) -> Result<EventBinding, String> {
-        followup_event_binding(self, witness)
-    }
-
-    #[inline]
     pub(in crate::engine) fn enqueue_trigger(
         &mut self,
         ability: (
@@ -49,9 +41,8 @@ impl RulesTxn {
         controller: PlayerView,
         source_facts: Option<ObjectBefore>,
         granted_by: Option<ability_layers::GrantedBy>,
-        death_controller: Option<PlayerId>,
         match_condition: Option<ConditionEvidence>,
-        arg5: (TriggerOccurrenceId, TriggerEventWitness, EventBinding, u32),
+        arg5: (TriggerOccurrenceId, Deed, EventBinding, u32),
     ) -> Result<TriggerId, String> {
         enqueue_trigger(
             self,
@@ -59,7 +50,6 @@ impl RulesTxn {
             controller,
             source_facts,
             granted_by,
-            death_controller,
             match_condition,
             arg5,
         )
@@ -86,8 +76,8 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine) fn frozen_cast_id(witness: &TriggerEventWitness) -> Option<StackId> {
-        frozen_cast_id(witness)
+    pub(in crate::engine) fn frozen_cast_id(deed: &Deed) -> Option<StackId> {
+        frozen_cast_id(deed)
     }
 
     #[inline]
@@ -266,7 +256,7 @@ fn rule_reads(txn: &RulesTxn, trigger: &PendingTrigger) -> Option<PlayerId> {
     else {
         return None;
     };
-    let creature = (trigger.binding).measured_object(txn, EventObjectRole::DealtDamage);
+    let creature = (trigger.binding).measured_object(txn, EventObjectRole::Subject);
     creature.ok().flatten().map(|facts| facts.controller)
 }
 
@@ -422,13 +412,6 @@ fn action_allowance(
     }
 }
 
-fn followup_event_binding(
-    txn: &RulesTxn,
-    witness: &TriggerEventWitness,
-) -> Result<EventBinding, String> {
-    EventBinding::from_witness(witness, None, txn, txn, &[])
-}
-
 fn enqueue_trigger(
     txn: &mut RulesTxn,
     (ability, source_key): (
@@ -442,14 +425,8 @@ fn enqueue_trigger(
     }: PlayerView,
     source_facts: Option<ObjectBefore>,
     granted_by: Option<ability_layers::GrantedBy>,
-    death_controller: Option<PlayerId>,
     match_condition: Option<ConditionEvidence>,
-    (occurrence, witness, binding, repeat): (
-        TriggerOccurrenceId,
-        TriggerEventWitness,
-        EventBinding,
-        u32,
-    ),
+    (occurrence, deed, binding, repeat): (TriggerOccurrenceId, Deed, EventBinding, u32),
 ) -> Result<TriggerId, String> {
     // CR 113.7a, 113.10a: exactly a granted trigger records what granted it.
     if !match (ability.granted(), &granted_by) {
@@ -495,7 +472,7 @@ fn enqueue_trigger(
     let order_reads = order_reads::OrderReads::capture(
         txn,
         (ability, source, source_key),
-        (&occurrence, &witness, &binding),
+        (&occurrence, &deed, &binding),
     )?;
     let source_handles = source
         .map(|source| txn.capture_trigger_source_handles(source))
@@ -504,7 +481,7 @@ fn enqueue_trigger(
     let grantor = granted_by
         .map(|granted_by| granted_by.record(txn).map(Box::new))
         .transpose()?;
-    if let TriggerEventWitness::SpellCast { cast } = &witness
+    if let Some(cast) = deed.cast()
         && let Some(announcement) = &cast.announcement
     {
         let digest = mtg_contracts::digest(announcement)?;
@@ -532,7 +509,6 @@ fn enqueue_trigger(
         grantor,
         enchanted_player,
         source_key,
-        death_controller,
         match_condition,
         id,
         source,
@@ -541,7 +517,7 @@ fn enqueue_trigger(
         source_facts: source_facts.clone(),
         source_handles,
         event: occurrence.clone(),
-        witness: witness.clone(),
+        deed: deed.clone(),
         binding,
         order_reads,
         repeat,
@@ -552,7 +528,7 @@ fn enqueue_trigger(
         player: controller,
         ability,
         occurrence,
-        witness,
+        deed,
         source_facts: source_facts.map(Box::new),
     })?;
     Ok(id)
@@ -603,13 +579,9 @@ fn apnap_players(txn: &RulesTxn) -> Vec<PlayerId> {
     txn.apnap_seats().filter(|p| txn.is_live(*p)).collect()
 }
 
-fn frozen_cast_id(witness: &TriggerEventWitness) -> Option<StackId> {
-    match witness {
-        TriggerEventWitness::SpellCast { cast } if cast.announcement.is_some() => {
-            Some(cast.stack_id)
-        }
-        _ => None,
-    }
+fn frozen_cast_id(deed: &Deed) -> Option<StackId> {
+    let cast = deed.cast()?;
+    cast.announcement.as_ref().map(|_| cast.stack_id)
 }
 
 fn has_frozen_cast(txn: &RulesTxn, cast: StackId) -> bool {
@@ -617,7 +589,7 @@ fn has_frozen_cast(txn: &RulesTxn, cast: StackId) -> bool {
     rules
         .pending_triggers
         .iter()
-        .any(|trigger| RulesTxn::frozen_cast_id(&trigger.witness) == Some(cast))
+        .any(|trigger| RulesTxn::frozen_cast_id(&trigger.deed) == Some(cast))
         || rules
             .stack
             .iter()
@@ -644,7 +616,7 @@ fn drop_pending_triggers(txn: &mut RulesTxn, gone: impl Fn(&PendingTrigger) -> b
         if !gone(trigger) {
             return true;
         }
-        frozen_casts.extend(RulesTxn::frozen_cast_id(&trigger.witness));
+        frozen_casts.extend(RulesTxn::frozen_cast_id(&trigger.deed));
         false
     });
     for cast in frozen_casts {
@@ -767,7 +739,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     trigger.match_condition.as_ref(),
                 )?;
                 if !txn.is_live(trigger.controller) {
-                    if let Some(cast) = RulesTxn::frozen_cast_id(&trigger.witness) {
+                    if let Some(cast) = RulesTxn::frozen_cast_id(&trigger.deed) {
                         txn.retire_frozen_cast(cast);
                     }
                     txn.rules_mut().frame = Frame::TriggerOrder { placement };
@@ -823,7 +795,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     source_handles: trigger.source_handles,
                     trigger_id: id,
                     event: trigger.event,
-                    witness: trigger.witness,
+                    deed: trigger.deed,
                     binding: trigger.binding,
                     repeat: trigger.repeat,
                     action_use,
@@ -831,7 +803,6 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                 let placed =
                     StackInstance::ability(stack_id, trigger.controller, trigger.source, kind);
                 let mut placed = StackInstance {
-                    death_controller: trigger.death_controller,
                     source_facts: trigger.source_facts,
                     source_key: trigger.source_key,
                     source_transforms,

@@ -55,7 +55,7 @@ fn observed_events_warstorm_forgeries_draws_becoming_target_warhound_and_surrak(
         unreachable!()
     };
     let mut w = serde_json::to_value(&*binding).unwrap();
-    w["objects"]["entered"]["facts"]["object"] = serde_json::to_value(g.obj(10)).unwrap();
+    w["objects"]["subject"]["facts"]["object"] = serde_json::to_value(g.obj(10)).unwrap();
     *binding = serde_json::from_value(w).unwrap();
     assert_forgery_rejected(&g, bad_s, "invalid triggered event object facts");
 
@@ -97,9 +97,9 @@ fn observed_events_warstorm_forgeries_draws_becoming_target_warhound_and_surrak(
                 "target announcement witness invariant",
             ),
             (
-                "witness/target_controller_live",
+                "deed/proof/target/is_spell",
                 serde_json::json!(false),
-                "trigger event witness invariant",
+                "target announcement witness invariant",
             ),
         ] {
             let mut f = snap(&g);

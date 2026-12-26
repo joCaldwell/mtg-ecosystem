@@ -56,6 +56,19 @@ fn cards_and_permanents_trigger_where_they_go() {
             "exile=1; pt 0=3/3",
         ),
         (
+            // CR 109.3, 406.3a: neither the owner nor being a card is a characteristic.
+            "a card exiled face down counts for the one who watches the library, not the graveyard",
+            &[
+                record!("a0be9bb2-3234-4c6c-b8ce-0879b1f43003"),
+                record!("9bdef081-1408-4125-82c3-04296dee05d5"),
+                record!(witness_only "94a844d2-0574-45a7-b347-e0e329767c42"),
+            ],
+            "any; 0B Laelia, the Blade Reforged; 0B Rakshasa Vizier; 1B Rakshasa Vizier; \
+             0B Necropotence; libs Island*8",
+            "act 3; settle_stack; chk pt 0=3/3; restore; recover",
+            "exile=1; pt 0=3/3; pt 1=4/4; pt 2=4/4",
+        ),
+        (
             "a milled creature may come onto the battlefield",
             &[
                 record!("dc65bb62-4ba2-4ec1-b3b9-9c51e64cbfc8"),

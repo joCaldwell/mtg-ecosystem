@@ -8,6 +8,7 @@ use crate::compose::block_account::{
     entry_path, event_mention, kernel_player_ref, no,
 };
 use crate::resolution::{self, PlayerRelation};
+use mtg_contracts::kir::EventPlayerRole;
 
 impl Walker<'_> {
     /// CR 608.2c: what a player anaphor names (module docs). Beside "you"
@@ -37,7 +38,6 @@ impl Walker<'_> {
     /// This holds while no redirection can move that damage to the source's
     /// controller (CR 614.9).
     fn always_opponent(&self, player: &Candidate) -> bool {
-        use mtg_contracts::kir::EventPlayerRole::DamagedPlayer;
         match player {
             Candidate::Named(ResolvedRef::BoundVar(bound)) => bound
                 .id
@@ -45,7 +45,7 @@ impl Walker<'_> {
                 .and_then(|step| self.paths.effect(step))
                 .is_some_and(admission::opponent_choice),
             Candidate::Named(ResolvedRef::EventPlayer(player)) => {
-                resolution::player_role(&player.role) == Some(DamagedPlayer)
+                resolution::player_role(&player.role) == Some(EventPlayerRole::Other)
                     && matches!(self.trigger, Some(ast::Trigger::DealsDamage(damage))
                     if damage.combat == Some(true)
                         && matches!(
@@ -223,8 +223,7 @@ impl Walker<'_> {
         path: &str,
         candidates: &[&Result<Candidate, &'static str>],
     ) -> Option<Candidate> {
-        use mtg_contracts::kir::EventPlayerRole::AttackingPlayer;
-        let attacker = Candidate::Named(kernel_player_ref(AttackingPlayer));
+        let attacker = Candidate::Named(kernel_player_ref(EventPlayerRole::Actor));
         let bare = matches!(self.paths.player(path), Some(ast::PlayerRef::ThatPlayer(_)));
         let called = bare
             && self.paths.nodes().any(|(path, node)| {

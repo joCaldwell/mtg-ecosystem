@@ -308,7 +308,7 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
     return e?.actor != null && owner !== undefined && e.actor !== owner ? { by: e.actor, owner } : undefined;
   };
   const tokens: VisibleObject[] = [];
-  const milled = new Set(events.flatMap((e) => (e.kind === 'keyword_action' && e.action.keyword === 'mill' ? e.objects : [])));
+  const milled = new Set(events.flatMap((e) => (e.kind === 'did' && e.action.keyword === 'mill' ? e.objects : [])));
   /** A line its card leads ("Bears died"). */
   const leads = (player: number, what: Did['what'], card: Card, ...said: LogPart[]) => lines.add(player, [cardPart(card), ...said], { did: { what, cards: [card], words: said } });
   // CR 701.21a: core marks the move that left the battlefield, found by its battlefield handle even for a token

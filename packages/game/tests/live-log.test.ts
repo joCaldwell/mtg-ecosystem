@@ -652,7 +652,7 @@ test('a resolution names its keyword actions once, with the cards they put somew
   const library: Zone = { zone: 'library', owner: 1 }, names = ['alpha', 'bear', 'elf'], yarded = names.map((o, i) => card(`m${i}`, o, yard(1), 1));
   const [a, b] = steps(view({ objects: [card('s', 'bolt', stack)], stack: [spell('s', 0, { handle: 'k' })] }), view({ objects: [card('g', 'bolt', yard()), ...yarded], players: [seat(0), seat(1, { library_count: 77 })] }));
   const put = (i: number): Event => ({ kind: 'moved', from: library, to: yard(1), successor: `m${i}` });
-  const did = (action: object, objects: string[]) => ({ kind: 'keyword_action', player: 1, action, objects }) as Event;
+  const did = (action: object, objects: string[]) => ({ kind: 'did', player: 1, action, objects }) as Event;
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), put(0), put(1), did({ keyword: 'mill', count: '2' }, ['m0', 'm1']),
     put(2), did({ keyword: 'surveil', count: '1' }, []), { kind: 'library_placed', owner: 1, end: 'bottom', count: 1, cards: [] }, did({ keyword: 'scry', looked: 2 }, []),
     did({ keyword: 'unknown' }, []), ended('k', { successor: 'g' })] }])),
@@ -712,7 +712,7 @@ test('triggers about different players or creatures read apart, each naming what
     'You: [Alpha] triggered\u00a0· Defending player: Seat 2', 'You: [Alpha] triggered\u00a0· Defending player: you',
     'You: [Alpha] trigger resolved\u00a0· Defending player: you', 'You: [Alpha] trigger resolved\u00a0· Defending player: Seat 2',
   ]);
-  const attacked = (handle: string, object: string) => spell('', 0, { ...about(handle, 1), event_reads: [{ kind: 'object', label: 'Attacked', object, role: 'attacked' }] });
+  const attacked = (handle: string, object: string) => spell('', 0, { ...about(handle, 1), event_reads: [{ kind: 'object', label: 'Attacked', object, role: 'subject' }] });
   const [d, e] = steps(view({ objects: [card('b1', 'bear', field)] }), view({ objects: [card('b1', 'bear', field)], stack: [attacked('t3', 'b1'), attacked('t4', 'gone')] }));
   assert.deepEqual(lines(read(d!.observation.view as View, e!.observation.view as View)), ['You: [Alpha] triggered\u00a0· Attacked: [Bear]', 'You: [Alpha] triggered']);
   // CR 707.2, 113.7a: Bear died as a copy of Alpha; the card it became is its own, not another object.
@@ -720,10 +720,10 @@ test('triggers about different players or creatures read apart, each naming what
   const trigger = { ...died, triggered: { ...died.triggered!, source: { announced: 'b1', current: null } } };
   assert.deepEqual(lines(read(view({ objects: [card('b1', 'bear', field, 0, { copied_oracle_id: 'alpha', names: ['Alpha'] })] }), view({ objects: [card('b2', 'bear', yard())], stack: [trigger] }))).filter((line) => line.includes('triggered')), ['You: [Alpha] triggered']);
   // CR 400.7: a creature and the card it became are one thing that died.
-  const both = { ...attacked('t6', 'b1'), event_reads: ['died', 'zone_change_successor'].map((role, i) => ({ kind: 'object' as const, label: 'Died', object: `b${i + 1}`, role })) };
+  const both = { ...attacked('t6', 'b1'), event_reads: ['subject', 'zone_change_successor'].map((role, i) => ({ kind: 'object' as const, label: 'Died', object: `b${i + 1}`, role })) };
   assert.deepEqual(lines(read(view({ objects: [card('b1', 'bear', field)] }), view({ objects: [card('b2', 'bear', yard())], stack: [both] }))).filter((line) => line.includes('triggered')), ['You: [Alpha] triggered\u00a0· Died: [Bear]']);
   // CR 608.2h, 708.9: one that left between views, or that was face down in the last one, goes by what it was.
-  const was = (object: string, more: object) => ({ ...attacked(object, object), event_reads: [{ kind: 'object' as const, label: 'Attacked', object, role: 'attacked', gone: true as const, was: { name: 'Bear', ...more } }] });
+  const was = (object: string, more: object) => ({ ...attacked(object, object), event_reads: [{ kind: 'object' as const, label: 'Attacked', object, role: 'subject', gone: true as const, was: { name: 'Bear', ...more } }] });
   assert.deepEqual(lines(read(view({ objects: [card('down', '', field, 0, { face_down: true })] }), view({ stack: [was('down', { oracle_id: 'bear' }), was('never', { power: '6', toughness: '6' })] }))).filter((line) => line.includes('triggered')), ['You: [Alpha] triggered\u00a0· Attacked: [Bear]', 'You: [Alpha] triggered\u00a0· Attacked: Bear (6/6)']);
 });
 

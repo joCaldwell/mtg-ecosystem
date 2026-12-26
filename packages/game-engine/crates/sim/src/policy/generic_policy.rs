@@ -531,8 +531,13 @@ impl Strategy<'_> {
                 || d.triggered.iter().any(|t| {
                     // A creature dying, other than the host of an Aura
                     // or Equipment.
-                    matches!(t.condition.event(), Some(kir::EventPattern::Dies { object })
-                        if !object.is_ref(kir::Ref::AttachedTo))
+                    (t.condition.event().and_then(kir::EventPattern::happening)).is_some_and(
+                        |one| {
+                            one.act == kir::EventAct::Dies
+                                && one.together.is_none()
+                                && !one.thing().is_ref(kir::Ref::AttachedTo)
+                        },
+                    )
                 })
         };
         for stage in 0..5 {

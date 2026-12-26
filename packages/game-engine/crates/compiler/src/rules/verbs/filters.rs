@@ -62,8 +62,9 @@ pub(super) fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Resu
             })
         }
         ast::ObjectRef::Related(_)
-            if crate::references::object(object).and_then(|r| r.event_object_role())
-                == Some(kir::EventObjectRole::Sacrificed) =>
+            if cx.event.is(kir::EventAct::Sacrifices)
+                && crate::references::object(object).and_then(|r| r.event_object_role())
+                    == Some(kir::EventObjectRole::Subject) =>
         {
             referent::resolve(cx, object)
         }

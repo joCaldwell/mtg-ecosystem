@@ -554,8 +554,6 @@ pub struct StackInstance {
     /// CR 601.2b, 700.2g: only an original cast reads the condition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::engine) mode_condition: Option<ConditionEvidence>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub death_controller: Option<PlayerId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effect_source_handles: Vec<publish::StoredObjectHandle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -611,7 +609,6 @@ impl StackInstance {
             payment: cast::Payment::nothing_owed(),
             cast: None,
             mode_condition: None,
-            death_controller: None,
             effect_source_handles: vec![],
             source_facts: None,
             source_key: None,
@@ -634,9 +631,9 @@ impl StackInstance {
     }
 
     /// The event a triggered ability was put on the stack for.
-    pub(in crate::engine) fn trigger_witness(&self) -> Option<&triggers::TriggerEventWitness> {
+    pub(in crate::engine) fn trigger_deed(&self) -> Option<&Deed> {
         match &self.kind {
-            StackKind::Triggered { witness, .. } => Some(witness),
+            StackKind::Triggered { deed, .. } => Some(deed),
             _ => None,
         }
     }
@@ -645,7 +642,7 @@ impl StackInstance {
     pub(in crate::engine) fn trigger_instance(&self) -> Option<TriggerInstance<'_>> {
         let StackKind::Triggered {
             ability,
-            witness,
+            deed,
             binding,
             ..
         } = &self.kind
@@ -658,7 +655,7 @@ impl StackInstance {
             key: self.source_key,
             controller: self.controller,
             source_facts: self.source_facts.as_ref(),
-            witness,
+            deed,
             binding,
         })
     }

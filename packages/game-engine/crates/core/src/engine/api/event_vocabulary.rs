@@ -72,11 +72,11 @@ pub enum ProposedEvent {
     CompleteAction {
         completion: Box<CompletedAction>,
     },
-    /// An action that [`stands alone`](mtg_contracts::kir::KeywordAction::stands_alone)
+    /// An action that [`stands alone`](mtg_contracts::kir::EventAct::stands_alone)
     /// and changes nothing itself: what it did is in other events.
     PlayerActed {
         player: PlayerId,
-        action: mtg_contracts::kir::KeywordAction,
+        action: mtg_contracts::kir::EventAct,
     },
     ChangeFace {
         object: ObjectId,
@@ -513,7 +513,7 @@ pub enum Event {
         player: PlayerId,
         ability: EffectiveTriggerAbility,
         occurrence: TriggerOccurrenceId,
-        witness: TriggerEventWitness,
+        deed: Deed,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source_facts: Option<Box<ObjectBefore>>,
     },

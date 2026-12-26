@@ -70,13 +70,15 @@ pub(crate) fn attack_count(paths: &AbilityPaths<'_>, refs: &[RefEntry], path: &s
         format!("{path}/compared/0/with/what"),
     ]
     .iter()
-    .all(|at| attack_subject(refs, at))
+    .all(|at| {
+        attack_subject(refs, at) && (paths.event_of(at)).is_some_and(super::printed_events::attacks)
+    })
 }
 
 fn attack_subject(refs: &[RefEntry], at: &str) -> bool {
     let mut entries = refs.iter().filter(|row| entry_path(row) == at);
     matches!((entries.next(),entries.next()), (Some(RefEntry::Ref(row)), None)
-        if matches!(&*row.r#ref, ResolvedRef::EventObject(o) if super::object_role(&o.role) == Some(mtg_contracts::kir::EventObjectRole::Attacked)))
+        if matches!(&*row.r#ref, ResolvedRef::EventObject(o) if super::object_role(&o.role) == Some(mtg_contracts::kir::EventObjectRole::Subject)))
 }
 
 /// Check every resolving "other" set or count, including those in nested

@@ -550,9 +550,6 @@ function StopTrack({ own, stops, onChange, options }: {
       });
     }
   }
-  if (!COMBAT_STEPS.some(s => stops.own.includes(s)) && (grid || COMBAT_STEPS.some(s => s === key))) {
-    items.push({ kind: 'text', id: 'no-attacks', label: 'No attacks on your turn', sub: 'Set a stop to declare attackers' });
-  }
   if (key !== 'all') items.push({ kind: 'separator', id: 'rule' },
     { kind: 'action', id: 'all', label: 'All stops', detail: <span aria-hidden="true">›</span>, stays: true, onSelect: () => setExpanded(true) });
   return <>

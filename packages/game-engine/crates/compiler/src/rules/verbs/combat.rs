@@ -19,12 +19,15 @@ pub(super) fn entry_defender(
         who:
             player @ (Ref::BoundVar { .. }
             | Ref::EventPlayer {
-                role: kir::EventPlayerRole::DefendingPlayer,
+                role: kir::EventPlayerRole::Other,
             }),
     } = cx.doer(who).ok()?
     else {
         return None;
     };
+    if matches!(player, Ref::EventPlayer { .. }) && !cx.event.names_defender() {
+        return None;
+    }
     Some(if or_planeswalker {
         kir::AttackEntry::Chosen {
             player: Some(player),

@@ -175,7 +175,7 @@ pub enum StepEntryEventAstEffect {
     #[serde(rename = "grant-look-permission")]
     GrantLookPermission,
     #[serde(rename = "keyword-action")]
-    KeywordAction,
+    NamedAction,
     #[serde(rename = "become-monarch")]
     BecomeMonarch,
     #[serde(rename = "take-initiative")]
@@ -438,7 +438,7 @@ impl StepEntryEventAstEffect {
             StepEntryEventAstEffect::PlayCard => "play-card",
             StepEntryEventAstEffect::GrantPlayPermission => "grant-play-permission",
             StepEntryEventAstEffect::GrantLookPermission => "grant-look-permission",
-            StepEntryEventAstEffect::KeywordAction => "keyword-action",
+            StepEntryEventAstEffect::NamedAction => "keyword-action",
             StepEntryEventAstEffect::BecomeMonarch => "become-monarch",
             StepEntryEventAstEffect::TakeInitiative => "take-initiative",
             StepEntryEventAstEffect::Learn => "learn",

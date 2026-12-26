@@ -78,7 +78,7 @@ pub(super) fn recover(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             object: kir::Ref::Source,
         },
     ]);
-    let mut trigger = trigger_on(EventPattern::Dies { object }, program);
+    let mut trigger = trigger_on(kir::EventAct::Dies.of(object).into(), program);
     trigger.functioning_zone = FunctioningZone::Graveyard;
     Ok(vec![Piece::Triggered(trigger)])
 }
@@ -120,9 +120,7 @@ pub(super) fn death_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 }),
                 block,
             ));
-            EventPattern::Dies {
-                object: Pred::source(),
-            }
+            EventPattern::self_dies()
         }
         // CR 702.79a, 702.93a: "When this permanent is put into a graveyard
         // from the battlefield, if it had no -1/-1 [+1/+1] counters on it,
@@ -138,7 +136,7 @@ pub(super) fn death_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             intervening = Some(kir::Cond::Compare {
                 left: kir::Amount::CountersOn {
                     object: Ref::EventObject {
-                        role: kir::EventObjectRole::Died,
+                        role: kir::EventObjectRole::Subject,
                     },
                     counter: Some(counter.clone()),
                 },
@@ -167,9 +165,7 @@ pub(super) fn death_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 }),
                 block,
             ));
-            EventPattern::Dies {
-                object: Pred::source(),
-            }
+            EventPattern::self_dies()
         }
         // CR 702.43a, 608.2h: measure the departed battlefield incarnation.
         // It also enters with N +1/+1 counters.
@@ -192,7 +188,7 @@ pub(super) fn death_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             ));
             let count = Amount::CountersOn {
                 object: Ref::EventObject {
-                    role: kir::EventObjectRole::Died,
+                    role: kir::EventObjectRole::Subject,
                 },
                 counter: Some(kir::CounterKind::PlusOnePlusOne),
             };
@@ -207,9 +203,7 @@ pub(super) fn death_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 )?,
                 block,
             ));
-            EventPattern::Dies {
-                object: Pred::source(),
-            }
+            EventPattern::self_dies()
         }
         // CR 702.46a: "When this permanent is put into a graveyard from the
         // battlefield, you may return target Spirit card with mana value N
@@ -249,9 +243,7 @@ pub(super) fn death_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 },
                 block,
             ));
-            EventPattern::Dies {
-                object: Pred::source(),
-            }
+            EventPattern::self_dies()
         }
         _ => return Err(i.refuse("source")),
     };

@@ -5996,10 +5996,9 @@
       "type": "object"
     },
     "DeclareWhy": {
-      "description": "An empty declaration: nothing can attack or block, no combat stop on\nthe seat's turn, or a turn-long yield.",
+      "description": "An empty declaration: nothing can attack or block, or a turn-long yield.",
       "enum": [
         "none",
-        "stops",
         "yield"
       ],
       "type": "string"
@@ -13277,7 +13276,7 @@
       ]
     },
     "TableKeywordAction": {
-      "description": "The keyword action a [`VisibleTableEvent::KeywordAction`] completed\n(CR 701.1).",
+      "description": "The keyword action a [`VisibleTableEvent::Did`] completed\n(CR 701.1).",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -18669,7 +18668,7 @@
               "$ref": "#/$defs/TableKeywordAction"
             },
             "kind": {
-              "const": "keyword_action",
+              "const": "did",
               "type": "string"
             },
             "objects": {

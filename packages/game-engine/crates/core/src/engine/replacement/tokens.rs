@@ -45,7 +45,7 @@ struct Row {
 }
 
 fn live_token_rules(txn: &RulesTxn) -> Result<Vec<TokenRule<'_>>, String> {
-    active_replacements(txn, &[ReplacedKind::CreateTokens])?
+    active_replacements(txn, &[EventAct::IsCreated])?
         .into_iter()
         .map(
             |live| match (&live.replacement.event, &live.replacement.change) {

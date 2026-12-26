@@ -306,7 +306,7 @@ fn declaration_conditions_read_whom_each_creature_attacked() {
         breena,
         BREENA,
         [Some(2), Some(3)],
-        "choice; order 0,1; req; chk reads 0=defending_player:p3,attacking_player:p0; \
+        "choice; order 0,1; req; chk reads 0=actor:p0,other:p3; \
          restore; settle; chk hand 0=4",
     );
     let g = combat(

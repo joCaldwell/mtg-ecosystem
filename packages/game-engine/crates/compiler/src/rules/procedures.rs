@@ -12,10 +12,14 @@ pub(crate) mod controller_library {
         program: &mut SpellProgram,
     ) -> Result<Option<Instruction>, Failure> {
         // Trigger lowering has already bound the damage source to the invocation.
-        let Some(EventPattern::Cast { caster, spell, .. }) = condition.event() else {
-            return Ok(None);
+        let your_colored = |event: &EventPattern| {
+            event.happening().is_some_and(|one| {
+                one.act == kir::EventAct::Casts
+                    && one.who.as_ref().is_some_and(PlayerExpr::is_you)
+                    && matches!(one.thing().0.as_slice(), [Atom::Color { .. }])
+            })
         };
-        if !caster.is_you() || !matches!(spell.0.as_slice(), [Atom::Color { .. }]) {
+        if !condition.event().is_some_and(your_colored) {
             return Ok(None);
         }
         let [

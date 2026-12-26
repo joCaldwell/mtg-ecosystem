@@ -6,11 +6,8 @@ use mtg_witness::{check, exec, record, setup};
 const SPEAKER: &str = record!("e4bacf1b-0a45-4c73-857d-dffadb7e6fa5");
 const VITO: &str = record!("7336a541-3ae9-4ab2-acb8-f574c0a5b3a9");
 
-fn gain(w: &TriggerEventWitness) -> (Quantity, &mtg_core::EventId) {
-    let TriggerEventWitness::LifeChanged { amount, member, .. } = w else {
-        panic!("{w:?}")
-    };
-    (amount.clone(), member)
+fn gain(deed: &Deed) -> (Quantity, &mtg_core::EventId) {
+    (deed.much.clone().unwrap(), deed.member.as_ref().unwrap())
 }
 
 #[test]
@@ -32,10 +29,10 @@ fn simultaneous_lifelink_occurrences_and_duplicate_forgery() {
         assert_eq!(ord.reason == Reason::OrderTriggers, pwr != 1);
         let ordered: Vec<_> = (g.state.rules.stack.iter())
             .filter_map(|e| match &e.kind {
-                StackKind::Triggered { witness, .. } => Some(witness),
+                StackKind::Triggered { deed, .. } => Some(deed),
                 _ => None,
             })
-            .chain(g.state.rules.pending_triggers.iter().map(|t| &t.witness))
+            .chain(g.state.rules.pending_triggers.iter().map(|t| &t.deed))
             .map(gain)
             .collect();
         let [(g0, m0), (g1, m1)] = ordered.as_slice() else {

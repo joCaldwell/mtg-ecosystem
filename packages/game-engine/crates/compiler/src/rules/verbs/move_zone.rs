@@ -205,10 +205,10 @@ pub(super) fn lower(
             if matches!(controller, Some(ast::EffectMoveZoneController::Owner))
                 && tapped.is_none()
                 && entry.is_none()
-                && cx
-                    .event
-                    .source_object(kir::EventObjectRole::LeftBattlefield)
-                && !cx.event.source_object(kir::EventObjectRole::Died)
+                && cx.event.source_object(kir::EventObjectRole::Subject)
+                && cx.event.departs(kir::EventObjectRole::Subject)
+                && !cx.event.is(kir::EventAct::Dies)
+                && !cx.event.is(kir::EventAct::Sacrifices)
             {
                 return Ok(cx.act(Verb::ReturnFromLinkedExile));
             }

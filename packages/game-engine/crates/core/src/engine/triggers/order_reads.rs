@@ -100,10 +100,15 @@ impl TriggerReads {
         &self,
         txn: &RulesTxn,
         viewer: PlayerId,
-        witness: &TriggerEventWitness,
+        deed: &Deed,
         binding: &EventBinding,
     ) -> Vec<TriggerEventRead<H, O>> {
         let mut reads = Vec::new();
+        // CR 603.12: "when you do" names only what its price sacrificed.
+        let told = match deed.resolved() {
+            Some(_) => Some(EventAct::Sacrifices),
+            None => deed.told(),
+        };
         for (&role, members) in &self.objects {
             let mut read: Vec<_> = members
                 .iter()
@@ -120,8 +125,7 @@ impl TriggerReads {
                 .collect();
             read.sort_unstable();
             reads.extend(read.into_iter().map(|(object, gone, was)| {
-                let (role_key, ..) = mtg_view::event_object_role_display(role);
-                let (_, label, saw) = mtg_view::event_object_role_display(told(role, witness));
+                let (role_key, label, saw) = mtg_view::event_object_role_display(role, told);
                 TriggerEventRead::Object {
                     role: role_key,
                     label,
@@ -139,7 +143,7 @@ impl TriggerReads {
                     .as_ref()
                     .is_some_and(|object| object.known(viewer))
             {
-                let (role_key, label) = mtg_view::event_player_role_display(role);
+                let (role_key, label) = mtg_view::event_player_role_display(role, deed.told());
                 reads.push(TriggerEventRead::Player {
                     role: role_key,
                     label,
@@ -194,7 +198,7 @@ impl OrderReads {
             Option<ObjectId>,
             Option<copiable_identity::ValuesKey>,
         ),
-        (event, witness, binding): (&TriggerOccurrenceId, &TriggerEventWitness, &EventBinding),
+        (event, deed, binding): (&TriggerOccurrenceId, &Deed, &EventBinding),
     ) -> Result<Self, String> {
         // CR 717.2a: a Class level is a source-status match, not a
         // resolution operand. It contributes no TriggerEventRead. The
@@ -234,11 +238,10 @@ impl OrderReads {
                     .push(ObjectRead::capture(txn, row.facts.object));
             }
         }
-        if let TriggerEventWitness::Grouped { members, .. } = witness {
+        if !deed.members().is_empty() {
             for role in reads.members {
-                let ids: BTreeSet<_> = members
-                    .iter()
-                    .filter_map(|member| Some(member.witness.object_evidence(role)?.id))
+                let ids: BTreeSet<_> = (deed.members().iter())
+                    .filter_map(|member| Some(member.object(role)?.id))
                     .collect();
                 let row = objects.entry(role).or_default();
                 for id in ids {
@@ -255,15 +258,15 @@ impl OrderReads {
             .collect();
         let controller_object = players
             .contains_key(&EventPlayerRole::ControllerOfEventObject)
-            .then(|| binding.controller_object(witness))
+            .then(|| deed.controlled_object())
             .flatten()
-            .map(|facts| ObjectRead::capture(txn, facts.object));
+            .map(|id| ObjectRead::capture(txn, id));
         let amount = if reads.amount {
             binding
                 .role_amount(EventAmountRole::Occurrence)
                 .map(|value| {
                     let mut ids = BTreeSet::new();
-                    amount_objects(witness, &mut ids);
+                    amount_objects(deed, &mut ids);
                     AmountRead {
                         value: value.clone(),
                         objects: ids
@@ -276,7 +279,7 @@ impl OrderReads {
             None
         };
         let stack = if reads.stack {
-            stack_operand::trigger_stack_operand(event, witness)
+            stack_operand::trigger_stack_operand(event, deed)
                 .ok()
                 .map(|operand| StackRead {
                     id: operand.id,
@@ -314,7 +317,7 @@ impl OrderReads {
         let mut expected = Self::capture(
             txn,
             (trigger.ability, trigger.source, trigger.source_key),
-            (&trigger.event, &trigger.witness, &trigger.binding),
+            (&trigger.event, &trigger.deed, &trigger.binding),
         )?;
         let mut saved = trigger.order_reads.clone();
         // Compare the checked operands independently of publication. A
@@ -340,7 +343,7 @@ impl OrderReads {
         trigger: &PendingTrigger,
         label: &mut CandidateLabel,
     ) {
-        let reads = (self.event).project(txn, viewer, &trigger.witness, &trigger.binding);
+        let reads = (self.event).project(txn, viewer, &trigger.deed, &trigger.binding);
         label.event_reads.extend(reads);
         label.trigger_source = self.bearer.as_ref().and_then(|object| {
             let (object, gone) = object.project(txn, viewer)?;
@@ -352,50 +355,20 @@ impl OrderReads {
     }
 }
 
-/// CR 400.7: the object a card became is told by the move that made it; a
-/// group's by the move all its members made.
-fn told(role: EventObjectRole, witness: &TriggerEventWitness) -> EventObjectRole {
-    if role != EventObjectRole::ZoneChangeSuccessor {
-        return role;
-    }
-    match witness {
-        TriggerEventWitness::Grouped { members, .. } => {
-            let mut moves = members.iter().map(|member| told(role, &member.witness));
-            let first = moves.next().unwrap_or(role);
-            if moves.all(|next| next == first) {
-                first
-            } else {
-                role
+/// The public objects "that much" is about. A life gain and damage to a player
+/// are public whether or not a subsequent life-total change is allowed
+/// (CR 120.3a, 119.8).
+fn amount_objects(deed: &Deed, objects: &mut BTreeSet<ObjectId>) {
+    for one in deed.each() {
+        match &one.proof {
+            Proof::Hit { hit, .. } => {
+                if let DamageRecipient::Permanent { object } = hit.recipient {
+                    objects.insert(object);
+                }
             }
+            Proof::Counters { .. } | Proof::Damaged(_) => objects.extend(one.subject()),
+            _ => {}
         }
-        witness if witness.dies() => EventObjectRole::Died,
-        witness if witness.enters() => EventObjectRole::Entered,
-        witness if witness.leaves() => EventObjectRole::LeftBattlefield,
-        _ => role,
-    }
-}
-
-fn amount_objects(witness: &TriggerEventWitness, objects: &mut BTreeSet<ObjectId>) {
-    match witness {
-        TriggerEventWitness::DamageDealt { damage, .. } => {
-            if let DamageRecipient::Permanent { object } = damage.recipient {
-                objects.insert(object);
-            }
-        }
-        TriggerEventWitness::CounterChanged { holder, .. }
-        | TriggerEventWitness::PermanentDamaged {
-            recipient: holder, ..
-        } => {
-            objects.insert(holder.object);
-        }
-        TriggerEventWitness::Grouped { members, .. } => {
-            for member in members {
-                amount_objects(&member.witness, objects);
-            }
-        }
-        // A life gain and damage to a player are public whether or not
-        // a subsequent life-total change is allowed (CR 120.3a, 119.8).
-        _ => {}
     }
 }
 
