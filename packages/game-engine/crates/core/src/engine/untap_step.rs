@@ -273,12 +273,12 @@ fn commit(txn: &mut RulesTxn, set: Vec<ObjectId>) -> Result<(), String> {
         .filter(|effect| match effect.rule() {
             Some((
                 Rule::Cant {
-                    deed: Deed::UntapInStep { next: true, yours },
+                    deed: Deed::UntapInStep { next: true, of },
                     ..
                 },
                 bound,
             )) => match bound.object {
-                _ if *yours => Some(effect.origin.controller) == active,
+                _ if of.is_some() => active.is_some_and(|it| bound.players.contains(&it)),
                 Some(object) => (txn.current(object)).is_ok_and(|o| Some(o.controller) == active),
                 None => false,
             },

@@ -267,6 +267,7 @@ impl LifeChange {
 pub enum DrawStatus {
     Completed,
     Replaced,
+    /// The library was empty, or a rule says the player can't draw.
     Failed,
 }
 

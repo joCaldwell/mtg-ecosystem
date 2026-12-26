@@ -72,7 +72,7 @@ pub(super) fn lower(
 /// CR 611.2a,c: whom a restriction affects. A named permanent is affected
 /// whenever it is a creature that could be declared (CR 508.1a, 509.1a), so
 /// a target need only be a permanent.
-fn affected(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Subject, Failure> {
+pub(super) fn affected(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Subject, Failure> {
     // CR 608.2c: the permanents of an earlier step.
     if let Some(target) = named::live(cx, what)? {
         return Ok(Subject::Held { what: target });

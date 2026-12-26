@@ -505,14 +505,14 @@ fn reaching(
             }
             M::Cant(m) => {
                 plain!(m);
-                rules.push(rule(
-                    FunctioningZone::Battlefield,
-                    Rule::Combat {
+                let said = match done_to(&m.action)? {
+                    Some(deed) => cant(affects.clone(), deed),
+                    None => Rule::Combat {
                         affects: affects.clone().into(),
                         rules: prohibition(&m.action)?,
                     },
-                    condition.clone(),
-                ));
+                };
+                rules.push(rule(FunctioningZone::Battlefield, said, condition.clone()));
                 continue;
             }
             M::Goaded(m) => {

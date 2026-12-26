@@ -74,13 +74,12 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(crate) fn target_barred(
+    pub(in crate::engine) fn target_barred(
         &self,
         target: ObjectId,
-        controller: PlayerId,
-        source: &Characteristics,
+        by: &effects::TargetedBy<'_>,
     ) -> Result<bool, String> {
-        target_barred(self, target, controller, source)
+        target_barred(self, target, by)
     }
 
     // CR 608.2b: when the exact ability source has left, use its LKI,
@@ -180,23 +179,28 @@ fn protected_from(
             .iter()
             .any(|q| q.matches_characteristics(source) == Some(true)))
 }
-/// CR 702.11b,d, 702.16b: whether protection, or hexproof from a quality of
-/// the source of a spell or ability `controller` controls, keeps it from
+/// CR 101.2, 702.11b,d, 702.16b: whether a rule, protection, or hexproof
+/// from a quality of its source keeps the spell or ability `by` from
 /// targeting `target`.
 fn target_barred(
     txn: &RulesTxn,
     target: ObjectId,
-    controller: PlayerId,
-    source: &Characteristics,
+    by: &effects::TargetedBy<'_>,
 ) -> Result<bool, String> {
-    if txn.protected_from(target, source, controller)? {
+    let source = by.source;
+    if txn.protected_from(target, source, by.controller)? {
         return Ok(true);
     }
     let Ok(o) = txn.current(target) else {
         return Ok(false);
     };
-    if o.controller == controller
-        || !o.present_on_battlefield()
+    if !o.present_on_battlefield() {
+        return Ok(false);
+    }
+    if txn.targeting_forbidden(target, by)? {
+        return Ok(true);
+    }
+    if o.controller == by.controller
         || !(txn.current_keywords(target)?).contains(&KeywordAbility::HexproofFrom)
     {
         return Ok(false);

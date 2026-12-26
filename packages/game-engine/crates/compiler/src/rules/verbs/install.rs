@@ -6,7 +6,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::rules::statics::{
-    activate_prohibition, cast_prohibition, players_cant, restricted_action,
+    activate_prohibition, banned_abilities, cast_prohibition, players_cant, restricted_action,
 };
 use kir::{DamageEvent, HistoryZone, Rule, SpellCasts, SpellRule, SpellRuleGift, Until};
 
@@ -72,15 +72,6 @@ pub(super) fn untap_skip(
         e.step.occurrence,
         ast::EffectCreateDelayedTriggerOccurrence::Next
     ) && e.duration.is_none();
-    let yours = match &*e.step.owner {
-        ast::UntapStepWindowOwner::EachAffectedObjectsController => false,
-        ast::UntapStepWindowOwner::PlayerRef(player)
-            if next && matches!(player.as_ref(), ast::PlayerRef::You(_)) =>
-        {
-            true
-        }
-        _ => return Err(step(NAME, "owner")),
-    };
     let affects = if next
         && cx.context == kir::Context::Activated
         && crate::references::names_source(&e.what)
@@ -90,6 +81,8 @@ pub(super) fn untap_skip(
         }
     } else if let Some(set) = named::live(cx, &e.what)? {
         set
+    } else if let ast::ObjectRef::Each(_) | ast::ObjectRef::All(_) = &*e.what {
+        return untap_skip_class(cx, e);
     } else {
         let object = match &*e.what {
             ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, &e.what)?,
@@ -104,6 +97,10 @@ pub(super) fn untap_skip(
         }
         SetExpr::One { object }
     };
+    let of = step_of(cx, &e.step.owner)?;
+    if of.is_some() && !next {
+        return Err(step(NAME, "owner"));
+    }
     let (next, until) = match (&e.step.occurrence, e.duration.as_deref()) {
         (ast::EffectCreateDelayedTriggerOccurrence::Next, None) => (true, Until::Indefinite),
         (
@@ -122,10 +119,96 @@ pub(super) fn untap_skip(
             who: kir::Whom::Things {
                 things: kir::Subject::Held { what: affects },
             },
-            deed: kir::Deed::UntapInStep { next, yours },
+            deed: kir::Deed::UntapInStep { next, of },
         },
         until,
     }))
+}
+
+/// CR 502.3: whose untap step a printed window names, unless it is that of
+/// each permanent's controller.
+fn step_of(
+    cx: &mut StepCx<'_>,
+    owner: &ast::UntapStepWindowOwner,
+) -> Result<Option<PlayerExpr>, Failure> {
+    let ast::UntapStepWindowOwner::PlayerRef(player) = owner else {
+        return Ok(None);
+    };
+    let player = cx.doer(player)?;
+    if player.is_group() {
+        return Err(step("untap-step-suppression", "owner"));
+    }
+    Ok(Some(player))
+}
+
+/// CR 502.3, 611.2c: "creatures [target player controls] don't untap during
+/// [that player's] next untap step": read as that step begins. Only what
+/// its player controls untaps then, so whose they are says no more.
+fn untap_skip_class(
+    cx: &mut StepCx<'_>,
+    e: &ast::EffectUntapStepSuppression,
+) -> Result<Instruction, Failure> {
+    let refused = || step("untap-step-suppression", "class");
+    if e.duration.is_some() || e.step.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Next
+    {
+        return Err(refused());
+    }
+    let mut things = combat::affected(cx, &e.what)?;
+    let owner = step_of(cx, &e.step.owner)?.ok_or_else(refused)?;
+    if let kir::Subject::Live { of, .. } = &mut things
+        && of.take().is_some_and(|of| of != owner)
+    {
+        return Err(refused());
+    }
+    let deed = kir::Deed::UntapInStep {
+        next: true,
+        of: Some(owner),
+    };
+    lasting(cx, things_cant(things, deed), Until::Indefinite)
+}
+
+fn things_cant(things: kir::Subject, deed: kir::Deed) -> Rule {
+    Rule::Cant {
+        who: kir::Whom::Things { things },
+        deed,
+    }
+}
+
+/// CR 101.2, 611.2c: "[permanents] can't be [done something to] this turn".
+pub(super) fn done_to(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    deed: kir::Deed,
+    duration: &ast::Duration,
+) -> Result<Instruction, Failure> {
+    let things = combat::affected(cx, what)?;
+    let until = until_of(cx, &things, Some(duration))?;
+    lasting(cx, things_cant(things, deed), until)
+}
+
+/// CR 704.5j, 611.2c: "The 'legend rule' doesn't apply to [permanents] this
+/// turn."
+pub(super) fn legend_rule_off(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    duration: &ast::Duration,
+) -> Result<Instruction, Failure> {
+    let things = combat::affected(cx, what)?;
+    let until = until_of(cx, &things, Some(duration))?;
+    lasting(cx, crate::rules::statics::legend_rule_off(things), until)
+}
+
+fn until_of(
+    cx: &mut StepCx<'_>,
+    things: &kir::Subject,
+    duration: Option<&ast::Duration>,
+) -> Result<Until, Failure> {
+    let named = match things {
+        kir::Subject::Held { what } => Some(what),
+        kir::Subject::Live { .. } => None,
+    };
+    continuous::until(cx, duration, named)
+        .ok_or_else(|| operand("duration", duration.map_or_else(String::new, variant)))
 }
 
 /// CR 611.2c: a resolving effect that changes no object's characteristics
@@ -166,6 +249,22 @@ pub(super) fn prohibit(
     cx: &mut StepCx<'_>,
     e: &ast::EffectProhibit,
 ) -> Result<Instruction, Failure> {
+    // CR 602.5, 611.2c: "its activated abilities can't be activated".
+    if let ast::GameProhibition::Activate(x) = &*e.prohibition
+        && x.who.is_none()
+        && x.when.is_none()
+    {
+        let (abilities, source) = banned_abilities(x)
+            .map_err(|code| step("prohibit", code.trim_start_matches("prohibit:")))?;
+        let source = source.ok_or_else(|| step("prohibit", "activate:unsourced"))?;
+        let things = combat::affected(cx, source)?;
+        let until = until_of(cx, &things, e.duration.as_deref())?;
+        let deed = kir::Deed::Activate {
+            abilities,
+            sources: None,
+        };
+        return lasting(cx, things_cant(things, deed), until);
+    }
     let when = match &*e.prohibition {
         ast::GameProhibition::Variant0(x) => x.when.as_deref(),
         ast::GameProhibition::Activate(x) => x.when.as_deref(),
@@ -216,8 +315,7 @@ pub(super) fn prohibit(
             players_cant(player, action)
         }
         // CR 602.5, 611.2c: "[players] can't activate [abilities] this
-        // turn". A ban with no player restricts one permanent's abilities
-        // (Trickbind, the object rule) and rejects by name below.
+        // turn".
         ast::GameProhibition::Activate(x) if x.who.is_some() => {
             let (who, action) = activate_prohibition(x)
                 .map_err(|code| step("prohibit", code.trim_start_matches("prohibit:")))?;

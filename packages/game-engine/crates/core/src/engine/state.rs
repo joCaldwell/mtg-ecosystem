@@ -297,6 +297,7 @@ pub(in crate::engine) struct StaticSummary {
     /// CR 101.2: a static says things, or players, can't do something.
     pub things_cant: bool,
     pub players_cant: bool,
+    pub legend_rule_off: bool,
     pub hand_sizes: bool,
     pub player_keywords: bool,
     pub spell_ability: bool,

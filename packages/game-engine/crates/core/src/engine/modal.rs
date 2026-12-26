@@ -301,6 +301,8 @@ fn legal_selections<'a>(
 ) -> impl Iterator<Item = Result<u8, String>> + 'a {
     let condition_holds = evidence.is_some_and(|e| e.passed);
     let used = used_modes(txn, modal, source_object);
+    // A cast not yet on the stack names no source.
+    let spell = entry.map_or(source_object.is_none(), |entry| entry.kind.is_spell());
     modal.selections.iter().filter_map(move |(&key, program)| {
         if !modal.allows_selection(key, condition_holds) {
             return None;
@@ -318,7 +320,7 @@ fn legal_selections<'a>(
         let legal = txn
             .has_required_targets(
                 program,
-                &targets::Targeting::proposed(player, source, source_object, entry),
+                &targets::Targeting::proposed(player, spell, source, source_object, entry),
             )
             .and_then(|has_targets| match entry {
                 Some(entry) if payable && has_targets => can_pay_mode(txn, entry, key),

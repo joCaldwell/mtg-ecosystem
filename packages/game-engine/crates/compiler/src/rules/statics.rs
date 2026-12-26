@@ -5,7 +5,7 @@ use crate::operands::{Printed, Thing};
 use kir::{
     ActivationBan, Allowance, Change, Cond, CostChange, Deed, GameRule, GrantedAbility,
     HandSizeChange, HistoryZone, ManaChange, Priced, PricedAction, Rule, Scope, SetExpr,
-    SpellCasts, SpellRule, UntapStepRule, Whom, ZoneExpr,
+    SpellCasts, SpellRule, Targeter, TargeterKind, UntapStepRule, Whom, ZoneExpr,
 };
 
 mod body;
@@ -56,7 +56,9 @@ use permissions::{
 };
 pub(super) use prevention::read_apart;
 use prevention::*;
-pub(super) use prohibitions::{activate_prohibition, cast_prohibition, restricted_action};
+pub(super) use prohibitions::{
+    activate_prohibition, banned_abilities, cast_prohibition, restricted_action,
+};
 use prohibitions::{
     additional_triggers, game_prohibition, player_keywords, player_rule, trigger_suppression,
 };
@@ -318,6 +320,30 @@ fn cant(affects: Scope, deed: Deed) -> Rule {
     }
 }
 
+/// CR 704.5j: "The 'legend rule' doesn't apply to [permanents]."
+pub(in crate::rules) fn legend_rule_off(affects: kir::Subject) -> Rule {
+    Rule::Off {
+        what: GameRule::LegendRule { affects },
+    }
+}
+
+/// CR 101.2: what a permanent can't do or have done to it, in combat apart.
+pub(crate) fn done_to(action: &ast::CantAction) -> Result<Option<Deed>, Failure> {
+    Ok(match action {
+        ast::CantAction::Transform => Some(Deed::TurnOver),
+        ast::CantAction::Action(x) => {
+            let ast::CantActionAction {
+                action: ast::LitBeTargeted::BeTargeted,
+                by,
+            } = &**x;
+            Some(Deed::BeTargeted {
+                by: prohibitions::targeters(by)?,
+            })
+        }
+        _ => None,
+    })
+}
+
 /// CR 101.2: "[players] can't ...".
 pub(in crate::rules) fn players_cant(player: PlayerExpr, deed: Deed) -> Rule {
     Rule::Cant {
@@ -395,9 +421,8 @@ pub(crate) fn lower_static(
                     Battlefield
                 };
                 rule(zone, cant(affects, Deed::BeCountered), condition)
-            } else if *x.action == ast::CantAction::Transform {
-                let affects = scope(&x.what, false)?;
-                rule(Battlefield, cant(affects, Deed::TurnOver), condition)
+            } else if let Some(deed) = done_to(&x.action)? {
+                rule(Battlefield, cant(scope(&x.what, false)?, deed), condition)
             } else {
                 rule(
                     Battlefield,
@@ -479,7 +504,14 @@ pub(crate) fn lower_static(
         S::RedirectDamage(x) => static_redirect(&x.redirection, site)?,
         S::Prohibit(x) => game_prohibition(&x.prohibition, site)?,
         S::CastLimit(x) => prohibitions::cast_limit(&x.limit)?,
-        S::LegendRuleExemption(_) => return Err(gap("legend-rule-exemption")),
+        S::LegendRuleExemption(x) => rule(
+            Battlefield,
+            legend_rule_off(match &x.what {
+                Some(what) => scope(what, false)?.into(),
+                None => Scope::matching(Pred::default()).into(),
+            }),
+            None,
+        ),
         S::AdditionalTriggers(x) => additional_triggers(x, site)?,
         S::TriggerSuppression(x) => trigger_suppression(x, site)?,
         S::RetainDamageDuringCleanup(_) => return Err(gap("retain-damage-during-cleanup")),

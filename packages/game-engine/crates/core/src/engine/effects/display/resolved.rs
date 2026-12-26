@@ -344,11 +344,32 @@ pub(super) fn rule_effect<O>(
                 out.kind = VisibleEffectKind::UntapSkipNext;
             }
             out.mark = EffectMark::new(EffectMarkIcon::Lock, EffectMarkTone::Bad);
-            out.text = thing_deed_text(deed, ctx.viewer, ctx.controller)
-                .map_or_else(|| fallback("Rule", ctx.source_name), |text| capital(&text));
+            let class = bound.object.is_none();
+            let seen = (ctx.viewer, ctx.controller);
+            let says = thing_deed_text(deed, seen, players, class);
             if let Some(object) = bound.object {
                 (out.cards, out.affects) = ctx.one_target(object, target_view)?;
+            } else {
+                out.table = true;
+                out.affects = {
+                    // Whose untap step it is, the text says.
+                    let whose = !matches!(deed, Deed::UntapInStep { .. });
+                    class_named(ctx, rule.subject(), whose.then_some(bound), "permanent")
+                };
             }
+            out.text = match (says, &out.affects) {
+                (Some(says), _) if !class => capital(&says),
+                (Some(says), Some(noun)) => format!("{} {says}", capital(noun)),
+                _ => fallback("Rule", ctx.source_name),
+            };
+        }
+        Rule::Off {
+            what: GameRule::LegendRule { affects },
+        } => {
+            out.mark = EffectMark::new(EffectMarkIcon::Lock, EffectMarkTone::Good);
+            out.table = true;
+            out.affects = class_named(ctx, Some(affects), Some(bound), "permanent");
+            out.text = "The legend rule doesn\u{2019}t apply".into();
         }
         Rule::Off {
             what: GameRule::Replacement { event },
@@ -405,6 +426,30 @@ pub(super) fn rule_effect<O>(
     Ok(())
 }
 
+/// The words for the class a rule speaks of, with whose they are when `bound`
+/// says it.
+fn class_named<O>(
+    ctx: &ResolvedCtx<'_, O>,
+    affects: Option<&Subject>,
+    bound: Option<&RuleBound>,
+    base: &'static str,
+) -> Option<String> {
+    let filter = (affects.and_then(Subject::scope))
+        .and_then(Scope::filter)
+        .unwrap_or_default();
+    let noun = listed(&filter, base, ctx.viewer, ctx.controller)?;
+    let other = match bound.and_then(|bound| bound.except) {
+        Some(_) => "other ",
+        None => "",
+    };
+    let theirs = match bound.and_then(|bound| bound.players.first()) {
+        Some(player) if *player == ctx.viewer => " you control".into(),
+        Some(player) => format!(" {} controls", player_name(ctx.viewer, *player)),
+        None => String::new(),
+    };
+    Some(format!("{other}{noun}{theirs}"))
+}
+
 fn combat_effect<O>(
     ctx: &ResolvedCtx<'_, O>,
     out: &mut ResolvedBody<O>,
@@ -429,20 +474,9 @@ fn combat_effect<O>(
             out.text = said(false).map_or_else(unnamed, |said| capital(&said));
             (out.cards, out.affects) = ctx.one_target(object, target_view)?;
         }
-        (None, scope) => {
+        (None, _) => {
             out.table = true;
-            let filter = scope.and_then(Scope::filter).unwrap_or_default();
-            out.affects = listed(&filter, "creature", ctx.viewer, ctx.controller).map(|noun| {
-                let other = if bound.except.is_some() { "other " } else { "" };
-                let theirs = match bound.players.first() {
-                    Some(player) if *player == ctx.viewer => " you control".into(),
-                    Some(player) => {
-                        format!(" {} controls", player_name(ctx.viewer, *player))
-                    }
-                    None => String::new(),
-                };
-                format!("{other}{noun}{theirs}")
-            });
+            out.affects = class_named(ctx, Some(affects), Some(bound), "creature");
             out.text = match (&out.affects, said(true)) {
                 (Some(noun), Some(said)) => format!("{} {said}", capital(noun)),
                 _ => unnamed(),

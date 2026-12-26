@@ -224,6 +224,8 @@ pub enum GameRule {
     /// prevention effect has an additional effect, so none applies and no
     /// prevention shield is reduced.
     Prevention { event: DamageEvent },
+    /// CR 704.5j: the "legend rule" doesn't apply to these.
+    LegendRule { affects: Subject },
     /// CR 614.17, 701.19c: no effect that watches exactly this event
     /// applies: a regenerated destruction for "can't be regenerated".
     Replacement { event: ReplacedEvent },
@@ -282,21 +284,71 @@ pub enum Deed {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sources: Option<Pred>,
     },
+    /// CR 121.2b, 121.3, 614.17: the player draws no card, or none `after`
+    /// that many this turn, any drawn before the rule began included. Each
+    /// draw asks, before anything could replace it.
+    Draw {
+        #[serde(default, skip_serializing_if = "crate::is_zero_u8")]
+        after: u8,
+    },
+    /// CR 115.4, 601.2c, 608.2b: be chosen as a target, or stay a legal one,
+    /// of what one of `by` describes.
+    BeTargeted { by: Vec<Targeter> },
+    /// CR 614.17d: a card doesn't enter the battlefield from one of the zones.
+    /// What it is about is what the permanent would be, by the player who
+    /// would control it. Asked before anything could replace the move.
+    Enter { from: Vec<HistoryZone> },
     /// CR 701.6a: a counter effect leaves the spell on the stack.
     BeCountered,
     /// CR 701.27a: turn its other printed face up; an effect that would do
     /// it skips it.
     TurnOver,
-    /// CR 502.3: untap during its controller's untap step, or only during
-    /// the `next` one. `yours`: that of the player whose instruction says so,
-    /// whoever controls the permanent then ("during your next untap step").
-    /// An untap by an effect or a cost isn't in it.
+    /// CR 502.3: untap during its controller's untap step, or during that of
+    /// `of`, whoever controls it then ("during your next untap step"); only
+    /// the `next` one if it says so. An untap by an effect or a cost isn't in
+    /// it.
     UntapInStep {
         #[serde(default, skip_serializing_if = "is_false")]
         next: bool,
-        #[serde(default, skip_serializing_if = "is_false")]
-        yours: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<PlayerExpr>,
     },
+}
+
+/// CR 109.5, 113.7-8: the spells, or the abilities by their sources, a rule
+/// means.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub struct Targeter {
+    pub kind: TargeterKind,
+    /// The spell, or the ability's source, by its characteristics.
+    #[serde(default, skip_serializing_if = "Pred::is_empty")]
+    pub is: Pred,
+    /// Who controls the spell or ability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<PlayerExpr>,
+    /// Who controls the ability's source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_of: Option<PlayerExpr>,
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum TargeterKind {
+    Spell,
+    Ability,
+}
+
+impl Targeter {
+    fn admitted(&self) -> bool {
+        let read = |who: &Option<PlayerExpr>| (who.as_ref()).is_none_or(player_is_bound);
+        self.is.characteristics_only()
+            && read(&self.of)
+            && read(&self.source_of)
+            && (self.kind == TargeterKind::Ability || self.source_of.is_none())
+    }
 }
 
 // CR 601.3, 601.3e, 708.4, 109.2: a player rule's filter is read by
@@ -319,7 +371,10 @@ impl Deed {
             Self::Activate { sources, .. } => {
                 sources.as_ref().is_none_or(Pred::characteristics_only)
             }
+            Self::BeTargeted { by } => !by.is_empty() && by.iter().all(Targeter::admitted),
+            Self::Enter { from } => !from.is_empty(),
             Self::PlayLand { .. }
+            | Self::Draw { .. }
             | Self::GainLife
             | Self::LoseLife
             | Self::LoseGame
@@ -335,7 +390,11 @@ impl Deed {
         let things = matches!(who, Whom::Things { .. });
         match self {
             Self::Activate { sources, .. } => !things || sources.is_none(),
-            Self::BeCountered | Self::TurnOver | Self::UntapInStep { .. } => things,
+            Self::BeTargeted { .. }
+            | Self::Enter { .. }
+            | Self::BeCountered
+            | Self::TurnOver
+            | Self::UntapInStep { .. } => things,
             _ => !things,
         }
     }
@@ -388,7 +447,13 @@ impl Rule {
             | Self::LookPermission { player, .. }
             | Self::PlayerKeywords { player, .. }
             | Self::Skip { player, .. }
-            | Self::SpellAbility(SpellRule { caster: player, .. }) => Some(player),
+            | Self::SpellAbility(SpellRule { caster: player, .. })
+            | Self::Cant {
+                deed: Deed::UntapInStep {
+                    of: Some(player), ..
+                },
+                ..
+            } => Some(player),
             _ => match self.subject()? {
                 Subject::Live { of, .. } => of.as_ref(),
                 Subject::Held { .. } => None,
@@ -400,6 +465,9 @@ impl Rule {
     pub fn subject(&self) -> Option<&Subject> {
         match self {
             Self::Combat { affects, .. }
+            | Self::Off {
+                what: GameRule::LegendRule { affects },
+            }
             | Self::Cant {
                 who: Whom::Things { things: affects },
                 ..
@@ -411,11 +479,22 @@ impl Rule {
     pub fn subject_mut(&mut self) -> Option<&mut Subject> {
         match self {
             Self::Combat { affects, .. }
+            | Self::Off {
+                what: GameRule::LegendRule { affects },
+            }
             | Self::Cant {
                 who: Whom::Things { things: affects },
                 ..
             } => Some(affects),
             _ => None,
+        }
+    }
+
+    /// What its live class takes in.
+    pub fn scope_mut(&mut self) -> Option<&mut Scope> {
+        match self.subject_mut()? {
+            Subject::Live { scope, .. } => Some(scope),
+            Subject::Held { .. } => None,
         }
     }
 
@@ -442,9 +521,13 @@ impl Rule {
                     deed.fits(who)
                         && deed.admitted()
                         && match deed {
+                            // Read where a card would enter, by a static.
+                            Deed::Enter { .. } => false,
                             // It ends at its step or as its permanent leaves.
-                            Deed::UntapInStep { next, .. } => {
+                            Deed::UntapInStep { next, of } => {
                                 *next == (*until == U::Indefinite)
+                                    && (of.is_some()
+                                        || matches!(self.subject(), Some(Subject::Held { .. })))
                                     && matches!(until, U::Indefinite | U::AsLongAs { .. })
                             }
                             _ => !matches!(until, U::EndOfCombat | U::ControllerNextStep { .. }),
@@ -475,6 +558,7 @@ impl Rule {
                 Self::Off { what } => {
                     *until == U::EndOfTurn
                         && match what {
+                            GameRule::LegendRule { .. } => true,
                             GameRule::Prevention { event } => {
                                 *event == DamageEvent::new(event.kind)
                             }
@@ -547,9 +631,11 @@ impl Rule {
     /// holder can't escape that check.
     pub(super) fn scopes(&self) -> Vec<&Scope> {
         match self {
-            Self::Combat { .. } | Self::Cant { .. } => {
-                (self.subject().and_then(Subject::scope).into_iter()).collect()
-            }
+            Self::Combat { .. }
+            | Self::Cant { .. }
+            | Self::Off {
+                what: GameRule::LegendRule { .. },
+            } => (self.subject().and_then(Subject::scope).into_iter()).collect(),
             Self::Mark { affects, .. }
             | Self::UntapStep {
                 step: UntapStepRule::Join { affects, .. },

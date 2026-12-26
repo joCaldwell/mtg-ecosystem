@@ -3,32 +3,26 @@
 use super::*;
 
 /// CR 502.3: "[permanents] don't untap during [their controller's] untap
-/// step". "Your untap step" is that step only when the rule keeps its own
-/// source tapped; an Aura's "enchanted creature … your untap step" names
-/// another player's step and is refused.
+/// step", or your own.
 pub(super) fn untap_step_skip(
     x: &ast::StaticEffectUntapStepSuppression,
 ) -> Result<StaticAbility, Failure> {
     use ast::UntapStepWindowOwner as Owner;
     let affects = scope(&x.what, false)?;
-    let controllers_step = match &*x.step.owner {
-        Owner::EachAffectedObjectsController => true,
-        Owner::PlayerRef(who) => {
-            matches!(&**who, ast::PlayerRef::You(_)) && affects == Scope::Source
+    // Of its own source, "your untap step" is its controller's.
+    let of = match &*x.step.owner {
+        Owner::EachAffectedObjectsController => None,
+        Owner::PlayerRef(who) if matches!(&**who, ast::PlayerRef::You(_)) => {
+            (affects != Scope::Source).then(PlayerExpr::static_controller)
         }
+        Owner::PlayerRef(_) => return Err(gap("untap-step-suppression:owner")),
     };
-    if x.step.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each || !controllers_step {
+    if x.step.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each {
         return Err(gap("untap-step-suppression:owner"));
     }
     Ok(rule(
         FunctioningZone::Battlefield,
-        cant(
-            affects,
-            Deed::UntapInStep {
-                next: false,
-                yours: false,
-            },
-        ),
+        cant(affects, Deed::UntapInStep { next: false, of }),
         None,
     ))
 }
@@ -85,11 +79,7 @@ pub(super) fn untap_step_join(
 pub(super) fn untap_step_limit(
     x: &ast::StaticEffectUntapStepLimit,
 ) -> Result<StaticAbility, Failure> {
-    let players = match &*x.who {
-        ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
-        ast::PlayerRef::You(_) => PlayerExpr::static_controller(),
-        _ => return Err(gap("untap-step-limit:who")),
-    };
+    let players = whom(&x.who)?;
     Ok(rule(
         FunctioningZone::Battlefield,
         Rule::UntapStep {

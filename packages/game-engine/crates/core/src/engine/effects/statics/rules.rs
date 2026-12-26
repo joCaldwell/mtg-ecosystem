@@ -1,13 +1,14 @@
 //! Static and resolved game-rule queries: untap step, activation bans, player restrictions/keywords, hand size, land plays, and skips.
 use mtg_contracts::kir::{
-    ActivationBan, Allowance, Deed, HandSizeChange, PlayedFrom, Pred, Rule, TurnPart,
-    UntapStepRule, Whom,
+    ActivationBan, Allowance, Deed, GameRule, HandSizeChange, PlayedFrom, PlayerExpr, Pred, Rule,
+    Subject, TargeterKind, TurnPart, UntapStepRule, Whom,
 };
 use mtg_contracts::{CardKind, Characteristics, KeywordAbility, Quantity};
 
-use crate::engine::effects::{AskedObject, RuleBy, RuleNow};
+use crate::engine::effects::{AskedObject, Facts, RuleBy, RuleNow};
 use crate::engine::{
-    CardId, EffectKey, Mark, ObjectId, PlayerId, RulesTxn, UntapLimit, Zone, history_query,
+    CardId, EffectKey, Mark, Object, ObjectId, PlayerId, RulesTxn, UntapLimit, Zone,
+    battlefield_entry, history_query,
 };
 use mtg_contracts::marks::MarkName;
 
@@ -161,6 +162,65 @@ impl RulesTxn {
         cast_prohibited(self, (player, from), names, spell)
     }
 
+    /// CR 115.4, 601.2c, 608.2b: whether a rule keeps what `by` describes
+    /// from having the permanent `object` as a target.
+    pub(in crate::engine) fn targeting_forbidden(
+        &self,
+        object: ObjectId,
+        by: &TargetedBy<'_>,
+    ) -> Result<bool, String> {
+        targeting_forbidden(self, object, by)
+    }
+
+    /// CR 121.2b, 121.3, 614.17: how many cards `player` may still draw this
+    /// turn; `None` for any number.
+    pub(in crate::engine) fn draws_left(
+        &self,
+        player: PlayerId,
+    ) -> Result<Option<Quantity>, String> {
+        draws_left(self, player)
+    }
+
+    /// CR 614.17c-d: whether a rule keeps `entrant`, as it would enter from
+    /// `from`, off the battlefield.
+    pub(in crate::engine) fn entry_forbidden(
+        &self,
+        from: Zone,
+        entrant: &Object,
+    ) -> Result<bool, String> {
+        entry_forbidden(self, from, entrant)
+    }
+
+    /// CR 704.5j: those of `objects` the "legend rule" doesn't apply to.
+    pub(in crate::engine) fn legend_rule_off(
+        &self,
+        objects: impl Iterator<Item = ObjectId>,
+    ) -> Result<Vec<ObjectId>, String> {
+        let rules = self.rules_now(
+            None,
+            |s| s.legend_rule_off,
+            |rule| {
+                matches!(
+                    rule,
+                    Rule::Off {
+                        what: GameRule::LegendRule { .. }
+                    }
+                )
+            },
+        )?;
+        let mut off = vec![];
+        for object in objects.filter(|_| !rules.is_empty()) {
+            let asked = &mut AskedObject::now(self.current(object)?, None);
+            for now in &rules {
+                if now.reaches(self, asked)? {
+                    off.push(object);
+                    break;
+                }
+            }
+        }
+        Ok(off)
+    }
+
     /// The rules of [`Self::player_restrictions_with_sources`], each with the
     /// effect that makes it.
     #[inline]
@@ -269,8 +329,8 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Option<UntapStepSet>, String> {
         let asked = &mut AskedObject::now(object, None);
         for now in &stays {
             let theirs = matches!(now.rule, Rule::Cant {
-                deed: Deed::UntapInStep { yours: true, .. }, ..
-            } if now.you() != active);
+                deed: Deed::UntapInStep { of: Some(_), .. }, ..
+            } if !now.is_about(txn, active));
             if !theirs && now.reaches(txn, asked)? {
                 continue 'base;
             }
@@ -341,6 +401,110 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Option<UntapStepSet>, String> {
         optional,
         limits,
     }))
+}
+
+/// CR 109.5, 113.7-8: a spell or ability that has, or would have, a target.
+pub(in crate::engine) struct TargetedBy<'a> {
+    pub spell: bool,
+    pub controller: PlayerId,
+    /// The spell's characteristics, or the ability's source's.
+    pub source: &'a Characteristics,
+    /// Who controls the ability's source, if it is still a permanent.
+    pub source_controller: Option<PlayerId>,
+}
+
+fn targeting_forbidden(
+    txn: &RulesTxn,
+    object: ObjectId,
+    by: &TargetedBy<'_>,
+) -> Result<bool, String> {
+    let rules = txn.things_cant(None, |deed| matches!(deed, Deed::BeTargeted { .. }))?;
+    if rules.is_empty() {
+        return Ok(false);
+    }
+    let asked = &mut AskedObject::now(txn.current(object)?, None);
+    for now in rules {
+        let Rule::Cant {
+            deed: Deed::BeTargeted { by: kinds },
+            ..
+        } = now.rule
+        else {
+            continue;
+        };
+        let is = |who: &Option<PlayerExpr>, player| {
+            (who.as_ref()).is_none_or(|who| now.names(txn, who, player))
+        };
+        let meant = kinds.iter().any(|kind| {
+            (kind.kind == TargeterKind::Spell) == by.spell
+                && is(&kind.of, by.controller)
+                && is(
+                    &kind.source_of,
+                    by.source_controller.unwrap_or(by.controller),
+                )
+                && kind.is.matches_characteristics(by.source) == Some(true)
+        });
+        if meant && now.reaches(txn, asked)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn draws_left(txn: &RulesTxn, player: PlayerId) -> Result<Option<Quantity>, String> {
+    use history_query::HistoryContext;
+    use mtg_contracts::kir::{HistoryEvent, HistoryPlayer, HistoryQuery, HistoryWindow};
+    let bans = player_restrictions(txn, player, None)?;
+    let least = (bans.iter())
+        .filter_map(|deed| match deed {
+            Deed::Draw { after } => Some(*after),
+            _ => None,
+        })
+        .min();
+    let Some(most) = least else {
+        return Ok(None);
+    };
+    let query = HistoryQuery::count(
+        HistoryWindow::Turn,
+        HistoryEvent::Draw {},
+        HistoryPlayer::Controller,
+    );
+    let mut left = Quantity::from(i64::from(most));
+    left.subtract(&txn.read_history(&query, HistoryContext::for_controller(player))?);
+    Ok(Some(left.max(Quantity::zero())))
+}
+
+fn entry_forbidden(txn: &RulesTxn, from: Zone, entrant: &Object) -> Result<bool, String> {
+    let mut preview = None;
+    for now in txn.things_cant(None, |deed| matches!(deed, Deed::Enter { .. }))? {
+        let (
+            Rule::Cant {
+                deed: Deed::Enter { from: zones },
+                ..
+            },
+            Some(Subject::Live { scope, .. }),
+            RuleBy::Static(held),
+        ) = (now.rule, now.rule.subject(), now.by)
+        else {
+            continue;
+        };
+        let there = |zone: &_| history_query::zone_matches(*zone, Some(from), entrant.controller);
+        if !zones.iter().any(there) {
+            continue;
+        }
+        let (view, characteristics) = match &mut preview {
+            Some(preview) => preview,
+            None => {
+                let view = battlefield_entry::entry_preview(txn, entrant, None)?;
+                let characteristics = view.color_layer(entrant.id)?.into_owned();
+                preview.insert((view, characteristics))
+            }
+        };
+        let entering = Facts::draft(entrant, characteristics, mtg_contracts::kir::Layer::Color);
+        if view.static_matches(scope, held.maker, &entering)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn activation_forbidden(

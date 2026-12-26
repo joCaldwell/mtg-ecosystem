@@ -79,6 +79,8 @@ fn legend_groups_on(txn: &RulesTxn, battlefield: &[&Object]) -> Result<Vec<Vec<O
     if !has_duplicate {
         return Ok(vec![]);
     }
+    let off = txn.legend_rule_off(seen.iter().map(|(_, _, id)| *id))?;
+    seen.retain(|(_, _, id)| !off.contains(id));
     let mut by_name: BTreeMap<(PlayerId, &str), Vec<ObjectId>> = BTreeMap::new();
     for (controller, name, id) in seen {
         by_name.entry((controller, name)).or_default().push(id);

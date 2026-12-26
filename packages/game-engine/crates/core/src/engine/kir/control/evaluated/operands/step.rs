@@ -171,6 +171,22 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
         }
         Evaluated::Tokens { .. } => perform::token_creations(txn, task, operands)?
             .is_some_and(|wave| !wave.events.is_empty()),
+        // CR 121.2b, 121.3: nobody can choose a draw that a rule forbids any
+        // part of to everyone who would draw.
+        Evaluated::PlayerAmount { player, .. } if signature.verb == EvaluatedVerb::Draw => {
+            let Resolved::Present(players) = txn.evaluated_players(task, player)? else {
+                return Ok(false);
+            };
+            for player in players {
+                if txn
+                    .draws_left(player)?
+                    .is_none_or(|left| amount.as_ref() <= Some(&left))
+                {
+                    return Ok(true);
+                }
+            }
+            false
+        }
         Evaluated::PlayerAmount { player, .. } => {
             matches!(txn.evaluated_players(task, player)?, Resolved::Present(players) if !players.is_empty())
         }

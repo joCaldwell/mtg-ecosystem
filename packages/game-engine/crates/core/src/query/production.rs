@@ -221,6 +221,9 @@ fn interferes(
                 | Deed::GainLife
                 | Deed::LoseGame
                 | Deed::WinGame
+                | Deed::Draw { .. }
+                | Deed::BeTargeted { .. }
+                | Deed::Enter { .. }
                 | Deed::BeCountered
                 | Deed::TurnOver
                 | Deed::UntapInStep { .. } => false,

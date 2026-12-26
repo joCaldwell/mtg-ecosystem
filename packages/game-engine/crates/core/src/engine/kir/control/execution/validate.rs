@@ -54,9 +54,10 @@ fn validate_optional_draws_stage(
     choices: &[(PlayerId, Quantity)],
 ) -> Result<(), String> {
     // CR 107.1c: a count from 0 to N.
-    let most = txn.optional_draw_count(task)?;
-    if (choices.iter()).any(|(_, count)| count.is_negative() || *count > most) {
-        return Err("invalid optional draw count".into());
+    for (player, count) in choices {
+        if count.is_negative() || *count > txn.optional_draw_count(task, *player)? {
+            return Err("invalid optional draw count".into());
+        }
     }
     if !named.is_group() {
         return if remaining.len() == 1 && choices.is_empty() {

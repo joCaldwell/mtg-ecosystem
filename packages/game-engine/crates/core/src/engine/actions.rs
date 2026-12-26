@@ -517,7 +517,7 @@ fn validate_activation(
         Some(modal) => txn.modal_has_selection(modal, player, &source, Some(object), &[], None)?,
         None => txn.has_required_targets(
             &ability.program,
-            &targets::Targeting::proposed(player, &source, Some(object), None),
+            &targets::Targeting::proposed(player, false, &source, Some(object), None),
         )?,
     } {
         return Err("no eligible ability targets".into());

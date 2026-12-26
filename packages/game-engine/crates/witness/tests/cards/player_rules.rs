@@ -1,5 +1,6 @@
 //! Static player rules: life-change/gain bans and win/lose bans.
-//! CR 101.2, 104.2-3, 119.7-8, 702.15b, 704.5a, 800.4a.
+//! CR 101.2, 104.2-3, 115.4, 119.7-8, 121.2b, 121.3, 611.2c, 614.17, 702.15b,
+//! 704.5a, 704.5j, 800.4a.
 use mtg_contracts::kir::Deed;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run_cases, setup};
@@ -10,6 +11,13 @@ const PLATINUM_ANGEL: &str = record!("b148578c-c0bf-4785-b97c-4b6f83028008");
 const FELIDAR_SOVEREIGN: &str = record!("5ae3cbb9-9f0c-4077-ae7c-fba660d7fb4b");
 const DOOR_TO_NOTHINGNESS: &str = record!("b919cca5-88c0-4104-b54e-49644fbf78a5");
 const SWORDS: &str = record!("b1544f21-7e98-461b-aed5-e748b0168c52");
+const AMULET: &str = record!(witness_only "55e21534-ec3e-46e1-8faf-59f0c3d48128");
+const CAGE: &str = record!(witness_only "753cb2b2-24ce-484f-a2d0-be6fd2c67ebd");
+const GALLERY: &str = record!(witness_only "7c9c3060-ca9d-4868-84c6-2a95b0fa8885");
+const NARSET: &str = record!(witness_only "ab26fbe2-e808-48b9-8d0d-3fbb6c3d554f");
+const NINJA: &str = record!("1f3c2b00-0000-4ae1-9650-9553accac52e");
+const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
+const STRIDER: &str = record!(witness_only "f2074c37-6e76-4460-9666-010c7f38ae66");
 const SIGARDA: &str = record!("79b56cf8-d573-40cf-b797-6b4eef2bed23");
 
 fn restrictions(g: &Game) -> Vec<Vec<Deed>> {
@@ -288,4 +296,45 @@ fn player_hexproof_blocks_only_opponents() {
         "cast 1; req; chk reason=Targets; chk has_offer=p0; t p1; pay 2; pass; cast 3; req; chk reason=Targets; chk no_offer=p0; chk has_offer=p1",
         "stack=2",
     )]);
+}
+
+#[test]
+fn what_a_rule_says_cant_be_done() {
+    run_cases(&[
+        (
+            "a black spell can't target what a red one can",
+            &[STRIDER],
+            "1B Karplusan Strider; 1B Grizzly Bears; 0H Murder; 0H Lightning Bolt; 0B Swamp*3; 0B Mountain; libs Forest*8",
+            "cast 2; req; chk no_offer=0; chk has_offer=1; t 1; pay 4,5,6; settle; cast 3; req; chk has_offer=0; t 0; pay 7; settle; recover",
+            "zone 1=G1; dmg 0=3",
+        ),
+        (
+            "two draws are done in part, and a draw nobody can make isn't offered",
+            &[NARSET, NINJA],
+            "any; 1B Narset, Parter of Veils; 0B Ninja of the Deep Hours; 0H Sign in Blood; 0B Swamp*2; libs Forest*8",
+            "play 2 t=p0 pay=3,4; chk hand 0=1; restore; atk 1->2; to PostcombatMain; recover",
+            "hand 0=1; life 0=38; life 2=38",
+        ),
+        (
+            "a creature card that can't enter stays in the graveyard",
+            &[CAGE, REANIMATE],
+            "any; 1B Grafdigger's Cage; 0G Grizzly Bears; 0H Reanimate; 0H Storm Crow; 0B Swamp; 0B Island*2; libs Forest*8",
+            "play 2 t=1 pay=4; chk zone 1=G0; play 3 pay=5,6; recover",
+            "zone 3=B",
+        ),
+        (
+            "the legend rule is off while the Gallery is there",
+            &[GALLERY],
+            "any; 0B Mirror Gallery; 0B Isamaru, Hound of Konda; 0H Isamaru, Hound of Konda; 0B Plains; 0H Shatter; 0B Mountain*2; libs Forest*8",
+            "play 2 pay=3; chk zone 1=B; chk zone 2=B; restore; cast 4; t 0; pay 5,6; choice; pickc 2; settle; recover",
+            "zone 1=G0; zone 2=B",
+        ),
+        (
+            "a rule a trigger made reaches a creature that enters later",
+            &[AMULET],
+            "any; 0B Veilstone Amulet; 0H Grizzly Bears; 0B Forest*2; 1H Lightning Bolt; 1B Mountain; 1B Grizzly Bears; libs Forest*8",
+            "play 1 pay=2,3; restore; pass; cast 4; req; chk no_offer=1; chk has_offer=6",
+            "zone 1=B",
+        ),
+    ]);
 }

@@ -122,7 +122,9 @@ use mtg_contracts::kir::{
 };
 pub use rule::RuleBound;
 pub(in crate::engine) use rule::{AskedObject, RuleBy, RuleNow};
-pub(in crate::engine) use statics::{Facts, Holder, ReadAt, StaticChange, UntapStepSet};
+pub(in crate::engine) use statics::{
+    Facts, Holder, ReadAt, StaticChange, TargetedBy, UntapStepSet,
+};
 
 macro_rules! effect_id {
     ($name:ident,$ty:ty) => {

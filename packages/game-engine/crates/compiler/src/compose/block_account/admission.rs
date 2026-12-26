@@ -217,6 +217,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::EntryCopy(_)
             | S::Group(_)
             | S::Modify(_)
+            | S::LegendRuleExemption(_)
             | S::LevelBand(_)
             | S::StationBand(_)
             | S::LookPermission(_)

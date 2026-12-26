@@ -407,14 +407,20 @@ impl RulesTxn {
             return Ok(false);
         };
         let binder = Binder::targeting(by, pick);
+        let targeted = effects::TargetedBy {
+            spell: by.spell,
+            controller: by.controller,
+            source,
+            source_controller: (by.source.and_then(|source| self.current(source).ok()))
+                .filter(|source| source.present_on_battlefield())
+                .map(|source| source.controller),
+        };
         for kind in &spec.things {
             // CR 702.11b,d, 702.16b, 702.18a: read only of what fits.
             if binder.is_kind(self, object, kind)?.is_yes() {
-                return Ok(
-                    self.target_barred(object, by.controller, source) == Ok(false)
-                        && (kind.place != Place::Battlefield
-                            || self.targetable_by(object, by.controller)?),
-                );
+                return Ok(self.target_barred(object, &targeted) == Ok(false)
+                    && (kind.place != Place::Battlefield
+                        || self.targetable_by(object, by.controller)?));
             }
         }
         Ok(false)

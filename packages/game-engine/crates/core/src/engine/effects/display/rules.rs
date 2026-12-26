@@ -3,7 +3,8 @@ use crate::engine::{PlayerId, RulesTxn, replacement};
 use mtg_contracts::kir::{
     ActivationBan, Amount, Atom, Cmp, Cond, Deed, Destination, EventChange, EventObjectRole,
     EventPattern, HistoryZone, LibraryPlace, NamedTurn, Node, PlayedFrom, PlayerExpr, Ref,
-    ReplacedEvent, ReplacementUses, SetExpr, TokenChange, Verb, Waits, ZoneExpr,
+    ReplacedEvent, ReplacementUses, SetExpr, Targeter, TargeterKind, TokenChange, Verb, Waits,
+    ZoneExpr,
 };
 use mtg_contracts::{Quantity, QuantityModification};
 use mtg_view::beginning_step_label;
@@ -141,8 +142,9 @@ fn played_from_text(from: &PlayedFrom) -> String {
 /// What a rule says of things that can't do `deed`.
 pub(super) fn thing_deed_text(
     deed: &Deed,
-    viewer: PlayerId,
-    controller: PlayerId,
+    (viewer, controller): (PlayerId, PlayerId),
+    players: &[PlayerId],
+    plural: bool,
 ) -> Option<String> {
     Some(match deed {
         Deed::Activate { abilities, .. } => match abilities {
@@ -153,20 +155,53 @@ pub(super) fn thing_deed_text(
         },
         Deed::BeCountered => "can\u{2019}t be countered".into(),
         Deed::TurnOver => "can\u{2019}t transform".into(),
-        Deed::UntapInStep { next, yours } => {
+        Deed::BeTargeted { by } => {
+            let by = (by.iter())
+                .map(|by| targeter_text(by, viewer, controller))
+                .collect::<Option<Vec<_>>>()?;
+            format!("can\u{2019}t be the target of {}", by.join(" or "))
+        }
+        Deed::UntapInStep { next, .. } => {
             let step = if *next {
                 "next untap step"
             } else {
                 "untap step"
             };
-            let whose = if *yours {
-                possessive(viewer, controller)
-            } else {
-                "its controller\u{2019}s".into()
+            let whose = match players {
+                [player] => possessive(viewer, *player),
+                _ => "its controller\u{2019}s".into(),
             };
-            format!("doesn\u{2019}t untap during {whose} {step}")
+            let untap = if plural {
+                "don\u{2019}t"
+            } else {
+                "doesn\u{2019}t"
+            };
+            format!("{untap} untap during {whose} {step}")
         }
         _ => return None,
+    })
+}
+
+/// "blue spells your opponents control", "abilities from artifact sources".
+fn targeter_text(by: &Targeter, viewer: PlayerId, controller: PlayerId) -> Option<String> {
+    let theirs = |who: &Option<PlayerExpr>| match who {
+        None => Some(String::new()),
+        Some(who) if who.is_opponents_of_you() => Some(format!(
+            " {} opponents control",
+            possessive(viewer, controller)
+        )),
+        Some(_) => None,
+    };
+    let of = theirs(&by.of)?;
+    Some(match by.kind {
+        TargeterKind::Spell => format!("{}{of}", listed(&by.is, "spell", viewer, controller)?),
+        TargeterKind::Ability if by.is.is_empty() && by.source_of.is_none() => {
+            format!("abilities{of}")
+        }
+        TargeterKind::Ability => {
+            let sources = listed(&by.is, "source", viewer, controller)?;
+            format!("abilities from {sources}{}", theirs(&by.source_of)?)
+        }
     })
 }
 
@@ -215,11 +250,20 @@ pub(super) fn player_action_text(
                 }
             }
         }
+        Deed::Draw { after: 0 } => Some("can\u{2019}t draw cards".into()),
+        Deed::Draw { after: 1 } => Some("can\u{2019}t draw more than one card each turn".into()),
+        Deed::Draw { after } => Some(format!(
+            "can\u{2019}t draw more than {after} cards each turn"
+        )),
         Deed::GainLife => Some("can\u{2019}t gain life".into()),
         Deed::LoseLife => Some("can\u{2019}t lose life".into()),
         Deed::LoseGame => Some("can\u{2019}t lose the game".into()),
         Deed::WinGame => Some("can\u{2019}t win the game".into()),
-        Deed::BeCountered | Deed::TurnOver | Deed::UntapInStep { .. } => None,
+        Deed::BeTargeted { .. }
+        | Deed::Enter { .. }
+        | Deed::BeCountered
+        | Deed::TurnOver
+        | Deed::UntapInStep { .. } => None,
     }
 }
 

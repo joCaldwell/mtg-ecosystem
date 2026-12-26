@@ -310,7 +310,7 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
 ok|{"do":{"verb":"continuous","hold":{"what":$T0,"until":{"as_long_as":{"cond":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"controlled_by","player":$YT}]}}}},"changes":[{"change":"add_keywords","keywords":["indestructible"]}]}}
 ok|{"do":{"verb":"continuous","hold":{"what":$T0,"until":"controller_next_turn"},"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"-5"},"toughness":{"amount":"fixed","value":"0"}}]}}
 ok|{"do":{"verb":"continuous","hold":{"what":$T0,"until":{"as_long_as":{"cond":{"cond":"exists","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"is","object":{"ref":"source"}},{"atom":"attached_to","host":{"ref":"recipient"}}]}}}}},"changes":[{"change":"add_keywords","keywords":["indestructible"]}]}}
-ua|{"do":{"verb":"install_rule","rule":{"rule":"damage_cant_be_prevented","event":{"kind":"all"}},"until":"controller_next_turn"}}
+ua|{"do":{"verb":"install_rule","rule":{"rule":"off","what":{"off":"prevention","event":{"kind":"all"}}},"until":"controller_next_turn"}}
 ok|{"do":{"verb":"continuous","hold":{"what":$T0,"until":{"as_long_as":{"cond":{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"controlled_by","player":$YT}]}}}},"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"-5"},"toughness":{"amount":"fixed","value":"0"}}]}}
 end of combat outside a combat phase|{"do":{"verb":"continuous","hold":{"what":$T0,"until":"end_of_combat"},"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"-5"},"toughness":{"amount":"fixed","value":"0"}}]}}
 "#,

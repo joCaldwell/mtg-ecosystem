@@ -18,7 +18,7 @@ mod spells;
 pub(in crate::engine) use changes::StaticChange;
 pub(crate) use predicates::Holder;
 pub(in crate::engine) use predicates::{Facts, ReadAt};
-pub(in crate::engine) use rules::UntapStepSet;
+pub(in crate::engine) use rules::{TargetedBy, UntapStepSet};
 
 impl RulesTxn {
     /// CR 611.2c, 400.7: each change of a resolved continuous effect on

@@ -425,9 +425,9 @@ fn qty_repl_cat() -> Catalog {
 
 fn suspended_declaration(block: bool) -> Game {
     let raw = if block {
-        r#"{"effect":{"rule":{"rule":{"affects":{"filter":[{"atom":"type","kind":"creature"}],"scope":"matching"},"rule":"combat","rules":[{"combat":"declare","act":"block","other":{"kind":"any"},"says":{"says":"price","mana":{"colored":[],"generic":"0"},"hybrid_mana":[{"colors":["W","pay_two_life"]}]}}]}}},"functioning_zone":"battlefield"}"#
+        r#"{"effect":{"rule":{"rule":{"affects":{"subject":"live","scope":{"filter":[{"atom":"type","kind":"creature"}],"scope":"matching"}},"rule":"combat","rules":[{"combat":"declare","act":"block","other":{"kind":"any"},"says":{"says":"price","mana":{"colored":[],"generic":"0"},"hybrid_mana":[{"colors":["W","pay_two_life"]}]}}]}}},"functioning_zone":"battlefield"}"#
     } else {
-        r#"{"effect":{"rule":{"rule":{"affects":{"filter":[{"atom":"type","kind":"creature"},{"atom":"tapped"}],"scope":"matching"},"rule":"combat","rules":[{"combat":"declare","act":"attack","other":{"kind":"defender","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}},"says":{"says":"price","mana":{"colored":[],"generic":"1"}}}]}}},"functioning_zone":"battlefield"}"#
+        r#"{"effect":{"rule":{"rule":{"affects":{"subject":"live","scope":{"filter":[{"atom":"type","kind":"creature"},{"atom":"tapped"}],"scope":"matching"}},"rule":"combat","rules":[{"combat":"declare","act":"attack","other":{"kind":"defender","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}},"says":{"says":"price","mana":{"colored":[],"generic":"1"}}}]}}},"functioning_zone":"battlefield"}"#
     };
     let cat = add_sa(W, "Darksteel Relic", raw);
     let bf = "0:Grizzly Bears;0:Plains;1:Darksteel Relic;1:Grizzly Bears";
@@ -1538,7 +1538,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         add_sa(
             W,
             "Darksteel Relic",
-            r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"combat","affects":{"scope":"matching","filter":[{"atom":"type","kind":"creature"}]},"rules":[{"combat":"declare","act":"attack","other":{"kind":"any"},"says":{"says":"together","most":1}}]}}}}"#,
+            r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"combat","affects":{"subject":"live","scope":{"scope":"matching","filter":[{"atom":"type","kind":"creature"}]}},"rules":[{"combat":"declare","act":"attack","other":{"kind":"any"},"says":{"says":"together","most":1}}]}}}}"#,
         ),
         TurnStep::BeginningCombat,
         "0:Grizzly Bears;0:Darksteel Relic",
@@ -2025,7 +2025,7 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
     let units = (6 + g.state.rules.objects.len() + g.state.rules.stack.len()) as u64;
     samples.push(obs_work(&g, PlayerId(0), units));
 
-    let blk_sa = r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"combat","affects":{"scope":"source"},"rules":[{"combat":"declare","act":"be_blocked","other":{"kind":"any"},"says":{"says":"count","most":1}}]}}}}"#;
+    let blk_sa = r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"combat","affects":{"subject":"live","scope":{"scope":"source"}},"rules":[{"combat":"declare","act":"be_blocked","other":{"kind":"any"},"says":{"says":"count","most":1}}]}}}}"#;
     let bf = "0:Grizzly Bears;1:Grizzly Bears;1:Grizzly Bears";
     let cat = add_sa(W, "Grizzly Bears", blk_sa);
     let mut bg = Game::new(step_p(cat, TurnStep::BeginningCombat, bf, None));

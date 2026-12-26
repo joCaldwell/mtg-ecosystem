@@ -584,8 +584,12 @@ pub(super) fn validate_combat_rule(
             },
         } => {
             on_battlefield
-                && (*players == PlayerExpr::EachPlayer
-                    || *players == PlayerExpr::static_controller())
+                && [
+                    PlayerExpr::EachPlayer,
+                    PlayerExpr::static_controller(),
+                    PlayerExpr::opponents_of(PlayerExpr::static_controller()),
+                ]
+                .contains(players)
                 && Acting::Permanent.reads(filter)
         }
         Rule::UntapStep {

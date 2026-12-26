@@ -704,6 +704,13 @@ fn validate_rule(
             what: GameRule::Replacement { .. },
         } => false,
         Rule::Off {
+            what: GameRule::LegendRule { affects },
+        } => {
+            on_battlefield
+                && (affects.printed())
+                    .is_some_and(|affects| combat::permanents_valid(affects, definition))
+        }
+        Rule::Off {
             what: GameRule::Prevention { event },
         } => {
             on_battlefield

@@ -165,6 +165,9 @@ fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
                     s.board_dependent_core_statics = true;
                 }
             }
+            Rule::Off {
+                what: mtg_contracts::kir::GameRule::LegendRule { .. },
+            } => s.legend_rule_off = true,
             Rule::MaximumHandSize { .. } => s.hand_sizes = true,
             Rule::PlayerKeywords { .. } => s.player_keywords = true,
             Rule::SpellAbility(_) => s.spell_ability = true,

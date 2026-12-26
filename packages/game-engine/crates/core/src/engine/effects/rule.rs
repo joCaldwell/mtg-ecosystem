@@ -5,7 +5,7 @@
 use super::*;
 use crate::engine::combat::LiveRule;
 use ability_layers::HeldRule;
-use mtg_contracts::kir::{Rule, Scope, SpellRule, SpellRuleGift, Subject};
+use mtg_contracts::kir::{PlayerExpr, Rule, Scope, SpellRule, SpellRuleGift, Subject};
 
 /// CR 608.2h, 611.2c: what a resolved rule's names meant as it was made.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,11 +132,16 @@ impl<'a> RuleNow<'a> {
         }
     }
 
-    /// CR 109.5: the player who has the ability or made the effect.
-    pub(in crate::engine) fn you(&self) -> PlayerId {
+    /// CR 109.5: whether `who`, in what it says, is `player`.
+    pub(in crate::engine) fn names(
+        &self,
+        txn: &RulesTxn,
+        who: &PlayerExpr,
+        player: PlayerId,
+    ) -> bool {
         match self.by {
-            RuleBy::Static(held) => held.maker.you(),
-            RuleBy::Effect(effect, _) => effect.origin.controller,
+            RuleBy::Static(held) => txn.static_player(who, txn.seats(held.maker), player),
+            RuleBy::Effect(effect, _) => txn.static_player(who, effect.origin.controller, player),
         }
     }
 

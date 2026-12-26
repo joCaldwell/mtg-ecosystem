@@ -313,7 +313,15 @@ fn aura_may_enter(
                     } else {
                         let aura = txn.color_layer(object)?;
                         txn.targetable_by(target, source.controller)?
-                            && !txn.target_barred(target, source.controller, &aura)?
+                            && !txn.target_barred(
+                                target,
+                                &effects::TargetedBy {
+                                    spell: true,
+                                    controller: source.controller,
+                                    source: &aura,
+                                    source_controller: None,
+                                },
+                            )?
                     }
             }
             AttachmentHost::Player { player } => {

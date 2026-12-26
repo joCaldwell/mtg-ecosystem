@@ -800,8 +800,18 @@ pub(super) fn validate_spell_or_player_rule(
                         Deed::Activate { .. } => {
                             on_battlefield && action_scope_valid(affects, definition)
                         }
-                        Deed::UntapInStep { next: true, .. }
-                        | Deed::UntapInStep { yours: true, .. } => false,
+                        Deed::UntapInStep { next: true, .. } => false,
+                        Deed::UntapInStep { of: Some(of), .. } => {
+                            on_battlefield
+                                && player_is_bound(of)
+                                && permanents_valid(affects, definition)
+                        }
+                        // CR 614.17d: what the permanent would be.
+                        Deed::Enter { .. } => {
+                            on_battlefield
+                                && matches!(affects, Scope::Matching { .. })
+                                && permanents_valid(affects, definition)
+                        }
                         _ => on_battlefield && permanents_valid(affects, definition),
                     }),
                 }

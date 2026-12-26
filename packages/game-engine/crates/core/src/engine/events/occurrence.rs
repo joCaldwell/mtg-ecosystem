@@ -792,6 +792,10 @@ fn apply_occurrence_leaf(
             }
             // CR 121.6a-b, 614.11: replace each attempt, even with an
             // empty library. The caller drains child draws before siblings.
+            // CR 121.3, 614.17c: a draw that can't happen isn't replaced.
+            if _txn.draws_left(*player)? == Some(Quantity::zero()) {
+                return Ok(EventFacts::default());
+            }
             let card = _txn.top_library_card(*player);
             let settled = replacement::replace_draw(_txn, *player, inherited);
             let settled = _txn.defer_replacement(settled)?;
