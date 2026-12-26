@@ -90,7 +90,7 @@ pub use crate::marks::{MAX_SPEED, Mark, MarkEnd, MarkForm, MarkIs, MarkName, Mar
 pub use amount::*;
 pub use answers::*;
 pub use check::*;
-pub use condition::{Answer, Asker, Fact, check_trigger_gate};
+pub use condition::{Answer, Asker, Fact};
 pub(crate) use condition::{asked, denied};
 pub use events::*;
 pub use given::{activated_apart, mana_apart};

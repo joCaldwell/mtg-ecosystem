@@ -1066,7 +1066,6 @@ fn when(pattern: kir::EventPattern, so: Option<kir::Cond>, verb: Verb) -> Trigge
         condition: TriggerCondition::Event {
             pattern,
             intervening_if: so,
-            match_if: None,
             once_each_turn: false,
             action_once_each_turn: false,
         },

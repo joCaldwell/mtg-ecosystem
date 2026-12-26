@@ -173,9 +173,6 @@ pub(super) fn trigger(
     if let Some(state) = events::state(trigger) {
         return state_trigger(state, effects, condition, block, vars);
     }
-    // CR 603.2: a printed "while" is part of the event, read as it occurs
-    // ([`events::pattern`]). The rules core keeps one condition read at the
-    // event, so a gate never stands beside an intervening "if".
     // CR 605.1a: a printed "if it isn't a mana ability" is the event's own
     // non-mana reading, not a second read.
     let normalized =
@@ -184,11 +181,7 @@ pub(super) fn trigger(
         Some(trigger) => (trigger, None),
         None => (trigger, condition),
     };
-    let events::Watched {
-        event: mut pattern,
-        gate,
-        ordinal,
-    } = events::pattern(card, trigger, each)?;
+    let mut pattern = events::pattern(card, trigger, each)?;
     if let Some(zone) = zone {
         pattern = events::in_zone(&pattern, zone)
             .ok_or_else(|| invalid("abilities.trigger", "no alternative in this zone"))?;
@@ -202,12 +195,6 @@ pub(super) fn trigger(
         && crate::references::measures_own_cast()
     {
         return Err(trigger_field("cast", "source_mana"));
-    }
-    if gate.is_some() && condition.is_some() {
-        return Err(unsupported(
-            "compose.block",
-            "trigger:event_gated:intervening_if",
-        ));
     }
     // CR 603.4: the clause is read against the event; a clause no row reads
     // rejects after the effects, so an effect rejection names the effect.
@@ -246,7 +233,6 @@ pub(super) fn trigger(
     let condition = TriggerCondition::Event {
         pattern,
         intervening_if: intervening.as_ref().ok().cloned().flatten(),
-        match_if: gate.or(ordinal),
         once_each_turn: false,
         action_once_each_turn: false,
     };

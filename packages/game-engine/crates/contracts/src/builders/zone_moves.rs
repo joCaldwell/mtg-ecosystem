@@ -46,7 +46,6 @@ impl TriggeredAbility {
         let TriggerCondition::Event {
             pattern,
             intervening_if,
-            match_if,
             ..
         } = &self.condition
         else {
@@ -63,7 +62,8 @@ impl TriggeredAbility {
                             _ => false,
                         }
                 }))
-            && (intervening_if.iter().chain(match_if)).all(kir::source_free_condition)
+            && (intervening_if.iter()).all(kir::source_free_condition)
+            && !pattern.any(|one| one.asks().any(|cond| !kir::source_free_condition(&cond)))
             && self.chapter.is_none()
             && self.modal.is_none()
             && match self.program.instructions.as_slice() {

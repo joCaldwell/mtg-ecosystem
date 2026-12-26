@@ -27,6 +27,8 @@ pub enum HistoryWindow {
     OwnLastTurn,
     Combat,
     EventPrefix,
+    /// CR 504.1: the same since this draw step began.
+    DrawStepPrefix,
     CastInProgress,
     CommittedCast,
     Game,
@@ -425,157 +427,6 @@ impl HistoryQuery {
         Self::count(window, HistoryEvent::Cast { filter }, player)
     }
 
-    /// CR 603.2: how often the event had occurred this turn as it occurs
-    /// this time. An event no other of its kind is simultaneous with counts
-    /// the turn so far; any other counts up to its own row.
-    pub fn event_prefix(pattern: &EventPattern, player: HistoryPlayer) -> Option<Self> {
-        // The player an event of the source, or of a group, is counted for.
-        let counts = |who: &PlayerExpr| {
-            player
-                == match who {
-                    PlayerExpr::EachPlayer => HistoryPlayer::Any,
-                    who if who.is_you() => HistoryPlayer::Controller,
-                    who if *who == PlayerExpr::opponents(Context::Triggered) => {
-                        HistoryPlayer::Opponents
-                    }
-                    _ => return false,
-                }
-        };
-        let mut window = HistoryWindow::EventPrefix;
-        let one = pattern.happening()?;
-        let is_source = *one.thing() == Pred::source();
-        let grouped = one.together == Some(EventGroupBy::Event);
-        if one.together.is_some() != grouped {
-            return None;
-        }
-        let who = one.who.as_ref();
-        let acting = player == HistoryPlayer::EventPlayer;
-        let event = match one.act {
-            _ if grouped => match one.act {
-                EventAct::Discards if who.is_some_and(counts) => HistoryEvent::Discard {
-                    cycled: false,
-                    card: one.thing().clone(),
-                },
-                // CR 111.2: a token's creator is its owner.
-                EventAct::IsCreated
-                    if matches!(&one.thing().0[..], [Atom::Token, Atom::OwnedBy { player: who }]
-                    if counts(who)) =>
-                {
-                    HistoryEvent::CreateToken {}
-                }
-                _ => return None,
-            },
-            EventAct::BecomesTarget
-                if let Some(EventCause::Targeting { kind, spell }) = &one.by
-                    && is_source
-                    && spell.is_empty()
-                    && who.is_some_and(counts) =>
-            {
-                window = HistoryWindow::Turn;
-                HistoryEvent::BecomeTarget { of: *kind }
-            }
-            EventAct::Attacks
-                if is_source
-                    && one.other.attacked.is_none()
-                    && one.detail.is_none()
-                    && player == HistoryPlayer::Any =>
-            {
-                window = HistoryWindow::Turn;
-                HistoryEvent::CombatDeclaration {
-                    role: HistoryCombatRole::Attacker,
-                    participant: Pred::source(),
-                    defender: None,
-                    counterpart: None,
-                    candidate: false,
-                }
-            }
-            // CR 510.1b: a creature deals its combat damage to one player.
-            EventAct::DealsDamage
-                if is_source
-                    && one.damage_kind() == DamageKindFilter::Combat
-                    && one.other.thing.is_none()
-                    && one.other.player.as_ref().is_some_and(counts) =>
-            {
-                window = HistoryWindow::Turn;
-                HistoryEvent::Damage {
-                    source: Pred::source(),
-                    kind: DamageKindFilter::Combat,
-                    candidate: false,
-                }
-            }
-            EventAct::CountersPut
-                if let Some((which, false)) = one.counters()
-                    && is_source
-                    && who.is_none()
-                    && one.much.is_none()
-                    && player == HistoryPlayer::Any =>
-            {
-                HistoryEvent::CountersChanged {
-                    holder: Pred::source(),
-                    counter: which.named().cloned(),
-                }
-            }
-            // `HistoryCast.from` has no negation.
-            EventAct::Casts
-                if one.not_from.is_none()
-                    && !one.thing().reads_targets()
-                    && (acting
-                        || player == HistoryPlayer::Any
-                            && who == Some(&PlayerExpr::EachPlayer)) =>
-            {
-                HistoryEvent::Cast {
-                    filter: HistoryCast {
-                        from: one.from,
-                        spell: one.thing().clone(),
-                        ..HistoryCast::default()
-                    },
-                }
-            }
-            EventAct::Draws if acting => HistoryEvent::Draw {},
-            EventAct::GainsLife if acting => HistoryEvent::Life { gain: true },
-            EventAct::LosesLife if acting => HistoryEvent::Life { gain: false },
-            EventAct::Discards
-                if acting
-                    && one.cycled()
-                    && one.by.is_none()
-                    && !one.thing().reads_characteristics()
-                    && !one.thing().is_ref(Ref::Source) =>
-            {
-                HistoryEvent::Discard {
-                    cycled: true,
-                    card: Pred::default(),
-                }
-            }
-            act if act.is_action() && acting => HistoryEvent::Acted { act },
-            _ => return None,
-        };
-        let query = Self::count(window, event, player);
-        let recall = Recall {
-            event: Some(pattern),
-            source: true,
-            ..Recall::default()
-        };
-        (query.check_form(&recall).ok()).map(|()| query)
-    }
-
-    /// CR 603.2: whether `condition` is a turn ordinal of `pattern`: its first
-    /// to fourth occurrence each turn, or any but the first. Simultaneous
-    /// members are one occurrence but several rows, so only the first of
-    /// those is counted.
-    pub fn is_ordinal(pattern: &EventPattern, condition: &Cond) -> bool {
-        let Some((query, cmp, value)) = Self::compared(condition) else {
-            return false;
-        };
-        let rows = pattern.any(|one| {
-            one.together.is_some() || one.counters().is_some() && one.reaches().is_none()
-        });
-        value.to_u32().is_some_and(|nth| match cmp {
-            Cmp::Exactly => (1..=if rows { 1 } else { 4 }).contains(&nth),
-            Cmp::AtLeast => nth == 2 && !rows,
-            _ => false,
-        }) && Self::event_prefix(pattern, query.player).as_ref() == Some(query)
-    }
-
     /// CR 702.187b: whether the controller discarded the reader's own card
     /// this turn.
     pub fn own_discard() -> Self {
@@ -863,8 +714,10 @@ impl HistoryQuery {
             | Window::Combat
             | Window::Game => true,
             // CR 603.2: the turn up to the event that asks.
+            Window::DrawStepPrefix => false,
             Window::EventPrefix => (who.event)
-                .is_some_and(|event| Self::event_prefix(event, self.player).as_ref() == Some(self)),
+                .and_then(EventPattern::happening)
+                .is_some_and(|one| one.so_far(self.player).as_ref() == Some(self)),
             // CR 400.7d, 601.2, 607.2i, 707.10: the cast that is the event,
             // or that made the source; of one that has been there since, what
             // it paid.
@@ -889,7 +742,7 @@ impl HistoryQuery {
 
     /// Every field is carried by the selected occurrence, and what the query
     /// names besides players is something the place knows.
-    fn check_form(&self, who: &Recall<'_>) -> Result<(), KirError> {
+    pub(super) fn check_form(&self, who: &Recall<'_>) -> Result<(), KirError> {
         use HistoryAggregate::*;
         use HistoryEvent::*;
         use HistoryWindow::*;

@@ -99,11 +99,7 @@ pub(super) fn lower_static_block(
             granted_keyword(grant, affects, label, &site)
         };
         // CR 603.2d: the cause is a trigger event, lowered as one.
-        let cause = |trigger: &ast::Trigger| {
-            events::pattern(&face.card, trigger, false)?
-                .alone()
-                .ok_or_else(|| unsupported("static", "static:additional-triggers:gated-cause"))
-        };
+        let cause = |trigger: &ast::Trigger| events::pattern(&face.card, trigger, false);
         let abilities = lower_static(
             effect,
             &StaticSite {

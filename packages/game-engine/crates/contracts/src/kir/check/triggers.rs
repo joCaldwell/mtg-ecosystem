@@ -38,7 +38,6 @@ fn created_condition<'a>(
     let TriggerCondition::Event {
         pattern,
         intervening_if,
-        match_if: None,
         once_each_turn: false,
         action_once_each_turn: false,
     } = &ability.condition

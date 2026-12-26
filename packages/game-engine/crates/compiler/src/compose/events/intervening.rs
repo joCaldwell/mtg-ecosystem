@@ -5,60 +5,48 @@ use mtg_contracts::kir;
 use crate::ast;
 use crate::compose::{Context, EventPattern, Failure, PlayerExpr, VarIds, condition, unsupported};
 
-pub(super) fn gate_reject(detail: &str) -> Failure {
-    unsupported("compose.block", format!("trigger:event_gated:{detail}"))
-}
-
-/// CR 603.2: "[event] while [condition]" is one trigger event: the ability
-/// triggers only if the condition holds as the event occurs, and never checks
-/// it again (unlike an intervening "if", CR 603.4). It is read as that "if"
-/// is ([`intervening`]) and admitted by [`kir::check_trigger_gate`]. Each
-/// class it doesn't admit rejects by name:
-///
-/// - `look_back`: a departure, whose gate would be read before the event (CR
-///   603.10a);
-/// - `cast`: the cast of a spell other than this one (CR 601.2i);
-/// - `designation`, `source_state` and `predicate`: a player's designation
-///   such as the monarch (CR 726), the source's own status, counters or zone,
-///   or anything else the reader can't read at this event.
-pub(super) fn gate(pattern: &EventPattern, clause: &ast::Condition) -> Result<kir::Cond, Failure> {
-    if pattern.looks_back() {
-        return Err(gate_reject("look_back"));
-    }
-    if pattern.observes_cast() && !pattern.casts_source() {
-        return Err(gate_reject("cast"));
-    }
+/// CR 603.2: "[event] while [condition]": the ability triggers only if the
+/// condition holds as the event occurs, and never checks it again (unlike an
+/// intervening "if", CR 603.4). It is read as that "if" is ([`intervening`]).
+/// What the reader can't read at this event rejects by its sort.
+pub(super) fn circumstance(
+    one: &kir::Happening,
+    clause: &ast::Condition,
+) -> Result<kir::Cond, Failure> {
     let source = |what: &ast::ObjectRef| {
         matches!(
             what,
             ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) | ast::ObjectRef::It(_)
         )
     };
-    let class = match clause {
+    // CR 702.171b: "while saddled" says it of what the event names.
+    if let ast::Condition::Status(state) = clause
+        && state.status == "saddled"
+        && source(&state.what)
+        && one.is_own(kir::EventAct::Attacks)
+    {
+        return Ok(kir::Cond::Satisfies {
+            object: kir::Ref::Source,
+            filter: kir::Pred(vec![kir::Atom::Marked {
+                name: kir::MarkName::Saddled,
+                is: None,
+            }]),
+        });
+    }
+    let sort = match clause {
         ast::Condition::Designation(_) => "designation",
         ast::Condition::IsFilter(state) if source(&state.what) => "source_state",
         ast::Condition::Status(state) if source(&state.what) => "source_state",
         _ => "predicate",
     };
-    let cond = match clause {
-        // CR 702.171b: "while saddled" says it of what the event names.
-        ast::Condition::Status(state)
-            if state.status == "saddled"
-                && source(&state.what)
-                && pattern.is_own(kir::EventAct::Attacks) =>
-        {
-            kir::Cond::Satisfies {
-                object: kir::Ref::Source,
-                filter: kir::Pred(vec![kir::Atom::Marked {
-                    name: kir::MarkName::Saddled,
-                    is: None,
-                }]),
-            }
-        }
-        clause => intervening(clause, pattern, None).map_err(|_| gate_reject(class))?,
-    };
-    kir::check_trigger_gate(pattern, &cond).map_err(|_| gate_reject(class))?;
-    Ok(cond)
+    let reject = || unsupported("compose.block", format!("trigger:when:{sort}"));
+    let when = intervening(clause, &one.clone().into(), None).map_err(|_| reject())?;
+    let asked = kir::EventPattern::Happens(one.clone().when(when.clone()));
+    // CR 603.10a: an event that looks back would read it too early.
+    if asked.looks_back() && !matches!(when, kir::Cond::CurrentPhase { .. }) {
+        return Err(reject());
+    }
+    Ok(when)
 }
 
 /// CR 603.4: the intervening "if" clause of a trigger whose event is

@@ -597,7 +597,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
     let conditions = d
         .triggered
         .iter()
-        .flat_map(|a| [a.condition.intervening_if(), a.condition.match_if()])
+        .map(|a| a.condition.intervening_if())
         .chain(
             d.activated
                 .iter()
@@ -607,7 +607,11 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
         .flatten()
         .chain((d.mana_abilities.iter()).flat_map(|a| a.production.conditions()));
     let counted = (d.mana_abilities.iter()).flat_map(|a| a.production.outputs());
-    if (conditions.into_iter()).any(|condition| condition.any_read(&mut unsampled))
+    let mut asked = (d.triggered.iter())
+        .filter_map(|a| a.condition.event())
+        .flat_map(|event| event.happenings().flat_map(Happening::asks));
+    if asked.any(|condition| condition.any_read(&mut unsampled))
+        || (conditions.into_iter()).any(|condition| condition.any_read(&mut unsampled))
         || (counted.into_iter()).any(|output| output.amount.any_read(&mut unsampled))
     {
         tiers = tiers.meet(Tiers {

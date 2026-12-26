@@ -313,19 +313,26 @@ fn publish_target_drafts(
             let mut binding = EventBinding::of(&draft.deed, txn, txn, &[])?;
             let definition = txn.effective_trigger(draft.key, draft.ability)?;
             let roles = event_object_handle_roles(&definition);
-            let condition = choices::match_condition(&definition)?;
+            let condition = choices::intervening(&definition)?;
+            let event = (definition.condition.event().into_iter())
+                .flat_map(EventPattern::happenings)
+                .find(|one| draft.deed.is(one.act))
+                .cloned();
             drop(definition);
+            let instance = TriggerInstance {
+                ability: draft.ability,
+                source: Some(draft.source.object),
+                key: draft.key,
+                controller: draft.controller,
+                source_facts: Some(&draft.source),
+                deed: &draft.deed,
+                binding: &binding,
+            };
+            if !event.map_or(Ok(true), |one| txn.event_holds(&one, &instance))? {
+                continue;
+            }
             let check = condition
                 .map(|condition| {
-                    let instance = TriggerInstance {
-                        ability: draft.ability,
-                        source: Some(draft.source.object),
-                        key: draft.key,
-                        controller: draft.controller,
-                        source_facts: Some(&draft.source),
-                        deed: &draft.deed,
-                        binding: &binding,
-                    };
                     txn.check_trigger_condition(&condition, &instance, TriggerStage::Match)
                 })
                 .transpose()?;

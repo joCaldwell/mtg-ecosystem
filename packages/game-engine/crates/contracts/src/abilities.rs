@@ -189,11 +189,6 @@ pub enum TriggerCondition {
         pattern: kir::EventPattern,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         intervening_if: Option<kir::Cond>,
-        /// CR 603.2: a condition of the triggering occurrence itself, read
-        /// once as the event occurs: a turn ordinal, or a printed "while"
-        /// ([`kir::check_trigger_gate`]). Never beside `intervening_if`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        match_if: Option<kir::Cond>,
         /// "This ability triggers only once each turn": each incarnation of
         /// the source triggers this ability at most once per turn (CR 400.7).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -233,7 +228,6 @@ impl TriggerCondition {
         Self::Event {
             pattern,
             intervening_if,
-            match_if: None,
             once_each_turn: false,
             action_once_each_turn: false,
         }
@@ -292,20 +286,6 @@ impl TriggerCondition {
             Self::Event { intervening_if, .. } => intervening_if.as_ref(),
             Self::State { .. } => None,
         }
-    }
-
-    pub fn match_if(&self) -> Option<&kir::Cond> {
-        match self {
-            Self::Event { match_if, .. } => match_if.as_ref(),
-            Self::State { .. } => None,
-        }
-    }
-
-    /// The one condition read as the event occurs: the occurrence's own
-    /// condition (CR 603.2) or the first read of an intervening "if"
-    /// (CR 603.4). The executes tier admits at most one of them.
-    pub fn match_condition(&self) -> Option<&kir::Cond> {
-        self.match_if().or(self.intervening_if())
     }
 
     /// Stable reporting vocabulary, independent of the serde representation.

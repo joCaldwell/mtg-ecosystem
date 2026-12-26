@@ -5,9 +5,9 @@
 use super::*;
 use mtg_contracts::kir::{
     Amount, Atom, Change, Cmp, CombatAct, CombatOther, CombatRule, CombatSays, Context,
-    DamageDealer, DamageKindFilter, EventAct, EventObjectRole, EventPattern, HistoryQuery, Lasting,
-    Node, Open, Past, PlayerExpr, Pred, Ref, Rule, Scope, SetExpr, Stat, StaticEffect, Supertype,
-    Take, Verb, Waits, ZoneExpr,
+    DamageDealer, DamageKindFilter, EventAct, EventObjectRole, EventPattern, Happening,
+    HistoryQuery, Lasting, Node, Open, Past, PlayerExpr, Pred, Ref, Rule, Scope, SetExpr, Stat,
+    StaticEffect, Supertype, Take, Verb, Waits, ZoneExpr,
 };
 use mtg_contracts::{BeginningStep, StaticAbility, TriggerCondition, TriggeredAbility};
 use std::sync::LazyLock;
@@ -93,14 +93,14 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
             })
             .collect(),
     };
-    let trigger = |n: i64, pattern, nodes| TriggeredAbility {
+    let trigger = |n: i64, one: Happening, nodes| TriggeredAbility {
         chapter: None,
         modal: None,
         functioning_zone: FunctioningZone::Command,
         condition: TriggerCondition::Event {
-            pattern,
+            // CR 701.54c: it has the ability once tempted so often.
+            pattern: (one.when(HistoryQuery::temptations().compare(Cmp::AtLeast, n.into()))).into(),
             intervening_if: None,
-            match_if: Some(HistoryQuery::temptations().compare(Cmp::AtLeast, Quantity::from(n))),
             once_each_turn: false,
             action_once_each_turn: false,
         },
@@ -109,7 +109,7 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
     let triggered = vec![
         trigger(
             2,
-            EventAct::Attacks.of(bearer(you.clone())).into(),
+            EventAct::Attacks.of(bearer(you.clone())),
             vec![
                 Node::Do(Verb::Draw {
                     player: you.clone(),
@@ -126,9 +126,7 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
         ),
         trigger(
             3,
-            (EventAct::BecomesBlockedByCreature.of(bearer(you.clone())))
-                .other(Pred::creatures())
-                .into(),
+            (EventAct::BecomesBlockedByCreature.of(bearer(you.clone()))).other(Pred::creatures()),
             vec![Node::Delayed {
                 ability: Box::new(TriggeredAbility::created(
                     EventPattern::step(BeginningStep::EndOfCombat, PlayerExpr::EachPlayer),
@@ -153,8 +151,7 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
             4,
             (EventAct::DealsDamage.of(bearer(you)))
                 .to_player(PlayerExpr::EachPlayer)
-                .damage(DamageKindFilter::Combat, DamageDealer::Permanent)
-                .into(),
+                .damage(DamageKindFilter::Combat, DamageDealer::Permanent),
             vec![Node::Do(Verb::LoseLife {
                 player: PlayerExpr::opponents(Context::Triggered),
                 amount: Amount::fixed(3),

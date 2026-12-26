@@ -66,7 +66,8 @@ pub(super) fn emblem_trigger(a: &crate::TriggeredAbility) -> Given {
     if a.functioning_zone != FunctioningZone::Command {
         return refused("zone");
     }
-    if a.condition.match_if().is_some()
+    let asks = |one: &Happening| one.asks().next().is_some();
+    if (a.condition.event()).is_some_and(|event| event.any(asks))
         || a.condition.intervening_if().is_some()
         || a.condition.once_each_turn()
     {

@@ -13,15 +13,18 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
 //! - `check`: what a description may say, and how its branches agree.
+//! - `rank`: which of its kind it must be.
 //! - `reads`: what an event supplies to the text it triggers.
 use super::*;
 use crate::BeginningStep;
 
 mod check;
+mod rank;
 mod reads;
 
 pub(super) use check::check_created_event;
 pub use check::{check_event, check_trigger_cause};
+pub use rank::Rank;
 
 /// CR 106.12a: the type of mana a tap for mana must have produced.
 #[mtg_de::via_value(crate)]
@@ -320,9 +323,12 @@ pub struct Happening {
     pub by: Option<EventCause>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub much: Option<Much>,
-    /// CR 603.2: "during your turn": read once, as it happens.
+    /// CR 603.2, 603.10: "during your turn", "while you're the monarch": read
+    /// once, right after it, never as the ability resolves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<Box<Cond>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rank: Option<Rank>,
     /// CR 603.2c: "one or more" of them are one occurrence. Alternatives that
     /// say the same are one group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -372,6 +378,7 @@ impl EventAct {
             by: None,
             much: None,
             when: None,
+            rank: None,
             together: None,
             detail: None,
         }
@@ -449,6 +456,12 @@ impl Happening {
     pub fn much(self, much: Much) -> Self {
         Self {
             much: Some(much),
+            ..self
+        }
+    }
+    pub fn when(self, when: Cond) -> Self {
+        Self {
+            when: Some(Box::new(when)),
             ..self
         }
     }
@@ -553,7 +566,7 @@ impl Happening {
         }
     }
 
-    /// Whose turn it must be, the one circumstance an event asks for.
+    /// Whose turn it must be.
     pub fn in_turn_of(&self) -> Option<&PlayerExpr> {
         match self.when.as_deref() {
             Some(Cond::Among { player, players }) if *player == PlayerExpr::active() => {

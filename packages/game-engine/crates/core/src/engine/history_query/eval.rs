@@ -204,7 +204,7 @@ pub(super) fn read_history(
             ));
             (std::slice::from_ref(&staged), staged.turn, None)
         }
-        HistoryWindow::EventPrefix => {
+        HistoryWindow::EventPrefix | HistoryWindow::DrawStepPrefix => {
             let anchor = context.event.ok_or("history requires an event position")?;
             let at = rules
                 .history
@@ -212,11 +212,20 @@ pub(super) fn read_history(
                 .iter()
                 .rposition(|row| &row.id == anchor)
                 .ok_or("history event position was not retained")?;
-            (
-                &rules.history.records[..=at],
-                rules.history.records[at].turn,
-                None,
-            )
+            // CR 504.1: from the first settled in this draw step.
+            let in_step = |row: &StoredRow<HistoryRecord>| {
+                (rules.history.draw_step).is_some_and(|start| {
+                    matches!(&row.id, HistoryId::Actual(id) if id.occurrence.batch >= start)
+                })
+            };
+            let start = match query.window {
+                HistoryWindow::DrawStepPrefix => (rules.history.records[..=at].iter())
+                    .position(in_step)
+                    .unwrap_or(at + 1),
+                _ => 0,
+            };
+            let records = &rules.history.records[start..=at];
+            (records, rules.history.records[at].turn, None)
         }
         HistoryWindow::PreviousTurn => (
             &rules.history.records[..],

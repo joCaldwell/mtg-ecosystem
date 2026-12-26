@@ -1,5 +1,5 @@
 //! Trigger event gates ("while"): single check at match (not rechecked on resolution), intervening
-//! "if" recheck contrast, forged match_condition proof rejection, and grouped-damage per-group reads.
+//! "if" recheck contrast, forged proof rejection of that "if", and grouped-damage per-group reads.
 //! CR 301.7b, 509.3a, 510.3a, 603.2, 603.4, 603.10.
 use super::*;
 use mtg_witness::{check, exec, record, reject_forged, setup};
@@ -41,15 +41,10 @@ fn event_gates_match_once_contrast_intervening_if_and_monarch_changes() {
             &[RAVENING_WARG, SKYBOX_FERRY],
             &format!("any; step=BeginCombat; 0B Ravening Warg{support}; libs Island*6"),
         );
-        let warg = g.obj(0);
         exec(&mut g, "atk 0->1; req");
-        assert_eq!(
-            (triggered(&g), intervening(&g, warg)),
-            (fires, vec![(true, fires)])
-        );
+        assert_eq!(triggered(&g), fires);
         exec(&mut g, "settle");
         check(&g, &format!("life 0={}", if fires { 42 } else { 40 }));
-        assert_eq!(intervening(&g, warg), [(true, fires)]);
     }
 
     // Ravening Warg ("while") vs Heir of the Wilds ("if") when Dreadmaw is murdered in response.
@@ -58,7 +53,7 @@ fn event_gates_match_once_contrast_intervening_if_and_monarch_changes() {
         "step=BeginCombat; 0B Ravening Warg; 0B Heir of the Wilds; 0B Colossal Dreadmaw; \
          0H Murder; 0B Swamp*3; libs Island*6",
     );
-    let (warg, heir) = (g.obj(0), g.obj(1));
+    let heir = g.obj(1);
     exec(&mut g, "atk 0->1,1->1; order 0,1; req");
     check(&g, "stack=2");
     exec(&mut g, "play 3 t=2 pay=4,5,6 prio");
@@ -66,10 +61,9 @@ fn event_gates_match_once_contrast_intervening_if_and_monarch_changes() {
         g.state.rules.stack.len() == 2 && matches!(g.state.rules.frame, Frame::Priority)
     });
     check(&g, "zone 2=G0");
-    assert_forged_match_refused(&g, 0);
+    assert_forged_match_refused(&g, 1);
     exec(&mut g, "recover; settle");
     check(&g, "life 0=42; pt 1=2/2");
-    assert_eq!(intervening(&g, warg), [(true, true)]);
     assert_eq!(intervening(&g, heir), [(true, true), (false, false)]);
 
     // Burning Sun Cavalry: single gate over attack/block checked as it blocks (with/without Dinosaur).
@@ -80,12 +74,8 @@ fn event_gates_match_once_contrast_intervening_if_and_monarch_changes() {
                 "step=BeginCombat; 0B Grizzly Bears; 1B Burning Sun Cavalry{dino}; libs Island*6"
             ),
         );
-        let cav = g.obj(1);
         exec(&mut g, "atk 0->1; blk 1->0; req");
-        assert_eq!(
-            (triggered(&g), intervening(&g, cav)),
-            (fires, vec![(true, fires)])
-        );
+        assert_eq!(triggered(&g), fires);
         exec(&mut g, "restore; settle");
         check(&g, if fires { "pt 1=3/3" } else { "pt 1=2/2" });
     }
@@ -96,9 +86,7 @@ fn event_gates_match_once_contrast_intervening_if_and_monarch_changes() {
         "any; 0B Emberwilde Captain; 0H Thorn of the Black Rose; 0B Swamp*4; \
          1B Grizzly Bears; 1B Throne of the High City; 1B Mountain*4; libs Island*6",
     );
-    let captain = g.obj(0);
     exec(&mut g, "play 1 pay=2,3,4,5 check; to_main 1; atk 6->0; req");
-    assert_eq!(intervening(&g, captain), [(true, true)]);
     exec(&mut g, "use 7 pay=8,9,10,11 prio");
     drive(&mut g, &[], |g| {
         mtg_witness::player_with(g, MarkName::Monarch) == Some(PlayerId(1))
@@ -106,25 +94,24 @@ fn event_gates_match_once_contrast_intervening_if_and_monarch_changes() {
     });
     assert!(triggered(&g));
     assert_recoverable_pending(&g);
-    assert_forged_match_refused(&g, 0);
     let hand1 = g.hand_cards(1).len() as i64;
     exec(&mut g, "settle");
     check(&g, &format!("life 1={}", 40 - hand1));
-    assert_eq!(intervening(&g, captain), [(true, true)]);
 
     // Grouped damage gate (Heroes in a Half Shell + grafted Monarch gate): read once per damaged-player group.
     for monarch in [true, false] {
         let mut heroes = mtg_witness::lower(HEROES);
-        let mtg_contracts::TriggerCondition::Event { match_if, .. } =
+        let mtg_contracts::TriggerCondition::Event { pattern, .. } =
             &mut heroes.triggered[0].condition
         else {
             unreachable!("Heroes in a Half Shell prints an event trigger")
         };
-        *match_if = Some(mtg_contracts::kir::Cond::Marked {
+        let held = mtg_contracts::kir::Cond::Marked {
             players: mtg_contracts::kir::PlayerExpr::you(mtg_contracts::kir::Context::Triggered),
             name: MarkName::Monarch,
             is: None,
-        });
+        };
+        pattern.each_happening(&mut |one| *one = one.clone().when(held.clone()));
         heroes.capabilities = heroes.requirements();
         let mut defs = vec![heroes];
         defs.extend(compiled(&[AUTOMATON, THORN], false));
@@ -135,20 +122,17 @@ fn event_gates_match_once_contrast_intervening_if_and_monarch_changes() {
             .battlefield_n(0, "Swamp", 4)
             .libraries("Island", 6)
             .game(TraceMode::Detailed);
-        let heroes_id = g.obj(0);
         if monarch {
             exec(&mut g, "play 2 pay=3,4,5,6 check");
             check(&g, "monarch=0");
         }
         let before = g.hand_cards(0).len();
         exec(&mut g, "atk 0->1,1->2; blk -; blk -; to CombatDamage; req");
-        assert_eq!(intervening(&g, heroes_id), [(true, monarch); 2]);
         check(&g, &format!("stack={}", 2 * usize::from(monarch)));
         if monarch {
             assert_recoverable_pending(&g);
         }
         exec(&mut g, "restore; settle");
-        assert_eq!(intervening(&g, heroes_id), [(true, monarch); 2]);
         check(&g, &format!("hand 0={}", before + 2 * usize::from(monarch)));
     }
 }

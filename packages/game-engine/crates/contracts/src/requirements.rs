@@ -357,17 +357,12 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
     if ability.condition.intervening_if().is_some() {
         caps.push(Capability::InterveningIfV1);
     }
-    let gate = ability
-        .condition
-        .match_if()
-        .filter(|condition| kir::HistoryQuery::compared(condition).is_none());
     if ability.condition.once_each_turn()
-        || (ability.condition.event()).is_some_and(|event| event.any(|one| one.when.is_some()))
-        || (ability.condition.match_if().is_some() && gate.is_none())
+        || pattern.any(|one| one.in_turn_of().is_some() || one.rank.is_some())
     {
         caps.push(Capability::TriggerTurnHistoryV1);
     }
-    if gate.is_some() {
+    if pattern.any(|one| one.when.is_some() && one.in_turn_of().is_none()) {
         caps.push(Capability::TriggerEventConditionV1);
     }
     // CR 700.4: a creature you control (optionally another, nontoken or

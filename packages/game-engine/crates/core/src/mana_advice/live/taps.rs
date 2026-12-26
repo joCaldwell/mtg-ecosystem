@@ -835,7 +835,6 @@ impl TapTrigger<'_> {
             && matches!(&self.ability.condition, TriggerCondition::Event {
                 pattern: EventPattern::Happens(tap),
                 intervening_if: _,
-                match_if: None,
                 once_each_turn: false,
                 action_once_each_turn: false,
             } if tap.act == EventAct::TapsForMana

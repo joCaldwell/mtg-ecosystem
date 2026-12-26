@@ -146,7 +146,6 @@ pub fn cast_trigger_admitted(a: &crate::TriggeredAbility) -> bool {
         && a.chapter.is_none()
         && a.modal.is_none()
         && a.condition.intervening_if().is_none()
-        && a.condition.match_if().is_none()
         && !a.condition.once_each_turn()
         && !a.condition.action_once_each_turn()
         && a.condition.event()

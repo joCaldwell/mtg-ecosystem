@@ -108,7 +108,6 @@ fn room(
             condition: TriggerCondition::Event {
                 pattern: EventAct::Ventures.by(you()).into(),
                 intervening_if: None,
-                match_if: None,
                 once_each_turn: false,
                 action_once_each_turn: false,
             },

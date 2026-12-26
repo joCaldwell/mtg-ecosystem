@@ -15,8 +15,6 @@ struct Reads<'a> {
     amount: bool,
     looks_back: bool,
     only_in_combat: bool,
-    /// Whether a printed "while" can be read right after it.
-    gate: bool,
     /// Where its ability functions; none when its alternatives disagree.
     zone: Option<FunctioningZone>,
 }
@@ -63,7 +61,6 @@ impl Reads<'_> {
             amount: self.amount && other.amount,
             looks_back: self.looks_back || other.looks_back,
             only_in_combat: self.only_in_combat && other.only_in_combat,
-            gate: self.gate && other.gate,
             zone: self.zone.filter(|zone| other.zone == Some(*zone)),
         }
     }
@@ -141,9 +138,6 @@ impl Happening {
             only_in_combat: row.in_combat
                 || combat
                 || self.step().is_some_and(BeginningStep::in_combat),
-            gate: !looks_back
-                && !matches!(self.act, Act::Copies | Act::Activates)
-                && (self.act != Act::Casts || casts_source),
             zone: Some(if casts_source {
                 FunctioningZone::Stack
             } else if self.puts_source_card() {
@@ -220,7 +214,6 @@ impl EventPattern {
                 amount: false,
                 looks_back: false,
                 only_in_combat: false,
-                gate: true,
                 zone: Some(FunctioningZone::Battlefield),
             },
         }
@@ -263,16 +256,6 @@ impl EventPattern {
     /// An ability has one functioning zone, so all its alternatives agree.
     pub fn functioning_zone(&self) -> Option<FunctioningZone> {
         self.reads().zone
-    }
-
-    /// CR 603.2, 603.10: a printed "while" is read in the state immediately
-    /// after its event. A look-back event ([`Self::looks_back`], CR 603.10a)
-    /// would read it before the event, and a copy event as the copy is put
-    /// on the stack (CR 707.10); neither has a gate reader. A spell's own
-    /// cast reads it as that spell becomes cast (CR 601.2i); another spell's
-    /// cast has no gate reader.
-    pub fn supports_trigger_gate(&self) -> bool {
-        self.reads().gate
     }
 
     fn object_fact(&self, role: EventObjectRole) -> Option<ObjectFact<'_>> {

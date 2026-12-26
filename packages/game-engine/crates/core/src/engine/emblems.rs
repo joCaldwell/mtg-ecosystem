@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use copiable_identity::ValuesKey;
-use mtg_contracts::kir::{PlayerExpr, Verb};
+use mtg_contracts::kir::{EventPattern, PlayerExpr, Verb};
 use mtg_contracts::{StaticAbility, TriggeredAbility};
 
 /// CR 114.1-114.5: an emblem in the command zone, owned and controlled by
@@ -214,7 +214,8 @@ fn visible_ring(txn: &RulesTxn, emblem: &Emblem) -> Result<mtg_view::VisibleEmbl
     let mut abilities = vec![ring::CONTINUOUS.into()];
     for (index, ability) in (0u32..).zip(txn.emblem_abilities(emblem)?.0) {
         let earned = Binder::sourced(emblem.owner, None);
-        if let Some(gate) = ability.condition.match_if()
+        let event = ability.condition.event().and_then(EventPattern::happening);
+        if let Some(gate) = event.and_then(|one| one.when.as_deref())
             && !txn.evaluate_condition(&earned, gate)?
         {
             continue;

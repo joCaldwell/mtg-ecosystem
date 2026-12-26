@@ -300,7 +300,6 @@ pub(super) fn solves(clause: &ast::Condition, block: u32) -> Result<TriggeredAbi
         condition: TriggerCondition::Event {
             pattern,
             intervening_if: Some(intervening),
-            match_if: None,
             once_each_turn: false,
             action_once_each_turn: false,
         },
@@ -470,8 +469,11 @@ impl Gated {
             // an activated one as it is activated, never again.
             for ability in &mut triggered {
                 match &mut ability.condition {
-                    TriggerCondition::Event { match_if, .. } if match_if.is_none() => {
-                        *match_if = Some(gate.clone());
+                    TriggerCondition::Event { pattern, .. } => {
+                        pattern.each_happening(&mut |one| {
+                            let when = one.when.take().map(|when| *when);
+                            one.when = Some(Box::new(both(gate.clone(), when)));
+                        });
                     }
                     _ => return Err(refuse("trigger")),
                 }

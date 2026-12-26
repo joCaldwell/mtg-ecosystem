@@ -543,8 +543,7 @@ fn notice<'a>(
         {
             break;
         }
-        // CR 603.2, 603.4: the condition read as the event occurs:
-        // the occurrence's own condition, read only now, or the
+        // CR 603.2, 603.4: what the event itself asks, read only now, and the
         // first of an intervening "if"'s two reads.
         let mut binding = EventBinding::of(&matched, observers, after, &[])?;
         let each = one.counters().is_some_and(|(_, each)| each);
@@ -567,21 +566,21 @@ fn notice<'a>(
             }
             binding.attackers = counted;
         }
-        let match_condition = choices::match_condition(definition)?
+        let instance = TriggerInstance {
+            ability,
+            source,
+            key: held.key,
+            controller: you,
+            source_facts: source_facts.as_ref(),
+            deed: &matched,
+            binding: &binding,
+        };
+        if !observers.event_holds(one, &instance)? {
+            continue;
+        }
+        let match_condition = choices::intervening(definition)?
             .map(|condition| {
-                observers.check_trigger_condition(
-                    &condition,
-                    &TriggerInstance {
-                        ability,
-                        source,
-                        key: held.key,
-                        controller: you,
-                        source_facts: source_facts.as_ref(),
-                        deed: &matched,
-                        binding: &binding,
-                    },
-                    TriggerStage::Match,
-                )
+                observers.check_trigger_condition(&condition, &instance, TriggerStage::Match)
             })
             .transpose()?;
         if let Some(check) = &match_condition {
@@ -599,11 +598,8 @@ fn notice<'a>(
                 })?;
             }
             if !check.passed {
-                // CR 603.7b: the event came all the same, unless
-                // the condition is part of it.
-                if let Some(waiting) = waiting.filter(|waiting| waiting.once)
-                    && definition.condition.intervening_if().is_some()
-                {
+                // CR 603.7b: the event came all the same.
+                if let Some(waiting) = waiting.filter(|waiting| waiting.once) {
                     stage(staged, after).use_waiting_row(waiting.key)?;
                 }
                 continue;

@@ -1,5 +1,5 @@
 //! The event of a printed trigger (CR 603.2): one [`pattern`] for what an
-//! ability watches, what else it asks as that happens ([`Watched`]), and one
+//! ability watches, with what each event asks as it happens, and one
 //! [`intervening`] for its "if" (CR 603.4). Every printed event is one
 //! [`ast::Happened`], lowered by [`happening`]; the event never depends on
 //! the effects.
@@ -22,29 +22,13 @@ pub(super) use happening::attack_player;
 pub(crate) use happening::{act, dies, filter, leaves_to, object, things};
 pub(super) use intervening::intervening;
 
-/// An event a trigger watches, and what it asks as it happens.
-pub(super) struct Watched {
-    pub event: EventPattern,
-    /// CR 603.2: "while", read once.
-    pub gate: Option<kir::Cond>,
-    /// "Your second spell each turn".
-    pub ordinal: Option<kir::Cond>,
-}
-
-impl Watched {
-    /// The event, if it asks nothing else.
-    pub fn alone(self) -> Option<EventPattern> {
-        (self.gate.is_none() && self.ordinal.is_none()).then_some(self.event)
-    }
-}
-
 /// The one event a printed trigger names. `each`: "one or more" is read of
 /// each, which a limit to one a turn makes the same ([`trigger_limit`]).
 pub(super) fn pattern(
     card: &Card<'_>,
     trigger: &ast::Trigger,
     each: bool,
-) -> Result<Watched, Failure> {
+) -> Result<EventPattern, Failure> {
     let mut events = vec![];
     let printed = printed(trigger);
     for one in &printed {
@@ -60,7 +44,9 @@ pub(super) fn pattern(
                 };
                 for what in things(one.of.what.as_deref()) {
                     for &other in &others {
-                        events.extend(happening::happening(card, &one.of, [what, other], each)?);
+                        for event in happening::happening(card, &one.of, [what, other], each)? {
+                            events.push(asked(event, &one.of)?);
+                        }
                     }
                 }
             }
@@ -71,54 +57,33 @@ pub(super) fn pattern(
             }
         }
     }
-    let event = one_event(events)
-        .ok_or_else(|| unsupported("abilities.trigger", "trigger without an event"))?;
-    // CR 603.2c: what only one of two events asks can't be asked of the
-    // ability, which would ask it of both.
-    let first = said(printed[0]);
-    let asks = |of: Option<&ast::Happened>| {
-        of.map(|of| {
-            (
-                of.while_true.clone(),
-                of.ordinal.clone(),
-                of.not_ordinal.clone(),
-            )
-        })
-        .filter(|asks| *asks != (None, None, None))
-    };
-    if printed.iter().any(|one| asks(said(one)) != asks(first)) {
-        return Err(intervening::gate_reject("branch"));
+    one_event(events).ok_or_else(|| unsupported("abilities.trigger", "trigger without an event"))
+}
+
+/// CR 603.2: `one` with what its words ask as it happens: "while", and which
+/// of its kind it is.
+fn asked(mut one: Happening, said: &ast::Happened) -> Result<Happening, Failure> {
+    one.rank = rank(&one, said)?;
+    let mut asks = Vec::from_iter(one.when.take().map(|when| *when));
+    if let Some(clause) = &said.while_true {
+        asks.push(intervening::circumstance(&one, clause)?);
     }
-    let gate = (first.and_then(|first| first.while_true.as_deref()))
-        .map(|clause| intervening::gate(&event, clause))
-        .transpose()?;
     // CR 701.54a: "you choose a creature as your Ring-bearer" is the Ring
     // tempting you, when that action actually chose a creature.
-    let chose = first.is_some_and(|first| first.act == ast::HappenedAct::ChoosesRingBearer);
-    let gate = gate.or_else(|| {
-        chose.then(|| kir::Cond::Satisfies {
+    if said.act == ast::HappenedAct::ChoosesRingBearer {
+        asks.push(kir::Cond::Satisfies {
             object: kir::Ref::EventObject {
                 role: kir::EventObjectRole::Chosen,
             },
             filter: Pred(vec![kir::Atom::Type {
                 kind: CardKind::Creature,
             }]),
-        })
-    });
-    let ordinal = first
-        .map(|first| ordinal(&event, first))
-        .transpose()?
-        .flatten();
-    if gate.is_some() && ordinal.is_some() {
-        return Err(unsupported(
-            "compose.block",
-            "trigger:occurrence:event_gated",
-        ));
+        });
     }
-    Ok(Watched {
-        event,
-        gate,
-        ordinal,
+    Ok(match asks.len() {
+        0 => one,
+        1 => one.when(asks.remove(0)),
+        _ => one.when(kir::Cond::All { conditions: asks }),
     })
 }
 
@@ -127,13 +92,6 @@ fn printed(trigger: &ast::Trigger) -> Vec<&ast::Trigger> {
     match trigger {
         ast::Trigger::AnyOf(any) => any.events.iter().flat_map(printed).collect(),
         one => vec![one],
-    }
-}
-
-fn said(trigger: &ast::Trigger) -> Option<&ast::Happened> {
-    match trigger {
-        ast::Trigger::Event(one) => Some(&one.of),
-        _ => None,
     }
 }
 
@@ -156,53 +114,42 @@ fn one_event(mut events: Vec<Happening>) -> Option<EventPattern> {
         .reduce(event_alternative)
 }
 
-/// "Your Nth [filtered] spell or card each turn" and "other than your first",
-/// which is the second or any later one, counted among what the event itself
-/// says ([`kir::HistoryQuery::event_prefix`]).
-fn ordinal(pattern: &EventPattern, said: &ast::Happened) -> Result<Option<kir::Cond>, Failure> {
-    use kir::HistoryPlayer::{Any, Controller, EventPlayer, Opponents};
-    let reject =
-        |detail: &str| unsupported("compose.block", format!("trigger:occurrence:{detail}"));
-    let (nth, per_player, cmp) = match (&said.ordinal, &said.not_ordinal) {
+/// "Your Nth [filtered] spell or card each turn", "other than your first",
+/// which is the second or any later one, and "except the first one they draw
+/// in each of their draw steps" ([`Happening::ranked`]).
+fn rank(one: &Happening, said: &ast::Happened) -> Result<Option<kir::Rank>, Failure> {
+    fn reject<T>(detail: &str) -> Result<T, Failure> {
+        Err(trigger_field("rank", detail))
+    }
+    let (nth, or_later, per_player, in_draw_step) = match (&said.ordinal, &said.not_ordinal) {
         (None, None) => return Ok(None),
-        (Some(nth), None) if nth.among.is_none() && (1..=4).contains(&nth.nth) => {
-            (nth.nth, nth.per.is_some(), kir::Cmp::Exactly)
+        (Some(nth), None) if nth.among.is_none() => (nth.nth, false, nth.per.is_some(), false),
+        (None, Some(first)) if first.nth == 1 => {
+            (2, true, first.per.is_some(), first.each.is_some())
         }
-        (None, Some(first)) if first.each.is_none() && first.nth == 1 => {
-            (2, first.per.is_some(), kir::Cmp::AtLeast)
-        }
-        _ => return Err(reject("ordinal")),
+        _ => return reject("ordinal"),
     };
-    let player = (pattern.happening())
-        .filter(|one| one.together.is_none())
-        .filter(|one| {
-            one.act.is_action()
-                || matches!(
-                    one.act,
-                    EventAct::Casts
-                        | EventAct::Draws
-                        | EventAct::GainsLife
-                        | EventAct::LosesLife
-                        | EventAct::Discards
-                )
-        })
-        .and_then(|one| one.who.as_ref());
+    let everyone = one.who == Some(PlayerExpr::EachPlayer);
+    let you = one.who.as_ref().is_some_and(PlayerExpr::is_you);
     // "The Nth spell of a turn" includes every caster. Per-player wording
     // names the event player, even when a different seat observes.
-    let selections = match player {
-        Some(_) if per_player => vec![EventPlayer],
-        Some(PlayerExpr::EachPlayer) if pattern.is(EventAct::Casts) => vec![Any],
-        Some(p) if p.is_you() => vec![EventPlayer],
-        Some(_) => return Err(reject("player")),
-        // The event itself says whose are counted.
-        None => vec![Any, Controller, Opponents],
-    };
-    (selections.into_iter())
-        .find_map(|player| kir::HistoryQuery::event_prefix(pattern, player))
-        .map(|query| query.compare(cmp, nth.into()))
-        .filter(|ordinal| kir::HistoryQuery::is_ordinal(pattern, ordinal))
-        .ok_or_else(|| reject(pattern.reporting_key()))
-        .map(Some)
+    let anyone = everyone && !per_player && !in_draw_step && one.act != EventAct::BecomesTarget;
+    // Whoever targets it, it becomes a target.
+    let counted = one.act == EventAct::BecomesTarget
+        || if anyone {
+            one.act == EventAct::Casts
+        } else {
+            one.who.is_none() || you || per_player || in_draw_step
+        };
+    if !counted {
+        return reject("player");
+    }
+    Ok(Some(kir::Rank {
+        nth: u32::try_from(nth).or_else(|_| reject("ordinal"))?,
+        or_later,
+        anyone,
+        in_draw_step,
+    }))
 }
 
 fn event_alternative(first: EventPattern, second: EventPattern) -> EventPattern {
@@ -228,7 +175,7 @@ pub(super) fn state(trigger: &ast::Trigger) -> Option<&ast::TriggerState> {
 pub(super) fn zones(card: &Card<'_>, trigger: &ast::Trigger) -> Vec<FunctioningZone> {
     let mut zones = vec![];
     // An event no row reads rejects where the ability lowers it.
-    if let Ok(Watched { event, .. }) = pattern(card, trigger, false) {
+    if let Ok(event) = pattern(card, trigger, false) {
         for zone in event
             .alternatives()
             .filter_map(EventPattern::functioning_zone)

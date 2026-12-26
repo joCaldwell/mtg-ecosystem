@@ -32,13 +32,13 @@ fn on_tap(act: EventAct) -> bool {
 /// nothing else but add mana.
 fn tap_hit(ability: &mtg_contracts::TriggeredAbility) -> Option<TapHit<'_>> {
     let condition = &ability.condition;
-    let plain = condition.match_if().is_none()
-        && !condition.once_each_turn()
+    let plain = !condition.once_each_turn()
         && !condition.action_once_each_turn()
         && ability.functioning_zone == FunctioningZone::Battlefield
         && ability.program.targets.is_empty()
         && (condition.event_alternatives()).all(|event| {
-            (event.happening()).is_some_and(|one| on_tap(one.act) && one.when.is_none())
+            (event.happening())
+                .is_some_and(|one| on_tap(one.act) && one.when.is_none() && one.rank.is_none())
         });
     let steps = match ability.immediate_steps() {
         [] => ability.program.instructions.as_slice(),

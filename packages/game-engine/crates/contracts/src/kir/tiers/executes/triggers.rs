@@ -174,23 +174,6 @@ fn event_trigger(
     {
         return cell("trigger", "saga_chapter:source_or_restriction");
     }
-    // CR 603.2: a condition of the triggering occurrence is either a turn
-    // ordinal of the event, or a printed "while"
-    // gate. The rules core keeps one condition record per pending trigger,
-    // so it never stands beside an intervening "if" (CR 603.4).
-    if let Some(condition) = a.condition.match_if() {
-        if !kir::HistoryQuery::is_ordinal(pattern, condition)
-            && kir::check_trigger_gate(pattern, condition).is_err()
-        {
-            return match kir::HistoryQuery::compared(condition) {
-                Some(_) => cell("trigger", "event_history_match"),
-                None => cell("trigger", "match_if:gate"),
-            };
-        }
-        if a.condition.intervening_if().is_some() {
-            return cell("trigger", "match_if:intervening_if");
-        }
-    }
     if a.condition.once_each_turn() && pattern.any(|one| one.act == kir::EventAct::BecomesTarget) {
         return cell("trigger", "target_announcement:once_each_turn");
     }
@@ -414,7 +397,8 @@ pub(in crate::kir) fn count_linked_exile(d: &Definition) -> Result<(usize, usize
         }
         if ability.condition.event().is_some_and(|event| {
             event.casts_source()
-                && (ability.condition.once_each_turn() || event.any(|one| one.when.is_some()))
+                && (ability.condition.once_each_turn()
+                    || event.any(|one| one.in_turn_of().is_some()))
         }) {
             return cell("trigger", "self-cast-announcement");
         }

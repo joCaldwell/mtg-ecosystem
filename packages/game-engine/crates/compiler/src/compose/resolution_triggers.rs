@@ -165,9 +165,7 @@ fn delayed_event(
             Some(&serde_json::json!({"types": ["creature"]})),
         )
     });
-    let mut event = events::pattern(&card, printed.as_ref().unwrap_or(&effect.trigger), false)?
-        .alone()
-        .ok_or_else(|| delayed_reject("while"))?;
+    let mut event = events::pattern(&card, printed.as_ref().unwrap_or(&effect.trigger), false)?;
     if let Some(watched) = watched {
         let object = match watched {
             Watched::Source => kir::Ref::Source,

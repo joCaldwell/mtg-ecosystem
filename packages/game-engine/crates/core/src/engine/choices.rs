@@ -2,7 +2,7 @@
 //! CR 601.2b-c, 603.3d/603.4/603.10a and 608.2a-b, pinned official rules:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::{Asker, Cond, HistoryQuery, check_trigger_gate};
+use mtg_contracts::kir::{Asker, Cond, Happening};
 
 /// CR 603.4: the audited intervening clause of a triggered ability, as the
 /// condition it reads.
@@ -18,27 +18,6 @@ pub(super) fn intervening(definition: &TriggeredAbility) -> Result<Option<Cond>,
         .check(condition)
         .map(|()| Some(condition.clone()))
         .map_err(|e| format!("unaudited intervening condition: {e}"))
-}
-
-/// CR 603.2, 603.4: the one condition a trigger reads as its event occurs.
-/// A condition of the occurrence itself (a turn ordinal or a printed
-/// "while") is part of the trigger event: it is read only then, never as the
-/// ability resolves. Otherwise it is the first of an intervening "if"'s two
-/// reads. The executes tier admits at most one of them.
-pub(super) fn match_condition(definition: &TriggeredAbility) -> Result<Option<Cond>, String> {
-    let (Some(condition), Some(pattern)) = (
-        definition.condition.match_if(),
-        definition.condition.event(),
-    ) else {
-        return intervening(definition);
-    };
-    if definition.condition.intervening_if().is_some()
-        || HistoryQuery::compared(condition).is_none()
-            && check_trigger_gate(pattern, condition).is_err()
-    {
-        return Err("unaudited trigger match condition".into());
-    }
-    Ok(Some(condition.clone()))
 }
 
 /// What a trigger instance, pending or on the stack, carries for its
@@ -86,15 +65,21 @@ impl RulesTxn {
     // retain_source_lki, including taps AFTER collection. Its lifetime is
     // bounded by outstanding stack/pending entries, independent of tracing.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-    /// CR 603.2, 603.4: the condition a trigger of any kind read as its
-    /// event occurred ([`match_condition`]).
-    #[inline]
-    pub(super) fn trigger_match_condition(
+
+    /// CR 603.2: whether what `one` asks as it happens holds: its "while" and
+    /// its place among its kind ([`Happening::asks`]).
+    pub(super) fn event_holds(
         &self,
-        ability: EffectiveTriggerAbility,
-        key: Option<copiable_identity::ValuesKey>,
-    ) -> Result<Option<Cond>, String> {
-        trigger_match_condition(self, ability, key)
+        one: &Happening,
+        instance: &TriggerInstance<'_>,
+    ) -> Result<bool, String> {
+        for asked in one.asks() {
+            let context = self.trigger_ctx(instance, TriggerStage::Match)?;
+            if !self.evaluate_condition(&context, &asked)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     #[inline]
@@ -147,16 +132,6 @@ fn trigger_condition(
         return Ok(None);
     }
     intervening(&*txn.effective_trigger(key, ability)?)
-}
-fn trigger_match_condition(
-    txn: &RulesTxn,
-    ability: EffectiveTriggerAbility,
-    key: Option<copiable_identity::ValuesKey>,
-) -> Result<Option<Cond>, String> {
-    if !txn.has_definition(ability)? {
-        return Ok(None);
-    }
-    match_condition(&*txn.effective_trigger(key, ability)?)
 }
 fn check_trigger_condition(
     txn: &RulesTxn,
@@ -258,7 +233,7 @@ fn validate_match_condition(
     check: Option<&ConditionEvidence>,
 ) -> Result<(), String> {
     let invalid = || "invalid trigger match condition proof".to_string();
-    let expected = txn.trigger_match_condition(instance.ability, instance.key)?;
+    let expected = txn.trigger_condition(instance.ability, instance.key)?;
     let (condition, check) = match (expected, check) {
         (None, None) => return Ok(()),
         (Some(condition), Some(check)) if check.passed => (condition, check),

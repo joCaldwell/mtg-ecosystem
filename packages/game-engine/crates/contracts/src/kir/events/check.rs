@@ -2,9 +2,9 @@
 //! its act's row ([`EventAct::row`]), and how alternatives agree.
 use crate::KeywordAbility;
 use crate::kir::{
-    Atom, Compared, ControllerRole, FoundOn, HistoryQuery, KirError, Knows, Links, Past, Place,
-    SharedCharacteristic, StepRole, TargetKind, ValueKind, described, described::candidate_history,
-    excludes_source,
+    Asker, Atom, Compared, ControllerRole, FoundOn, HistoryQuery, KirError, Knows, Links, Past,
+    Place, SharedCharacteristic, StepRole, TargetKind, ValueKind, described,
+    described::candidate_history, excludes_source,
 };
 
 use super::super::acts::{Asks, Carries};
@@ -321,9 +321,10 @@ fn check_alternatives(pattern: &EventPattern) -> Result<(), KirError> {
     let overlap =
         || KirError::Scope("grouped alternatives must share a membership boundary".into());
     if pattern.together().is_some() {
-        let first = pattern.happenings().next().map(|one| one.act);
+        let asked = |one: &Happening| (one.act, one.when.clone(), one.rank);
+        let first = pattern.happenings().next().map(asked);
         let alike = |one: &Happening| {
-            Some(one.act) == first
+            Some(asked(one)) == first
                 && matches!(
                     one.act,
                     EventAct::DealsDamage
@@ -417,7 +418,9 @@ pub fn check_trigger_cause(cause: &EventPattern) -> Result<(), KirError> {
                 | EventAct::Copies
         ) || one.act == EventAct::Attacks && one.other.attacked.is_none() && one.detail.is_none()
     };
-    if !cause.all(|one| watched(one) && one.together.is_none()) {
+    let plain =
+        |one: &Happening| one.together.is_none() && one.when.is_none() && one.rank.is_none();
+    if !cause.all(|one| watched(one) && plain(one)) {
         return Err(KirError::Unaudited("trigger cause event".into()));
     }
     let named = |one: &Happening| {
@@ -467,13 +470,8 @@ impl Happening {
             ("to", row.to.admits(self.to.is_some()) && self.destination()),
             ("by", self.cause()),
             ("much", self.amount()),
-            (
-                "when",
-                (self.when.is_none())
-                    || (self.in_turn_of()).is_some_and(|who| {
-                        who.is_you() || *who == PlayerExpr::opponents(Context::Triggered)
-                    }),
-            ),
+            ("when", self.circumstance()),
+            ("rank", self.rank.is_none() || self.ranked().is_some()),
             (
                 "together",
                 self.together.is_none_or(|by| self.groups_by(by)) && self.members(),
@@ -488,6 +486,24 @@ impl Happening {
         self.check_players(source)?;
         self.check_attack()?;
         self.check_objects(source)
+    }
+
+    /// CR 603.10a: an event that looks back is read just before it, when
+    /// only the turn and its phase are sure to be the same.
+    fn circumstance(&self) -> bool {
+        let Some(when) = self.when.as_deref() else {
+            return true;
+        };
+        if let Some(who) = self.in_turn_of() {
+            return who.is_you() || *who == PlayerExpr::opponents(Context::Triggered);
+        }
+        let phase = matches!(when, Cond::CurrentPhase { .. });
+        let bare = Self {
+            when: None,
+            rank: None,
+            ..self.clone()
+        };
+        (phase || !self.act.looks_back()) && Asker::trigger(&bare.into()).check(when).is_ok()
     }
 
     fn stands_apart(&self) -> bool {

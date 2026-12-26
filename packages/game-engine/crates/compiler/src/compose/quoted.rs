@@ -242,11 +242,7 @@ fn quoted_static(
         }
         given => Ok(given),
     };
-    let cause = |trigger: &ast::Trigger| {
-        events::pattern(site.card, trigger, false)?
-            .alone()
-            .ok_or_else(|| unsupported("static", "static:additional-triggers:gated-cause"))
-    };
+    let cause = |trigger: &ast::Trigger| events::pattern(site.card, trigger, false);
     lower_static(
         effect,
         &StaticSite {

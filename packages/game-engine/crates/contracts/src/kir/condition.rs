@@ -174,26 +174,6 @@ fn lacks(site: &impl Knows, ask: Ask<'_>) -> bool {
     }
 }
 
-/// CR 603.2: a printed "while" is part of the trigger event. The ability
-/// triggers only if the condition holds as the event occurs; unlike an
-/// intervening "if" (CR 603.4) it is never checked again as the ability
-/// resolves. The rules core reads it once, as it checks the event, with the
-/// reader and the state of an intervening "if"'s first read (CR 603.10: the
-/// game state immediately after the event). So a gate admits exactly what
-/// that first read admits on the same event, on any event that is read after
-/// it ([`EventPattern::supports_trigger_gate`]).
-pub fn check_trigger_gate(pattern: &EventPattern, cond: &Cond) -> Result<(), KirError> {
-    // CR 702.169b: what the source has become is no fact of the event, so it
-    // reads the same at any that finds the source where it is.
-    let of_source = matches!(cond, Cond::Satisfies { object: Ref::Source, filter }
-        if matches!(filter.0.as_slice(), [Atom::Marked { .. }]));
-    require(
-        pattern.supports_trigger_gate() || of_source && !pattern.looks_back(),
-        "trigger gate event",
-    )?;
-    Asker::trigger(pattern).check(cond)
-}
-
 fn unread(what: &str) -> KirError {
     KirError::Unaudited(format!("condition:{what}"))
 }

@@ -89,7 +89,6 @@ impl TriggeredAbility {
             condition: TriggerCondition::Event {
                 pattern,
                 intervening_if: Some(was_paid(paid)),
-                match_if: None,
                 once_each_turn: false,
                 action_once_each_turn: false,
             },
@@ -202,7 +201,6 @@ impl TriggeredAbility {
                     cmp: kir::Cmp::AtMost,
                     right: kir::Amount::fixed(1),
                 }),
-                match_if: None,
                 once_each_turn: false,
                 action_once_each_turn: false,
             },
@@ -460,7 +458,6 @@ impl TriggeredAbility {
             condition: TriggerCondition::Event {
                 pattern,
                 intervening_if,
-                match_if: None,
                 once_each_turn: false,
                 action_once_each_turn: false,
             },
