@@ -520,7 +520,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   // The stack replays each view's events (design E); the rest follows the
   // latest view. An ended game shows its final board at once: automated
   // seats can queue turns of beats after the viewer is out.
-  const beat = useStackBeats({ scope, manualRevision: layout.manualRevision, board: panorama ? `panorama:${panorama.seats.join(',')}` : focus, trail: beats?.trail ?? NO_TRAIL, stackAt: beats?.stackAt ?? (() => null), view, tones,
+  const beat = useStackBeats({ scope, manualRevision: layout.manualRevision, board: panorama ? `panorama:${model.player.out ? 'out:' : ''}${panorama.seats.join(',')}` : focus, trail: beats?.trail ?? NO_TRAIL, stackAt: beats?.stackAt ?? (() => null), view, tones,
     speed: beats?.speed ?? 'instant', until: beats?.until, finished: over !== null,
     atOnce: !!beats?.liveDuringCombat || !!beats?.brief, onStackIdle: beats?.onStackIdle,
     yours: request?.player === view.viewer ? requestKey : '', objects: model.objects,

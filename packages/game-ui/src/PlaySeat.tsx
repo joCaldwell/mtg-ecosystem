@@ -224,8 +224,8 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
   const add = adapter.addToSeat && (() => adapter.addToSeat!(seat.id));
   // The seat menu (such as attacking this player) is the host's, read-only or not.
   const seatItems = host.seatMenu?.(seat.id) ?? [];
-  // A glowing seat is chosen by a click: its board still shows from here.
-  const showItem: PlayMenuItem[] = candidate && onShow && !showing
+  // Where the card's surface chooses the seat, its board still shows from here.
+  const showItem: PlayMenuItem[] = candidate?.surface && onShow && !showing
     ? [{ id: 'seat-show', label: self ? 'Show your board' : `Show ${seat.name}'s board`, onSelect: onShow }] : [];
   const menuItems: PlayMenuItem[] = [
     ...showItem,
@@ -233,6 +233,9 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
     { id: 'seat-counters', label: 'Counters and designations…', separated: seatItems.length + showItem.length > 0,
       onSelect: () => { if (opened.current) setPanel(opened.current); } },
   ];
+  // A click on the card shows its board. Only a host that says so has it choose the seat instead
+  // (PlayCandidate.surface); while a question is open or the seat can be chosen, a board already in view stays.
+  const press = candidate?.surface ? () => host.choose?.(seat.id) : (host.deciding || candidate) && (showing || visible) ? undefined : onShow;
   // The count leaves once its board shows.
   function showChoices() {
     const table = drop.ref.current?.closest<HTMLElement>('[data-play-table]');
@@ -295,16 +298,14 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
       : [...others.map(badgeTag), ...mana, ...crowns, ...skipTags]),
   ];
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
-    data-lit={lit || undefined} data-attacked={attackers > 0 || undefined} data-show={onShow ? '' : undefined}
+    data-lit={lit || undefined} data-attacked={attackers > 0 || undefined} data-show={press ? '' : undefined}
     data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-acting={seat.acting || undefined} data-away={seat.note?.away || undefined} data-tight={tight || undefined} data-form={form} aria-current={seat.active || undefined} {...drop.state}
     onClick={(e) => {
       // Only the chip's own surface answers: not its controls, nor a panel
-      // or menu whose events bubble here through React. A seat the host
-      // offers (it glows) is chosen there, its name included; else it shows the board.
+      // or menu whose events bubble here through React.
       const target = e.target as HTMLElement;
       if (!e.currentTarget.contains(target) || target.closest('button, input, [role="dialog"], [role="menu"]')) return;
-      if (candidate) host.choose?.(seat.id);
-      else onShow?.();
+      press?.();
     }}
     onContextMenu={(e) => {
       e.preventDefault();
@@ -336,7 +337,7 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
     {step(1)}
     <div className={styles.id}>
       <div className={styles.top}>
-        {onShow && !candidate ? <button ref={nameRef as RefObject<HTMLButtonElement>} type="button" className={styles.name} data-play-name="" aria-pressed={showing}
+        {onShow && !candidate?.surface ? <button ref={nameRef as RefObject<HTMLButtonElement>} type="button" className={styles.name} data-play-name="" aria-pressed={showing}
           aria-label={self ? `Show your board` : `Show ${seat.name}'s board`}
           title={[whole, seat.hint ? `Show board (${seat.hint})` : 'Show board'].filter(Boolean).join('\n')}
           draggable={!!onDragSeat} onDragStart={e => {

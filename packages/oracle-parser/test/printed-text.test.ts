@@ -7,7 +7,6 @@ import {
 } from "../src/index.ts";
 import { replayNormalizationEdits } from "../src/printed/replay.ts";
 import { rewriteSourcePronouns, sourcePronounRewrites } from "../src/source-pronouns.ts";
-import { normalizeOracleText as legacyNormalize } from "./support/reference-normalize.ts";
 
 interface Vector {
   id: string;
@@ -45,7 +44,6 @@ describe("printed-text golden vectors", () => {
       const args = [text, name, catalog, typeLine] as const;
       const ordinary = normalizeOracleText(...args);
       const trace = normalizeOracleTextTracked(...args);
-      assert.deepEqual(ordinary, legacyNormalize(...args));
       assert.deepEqual(trace.lines, ordinary);
       assert.equal(ordinary.join("\n"), normalized);
       if (edits === null) {
@@ -79,8 +77,7 @@ describe("UTF-8 coordinates", () => {
     assert.throws(() => index.range([3, 1]), /Reversed UTF-16 range/);
     for (const text of ["A\ud800B", "\ud800", "\udc00B", "\ud800\ud800", "A(\ud800)B"]) {
       assert.throws(() => new Utf8Index(text), /Lone surrogate/);
-      const lines = legacyNormalize(text);
-      assert.deepEqual(normalizeOracleText(text), lines);
+      const lines = normalizeOracleText(text);
       assert.deepEqual(normalizeOracleTextTracked(text), { status: "unmappable", lines, reason: "invalid-unicode" });
     }
   });

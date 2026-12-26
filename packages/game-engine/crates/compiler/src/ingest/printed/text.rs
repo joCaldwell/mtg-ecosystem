@@ -1,4 +1,5 @@
 use super::{Failure, invalid};
+use crate::normalization::{legendary_character, short_names, type_parts};
 use mtg_contracts::{ArchivePins, Sha256Sink};
 use mtg_oracle_ast::printed::*;
 use regex::Regex;
@@ -16,8 +17,6 @@ static DIFFERENTLY_NAMED: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(?i)\bdifferently\s+named\s+$"));
 static NAMED: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(?i)\bnamed\s+"?$"#));
 static CREATE_ARTICLE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^,\s+(?:a|an)\s+"));
-static EPITHET: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(.+?) (?:and the|the|of) ."));
-static TYPE_SPLIT: LazyLock<Regex> = LazyLock::new(|| pattern(r"—|\s-\s"));
 static HER_FOLLOWER: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s+([\p{L}'-]+)"));
 
 #[derive(Default)]
@@ -193,42 +192,6 @@ fn bounded(before: &str, after: &str, pronoun: bool) -> bool {
     !before.chars().next_back().is_some_and(word) && !after.chars().next().is_some_and(word)
 }
 
-fn type_parts(type_line: &str) -> (&str, &str) {
-    let mut parts = TYPE_SPLIT.split(type_line);
-    (parts.next().unwrap_or(""), parts.next().unwrap_or(""))
-}
-
-fn legendary(types: &str) -> bool {
-    types.split_whitespace().any(|t| t == "Legendary")
-        && types
-            .split_whitespace()
-            .any(|t| matches!(t, "Creature" | "Planeswalker"))
-}
-
-fn short_name<'a>(name: &'a str, type_line: &str) -> Option<(&'a str, EditSelfNameForm)> {
-    use EditSelfNameForm::*;
-    if let Some((before, _)) = name
-        .split_once(',')
-        .filter(|(before, _)| !before.is_empty())
-    {
-        return Some((before.trim(), BeforeComma));
-    }
-    let first = name.split(' ').next()?;
-    let (types, subtypes) = type_parts(type_line);
-    let subtype = subtypes.split_whitespace().any(|t| t == first);
-    if types.split_whitespace().any(|t| t == "Planeswalker") {
-        return (name != first && subtype).then_some((first, PlaneswalkerSubtype));
-    }
-    if !legendary(types) {
-        return None;
-    }
-    if let Some(captures) = EPITHET.captures(name) {
-        return Some((captures.get(1)?.as_str(), BeforeEpithet));
-    }
-    (name != first && !subtype && first.starts_with(char::is_uppercase))
-        .then_some((first, FirstWord))
-}
-
 fn pronoun(printed: &str, suffix: &str) -> Option<EditPronounRole> {
     use EditPronounRole::*;
     match printed.to_ascii_lowercase().as_str() {
@@ -350,14 +313,14 @@ pub(super) fn verify(
                     && printed != expected
             }
             Edit::SelfName(edit) => {
-                let spelling = match edit.form {
-                    EditSelfNameForm::Full => Some(name.as_str()),
-                    EditSelfNameForm::Article => article.as_deref(),
-                    _ => short_name(&name, type_line)
-                        .filter(|(_, form)| *form == edit.form)
-                        .map(|(spelling, _)| spelling),
+                let spelled = match &edit.form {
+                    EditSelfNameForm::Full => canonical == name,
+                    EditSelfNameForm::Article => article.as_deref() == Some(&canonical),
+                    form => short_names(&name, type_line)
+                        .iter()
+                        .any(|(spelling, short)| short == form && *spelling == canonical),
                 };
-                spelling == Some(canonical.as_str())
+                spelled
                     && bounded(before, after, false)
                     && !NAMED.is_match(prefix)
                     && replacement == "~"
@@ -366,7 +329,7 @@ pub(super) fn verify(
                 let line_prefix = prefix.rsplit('\n').next().unwrap_or("");
                 let line_suffix = suffix.split('\n').next().unwrap_or("");
                 let anchor = line_prefix.to_ascii_lowercase();
-                legendary(type_parts(type_line).0)
+                legendary_character(type_parts(type_line).0)
                     && !name.is_empty()
                     && (anchor.contains('~')
                         || anchor.contains("this card")
