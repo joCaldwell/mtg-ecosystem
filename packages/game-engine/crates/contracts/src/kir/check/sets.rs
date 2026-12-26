@@ -135,7 +135,11 @@ impl Walk<'_, '_> {
             SetExpr::One {
                 object: Ref::EventObject { role },
             } if need != Goad => {
-                if need == (Grant { quoted: true }) && *role != EventObjectRole::AbilitySource {
+                // CR 702.122b: only the permanent whose ability was paid for.
+                let paid_for = *role == EventObjectRole::Other
+                    && (self.env.event)
+                        .is_some_and(|event| event.all(|one| one.act == EventAct::BecomesTapped));
+                if need == (Grant { quoted: true }) && !paid_for {
                     return unaudited("granted ability source");
                 }
                 if capture && need != Change {
@@ -195,7 +199,7 @@ impl Walk<'_, '_> {
                 of: Past::Event { role },
                 ..
             } if matches!(need, Grant { .. }) && *role != EventObjectRole::ZoneChangeSuccessor
-                || matches!(need, Pump { .. }) && *role == EventObjectRole::Attacked =>
+                || matches!(need, Pump { .. }) && *role == EventObjectRole::Subject =>
             {
                 self.event_members(*role)?;
                 executes

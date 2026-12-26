@@ -166,7 +166,7 @@ pub enum InstructionStep {
     #[serde(rename = "grant-look-permission")]
     GrantLookPermission,
     #[serde(rename = "keyword-action")]
-    KeywordAction,
+    NamedAction,
     #[serde(rename = "become-monarch")]
     BecomeMonarch,
     #[serde(rename = "take-initiative")]
@@ -418,7 +418,7 @@ impl InstructionStep {
             InstructionStep::PlayCard => "play-card",
             InstructionStep::GrantPlayPermission => "grant-play-permission",
             InstructionStep::GrantLookPermission => "grant-look-permission",
-            InstructionStep::KeywordAction => "keyword-action",
+            InstructionStep::NamedAction => "keyword-action",
             InstructionStep::BecomeMonarch => "become-monarch",
             InstructionStep::TakeInitiative => "take-initiative",
             InstructionStep::Learn => "learn",

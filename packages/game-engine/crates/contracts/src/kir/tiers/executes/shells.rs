@@ -379,12 +379,12 @@ fn unlocked_doors(d: &Definition) -> BTreeSet<kir::SplitHalf> {
     d.triggered
         .iter()
         .filter_map(|ability| ability.condition.event())
-        .flat_map(kir::EventPattern::alternatives)
-        .filter_map(|pattern| match pattern {
-            kir::EventPattern::MarkGained {
+        .flat_map(kir::EventPattern::happenings)
+        .filter_map(|one| match &one.detail {
+            Some(kir::Detail::Mark {
                 is: Some(kir::MarkIs::Half(half)),
                 ..
-            } => Some(*half),
+            }) => Some(*half),
             _ => None,
         })
         .collect()
@@ -610,10 +610,7 @@ pub(super) fn check_opening_hand(d: &Definition) -> Result<(), String> {
                 ..
             }] if take.is_empty()
                 && *waits == kir::Waits::next()
-                && matches!(
-                    ability.condition.event(),
-                    Some(kir::EventPattern::StepBegins { .. })
-                )
+                && (ability.condition.event()).is_some_and(|event| event.is(kir::EventAct::StepBegins))
         );
         if !delayed_step || !p.targets.is_empty() {
             return cell("opening_hand", "reveal_program");

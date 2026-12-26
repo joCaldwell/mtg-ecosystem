@@ -1,9 +1,9 @@
 //! Damage and life trigger patterns: deals damage, is dealt damage, damage prevented, and life gained or lost.
 
 use crate::operands::Printed;
-use mtg_contracts::kir;
+use mtg_contracts::kir::{self, EventAct};
 
-use super::{only, subject, tiers, unbound};
+use super::{event_alternative, only, subject, tiers, unbound};
 use crate::ast;
 use crate::compose::{Card, Context, EventPattern, Failure, PlayerExpr, trigger_field};
 use crate::operands::one_filter as one;
@@ -23,13 +23,7 @@ pub(super) fn deals_damage(
     }
     let (dealer, source) = damage_source(card, &damage.what)?;
     let kind = kind(damage.combat);
-    let hit = |recipient, permanent_recipient| EventPattern::DealsDamage {
-        source: source.clone(),
-        dealer,
-        kind,
-        recipient,
-        permanent_recipient,
-    };
+    let hit = EventAct::DealsDamage.of(source).damage(kind, dealer);
     let by = if damage.recipients.is_some() {
         Some(kir::EventGroupBy::Event)
     } else if damage.grouping.is_some() {
@@ -39,10 +33,7 @@ pub(super) fn deals_damage(
     };
     let recipient = match damage.to.as_deref() {
         None => {
-            return Ok(EventPattern::Grouped {
-                pattern: Box::new(hit(None, None)),
-                by: kir::EventGroupBy::Source,
-            });
+            return Ok(hit.together(kir::EventGroupBy::Source).into());
         }
         Some(ast::TriggerDealsDamageTo::Any) => PlayerExpr::EachPlayer,
         Some(ast::TriggerDealsDamageTo::PlayerRef(player)) => {
@@ -53,32 +44,27 @@ pub(super) fn deals_damage(
         }
         Some(ast::TriggerDealsDamageTo::ObjectRef(to)) => {
             let Some(filter) = one(to) else {
-                return Ok(hit(None, Some(subject(card, to)?)));
+                return Ok(hit.other(subject(card, to)?).into());
             };
             // CR 120.3, 603.2c: "a player or planeswalker" is either
             // recipient; each damaged one is its own occurrence.
             let to = crate::operands::recipients(filter, &mut Printed::event())?;
             let permanents = match to.permanents {
-                Some(kir::Scope::Matching { filter, .. }) => Some(hit(None, Some(filter))),
+                Some(kir::Scope::Matching { filter, .. }) => Some(hit.clone().other(filter)),
                 _ => None,
             };
-            let players = to.players.map(|who| hit(Some(who), None));
+            let players = to.players.map(|who| hit.to_player(who));
             return (players.into_iter().chain(permanents))
-                .reduce(|first, second| EventPattern::AnyOf {
-                    first: Box::new(first),
-                    second: Box::new(second),
-                })
+                .map(EventPattern::from)
+                .reduce(event_alternative)
                 .ok_or_else(|| trigger_field(name, "to"));
         }
     };
-    let pattern = hit(Some(recipient), None);
-    Ok(match by {
-        Some(by) => EventPattern::Grouped {
-            pattern: Box::new(pattern),
-            by,
-        },
-        None => pattern,
-    })
+    Ok(kir::Happening {
+        together: by,
+        ..hit.to_player(recipient)
+    }
+    .into())
 }
 
 fn kind(combat: Option<bool>) -> kir::DamageKindFilter {
@@ -125,20 +111,15 @@ pub(super) fn player_dealt_damage(
         ast::PlayerRef::EachPlayer(_) if grouped => PlayerExpr::EachPlayer,
         who => crate::operands::event_player(who).ok_or_else(|| trigger_field(name, "who"))?,
     };
-    Ok(EventPattern::Grouped {
-        pattern: Box::new(EventPattern::DealsDamage {
-            source: kir::Pred::default(),
-            dealer: kir::DamageDealer::Source,
-            kind: kind(damaged.combat),
-            recipient: Some(recipient),
-            permanent_recipient: None,
-        }),
-        by: if grouped {
+    Ok((EventAct::DealsDamage.of(kir::Pred::default()))
+        .damage(kind(damaged.combat), kir::DamageDealer::Source)
+        .to_player(recipient)
+        .together(if grouped {
             kir::EventGroupBy::Event
         } else {
             kir::EventGroupBy::Recipient
-        },
-    })
+        })
+        .into())
 }
 
 /// CR 120.3, 603.2: a single occurrence against one opponent binds the
@@ -160,10 +141,9 @@ pub(super) fn is_dealt_damage(
         if !only(trigger, &["what", "combat"]) {
             return Ok(None);
         }
-        Ok(Some(EventPattern::IsDealtDamage {
-            object: subject(card, &damaged.what)?,
-            kind: kind(damaged.combat),
-        }))
+        let hit = EventAct::IsDealtDamage.of(subject(card, &damaged.what)?);
+        let hit = hit.damage(kind(damaged.combat), kir::DamageDealer::Permanent);
+        Ok(Some(hit.into()))
     })
 }
 
@@ -176,13 +156,8 @@ pub(super) fn damage_to_player_prevented(
         if !only(trigger, &["who"]) {
             return Ok(None);
         }
-        Ok(crate::operands::event_player(&prevented.who).map(|player| {
-            EventPattern::DamagePrevented {
-                source: None,
-                recipient: Some(player),
-                permanent_recipient: None,
-            }
-        }))
+        Ok(crate::operands::event_player(&prevented.who)
+            .map(|player| EventAct::DamagePrevented.happens().to_player(player).into()))
     })
 }
 
@@ -190,12 +165,12 @@ pub(super) fn damage_to_player_prevented(
 pub(super) fn life_changes(
     trigger: &ast::Trigger,
     who: &ast::PlayerRef,
-    event: impl FnOnce(PlayerExpr) -> EventPattern,
+    act: EventAct,
 ) -> Result<EventPattern, Failure> {
     tiers(trigger, None, Err(unbound()), || {
         if !only(trigger, &["who"]) {
             return Ok(None);
         }
-        Ok(crate::operands::event_player(who).map(event))
+        Ok(crate::operands::event_player(who).map(|who| act.by(who).into()))
     })
 }

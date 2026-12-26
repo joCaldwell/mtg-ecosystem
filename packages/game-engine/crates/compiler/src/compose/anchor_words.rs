@@ -203,7 +203,7 @@ pub(super) fn link_cost(
     let TriggerCondition::Event { pattern, .. } = &mut added.condition else {
         return Err(invalid("triggered", "exert:event"));
     };
-    *pattern = kir::EventPattern::LinkedStaticApplied { ability };
+    *pattern = kir::EventPattern::static_applied(ability);
     Ok(())
 }
 

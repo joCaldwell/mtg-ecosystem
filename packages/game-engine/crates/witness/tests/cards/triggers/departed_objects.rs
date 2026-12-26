@@ -323,13 +323,13 @@ fn a_trigger_names_the_creature_that_left() {
     assert_eq!(asked["event_reads"][0]["was"]["power"], "5");
     exec(&mut g, "order 0,1,2,3; t p1; t p1; t p1; t p1");
     for was in "Grizzly Bears 2/2,Willbender 2/2,Grizzly Bears 5/5,Grizzly Bears 2/2".split(',') {
-        let reads = format!("chk reads 0=died:{was}; chk reads 1=died:{was}");
+        let reads = format!("chk reads 0=subject:{was}; chk reads 1=subject:{was}");
         exec(&mut g, &format!("req; {reads}; pass 4"));
     }
     exec(
         &mut g,
-        "settle; cast_down 22; pay 23,24,25; settle; to_turn 1; to_turn 0; atk 22->1; req; chk reads 1=attacked:22; pass; \
-         play 26 t=22 pay=27 prio; pass 4; req; chk reads 1=attacked:Willbender 2/2; restore; chk reads 0=attacked:Willbender 2/2; settle",
+        "settle; cast_down 22; pay 23,24,25; settle; to_turn 1; to_turn 0; atk 22->1; req; chk reads 1=subject:22; pass; \
+         play 26 t=22 pay=27 prio; pass 4; req; chk reads 1=subject:Willbender 2/2; restore; chk reads 0=subject:Willbender 2/2; settle",
     );
 }
 

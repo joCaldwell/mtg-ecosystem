@@ -287,16 +287,16 @@ pub(in crate::engine) fn damage_bodies(
         let mut player = None;
         if one_source {
             let facts = txn.damage_source_appearance(hit)?;
-            objects.push((EventObjectRole::DealtDamage, facts));
+            objects.push((EventObjectRole::Subject, facts));
         }
         match to {
             _ if !one_recipient => {}
             DamageRecipient::Player { player: id } => {
-                player = Some((EventPlayerRole::DamagedPlayer, id));
+                player = Some((EventPlayerRole::Other, id));
             }
             DamageRecipient::Permanent { object } => {
                 let facts = txn.current_source_facts(object)?;
-                objects.push((EventObjectRole::Damaged, facts));
+                objects.push((EventObjectRole::Other, facts));
             }
         }
         let key = ReplacementKey::Effect { effect };
@@ -330,7 +330,7 @@ pub(in crate::engine) fn move_bodies(
                 let left = facts.zone == Zone::Battlefield;
                 Ok(triggers::EventBinding::replaced(
                     left.then_some((EventPlayerRole::ControllerOfEventObject, facts.controller)),
-                    left.then_some((EventObjectRole::LeftBattlefield, facts)),
+                    left.then_some((EventObjectRole::Subject, facts)),
                     None,
                 ))
             },

@@ -344,7 +344,7 @@ impl Definition {
 /// one row of patterns whose detection a review covered; any other admitted
 /// pattern uses the `Executes` row [`Capability::EventTriggerV1`].
 fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
-    use kir::{Atom, EventPattern as E, Pred};
+    use kir::{Atom, EventAct as A, EventPattern as E, Pred};
     let you = || PlayerExpr::you(Context::Triggered);
     let creature = Atom::Type {
         kind: CardKind::Creature,
@@ -362,7 +362,7 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
         .match_if()
         .filter(|condition| kir::HistoryQuery::compared(condition).is_none());
     if ability.condition.once_each_turn()
-        || ability.condition.turn().is_some()
+        || (ability.condition.event()).is_some_and(|event| event.any(|one| one.when.is_some()))
         || (ability.condition.match_if().is_some() && gate.is_none())
     {
         caps.push(Capability::TriggerTurnHistoryV1);
@@ -442,24 +442,26 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
         },
         _ => None,
     };
-    let event = match pattern {
-        E::CountersChanged { .. } if ability.chapter.is_some() => Capability::SagaV1,
-        E::Enters { .. } if *pattern == E::self_enters() => Capability::SelfEntersBattlefieldV1,
-        E::Enters { .. } if *pattern == E::other_creature_enters() => {
+    let thing = pattern.object();
+    let act = pattern.happening().filter(|one| one.together.is_none());
+    let event = match act.map(|one| one.act) {
+        Some(A::CountersPut) if ability.chapter.is_some() => Capability::SagaV1,
+        Some(A::Enters) if pattern.enters_itself() => Capability::SelfEntersBattlefieldV1,
+        Some(A::Enters) if *pattern == E::other_creature_enters() => {
             Capability::OtherCreatureEntersBattlefieldV1
         }
-        E::Enters { .. } if *pattern == E::controlled_land_enters() => {
+        Some(A::Enters) if *pattern == E::controlled_land_enters() => {
             Capability::ControlledLandEntryV1
         }
-        E::Dies { .. } if *pattern == E::self_dies() => {
+        Some(A::Dies) if pattern.is_own(A::Dies) => {
             if creates_creatures() {
                 caps.push(Capability::SacrificeV1);
             }
             Capability::SelfDiesV1
         }
-        E::Dies { .. } if *pattern == E::opponent_creature_dies() => Capability::BoardWipesV1,
-        E::Dies { object } if creature_dies(object) => {
-            if object.names_you() {
+        Some(A::Dies) if *pattern == E::opponent_creature_dies() => Capability::BoardWipesV1,
+        Some(A::Dies) if thing.is_some_and(creature_dies) => {
+            if thing.is_some_and(Pred::names_you) {
                 caps.push(Capability::SacrificeV1);
             }
             Capability::CreatureDiesV1
@@ -467,48 +469,35 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
         // CR 603.2c, 603.10a: "this or another creature [you control] dies" is
         // one death event matched by either reviewed row, so it carries both.
         // Only exactly [this, <creature row>]; any other union is unreviewed.
-        E::Dies { object } if self_or_creature_dies(object).is_some() => {
-            let other = self_or_creature_dies(object).unwrap();
+        Some(A::Dies) if let Some(other) = thing.and_then(self_or_creature_dies) => {
             if creates_creatures() || other.names_you() {
                 caps.push(Capability::SacrificeV1);
             }
             caps.push(Capability::SelfDiesV1);
             Capability::CreatureDiesV1
         }
-        E::BecomesTapped {
-            object,
-            activator: None,
-            untapped: false,
-            ..
-        } if *object == Pred::source() => Capability::SourceTapTriggerV1,
-        E::Attacks { .. }
-        | E::AttackDeclaration { .. }
-        | E::AttacksAlone { .. }
-        | E::AttacksWithGreaterPower { .. } => Capability::AttackTriggerV1,
-        E::Cast { spell, .. } => {
-            if matches!(spell.0.as_slice(), [Atom::Color { .. }]) {
+        Some(A::BecomesTapped) if pattern.is_own(A::BecomesTapped) => {
+            Capability::SourceTapTriggerV1
+        }
+        Some(A::Attacks | A::DeclaresAttack) => Capability::AttackTriggerV1,
+        Some(A::Casts) => {
+            if thing.is_some_and(|spell| matches!(spell.0.as_slice(), [Atom::Color { .. }])) {
                 caps.push(Capability::CastColorPredicateV1);
-            } else if cast_subtype::restricted(spell) {
+            } else if thing.is_some_and(cast_subtype::restricted) {
                 caps.push(Capability::CastSubtypePredicateV1);
             }
             Capability::CastTriggerV1
         }
-        E::StepBegins { .. } => Capability::StepBeginningTriggerV1,
-        E::DealsDamage {
-            source,
-            kind,
-            recipient,
-            permanent_recipient: None,
-            ..
-        } => {
+        Some(A::StepBegins) => Capability::StepBeginningTriggerV1,
+        Some(A::DealsDamage) if let Some(one) = act.filter(|one| one.other.thing.is_none()) => {
             if ability.programs().any(has_controller_discard) {
                 caps.push(Capability::DamageControllerDiscardV1);
             }
-            if !source.0.iter().any(|a| matches!(a, Atom::Is { .. })) {
+            if !(one.thing().0.iter()).any(|a| matches!(a, Atom::Is { .. })) {
                 caps.push(Capability::FilteredDamageTriggerV1);
             }
-            if *kind == crate::kir::DamageKindFilter::Combat
-                && *recipient == Some(PlayerExpr::EachPlayer)
+            if one.damage_kind() == crate::kir::DamageKindFilter::Combat
+                && one.other.player == Some(PlayerExpr::EachPlayer)
             {
                 Capability::DamageTriggerV1
             } else {

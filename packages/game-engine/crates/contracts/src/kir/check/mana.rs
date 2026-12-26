@@ -49,10 +49,7 @@ impl VerbDesc for Mana {
 
 /// CR 605.1b: some alternative observes a mana ability's own tap.
 fn mana_ability_event(pattern: &EventPattern) -> bool {
-    pattern.alternatives().any(|event| match event {
-        EventPattern::Grouped { pattern, .. } => mana_ability_event(pattern),
-        event => event.taps_for_mana(),
-    })
+    pattern.any(|one| one.act == EventAct::TapsForMana)
 }
 
 /// CR 605.1b, 605.4a: whether an immediate mana trigger can add this. Its
@@ -67,8 +64,7 @@ pub(crate) fn immediate_trigger_mana_output(
             player,
             PlayerExpr::Is {
                 who: Ref::EventPlayer {
-                    role: EventPlayerRole::ActivatingPlayer
-                        | EventPlayerRole::ControllerOfEventObject
+                    role: EventPlayerRole::Actor | EventPlayerRole::ControllerOfEventObject
                 }
             }
         );

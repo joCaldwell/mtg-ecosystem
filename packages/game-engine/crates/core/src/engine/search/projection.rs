@@ -182,8 +182,8 @@ enum ProjectedHistoryFact {
         card: Option<String>,
     },
     CreatedToken {},
-    KeywordAction {
-        action: mtg_contracts::kir::KeywordAction,
+    Did {
+        action: mtg_contracts::kir::EventAct,
     },
     Activated {
         from: Zone,
@@ -270,7 +270,7 @@ impl SampledWorldProjection {
                     amount: amount.clone(),
                 },
                 ProjectedHistoryFact::Drew {} => HistoryFact::Drew {},
-                ProjectedHistoryFact::KeywordAction { action } => HistoryFact::KeywordAction {
+                ProjectedHistoryFact::Did { action } => HistoryFact::Did {
                     action: *action,
                     completion: None,
                 },
@@ -821,9 +821,7 @@ fn project_sampled_world(
                 amount: amount.clone(),
             },
             HistoryFact::Drew {} => ProjectedHistoryFact::Drew {},
-            HistoryFact::KeywordAction { action, .. } => {
-                ProjectedHistoryFact::KeywordAction { action: *action }
-            }
+            HistoryFact::Did { action, .. } => ProjectedHistoryFact::Did { action: *action },
             HistoryFact::Discarded { cycled, card } => ProjectedHistoryFact::Discarded {
                 cycled: *cycled,
                 card: card

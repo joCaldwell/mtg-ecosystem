@@ -1,90 +1,23 @@
-//! Trigger witness collection from committed event batches and stack announcements.
-//!
-//! Modules:
-//! - `actions`: spell, ability, draw, keyword-action, tap, status, mana, counter, and flip witnesses.
-//! - `combat`: attack declaration, unblocked attacker, and blocking witness collection.
-//! - `damage_life`: damage dealt, prevention, permanent-damaged, and life-gain witnesses.
-//! - `zones`: zone-change, entry, Room-unlock, sacrifice, discard, mill, and land-play witnesses.
+//! What triggers on each committed publication, announcement, spell copy,
+//! activation and coin flip.
 use super::*;
-
-mod actions;
-mod combat;
-mod damage_life;
-mod zones;
-
-use actions::{
-    collect_activation_triggers, collect_cast_triggers, collect_copy_triggers,
-    collect_flip_triggers, collect_mana_spent_triggers, mark_witness, present_targets,
-    set_creature_types, status_witness, tap_witness,
-};
-pub use combat::BlockingChanges;
-use zones::actual_witness;
+use crate::engine::deeds::{Bundle, Deeds, Watched};
+use crate::query::{self, ObjectFacts, Tri};
 
 impl RulesTxn {
     #[inline]
-    pub(in crate::engine) fn collect_flip_triggers(
-        &mut self,
-        outcome: u64,
-        player: PlayerId,
-        won: bool,
-    ) -> Result<(), String> {
-        collect_flip_triggers(self, outcome, player, won)
-    }
-
-    #[inline]
     pub(crate) fn stack_limit(&self) -> usize {
-        stack_limit(self)
+        #[cfg(feature = "testkit")]
+        if let Some(limit) = self.prepared.stack_limit {
+            return limit;
+        }
+        capacities::STACK_LIMIT
     }
 
-    // CR 603.2c/603.10/701.26a-b: observe a committed tap or untap. Entry
-    // tapped or untapped, an attempted tap of a tapped object, a stun
-    // counter's replaced untap and mana reversal have no tap occurrence.
-    // The player who caused the change is irrelevant.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-    #[inline]
-    pub(super) fn tap_witness(
-        &self,
-        object: ObjectId,
-        untapped: bool,
-    ) -> Result<Option<TriggerEventWitness>, String> {
-        tap_witness(self, object, untapped)
-    }
-
-    // CR 701.37, 702.37e, 708.8: observe the permanent after its change,
-    // with the abilities it now has. Entry abilities do not trigger.
-    #[inline]
-    pub(super) fn mark_witness(
-        &self,
-        holder: AttachmentHost,
-        mark: Mark,
-        by: PlayerId,
-    ) -> Result<Option<TriggerEventWitness>, String> {
-        mark_witness(self, holder, mark, by)
-    }
-
-    #[inline]
-    pub(super) fn status_witness(
-        &self,
-        status: mtg_contracts::kir::ObjectStatus,
-        object: ObjectId,
-    ) -> Result<Option<TriggerEventWitness>, String> {
-        status_witness(self, status, object)
-    }
-
-    /// The witness a creation, entry or movement member offers matching:
-    /// a zone change, a token entering without a move, or a permanent
-    /// leaving the game (CR 603.6a, 603.6c, 111.13).
-    #[inline]
-    pub(in crate::engine) fn actual_witness(actual: &Actual) -> Option<TriggerEventWitness> {
-        actual_witness(actual)
-    }
-
-    // CR 603.2c/603.3a/603.10a: one match per actual occurrence, with
-    // pre-event lookback for dies and post-event observers for enters. An
-    // atomic simultaneous group shares one observer view, including sources
-    // that die together. LeaveGame/exile/replaced command moves are not dies.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-    #[inline]
+    /// CR 603.2c, 603.3a, 603.10a: one match per actual occurrence, with
+    /// pre-event lookback for what leaves and post-event observers for the
+    /// rest. An atomic simultaneous group shares one observer view, including
+    /// sources that die together.
     pub(crate) fn collect_triggers(
         &mut self,
         before: &RulesTxn,
@@ -95,135 +28,93 @@ impl RulesTxn {
         collect_triggers(self, before, occurrences, actuals, public_order)
     }
 
-    // CR 601.2i/603.2g/603.3: only the complete successful casting path calls
-    // this, after every cost and the real SpellCast event, before priority/SBAs.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     /// CR 115.9b, 601.2c: the cast spell's announced targets that are
     /// permanents still on the battlefield, in announcement order.
-    #[inline]
-    pub(super) fn present_targets<'a>(
+    pub(in crate::engine) fn present_targets<'a>(
         &'a self,
         cast: &'a CastOccurrence,
     ) -> impl Iterator<Item = &'a Object> {
-        present_targets(self, cast)
+        (cast.targets.iter())
+            .filter_map(|target| match target {
+                Candidate::Object { object } => self.current(*object).ok(),
+                _ => None,
+            })
+            .filter(|object| object.present_on_battlefield())
     }
 
-    #[inline]
+    /// CR 601.2i, 603.2g, 603.3: only the complete successful casting path
+    /// calls this, after every cost and before priority.
     pub(crate) fn collect_cast_triggers(&mut self, entry: &StackInstance) -> Result<(), String> {
         collect_cast_triggers(self, entry)
     }
 
-    /// CR 603.2c, 707.10: one spell copy was put onto the stack.
-    #[inline]
+    /// CR 603.2c, 707.10: one spell copy was put onto the stack. A copy isn't
+    /// cast; it copies the original's choices, including the value of X.
     pub(crate) fn collect_copy_triggers(&mut self, copy: StackId) -> Result<(), String> {
-        collect_copy_triggers(self, copy)
+        let entry = self.top()?;
+        if entry.id != copy || !entry.kind.is_spell() || entry.payment.paid.is_some() {
+            return Err("copy occurrence requires an unpaid spell copy".into());
+        }
+        let deed = Deed {
+            who: Some(entry.controller),
+            what: Some(self.object_before(entry.source_id()?)?.into()),
+            x: entry.declaration.x.clone(),
+            proof: Proof::Copy(copy),
+            ..Deed::of(EventAct::Copies)
+        };
+        self.see(
+            None,
+            &TriggerOccurrenceId::Copy(CopyOccurrenceId { copy }),
+            &deed.into(),
+        )
     }
 
-    /// CR 602.2, 603.2: one non-mana activation was put onto the stack.
-    #[inline]
+    /// CR 602.2, 603.2c: one non-mana activation was put onto the stack. Its
+    /// source is as announced, or last known once a cost moved it
+    /// (CR 602.2b, 608.2h).
     pub(crate) fn collect_activation_triggers(
         &mut self,
         activation: StackId,
         player: PlayerId,
     ) -> Result<(), String> {
-        collect_activation_triggers(self, activation, player)
+        let entry = self.entry(activation)?;
+        let source = (entry.source_facts.clone()).ok_or("missing activation source facts")?;
+        let ability = self.entry_activated(entry)?;
+        let deed = Deed {
+            who: Some(player),
+            other: Some(source.into()),
+            proof: Proof::Activation(ActivationOccurrence {
+                stack_id: activation,
+                loyalty: ability.cost().terms.is_loyalty(),
+                keyword: ability.keyword,
+            }),
+            ..Deed::of(EventAct::Activates)
+        };
+        self.see(
+            None,
+            &TriggerOccurrenceId::Activation(ActivationOccurrenceId { activation }),
+            &deed.into(),
+        )
     }
 
-    /// CR 106.6, 603.7a, 603.7e: each spent unit whose mana ability created
-    /// a delayed trigger triggers it when its spell matches, controlled by
-    /// that ability's controller, the caster whose pool held the unit. Its
-    /// source is the producer, read now or as it last existed (CR 608.2h).
-    #[inline]
-    pub(super) fn collect_mana_spent_triggers(
+    /// CR 705.2: a called flip has one result however many abilities see it.
+    pub(in crate::engine) fn collect_flip_triggers(
         &mut self,
-        cast: CastOccurrence,
-    ) -> Result<(), String> {
-        collect_mana_spent_triggers(self, cast)
-    }
-
-    /// CR 205.3m, 608.2h: read types from the objects in an audited set.
-    #[inline]
-    pub(super) fn set_creature_types(
-        &self,
+        outcome: u64,
         player: PlayerId,
-        set: &kir::SetExpr,
-    ) -> Result<CreatureTypeSet, String> {
-        set_creature_types(self, player, set)
+        won: bool,
+    ) -> Result<(), String> {
+        let deed = Deed {
+            who: Some(player),
+            proof: Proof::Turned(if won { Turned::Won } else { Turned::Lost }),
+            ..Deed::of(EventAct::FlipsCoin)
+        };
+        self.see(
+            None,
+            &TriggerOccurrenceId::Random(RandomOccurrenceId { outcome }),
+            &deed.into(),
+        )
     }
-}
-
-fn stack_limit(_txn: &RulesTxn) -> usize {
-    #[cfg(feature = "testkit")]
-    if let Some(limit) = _txn.prepared.stack_limit {
-        return limit;
-    }
-    capacities::STACK_LIMIT
-}
-
-/// Whether a permanent, graveyard card, emblem or waiting ability has a
-/// trigger, printed or granted, on an event `watches` accepts, so unobserved
-/// events record no witness.
-pub(super) fn observed(
-    txn: &RulesTxn,
-    watches: impl Fn(&EventPattern) -> bool,
-) -> Result<bool, String> {
-    if observed_off_objects(txn, &watches)? {
-        return Ok(true);
-    }
-    for object in txn.state.rules.objects.values() {
-        if (object.present_on_battlefield() || matches!(object.zone, Zone::Graveyard { .. }))
-            && observes(txn, object.id, &watches)?
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// Whether anything watches cards that are put into exile.
-pub(super) fn watches_exile(txn: &RulesTxn) -> Result<bool, String> {
-    fn to_exile(event: &EventPattern) -> bool {
-        match event {
-            EventPattern::Grouped { pattern, .. } => pattern.alternatives().any(to_exile),
-            event => matches!(
-                event,
-                EventPattern::Moves {
-                    to: Some(mtg_contracts::kir::HistoryZone::Exile),
-                    ..
-                }
-            ),
-        }
-    }
-    observed(txn, to_exile)
-}
-
-/// CR 603.7, 114.4: [`observed`] by an ability no object has.
-fn observed_off_objects(
-    txn: &RulesTxn,
-    watches: impl Fn(&EventPattern) -> bool,
-) -> Result<bool, String> {
-    let watching =
-        |ability: &TriggeredAbility| ability.condition.event_alternatives().any(&watches);
-    if txn.waiting_abilities().any(watching) {
-        return Ok(true);
-    }
-    for emblem in &txn.state.rules.emblems {
-        if txn.emblem_abilities(emblem)?.0.iter().any(watching) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-fn observes(
-    txn: &RulesTxn,
-    object: ObjectId,
-    watches: impl Fn(&EventPattern) -> bool,
-) -> Result<bool, String> {
-    Ok(txn
-        .object_triggered_abilities(object)?
-        .into_iter()
-        .any(|held| held.definition.condition.event_alternatives().any(&watches)))
 }
 
 // Reorder only the slots occupied by members of this public wave. Actuals,
@@ -262,176 +153,176 @@ fn collect_triggers(
         return Err("trigger collection actual invariant".into());
     }
     let rank = |object| public_order.iter().position(|&id| id == object);
-    let wave = (!public_order.is_empty()).then(|| {
-        order_wave_members((0..occurrences.len()).collect(), |&i| {
-            occurrences[i]
-                .actual
-                .moves()
+    let mut order: Vec<_> = (0..occurrences.len()).collect();
+    if !public_order.is_empty() {
+        order = order_wave_members(order, |&i| {
+            (occurrences[i].actual.moves())
                 .filter_map(|movement| rank(movement.successor))
                 .min()
-        })
-    });
-    let mut blocking = BlockingChanges::default();
-    let mut initiative_hits = BTreeSet::new();
-    for i in (0..occurrences.len()).map(|i| wave.as_ref().map_or(i, |wave| wave[i])) {
-        let (occurrence, members) = (&occurrences[i], &actuals[i]);
-        let mut taps = members
-            .iter()
-            .filter_map(|member| match member.facet(FacetKind::TapStatus) {
-                Some(Facet::TapStatus { object, tapped, .. }) => {
-                    Some((*object, !*tapped, &member.id))
-                }
-                _ => None,
-            })
-            .peekable();
-        let tap_observed = taps.peek().is_some()
-            && observed(txn, |pattern| {
-                matches!(
-                    pattern,
-                    EventPattern::BecomesTapped {
-                        activator: None,
-                        ..
-                    }
-                )
-            })?;
-        let mut witnesses = match &occurrence.proposed {
-            ProposedEvent::DeclareAttackers { .. } => combat::collect_attack_declaration(
-                txn,
-                before,
-                occurrence,
-                &mut taps,
-                tap_observed,
-            )?,
-            ProposedEvent::DeclareBlockers { player, .. } => {
-                combat::collect_unblocked_attackers(txn, *player)?
-            }
-            // CR 732.1a: from neither, night didn't become day.
-            ProposedEvent::SetDayNight { to } => (before.state.rules.day_night)
-                .filter(|was| was != to)
-                .map(|_| TriggerEventWitness::DayNightChanged { to: *to })
-                .into_iter()
-                .collect(),
-            // No ability triggers on a permanent turning face down.
-            ProposedEvent::ChangeFace {
-                change: FaceChange::TurnDown { .. },
-                ..
-            } => vec![],
-            ProposedEvent::ChangeFace {
-                object,
-                change,
-                x: announced,
-            } => txn
-                .status_witness(
-                    match change {
-                        FaceChange::TurnUp => kir::ObjectStatus::FaceUp,
-                        _ => kir::ObjectStatus::Transformed,
-                    },
-                    *object,
-                )?
-                .into_iter()
-                .map(|mut witness| {
-                    if let TriggerEventWitness::BecameStatus { x, .. } = &mut witness {
-                        x.clone_from(announced);
-                    }
-                    witness
-                })
-                .collect(),
-            // CR 702.140d: every component's ability triggers.
-            ProposedEvent::Mutate { object, .. } => txn
-                .status_witness(mtg_contracts::kir::ObjectStatus::Mutated, *object)?
-                .into_iter()
-                .collect(),
-            // CR 603.10: read what a new level gives after it takes effect.
-            ProposedEvent::Mark { holder, mark, by } => (txn.mark_witness(*holder, *mark, *by)?)
-                .into_iter()
-                .collect(),
-            // CR 603.2b/503.1a/504.1/117.5: collect at the actual
-            // boundary; EnterStep still owns the normal draw/replacement.
-            // Stabilization/APNAP placement follows those entry actions.
-            ProposedEvent::TurnTransition { advance } => {
-                vec![TriggerEventWitness::StepBegan {
-                    turn: advance.next.clone(),
-                    owner: advance.owner,
-                    active: txn.state.rules.active,
-                }]
-            }
-            _ => vec![],
-        };
-        if let (ProposedEvent::Damage { group }, Some(settled)) =
-            (&occurrence.proposed, &occurrence.actual.damage)
-        {
-            witnesses.extend(damage_life::prevented_damage(group, settled));
-        }
-        damage_life::collect_damage_dealt(txn, members, &mut witnesses)?;
-        actions::collect_draw_static_keyword(txn, occurrence, members, &mut witnesses)?;
-        zones::collect_attachments(txn, before, occurrence, &mut witnesses)?;
-        zones::collect_movements_and_unlocks(txn, members, &mut witnesses)?;
-        actions::collect_taps(txn, occurrence, taps, tap_observed, &mut witnesses)?;
-        damage_life::collect_life_changes(members, &mut witnesses);
-        blocking.collect(txn, before, occurrence, &mut witnesses)?;
-        damage_life::collect_permanent_damaged(before, members, &mut witnesses)?;
-        zones::collect_zone_actions_and_land_plays(txn, before, members, &mut witnesses)?;
-        actions::collect_mana_and_counters(txn, members, &mut witnesses)?;
+        });
+    }
+    // Everything this publication did, and where each occurrence's part ends.
+    let mut all: Vec<Bundle> = vec![];
+    let mut ends = vec![];
+    let mut deeds = Deeds::between(before, txn)?;
+    for &i in &order {
+        let mut bundles = deeds.of(&occurrences[i], &actuals[i])?;
         if !public_order.is_empty() {
-            witnesses = order_wave_members(witnesses, |witness| match witness {
-                TriggerEventWitness::ZoneChange { change, .. } => rank(change.successor),
-                TriggerEventWitness::Discarded { movement, .. } => rank(movement.successor),
-                _ => None,
-            });
+            bundles = order_wave_members(bundles, |bundle| rank(bundle.landed()?));
         }
-        let mut seen = BTreeSet::new();
+        all.extend(bundles);
+        ends.push(all.len());
+    }
+    let mut initiative_hits = BTreeSet::new();
+    let mut start = 0;
+    for (&i, end) in order.iter().zip(ends) {
+        let occurrence = &occurrences[i];
         let batch = TriggerOccurrenceId::Batch(occurrence.id.clone());
-        for witness in witnesses {
-            txn.collect_rule_trigger(&occurrence.id, &witness, &mut initiative_hits)?;
-            if witness.enters()
-                || matches!(
-                    witness,
-                    TriggerEventWitness::StepBegan { .. }
-                        | TriggerEventWitness::DayNightChanged { .. }
-                        | TriggerEventWitness::CreatureAttacked { .. }
-                        | TriggerEventWitness::AttackDeclared { .. }
-                        | TriggerEventWitness::CardDrawn { .. }
-                        | TriggerEventWitness::StaticApplied { .. }
-                        | TriggerEventWitness::AttackerUnblocked { .. }
-                        | TriggerEventWitness::DamageDealt { .. }
-                        | TriggerEventWitness::Tapped { .. }
-                        | TriggerEventWitness::ManaProduced { .. }
-                        | TriggerEventWitness::BecameStatus { .. }
-                        | TriggerEventWitness::MarkGained { .. }
-                        | TriggerEventWitness::AttachmentChanged { .. }
-                        | TriggerEventWitness::LifeChanged { .. }
-                        | TriggerEventWitness::Discarded { .. }
-                        | TriggerEventWitness::Milled { .. }
-                        | TriggerEventWitness::KeywordAction { .. }
-                        | TriggerEventWitness::LandPlayed { .. }
-                        | TriggerEventWitness::Sacrificed { .. }
-                        | TriggerEventWitness::Blocked { .. }
-                        | TriggerEventWitness::BlockedCreature { .. }
-                        | TriggerEventWitness::BlockedByCreature { .. }
-                        | TriggerEventWitness::BecameBlocked { .. }
-                        | TriggerEventWitness::PermanentDamaged { .. }
-                        | TriggerEventWitness::DamagePrevented { .. }
-                        | TriggerEventWitness::CounterChanged { .. }
-                )
-                || witness.leaves()
-                || witness.involves_graveyard()
-                || (witness.reaches_exile() && watches_exile(txn)?)
-            {
-                txn.collect_trigger_witness(
-                    Some(ActualTriggerContext {
-                        prior: before,
-                        occurrence,
-                        members,
-                        all: actuals,
-                        public_order,
-                        member: witness.committed_member(|| witness.actual_member(members)),
-                        seen: &mut seen,
-                    }),
-                    batch.clone(),
-                    witness,
-                )?;
+        let mut seen = BTreeSet::new();
+        for bundle in &all[start..end] {
+            for deed in &bundle.deeds {
+                txn.collect_rule_trigger(&occurrence.id, deed, &mut initiative_hits)?;
             }
+            let published = observe::Published {
+                prior: before,
+                occurrence,
+                all: &all,
+                public_order,
+                seen: &mut seen,
+            };
+            txn.see(Some(published), &batch, bundle)?;
+        }
+        start = end;
+    }
+    Ok(())
+}
+
+fn collect_cast_triggers(txn: &mut RulesTxn, entry: &StackInstance) -> Result<(), String> {
+    let completed = txn.top()?;
+    if completed.id != entry.id || !completed.kind.is_spell() || completed.payment.paid.is_none() {
+        return Err("cast occurrence requires a completed paid spell".into());
+    }
+    let from = entry.cast_facts()?.from;
+    let cast = Deed {
+        who: Some(entry.controller),
+        what: Some(txn.object_before(entry.source_id()?)?.into()),
+        x: entry.declaration.x.clone(),
+        proof: Proof::Cast(Box::new(CastOccurrence {
+            stack_id: entry.id,
+            cast_from: from,
+            priority_paid_exile: from == Zone::Exile,
+            announcement: None,
+            targets: entry.targets.distinct(),
+            target_facts: vec![],
+            comparison_types: vec![],
+        })),
+        ..Deed::of(EventAct::Casts)
+    };
+    let mut bundle = Bundle::from(cast.clone());
+    // CR 700.14: the mana spent on it.
+    if Watched::by(txn)?.has(EventAct::Expends) {
+        bundle.deeds.push(Deed {
+            act: Some(EventAct::Expends),
+            ..cast.clone()
+        });
+    }
+    let event = TriggerOccurrenceId::Cast(CastOccurrenceId { cast: entry.id });
+    txn.see(None, &event, &bundle)?;
+    let mut staged = txn.fork();
+    staged.in_rule_step = txn.in_rule_step;
+    match collect_mana_spent_triggers(&mut staged, cast) {
+        Ok(()) => {
+            txn.commit_staged_state(staged);
+            Ok(())
+        }
+        Err(reason) => {
+            txn.rules_mut().typed_fault = staged.state.rules.typed_fault.clone();
+            Err(reason)
+        }
+    }
+}
+
+/// CR 106.6, 603.7a, 603.7e: each spent unit whose mana ability created
+/// a delayed trigger triggers it when its spell matches, controlled by
+/// that ability's controller, the caster whose pool held the unit. Its
+/// source is the producer, read now or as it last existed (CR 608.2h).
+fn collect_mana_spent_triggers(txn: &mut RulesTxn, spent: Deed) -> Result<(), String> {
+    let (Some(caster), Some(cast)) = (spent.who, spent.cast()) else {
+        return Err("mana spent on no cast".into());
+    };
+    let stack_id = cast.stack_id;
+    let groups = (txn.state.rules.history.cast(stack_id))
+        .ok_or("missing committed cast")?
+        .spend_triggers
+        .clone();
+    let mut start = 0;
+    for group in groups {
+        let (source, key, ability) = (group.source, group.key, group.ability);
+        let units = start..group.end;
+        start = group.end;
+        let definition = (txn.face_definition(key)?.triggered.get(ability as usize))
+            .cloned()
+            .ok_or("missing mana-spent trigger")?;
+        let Some(EventPattern::ManaSpent { spell }) = definition.condition.event() else {
+            return Err("mana-spent trigger pattern invariant".into());
+        };
+        let mut deed = spent.clone();
+        let types = type_comparison_sets(spell)
+            .map(|set| set_creature_types(txn, caster, set))
+            .collect::<Result<_, _>>()?;
+        if let Proof::Cast(cast) = &mut deed.proof {
+            cast.comparison_types = types;
+        }
+        if !spent_on(txn, spell, &deed, caster) {
+            continue;
+        }
+        if let Proof::Cast(cast) = &mut deed.proof
+            && spell_copy::freezes_announcement(&definition)
+        {
+            cast.announcement = Some(txn.freeze_spell_announcement(txn.top()?)?);
+        }
+        for unit in units {
+            let occurrence = TriggerOccurrenceId::ManaSpent(ManaSpentOccurrenceId {
+                cast: stack_id,
+                unit,
+            });
+            let facts = txn.mana_producer_facts(source)?;
+            let binding = EventBinding::of(&deed, txn, txn, &[])?;
+            txn.enqueue_trigger(
+                (
+                    EffectiveTriggerAbility::Intrinsic { index: ability },
+                    Some(key),
+                ),
+                caster.into(),
+                Some(facts),
+                None,
+                None,
+                (occurrence, deed.clone(), binding, 0),
+            )?;
         }
     }
     Ok(())
+}
+
+/// CR 205.3m, 608.2h: read types from the objects in an audited set.
+fn set_creature_types(
+    txn: &RulesTxn,
+    player: PlayerId,
+    set: &kir::SetExpr,
+) -> Result<CreatureTypeSet, String> {
+    let kir::SetExpr::Matching { zone, filter } = set else {
+        return Err("unsupported creature type comparison set".into());
+    };
+    let mut types = CreatureTypeSet::default();
+    for object in txn.state.rules.objects.values() {
+        let facts = txn.object_facts(object);
+        if query::matches_zone_pred(&facts, player, zone, filter) != Tri::Yes {
+            continue;
+        }
+        let characteristics = facts
+            .derived()
+            .ok_or_else(|| "missing comparison set characteristics".to_string())?;
+        types.add(&characteristics);
+    }
+    Ok(types)
 }

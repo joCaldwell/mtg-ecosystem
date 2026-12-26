@@ -201,7 +201,7 @@ fn you_and_that_player_share_the_effect() {
     );
     exec(
         &mut g,
-        "atk 0->2; blk -; to CombatDamage; req; chk reads 3=damaged_player:p2,amount:2; recover; chk reads 1=damaged_player:p2,amount:2; to PostcombatMain",
+        "atk 0->2; blk -; to CombatDamage; req; chk reads 3=other:p2,amount:2; recover; chk reads 1=other:p2,amount:2; to PostcombatMain",
     );
     check(&g, "life 2=38; hand 0=2; hand 1=0; hand 2=2; hand 3=0");
 }

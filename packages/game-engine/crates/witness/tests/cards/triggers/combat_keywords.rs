@@ -71,7 +71,7 @@ fn combat_keyword_triggers_exalted_dethrone_afflict_melee_flanking_and_actuals()
     };
     assert!(cnt(ign) == 1 && cnt(cat) == 1 && cnt(opp) == 0);
     let mut f: serde_json::Value = strict_read(&g.snapshot().unwrap()).unwrap();
-    let b = &mut f["state"]["stack"][0]["kind"]["binding"]["objects"]["attacked"];
+    let b = &mut f["state"]["stack"][0]["kind"]["binding"]["objects"]["subject"];
     assert_eq!(b["facts"]["object"], serde_json::to_value(bears).unwrap());
     assert_eq!(
         b.as_object_mut()

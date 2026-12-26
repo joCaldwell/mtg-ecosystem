@@ -10,7 +10,7 @@ use crate::query::production::{
 use crate::query::{CharacteristicsFacts, Tri, matches_atom, player_in};
 use mana::{BoardProduction, EffectEnd, board_interference, effect_end, leaving_frees_mana};
 use mtg_contracts::kir::{
-    Amount, Ask, Atom, Change, Cmp, Cond, Deed, EventPattern, Lasting, Math, OfPlayer, OfThing,
+    Amount, Ask, Atom, Change, Cmp, Cond, Deed, EventAct, Lasting, Math, OfPlayer, OfThing,
     OfThings, PlayerExpr, Pred, ProducedType, Ref, Row, Rule, SetExpr, StaticEffect, Whom,
     ZoneExpr,
 };
@@ -933,16 +933,12 @@ fn triggered_bound(
     let printed = &txn.copiable_definition(source).ok()?.characteristics;
     for &(holder, ability) in &board.triggers {
         let (recipient, production) = ability.immediate_mana_output()?;
-        let Some(EventPattern::BecomesTapped {
-            object: filter,
-            activator: Some(activator),
-            produced,
-            any_ability,
-            ..
-        }) = ability.condition.event()
-        else {
+        let tap = ability.condition.event()?.happening()?;
+        if tap.act != EventAct::TapsForMana {
             return None;
-        };
+        }
+        let (filter, activator) = (tap.thing(), tap.who.as_ref()?);
+        let (produced, any_ability) = tap.production();
         let view = txn.seats(holder);
         let named = match produced {
             None => true,
@@ -953,7 +949,7 @@ fn triggered_bound(
         };
         // Every other recipient is the player who taps their own source.
         if !named
-            || !(taps || *any_ability)
+            || !(taps || any_ability)
             || !player_in(activator, Some(player), view)
             || recipient.is_you() && holder.controller != player
         {

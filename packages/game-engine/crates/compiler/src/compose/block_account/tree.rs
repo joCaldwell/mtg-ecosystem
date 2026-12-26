@@ -304,6 +304,13 @@ pub(super) fn event_object(role: EventObjectRole) -> ResolvedRef {
     }))
 }
 
+/// CR 603.12: the permanent sacrificed as a created trigger's event.
+pub(super) fn paid_event() -> ResolvedRef {
+    ResolvedRef::EventObject(Box::new(ResolvedRefEventObject {
+        role: resolution::PAID.into(),
+    }))
+}
+
 pub(super) fn event_members(role: EventObjectRole) -> ResolvedRef {
     ResolvedRef::Past(Past::Event {
         role: resolution::object_role_label(role).into(),

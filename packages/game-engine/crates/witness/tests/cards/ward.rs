@@ -1,6 +1,6 @@
 //! Ward: mana & life costs on spells and activated abilities, separate multiple ward instances
 //! (CR 702.21b), and distinct trigger-event handles for storm copies. CR 118.12a, 119.4, 701.6, 702.21.
-use mtg_contracts::kir::EventPattern;
+use mtg_contracts::kir::EventAct;
 use mtg_core::{TriggerEventRead, testkit::*};
 use mtg_witness::{check, exec, record, setup};
 
@@ -64,10 +64,7 @@ fn ward_spells_abilities_multiple_instances_and_storm_copies() {
         d.triggered
             .iter()
             .position(|t| {
-                matches!(
-                    t.condition.event(),
-                    Some(EventPattern::BecomesTarget { .. })
-                )
+                (t.condition.event()).is_some_and(|event| event.is(EventAct::BecomesTarget))
             })
             .unwrap()
     };

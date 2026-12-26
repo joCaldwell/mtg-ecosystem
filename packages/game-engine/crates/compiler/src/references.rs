@@ -37,10 +37,10 @@ use crate::resolution::vocabulary::{Past, RefEntry, ResolvedRef};
 pub(crate) use copy::{Copied, copied, copied_sentences};
 pub(crate) use queries::{
     acted_group, amount, announced_x, describes, distinct_target, effects_read_cast_source,
-    filter_control, library_owner, measures_own_cast, names_attached_host, names_objects_of,
-    names_result, names_source, names_target_of, object, other, other_damage_recipient, paid,
-    paid_as, path, payment_at, player, player_path, possessive, recipient, removed_as_cost,
-    step_result, unread_exclusion, zone_owner,
+    event_was_cast, filter_control, library_owner, measures_own_cast, names_attached_host,
+    names_objects_of, names_result, names_source, names_target_of, object, other,
+    other_damage_recipient, paid, paid_as, path, payment_at, player, player_path, possessive,
+    recipient, removed_as_cost, step_result, unread_exclusion, zone_owner,
 };
 pub(crate) use shown::{
     Shown, lowered_again, picked_from, picks, rest_of, revealed_this_way, shown, shown_as,
@@ -182,6 +182,9 @@ struct Table {
     removals: Vec<(String, ast::ObjectFilterCounterConstraintsItemCounter)>,
     /// CR 118.12: the sacrifices and exiles that are costs ([`payment`]).
     payments: HashSet<String>,
+    /// CR 601.2h: where each trigger on a spell's cast or a permanent's entry
+    /// is, whose own words can read the mana spent on it.
+    casts: Vec<(String, bool)>,
     /// CR 707.10: the operand of each "copy [spell]" step, by archive path.
     copied: HashSet<String>,
     /// The original users of a printed definition, before prefixes are
@@ -407,6 +410,13 @@ pub(crate) fn install<'a>(
     }
     let mut selections = HashMap::new();
     ability.visit_operands(|path, node| {
+        if let ast::AbilityNode::Trigger(event) = node
+            && let Some(around) = path.strip_suffix("trigger")
+        {
+            use crate::resolution::printed_events::{enters, of_spell};
+            let cast = of_spell(event) || enters(event);
+            table.casts.push((around.to_owned(), cast));
+        }
         let ast::AbilityNode::Cost(cost) = node else {
             return;
         };

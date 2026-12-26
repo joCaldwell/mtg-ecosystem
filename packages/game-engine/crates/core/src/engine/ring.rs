@@ -4,9 +4,10 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Atom, BlockingSubject, Change, Cmp, CombatAct, CombatOther, CombatRule, CombatSays,
-    Context, EventObjectRole, EventPattern, HistoryQuery, Lasting, Node, Open, Past, PlayerExpr,
-    Pred, Ref, Rule, Scope, SetExpr, Stat, StaticEffect, Supertype, Take, Verb, Waits, ZoneExpr,
+    Amount, Atom, Change, Cmp, CombatAct, CombatOther, CombatRule, CombatSays, Context,
+    DamageDealer, DamageKindFilter, EventAct, EventObjectRole, EventPattern, HistoryQuery, Lasting,
+    Node, Open, Past, PlayerExpr, Pred, Ref, Rule, Scope, SetExpr, Stat, StaticEffect, Supertype,
+    Take, Verb, Waits, ZoneExpr,
 };
 use mtg_contracts::{BeginningStep, StaticAbility, TriggerCondition, TriggeredAbility};
 use std::sync::LazyLock;
@@ -102,17 +103,13 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
             match_if: Some(HistoryQuery::temptations().compare(Cmp::AtLeast, Quantity::from(n))),
             once_each_turn: false,
             action_once_each_turn: false,
-            turn: None,
         },
         program: program(nodes),
     };
     let triggered = vec![
         trigger(
             2,
-            EventPattern::Attacks {
-                attacker: bearer(you.clone()),
-                defender: None,
-            },
+            EventAct::Attacks.of(bearer(you.clone())).into(),
             vec![
                 Node::Do(Verb::Draw {
                     player: you.clone(),
@@ -129,17 +126,12 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
         ),
         trigger(
             3,
-            EventPattern::BlockingPair {
-                subject: BlockingSubject::Attacker,
-                attacker: bearer(you.clone()),
-                blocker: Pred::creatures(),
-            },
+            (EventAct::BecomesBlockedByCreature.of(bearer(you.clone())))
+                .other(Pred::creatures())
+                .into(),
             vec![Node::Delayed {
                 ability: Box::new(TriggeredAbility::created(
-                    EventPattern::StepBegins {
-                        step: BeginningStep::EndOfCombat,
-                        active: PlayerExpr::EachPlayer,
-                    },
+                    EventPattern::step(BeginningStep::EndOfCombat, PlayerExpr::EachPlayer),
                     program(vec![Node::Do(Verb::Sacrifice {
                         player: PlayerExpr::EachPlayer,
                         count: None,
@@ -151,7 +143,7 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
                 take: vec![Take {
                     id: 0,
                     from: Past::Event {
-                        role: EventObjectRole::CombatCounterpart,
+                        role: EventObjectRole::Other,
                     },
                     is: Pred::default(),
                 }],
@@ -159,13 +151,10 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
         ),
         trigger(
             4,
-            EventPattern::DealsDamage {
-                source: bearer(you),
-                dealer: mtg_contracts::kir::DamageDealer::Permanent,
-                kind: mtg_contracts::kir::DamageKindFilter::Combat,
-                recipient: Some(PlayerExpr::EachPlayer),
-                permanent_recipient: None,
-            },
+            (EventAct::DealsDamage.of(bearer(you)))
+                .to_player(PlayerExpr::EachPlayer)
+                .damage(DamageKindFilter::Combat, DamageDealer::Permanent)
+                .into(),
             vec![Node::Do(Verb::LoseLife {
                 player: PlayerExpr::opponents(Context::Triggered),
                 amount: Amount::fixed(3),

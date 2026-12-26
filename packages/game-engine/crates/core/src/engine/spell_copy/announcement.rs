@@ -1,8 +1,8 @@
 //! Freezing and validating what was announced for a spell or ability.
 use super::{SpellAnnouncement, updates_for};
 use crate::engine::{
-    CastOccurrence, ChosenOption, RulesTxn, StackInstance, cast, chosen_cost, costs, last_known,
-    optional_costs, publish, state,
+    CastOccurrence, ChosenOption, Deed, RulesTxn, StackInstance, cast, chosen_cost, costs,
+    last_known, optional_costs, publish, state,
 };
 
 impl RulesTxn {
@@ -17,10 +17,11 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn validate_frozen_announcement(
         &self,
+        deed: &Deed,
         cast: &CastOccurrence,
         needed: bool,
     ) -> Result<bool, String> {
-        validate_frozen_announcement(self, cast, needed)
+        validate_frozen_announcement(self, deed, cast, needed)
     }
 }
 
@@ -56,6 +57,7 @@ pub fn freeze_spell_announcement(
 
 fn validate_frozen_announcement(
     txn: &RulesTxn,
+    deed: &Deed,
     cast: &CastOccurrence,
     needed: bool,
 ) -> Result<bool, String> {
@@ -63,7 +65,7 @@ fn validate_frozen_announcement(
         return Ok(!needed);
     };
     let declared = &announcement.declaration;
-    if !needed || declared.x != cast.x {
+    if !needed || declared.x != deed.x {
         return Ok(false);
     }
     let Some(receipt) = txn.state.rules.history.cast(cast.stack_id) else {
@@ -83,9 +85,12 @@ fn validate_frozen_announcement(
             .next()
             .map(|(_, update)| Ok(update.before.clone()))
             .unwrap_or_else(|| txn.freeze_spell_announcement(live))?;
-        return Ok(live.source == Some(cast.spell.object) && original == *announcement);
+        return Ok(live.source == deed.subject() && original == *announcement);
     }
-    let definition = txn.fact_definition(&cast.spell)?;
+    let (Some(spell), Some(caster)) = (deed.facts(), deed.who) else {
+        return Ok(false);
+    };
+    let definition = txn.fact_definition(spell)?;
     let program = state::spell_program(definition, declared.modes, declared.chosen())?;
     let mana_value = definition
         .characteristics
@@ -99,7 +104,7 @@ fn validate_frozen_announcement(
         || declared.x.is_some() != definition.cost_announces_x()
         || declared.modes.is_some() != definition.modal_spell.is_some()
         || !announced.eq(declared.chosen())
-        || !txn.valid_copied_payment(definition, cast.caster, &declared.paid)?
+        || !txn.valid_copied_payment(definition, caster, &declared.paid)?
     {
         return Ok(false);
     }
@@ -123,7 +128,7 @@ fn validate_frozen_announcement(
             program,
             &announcement.targets,
             declared.x.as_ref(),
-            Some(cast.caster),
+            Some(caster),
             cast.stack_id,
         ))
 }
