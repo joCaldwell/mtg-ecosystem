@@ -3106,7 +3106,7 @@ impl Visit for ObjectRelationLinkedCreation {
 impl Visit for ObjectRelationCountersPutCounterCounterSpec {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if !walk.operands { return; }
-        if let Some(value) = self.r#type.spelling() { at(path, "type", |path| walk.scalar(path, value)); }
+        visit_counter_numbers(&self.r#type, path, walk);
     }
 }
 
@@ -3497,7 +3497,7 @@ impl Visit for HappenedWhen {
 impl Visit for HappenedCounterCounterSpec {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if !walk.operands { return; }
-        if let Some(value) = self.r#type.spelling() { at(path, "type", |path| walk.scalar(path, value)); }
+        visit_counter_numbers(&self.r#type, path, walk);
     }
 }
 
