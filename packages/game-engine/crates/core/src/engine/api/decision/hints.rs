@@ -88,7 +88,7 @@ impl<'t> Purse<'t> {
     /// Whether `total` provably can't be paid.
     fn short(&self, total: &ManaCost) -> Option<bool> {
         let due = payable(total, self.spend);
-        short(self.txn, self.player, &due, self.mana, self.grave)
+        short(self.txn, self.player, &due, &self.mana, self.grave)
     }
 }
 
@@ -98,7 +98,7 @@ fn short(
     txn: &RulesTxn,
     player: PlayerId,
     cost: &ManaCost,
-    mana: Bound,
+    mana: &Bound,
     grave: usize,
 ) -> Option<bool> {
     let asks = cost.asks();
@@ -278,7 +278,7 @@ fn highest_x(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
 /// `cost` is the least it asks: a chosen X counts as 0, and each hybrid
 /// outcome adds its symbol.
 fn offer_short(txn: &RulesTxn, d: &Decision<Rules>, cost: &ManaCost) -> Option<bool> {
-    let mana = chosen_cost::mana_ceiling(txn, d.player)?
+    let mana = &chosen_cost::mana_ceiling(txn, d.player)?
         .for_use(|| payments::payment_use(txn))
         .all;
     for candidate in &d.candidates {
@@ -326,7 +326,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             purse.grave = purse.grave.saturating_sub(delved);
             purse.short(cost)?
         } else {
-            short(txn, player, cost, supply.all, 0)?
+            short(txn, player, cost, &supply.all, 0)?
         };
         return insufficient.then_some(ManaHint::Insufficient);
     }
@@ -398,7 +398,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
                 let use_on = payments::ManaUse::special(txn, player, kind, object, marks).ok()?;
                 let due = use_on.due(&mana.base);
                 let supply = ceiling.for_use(|| Ok(use_on));
-                return short(txn, player, &due, supply.all, 0)?.then_some(i as u32);
+                return short(txn, player, &due, &supply.all, 0)?.then_some(i as u32);
             }
             let cast = proposals::CastAction::of(action, |object| Ok(*object)).ok()??;
             let ways = match offering {
