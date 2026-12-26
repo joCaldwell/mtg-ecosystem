@@ -8,7 +8,7 @@
 //! - `validate`: hybrid symbol resolution and snapshot validation of locked spell and activation costs.
 use super::*;
 use ability_layers::Maker;
-use mtg_contracts::kir::{Amount, CostChange, ManaChange};
+use mtg_contracts::kir::{CostChange, ManaChange};
 
 mod spell;
 mod validate;
@@ -73,7 +73,9 @@ impl LockedChange {
         }
         for measure in &change.targets {
             let n = txn.target_measure(measure, maker, targets, chosen)?;
-            if n == 0 { return Ok(None); }
+            if n == 0 {
+                return Ok(None);
+            }
             if n > 1 {
                 let mana = by.mana_mut();
                 *mana = mana.times(&Quantity::from(i64::from(n)))?;
@@ -398,9 +400,9 @@ impl RulesTxn {
         from: (Zone, Option<&casting::PlayPermissionId>),
         targets: u32,
         chosen: &[ObjectId],
-        x: Option<&Quantity>,
+        announced: (Option<&Quantity>, &[cast::ChosenOption]),
     ) -> Result<CostLock, String> {
-        cost_lock_inputs(self, source, caster, from, targets, chosen, x)
+        cost_lock_inputs(self, source, caster, from, targets, chosen, announced)
     }
 
     /// CR 601.2c, 601.2f: what a static reduction to `source`'s cost that
@@ -502,7 +504,7 @@ fn open_target_cut(
     from: Zone,
 ) -> Result<OpenCut, String> {
     Ok(txn
-        .static_cost_changes(source, caster, from, 0, &[], None)?
+        .static_cost_changes(source, caster, from, 0, &[], (None, &[]))?
         .1)
 }
 
@@ -569,7 +571,7 @@ fn cost_lock_inputs(
     (from, permission): (Zone, Option<&casting::PlayPermissionId>),
     targets: u32,
     chosen: &[ObjectId],
-    x: Option<&Quantity>,
+    announced: (Option<&Quantity>, &[cast::ChosenOption]),
 ) -> Result<CostLock, String> {
     let increases = if matches!(from, Zone::Command { .. }) {
         if from != (Zone::Command { owner: caster }) {
@@ -580,7 +582,7 @@ fn cost_lock_inputs(
         Quantity::zero()
     };
     let (mut static_changes, _) =
-        txn.static_cost_changes(source, caster, from, targets, chosen, x)?;
+        txn.static_cost_changes(source, caster, from, targets, chosen, announced)?;
     static_changes.extend(casting::permission_costs(txn, permission, caster));
     Ok(CostLock {
         increases,
@@ -603,8 +605,11 @@ fn activation_cost_lock(
         ability.is_none(),
         ability.and_then(|ability| {
             use mtg_contracts::kir::AbilitySort;
-            if ability.cost().terms.is_loyalty() { Some(AbilitySort::Loyalty) }
-            else { ability.keyword.map(AbilitySort::Keyword) }
+            if ability.cost().terms.is_loyalty() {
+                Some(AbilitySort::Loyalty)
+            } else {
+                ability.keyword.map(AbilitySort::Keyword)
+            }
         }),
         targets,
     )?;

@@ -657,9 +657,11 @@ impl Rule {
             Self::UntapStep {
                 step: UntapStepRule::Limit { .. } | UntapStepRule::Optional,
             } => vec![],
-            Self::CostChange { of, change } => {
-                of.affects().into_iter().chain(change.targets.iter().filter_map(TargetMeasure::scope)).collect()
-            }
+            Self::CostChange { of, change } => of
+                .affects()
+                .into_iter()
+                .chain(change.targets.iter().filter_map(TargetMeasure::scope))
+                .collect(),
             Self::AdditionalTriggers { affects, .. } => vec![affects],
             Self::NoTriggers { affects, .. } => affects.iter().collect(),
             Self::Replacement { replacement } => replacement.event.scopes(),

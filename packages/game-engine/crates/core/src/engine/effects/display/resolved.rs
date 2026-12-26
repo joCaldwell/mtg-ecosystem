@@ -797,7 +797,7 @@ pub(super) fn spell_rule_effect<O>(
                             ctx.source_name
                         )
                     }
-                    SpellRuleGift::AsThoughFlash => {
+                    SpellRuleGift::AsThoughFlash { .. } => {
                         format!("can be cast as though {} flash", one("it had", "they had"))
                     }
                     SpellRuleGift::Cost(change) => {

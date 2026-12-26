@@ -56,6 +56,7 @@ fn reduce_generic_cast_cost(multiplier: kir::Amount) -> Piece {
                     caster: PlayerExpr::static_controller(),
                     cast_from: None,
                     casts: kir::SpellCasts::Every,
+                    paid: None,
                 },
                 change: generic_reduction(multiplier),
             },

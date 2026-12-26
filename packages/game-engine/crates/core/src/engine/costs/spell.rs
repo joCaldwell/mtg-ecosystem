@@ -419,7 +419,7 @@ pub(crate) fn price_cast(
         (from, permission),
         0,
         &[],
-        declared.x.as_ref(),
+        (declared.x.as_ref(), declared.chosen()),
     )?;
     let total = txn.construct_spell_cost(source, &cast, declared, &lock)?;
     Ok((cast.base, total))
@@ -476,6 +476,9 @@ fn lock_spell_cost(txn: &mut RulesTxn) -> Result<(), String> {
     let symbols = txn.entry_hybrid_symbols(entry)?;
     if !symbols.is_empty() {
         stack_costs::validate_hybrid_choice(&symbols, &entry.declaration.hybrid)?;
+    }
+    if !crate::engine::proposals::timing_stands(txn, entry)? {
+        return Err("target timing permission lost".into());
     }
     // CR 601.2c, 601.2f: the targets are announced; the total reads them.
     let targets = u32::try_from(entry.targets.count()).map_err(|_| "target count")?;
@@ -550,7 +553,7 @@ fn spell_lock_at(
         (cast.from, entry.permission()),
         targets,
         &chosen,
-        entry.declaration.x.as_ref(),
+        (entry.declaration.x.as_ref(), entry.declaration.chosen()),
     )?;
     let total = txn.construct_spell_cost(source, cast, &entry.declaration, &lock)?;
     Ok((lock, total))

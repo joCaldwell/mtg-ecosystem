@@ -235,6 +235,7 @@ pub(super) fn resolution_spell_announcement(
         },
         then: permit.then.clone(),
         late: false,
+        target_timing: false,
         as_printed,
     };
     // CR 101.2, 608.2g, 702.85a: a cast an instruction permits is still
@@ -262,6 +263,7 @@ pub(super) fn begin_spell_announcement(
         price: asked,
         then,
         late,
+        target_timing,
         as_printed,
     } = announcement;
     let card = original_object.card;
@@ -359,6 +361,7 @@ pub(super) fn begin_spell_announcement(
         payment: cast::Payment::owed(total),
         cast: Some(cast::CastFacts {
             late,
+            target_timing,
             as_printed,
             then,
             ..cast::CastFacts::new(cast_from, play_permission, base)

@@ -205,12 +205,29 @@ fn lower_conditional(
     if let Some(wanted) = own_targets(&x.condition) {
         let wanted = wanted?;
         let mut abilities = lower_static(&x.effect, site)?;
-        let [StaticAbility { effect: StaticEffect::Rule { rule: Rule::CostChange { of, change }, condition: None }, .. }] = abilities.as_mut_slice() else {
+        let [
+            StaticAbility {
+                effect:
+                    StaticEffect::Rule {
+                        rule: Rule::CostChange { of, change },
+                        condition: None,
+                    },
+                ..
+            },
+        ] = abilities.as_mut_slice()
+        else {
             return Err(gap("cost-modification:targets"));
         };
         match of {
-            Priced::Spells { affects: Scope::Source, .. } => (),
-            Priced::Abilities { affects: Scope::Source, abilities, .. } => *abilities = ActivationBan::NonMana,
+            Priced::Spells {
+                affects: Scope::Source,
+                ..
+            } => (),
+            Priced::Abilities {
+                affects: Scope::Source,
+                abilities,
+                ..
+            } => *abilities = ActivationBan::NonMana,
             _ => return Err(gap("cost-modification:targets")),
         }
         change.targets.push(kir::TargetMeasure::Any(wanted));

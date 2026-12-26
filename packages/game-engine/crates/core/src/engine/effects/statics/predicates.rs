@@ -4,7 +4,8 @@
 use std::borrow::Cow;
 
 use mtg_contracts::kir::{
-    Amount, Atom, TargetMeasure, Layer, MarkForm, MarkIs, MarkName, Needs, Pred, Ref, Relation, Resolved, Scope,
+    Amount, Atom, Layer, MarkForm, MarkIs, MarkName, Needs, Pred, Ref, Relation, Resolved, Scope,
+    TargetMeasure,
 };
 use mtg_contracts::{Characteristics, KeywordAbility, KeywordList, Quantity};
 
@@ -295,7 +296,11 @@ impl RulesTxn {
     /// CR 115.3, 601.2c: count occurrences or qualifying identities, using
     /// only picks whose actual zone and incarnation are known.
     pub(in crate::engine) fn target_measure(
-        &self, measure: &TargetMeasure, source: Maker<'_>, count: u32, chosen: &[ObjectId],
+        &self,
+        measure: &TargetMeasure,
+        source: Maker<'_>,
+        count: u32,
+        chosen: &[ObjectId],
     ) -> Result<u32, String> {
         if let TargetMeasure::Occurrences { beyond } = measure {
             return Ok(count.saturating_sub(*beyond));
@@ -303,25 +308,37 @@ impl RulesTxn {
         let scope = measure.scope().ok_or("missing target scope")?;
         let mut matches = std::collections::BTreeSet::new();
         for id in chosen {
-            let Ok(object) = self.current(*id) else { continue; };
+            let Ok(object) = self.current(*id) else {
+                continue;
+            };
             let reached = match scope {
                 Scope::Matching { zone, filter, .. } if !zone.is_battlefield() => {
                     let there = match zone {
-                        mtg_contracts::kir::ZoneExpr::Graveyards => matches!(object.zone, Zone::Graveyard { .. }),
+                        mtg_contracts::kir::ZoneExpr::Graveyards => {
+                            matches!(object.zone, Zone::Graveyard { .. })
+                        }
                         zone => crate::engine::layers::types::zone_reaches(zone, object),
                     };
-                    there && self.static_predicate(filter, Holder::of(self, source), &self.facts_now(object, None)?)?
+                    there
+                        && self.static_predicate(
+                            filter,
+                            Holder::of(self, source),
+                            &self.facts_now(object, None)?,
+                        )?
                 }
-                _ => object.present_on_battlefield() && declaration_scope(self, scope, source, *id)?,
+                _ => {
+                    object.present_on_battlefield() && declaration_scope(self, scope, source, *id)?
+                }
             };
             if reached {
-                if matches!(measure, TargetMeasure::Any(_)) { return Ok(1); }
+                if matches!(measure, TargetMeasure::Any(_)) {
+                    return Ok(1);
+                }
                 matches.insert(*id);
             }
         }
         u32::try_from(matches.len()).map_err(|_| "target count".into())
     }
-
 }
 
 fn attachment_matches(

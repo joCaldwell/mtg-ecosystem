@@ -118,6 +118,7 @@ fn grants(
                             caster: caster.clone(),
                             cast_from: None,
                             casts: kir::SpellCasts::Every,
+                            paid: None,
                         },
                         change,
                     },
@@ -254,9 +255,14 @@ pub(super) fn given_to_casts(
         && timing.is_some()
         && use_limit.is_none()
     {
-        let when = when.as_deref().map(condition).transpose();
-        let flash = Rule::SpellAbility(SpellRule::own_flash());
-        return Some(when.map(|when| vec![rule(FunctioningZone::Stack, flash, when)]));
+        return Some((|| {
+            let (test, guard) = match when.as_deref().and_then(own_targets) {
+                Some(scope) => (Some(kir::TargetMeasure::Any(scope?)), None),
+                None => (None, when.as_deref().map(condition).transpose()?),
+            };
+            let flash = Rule::SpellAbility(SpellRule::own_flash(test));
+            Ok(vec![rule(FunctioningZone::Stack, flash, guard)])
+        })());
     }
     let limit = match use_limit.as_deref() {
         None => None,
@@ -277,7 +283,7 @@ pub(super) fn given_to_casts(
             .transpose()?;
         let flash = timing.map(|_| mtg_contracts::CastTiming::Flash);
         let gift = match alternative_cost.as_deref() {
-            None => SpellRuleGift::AsThoughFlash,
+            None => SpellRuleGift::AsThoughFlash { targets: None },
             Some(cost) => instead(play_cost(cost)?, limit, flash),
         };
         let from = hand.then_some(HistoryZone::OwnHand);
@@ -326,7 +332,7 @@ pub(super) fn cast_timing(
         spells,
         from,
         which,
-        vec![SpellRuleGift::AsThoughFlash],
+        vec![SpellRuleGift::AsThoughFlash { targets: None }],
         None,
     )
 }

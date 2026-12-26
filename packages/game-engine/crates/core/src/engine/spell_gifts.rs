@@ -130,7 +130,13 @@ impl<'a> SpellCast<'a> {
         if let Some(entry) = self.entry.filter(|id| history.cast(*id).is_some()) {
             return nth_cast(txn, grant, entry, self.caster, self.caster);
         }
-        let query = matching_casts(&grant.spells, grant.from, HistoryWindow::Turn, HistoryPlayer::Controller);
+        let query = matching_casts(
+            &grant.spells,
+            grant.from,
+            None,
+            HistoryWindow::Turn,
+            HistoryPlayer::Controller,
+        );
         let before = txn.read_history(&query, HistoryContext::for_controller(self.caster))?;
         Ok(before == i64::from(nth - 1).into())
     }
@@ -167,24 +173,48 @@ pub(super) fn cast_as(
         && triggers::cast_facts_hold(txn, &rule.spells, id, facts, caster.into(), true, &|_| None)
 }
 
-pub(super) fn priced_cast(txn: &RulesTxn, caster: PlayerId, casts: SpellCasts, affects: &mtg_contracts::kir::Scope, origin: Option<mtg_contracts::kir::CastOrigin>) -> Result<bool, String> {
-    use mtg_contracts::kir::{Scope, CastOrigin};
-    let SpellCasts::Nth(n) = casts else { return Ok(casts == SpellCasts::Every) };
-    let Scope::Matching { filter, .. } = affects else { return Ok(false) };
+pub(super) fn priced_cast(
+    txn: &RulesTxn,
+    caster: PlayerId,
+    casts: SpellCasts,
+    affects: &mtg_contracts::kir::Scope,
+    origin: Option<mtg_contracts::kir::CastOrigin>,
+    paid: Option<mtg_contracts::CastKeyword>,
+) -> Result<bool, String> {
+    use mtg_contracts::kir::{CastOrigin, Scope};
+    let SpellCasts::Nth(n) = casts else {
+        return Ok(casts == SpellCasts::Every);
+    };
+    let Scope::Matching { filter, .. } = affects else {
+        return Ok(false);
+    };
     let from = match origin {
         Some(CastOrigin::From { zone }) => Some(zone),
         None => None,
         _ => return Ok(false),
     };
-    let query = matching_casts(filter, from, HistoryWindow::Turn, HistoryPlayer::Controller);
+    let query = matching_casts(
+        filter,
+        from,
+        paid,
+        HistoryWindow::Turn,
+        HistoryPlayer::Controller,
+    );
     let before = txn.read_history(&query, HistoryContext::for_controller(caster))?;
     Ok(before == i64::from(n - 1).into())
 }
 
-fn matching_casts(spells: &Pred, from: Option<HistoryZone>, window: HistoryWindow, player: HistoryPlayer) -> HistoryQuery {
+fn matching_casts(
+    spells: &Pred,
+    from: Option<HistoryZone>,
+    paid: Option<mtg_contracts::CastKeyword>,
+    window: HistoryWindow,
+    player: HistoryPlayer,
+) -> HistoryQuery {
     let filter = HistoryCast {
         from,
         spell: spells.clone(),
+        paid_cost: paid.map(mtg_contracts::PaidOptions::Keyword),
         ..HistoryCast::default()
     };
     HistoryQuery::casts(window, player, filter)
@@ -204,7 +234,9 @@ pub(super) fn nth_cast(
         return Ok(true);
     };
     let query = matching_casts(
-        &grant.spells, grant.from,
+        &grant.spells,
+        grant.from,
+        None,
         HistoryWindow::EventPrefix,
         HistoryPlayer::EventPlayer,
     );

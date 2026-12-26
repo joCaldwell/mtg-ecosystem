@@ -371,9 +371,7 @@ impl Knows for Counting<'_> {
             Ask::Held(Held::Number(of)) if matches!(self.read, Read::Entry(_)) => {
                 self.site.links.answers(of, ValueKind::Number)
             }
-            Ask::Held(
-                Held::Number(_) | Held::Votes | Held::Uses(_) | Held::Share,
-            ) => false,
+            Ask::Held(Held::Number(_) | Held::Votes | Held::Uses(_) | Held::Share) => false,
         })
     }
     fn binding(&self, var: u32) -> Option<Self> {

@@ -83,9 +83,9 @@ impl RulesTxn {
         from: Zone,
         targets: u32,
         chosen: &[ObjectId],
-        x: Option<&Quantity>,
+        announced: (Option<&Quantity>, &[crate::engine::cast::ChosenOption]),
     ) -> Result<(Vec<costs::LockedChange>, costs::OpenCut), String> {
-        static_cost_changes(self, proposed, caster, from, targets, chosen, x)
+        static_cost_changes(self, proposed, caster, from, targets, chosen, announced)
     }
 
     /// CR 601.2f, 602.2b, 605.1a: the changes battlefield statics make to
@@ -244,7 +244,7 @@ fn static_cost_changes(
     from: Zone,
     targets: u32,
     chosen: &[ObjectId],
-    x: Option<&Quantity>,
+    (x, options): (Option<&Quantity>, &[crate::engine::cast::ChosenOption]),
 ) -> Result<(Vec<costs::LockedChange>, costs::OpenCut), String> {
     let object = txn
         .state
@@ -287,6 +287,7 @@ fn static_cost_changes(
                     caster: who,
                     cast_from,
                     casts,
+                    paid,
                 },
             change,
         } = rule
@@ -306,7 +307,8 @@ fn static_cost_changes(
             })
             // CR 601.2f: the Nth such spell this turn; this cast is not
             // yet in the turn's history.
-            && spell_gifts::priced_cast(txn, caster, *casts, affects, *cast_from)?
+            && paid.is_none_or(|keyword| options.iter().filter_map(|o| o.option.resolve(definition)).any(|o| o.keyword == Some(keyword)))
+            && spell_gifts::priced_cast(txn, caster, *casts, affects, *cast_from, *paid)?
         {
             changes.extend(costs::LockedChange::made(
                 txn, source, change, targets, chosen, &mut open,
@@ -490,7 +492,8 @@ fn has_flash_permission(
         characteristics: std::borrow::Cow::Borrowed(&characteristics),
         entry: None,
     };
-    let given = |gift: &SpellRuleGift| matches!(gift, SpellRuleGift::AsThoughFlash);
+    let given =
+        |gift: &SpellRuleGift| matches!(gift, SpellRuleGift::AsThoughFlash { targets: None });
     if (cast.rules(txn)).any(|(_, rule, _)| given(&rule.gives))
         || !cast.grants(txn, given)?.is_empty()
     {
@@ -500,7 +503,7 @@ fn has_flash_permission(
     for ability in &definition.static_abilities {
         if let StaticEffect::Rule { rule, condition } = &ability.effect
             && ability.functioning_zone == FunctioningZone::Stack
-            && matches!(rule, Rule::SpellAbility(_))
+            && matches!(rule, Rule::SpellAbility(grant) if given(&grant.gives))
             && txn.rule_holds((&object).into(), condition.as_ref())?
         {
             return Ok(true);

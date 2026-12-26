@@ -95,6 +95,7 @@ pub(super) struct SpellAnnouncement {
     /// CR 601.3b: only [`proposals::timed_option`] allows it now; a gift or
     /// the spell's own rule that gives flash makes no cast late.
     pub late: bool,
+    pub target_timing: bool,
     /// [`cast::CastFacts::as_printed`].
     pub as_printed: bool,
 }

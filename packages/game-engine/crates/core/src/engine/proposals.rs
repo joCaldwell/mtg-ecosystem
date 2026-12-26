@@ -254,6 +254,7 @@ pub(super) fn allows_late(option: &CastOption) -> bool {
 struct Start {
     /// [`SpellAnnouncement::late`].
     late: bool,
+    target_timing: bool,
     /// [`SpellAnnouncement::as_printed`].
     as_printed: bool,
 }
@@ -274,11 +275,14 @@ fn start(
         Ok(casting::in_time(txn, player, form, face, definition)?)
     };
     let Some(aura) = attachments::as_bestowed(object, definition) else {
-        let late = !begins(object)?;
+        let outside = !begins(object)?;
+        let target_timing = outside && !face.1 && timing_test(definition).is_some();
+        let late = outside && !target_timing;
         return match late && timed_option(definition).is_none() && !spell_gifts::any_timed(txn)? {
             true => Err(RuleError::illegal(casting::OUT_OF_TIME)),
             false => Ok(Start {
                 late,
+                target_timing,
                 as_printed: false,
             }),
         };
@@ -303,7 +307,11 @@ fn start(
     let gifted = card.is_some() && spell_gifts::any_timed(txn)?;
     match late && as_printed && !gifted {
         true => Err(RuleError::illegal("this spell can't be cast now")),
-        false => Ok(Start { late, as_printed }),
+        false => Ok(Start {
+            late,
+            as_printed,
+            target_timing: false,
+        }),
     }
 }
 
@@ -471,7 +479,7 @@ pub(super) fn price_changes(txn: &RulesTxn, cast: &SpellAnnouncement) -> Result<
         (cast.cast_from, cast.play_permission.as_ref()),
         0,
         &[],
-        Some(&zero),
+        (Some(&zero), &[]),
     )?;
     let (tax, changes) = lock.reasons();
     Ok(!tax.is_zero() || !changes.is_empty())
@@ -501,7 +509,7 @@ pub(super) fn open_price(txn: &RulesTxn, way: &Proposal) -> Result<Option<OpenPr
     // A change that reads the mana value: this X is compared, never priced.
     let (none, far) = (Quantity::zero(), Quantity::from(1_000_000_000));
     let from = (cast.cast_from, cast.play_permission.as_ref());
-    let changes = |x| txn.cost_lock_inputs(source, cast.player, from, 0, &[], Some(x));
+    let changes = |x| txn.cost_lock_inputs(source, cast.player, from, 0, &[], (Some(x), &[]));
     let lock = changes(&none)?;
     if lock != changes(&far)? {
         return Ok(None);
@@ -644,6 +652,7 @@ fn propose_by(
         play_permission,
         price: None,
         late: start.late,
+        target_timing: start.target_timing,
         as_printed: start.as_printed,
     };
     let prices = legal_prices(txn, &cast, definition, &values, prices)?;
@@ -670,6 +679,20 @@ pub(super) fn legal_prices(
     let obstacle = |program: &SpellProgram, values: &Characteristics| {
         if unpayable {
             return Ok(Some("no payable additional cost"));
+        }
+        if cast.target_timing {
+            let test = timing_test(definition).ok_or("missing timing rule")?;
+            let source = txn.current(spell)?;
+            let by = targets::Targeting::proposed(player, true, values, None, None);
+            let [spec] = program.targets.as_slice() else {
+                return Ok(Some(casting::OUT_OF_TIME));
+            };
+            for candidate in txn.legal_targets(&by, spec, None)? {
+                if timing_candidate(txn, source, test, &candidate)? {
+                    return Ok(None);
+                }
+            }
+            return Ok(Some(casting::OUT_OF_TIME));
         }
         txn.spell_proposal_obstacle(program, player, values, spell)
     };
@@ -971,6 +994,54 @@ pub(super) fn aura_values(
     Ok(txn.proposal_characteristics(&aura, printed)?.into_owned())
 }
 
+/// CR 601.3b: the target test belongs to the spell's own timing permission.
+pub(super) fn timing_test(definition: &Definition) -> Option<&mtg_contracts::kir::TargetMeasure> {
+    use mtg_contracts::kir::{Rule, SpellRuleGift, StaticEffect};
+    definition.static_abilities.iter().find_map(|a| {
+        if let StaticEffect::Rule {
+            rule: Rule::SpellAbility(grant),
+            ..
+        } = &a.effect
+            && let SpellRuleGift::AsThoughFlash { targets } = &grant.gives
+        {
+            return targets.as_ref();
+        }
+        None
+    })
+}
+
+pub(super) fn timing_candidate(
+    txn: &RulesTxn,
+    source: &Object,
+    test: &mtg_contracts::kir::TargetMeasure,
+    candidate: &Candidate<Rules>,
+) -> Result<bool, String> {
+    let Candidate::Object { object } = candidate else {
+        return Ok(false);
+    };
+    Ok(txn.target_measure(test, source.into(), 1, &[*object])? != 0)
+}
+
+/// CR 601.2e: the target must qualify when the proposal becomes legal.
+/// A later retargeting or a change at resolution does not revisit timing.
+pub(super) fn timing_stands(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
+    if !entry.cast.as_ref().is_some_and(|cast| cast.target_timing) || entry.payment.lock.is_some() {
+        return Ok(true);
+    }
+    let Some(test) = timing_test(txn.stack_definition(entry)?) else {
+        return Ok(false);
+    };
+    if entry.targets.unannounced() {
+        return Ok(true);
+    }
+    Ok(txn.target_measure(
+        test,
+        txn.current(entry.source_id()?)?.into(),
+        1,
+        &entry.targets.priced(txn),
+    )? != 0)
+}
+
 /// CR 601.2e, 601.6, 800.4a: whether the spell being announced is still one
 /// its caster may cast, read again as a player leaves.
 pub(super) fn still_castable(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
@@ -987,7 +1058,7 @@ pub(super) fn still_castable(txn: &RulesTxn, entry: &StackInstance) -> Result<bo
         && (entry.permission().is_none() || txn.valid_stack_play_permission(entry)?)
         && !txn.cast_prohibited((entry.controller, from), &txn.object_names(live)?, &values)?
         && play_window::allows_cast(txn, entry.controller, &values, txn.stack_definition(entry)?)?
-        && gifts_stand(txn, entry)?)
+        && timing_stands(txn, entry)? && gifts_stand(txn, entry)?)
 }
 
 /// CR 601.2e, 611.3a: whether the permanents that gave the spell its options

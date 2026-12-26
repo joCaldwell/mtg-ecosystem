@@ -1,6 +1,6 @@
 //! Spell and activation cost modification statics (CR 601.2f, 602.2b).
 use super::*;
-use kir::{TargetMeasure, AbilitySort};
+use kir::{AbilitySort, TargetMeasure};
 
 /// CR 118.7: one rule for each part of the scope.
 pub(super) fn cost_modification(
@@ -128,10 +128,16 @@ fn spell_cost(
     x: &ast::StaticEffectCostModification,
     scope_data: &ast::CostModificationScopeCast,
 ) -> Result<Vec<StaticAbility>, Failure> {
+    let mut paid = None;
     let (affects, targets) = match scope_data.spells.as_ref() {
         ast::ObjectRef::Each(each) => {
             let (filter, targets) = targeting(&each.filter)?;
-            (matching(&filter, true)?, targets)
+            let mut spell = (*filter).clone();
+            if spell.kicked.take().is_some() {
+                paid = Some(mtg_contracts::CastKeyword::Kicker);
+            }
+            let spell = crate::references::copied(each.filter.as_ref(), spell);
+            (matching(&spell, true)?, targets)
         }
         other => (scope(other, true)?, None),
     };
@@ -148,7 +154,9 @@ fn spell_cost(
         .unwrap_or(PlayerExpr::EachPlayer);
     let casts = match scope_data.occurrence.as_deref() {
         None => SpellCasts::Every,
-        Some(ast::CostModificationOccurrence::Ordinal(n)) if (1..=4).contains(&n.ordinal) => SpellCasts::Nth(n.ordinal as u32),
+        Some(ast::CostModificationOccurrence::Ordinal(n)) if (1..=4).contains(&n.ordinal) => {
+            SpellCasts::Nth(n.ordinal as u32)
+        }
         _ => return Err(gap("cost-modification:occurrence")),
     };
     let origins = cast_origins(scope_data)?.into_iter();
@@ -159,6 +167,7 @@ fn spell_cost(
                 caster: caster.clone(),
                 cast_from,
                 casts,
+                paid,
             };
             changes(x, zone, of, targets.clone())
         })
@@ -271,7 +280,9 @@ fn activation_cost(
     };
     let mut targets = None;
     let affects = match source.as_deref() {
-        Some(ast::ObjectRef::Each(each)) if each.filter.targets.is_some() && abilities.is_none() => {
+        Some(ast::ObjectRef::Each(each))
+            if each.filter.targets.is_some() && abilities.is_none() =>
+        {
             let (filter, wanted) = targeting(&each.filter)?;
             targets = wanted;
             matching(&filter, false)?
@@ -297,7 +308,11 @@ fn activation_cost(
         (None, Some(_)) => Some(AbilitySort::Loyalty),
         (name, None) => name.map(AbilitySort::Keyword),
     };
-    let mut which = if sort.is_some() || targets.is_some() { ActivationBan::NonMana } else { ActivationBan::All };
+    let mut which = if sort.is_some() || targets.is_some() {
+        ActivationBan::NonMana
+    } else {
+        ActivationBan::All
+    };
     if let Some(abilities) = abilities {
         let ast::ObjectRef::Each(each) = abilities.as_ref() else {
             return Err(reject());
@@ -329,17 +344,24 @@ fn activation_cost(
 /// spell being cast. "This spell" names it when the rule changes the
 /// source's own cost, the affected object when it changes other spells'
 /// costs. A filtered count measures distinct objects instead.
-fn spell_targets(count: &ast::AmountTargetCount, affects: &Scope) -> Result<TargetMeasure, Failure> {
+fn spell_targets(
+    count: &ast::AmountTargetCount,
+    affects: &Scope,
+) -> Result<TargetMeasure, Failure> {
     let reject = || gap("cost-modification:target-count");
     match count.of.as_ref() {
-        ast::AmountTargetCountOf::ObjectRef(object) if *affects == Scope::Source
-            && matches!(object.as_ref(), ast::ObjectRef::This(this) if this.noun == "spell") => {}
+        ast::AmountTargetCountOf::ObjectRef(object)
+            if *affects == Scope::Source
+                && matches!(object.as_ref(), ast::ObjectRef::This(this) if this.noun == "spell") => {
+        }
         ast::AmountTargetCountOf::AffectedObject(_) if *affects != Scope::Source => {}
         _ => return Err(reject()),
     }
     match (&count.matching, count.beyond) {
         (Some(filter), None) => Ok(TargetMeasure::Distinct(target_scope(filter)?)),
-        (None, beyond) => Ok(TargetMeasure::Occurrences { beyond: u32::try_from(beyond.unwrap_or(0)).map_err(|_| reject())? }),
+        (None, beyond) => Ok(TargetMeasure::Occurrences {
+            beyond: u32::try_from(beyond.unwrap_or(0)).map_err(|_| reject())?,
+        }),
         _ => Err(reject()),
     }
 }

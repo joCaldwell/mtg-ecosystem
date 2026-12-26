@@ -469,7 +469,7 @@ pub(super) fn given_to_casts(
         let (caster, spells) = covered(cx, S, what, Some(who))?;
         let flash = timing.map(|_| mtg_contracts::CastTiming::Flash);
         let mut gifts = vec![match alternative_cost.as_deref() {
-            None => SpellRuleGift::AsThoughFlash,
+            None => SpellRuleGift::AsThoughFlash { targets: None },
             Some(cost) => statics::instead(statics::play_cost(cost)?, None, flash),
         }];
         for rider in riders.iter().flatten() {

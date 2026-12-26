@@ -346,9 +346,7 @@ impl<'t> Reach<'t> {
             && (!self.acts
                 || matches!(
                     amount,
-                    Amount::Fixed { .. }
-                        | Amount::CountPlayers { .. }
-                        | Amount::History { .. }
+                    Amount::Fixed { .. } | Amount::CountPlayers { .. } | Amount::History { .. }
                 ))
     }
 
@@ -493,7 +491,9 @@ impl<'t> Reach<'t> {
                             Priced::Spells {
                                 affects,
                                 caster,
-                                casts, cast_from,
+                                casts,
+                                cast_from,
+                                paid,
                                 ..
                             },
                         change:
@@ -510,8 +510,20 @@ impl<'t> Reach<'t> {
             };
             // CR 601.2i: only completed casts count.
             if !(self.txn).static_player(caster, self.txn.seats(holder), self.player)
-                || !crate::engine::spell_gifts::priced_cast(self.txn, self.player, *casts, affects, *cast_from).ok()?
+                || !crate::engine::spell_gifts::priced_cast(
+                    self.txn,
+                    self.player,
+                    *casts,
+                    affects,
+                    *cast_from,
+                    *paid,
+                )
+                .ok()?
             {
+                continue;
+            }
+            if paid.is_some() && matches!(change, ManaChange::Reduce { .. }) {
+                cut = both(cut, OpenCut::of(change));
                 continue;
             }
             let matches = (self.txn)

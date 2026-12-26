@@ -281,6 +281,9 @@ pub struct CastFacts {
     /// own allows, so it must announce that one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) late: bool,
+    /// CR 601.3b: this announcement depends on a qualifying target.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) target_timing: bool,
     /// CR 601.3e, 702.103d: only the spell its card is could be cast then, so
     /// no option makes it another.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -347,6 +350,7 @@ impl CastFacts {
             option_condition: None,
             picked: None,
             late: false,
+            target_timing: false,
             as_printed: false,
             mana_uncounterable: false,
             mana_entry_counters: vec![],
