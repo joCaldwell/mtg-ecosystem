@@ -334,6 +334,23 @@ fn a_later_paragraph_names_an_earlier_target_or_the_latest_object() {
 fn later_words_name_what_an_earlier_step_did() {
     run_cases(&[
         (
+            "CR 608.2b: a missing land leaves the declared opponent and their creatures",
+            &[
+                record!(witness_only "bfd8d447-7253-40d0-a153-78e9700045d7"),
+                record!("77637eff-2963-4402-88f3-ca346f762fc8"),
+            ],
+            "any; 0H The Fall of Kroog; 0H Capsize; 0B Mountain*6; 0B Island*3; 1B Forest; 1B Grizzly Bears; 2B Grizzly Bears; libs Forest*4",
+            "cast 0; t p1,11; pay 2..=7; cast 1; add_cost -; t 11; pay 8,9,10; settle",
+            "zone 11=H1; life 1=37; dmg 12=1; dmg 13=0",
+        ),
+        (
+            "the named opponent supplies the graveyard after milling",
+            &[record!(witness_only "dac76b28-23e8-4138-8442-51579a590f16")],
+            "any; 0H Grasping Tentacles; 0B Island*2; 0B Swamp; 1G Sol Ring; 2G Sol Ring; libs Forest*9",
+            "cast 0; t p1; pay 1..=3; choice; chk offer_objs=4; recover; pickc 4; settle",
+            "zone 4=B; ctrl 4=0; zone 5=G2; gy 1=8",
+        ),
+        (
             "a creature exiled instead was not put into a graveyard this way",
             &[ZERO_POINT_BALLAD, LEYLINE_OF_THE_VOID],
             "any; 0H Zero Point Ballad; 0B Leyline of the Void; 0B Grizzly Bears*2; 1B Grizzly Bears; 0B Swamp*7; libs Swamp*4",

@@ -354,6 +354,7 @@ pub(super) fn refs(
     }
     walker.walk(0, role)?;
     walker.resolve_players()?;
+    walker.order_targets()?;
     // CR 113.10: a quoted granted ability's references belong to its own
     // scope (`walker.granted`). A keyword grant's operands ("protection
     // from its own colors") and a cost change's `abilities` scope are not
@@ -560,6 +561,59 @@ impl<'a> Walker<'a> {
         }
         self.out.extend(copies);
         true
+    }
+
+    /// CR 601.2c: the operand walk can visit a nested player before its
+    /// enclosing object. Number declarations by their printed positions,
+    /// preserving the order of tied spans and independently scoped programs.
+    fn order_targets(&mut self) -> Proof<()> {
+        if self.slots.len() < 2 {
+            return Ok(());
+        }
+        let mut starts = BTreeMap::new();
+        for entry in &self.out {
+            let at = entry_path(entry);
+            if let Some(selection) = self.paths.selection_id(at)
+                && let Some(&Some(position)) = self.starts.get(at)
+            {
+                let first = starts.entry(selection).or_insert(position);
+                *first = (*first).min(position);
+            }
+        }
+        if !self.slots.iter().all(|id| starts.contains_key(id.as_str())) {
+            return Ok(());
+        }
+        let mut order: Vec<_> = (0..self.slots.len()).collect();
+        order.sort_by_key(|&index| starts[self.slots[index].as_str()]);
+        let mut new_slot = vec![0; order.len()];
+        for (at, old) in order.into_iter().enumerate() {
+            new_slot[old] = at as i64;
+        }
+        fn relocate(reference: &mut ResolvedRef, order: &[i64]) -> Proof<()> {
+            match reference {
+                ResolvedRef::Target(target) => {
+                    target.slot = *order
+                        .get(target.slot as usize)
+                        .ok_or_else(|| no("target:slot"))?;
+                }
+                ResolvedRef::Together(group) => {
+                    for part in &mut group.parts {
+                        relocate(part, order)?;
+                    }
+                }
+                _ => {}
+            }
+            Ok(())
+        }
+        for entry in &mut self.out {
+            let reference = match entry {
+                RefEntry::Ref(row) => &mut *row.r#ref,
+                RefEntry::Derived(row) => &mut *row.derived.of,
+                _ => continue,
+            };
+            relocate(reference, &new_slot)?;
+        }
+        Ok(())
     }
 
     pub(super) fn target(&mut self, path: &str) -> Proof<i64> {

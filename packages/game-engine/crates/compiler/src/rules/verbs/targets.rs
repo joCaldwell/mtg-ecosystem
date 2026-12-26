@@ -246,11 +246,31 @@ fn untyped(filter: &ast::ObjectFilter) -> bool {
 fn bind(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
-    things: Vec<TargetKind>,
+    mut things: Vec<TargetKind>,
 ) -> Result<u32, Failure> {
     let (_, selection) = crate::operands::target_occurrence(what)?;
     let number = target_number(cx, what)?;
-    let together = crate::operands::target_together(what, cx.x.is_none())?;
+    let mut together = crate::operands::target_together(what, cx.x.is_none())?;
+    // CR 601.2c: “that player controls” relates two picks. The player's
+    // identity is not available while enumerating independent candidates.
+    if let [kind] = things.as_mut_slice()
+        && kind.place == kir::Place::Battlefield
+        && let Some((at, player)) = kind.is.0.iter().enumerate().find_map(|(at, atom)| {
+            let Atom::ControlledBy { player } = atom else {
+                return None;
+            };
+            Some((at, player.target_slot()?))
+        })
+    {
+        if together.is_some() || !number.is_one() {
+            return Err(operand("target", "group_constraints"));
+        }
+        kind.is.0.remove(at);
+        together = Some(Together::Same {
+            by: mtg_contracts::Compared::Controller,
+            with: Some(player),
+        });
+    }
     let prior = crate::operands::distinct_slot(what, cx.slots)?;
     let slot =
         crate::operands::bind_target_group(cx.program, cx.slots, selection, things, &number)?;

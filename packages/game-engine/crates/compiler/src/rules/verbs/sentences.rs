@@ -235,7 +235,7 @@ pub(crate) fn append_spell_effects(
     let _inspections = vars.scope();
     let base = program.instructions.len();
     let mut sentences = effects.iter().peekable();
-    let mut declared = declaration::announce(
+    declaration::announce(
         &mut StepCx::new(program, slots, scope, context, source_block, vars),
         &mut sentences,
     )?;
@@ -246,15 +246,6 @@ pub(crate) fn append_spell_effects(
                 "unconsumed conditional instruction",
             ));
         }
-        let chosen;
-        let sentence = match declared {
-            Some(object) if target_group::names_chosen(sentence, object) => {
-                chosen = target_group::announce_chosen(sentence, object);
-                declared = None;
-                &chosen[0]
-            }
-            _ => sentence,
-        };
         if sentence.steps.is_empty() {
             return Err(invalid("effects.steps", "empty instruction group"));
         }

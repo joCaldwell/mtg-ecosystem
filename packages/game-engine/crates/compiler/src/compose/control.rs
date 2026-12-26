@@ -179,7 +179,7 @@ impl Site<'_> {
     /// The program's slot of the target announced for the mention at `path`.
     fn target_slot(&self, path: &str) -> Result<Option<u32>, Failure> {
         let slot = self.resolution.target_slot_at(self.index, path)?;
-        Ok(slot.map(|slot| self.program_slot(slot)))
+        slot.map(|slot| self.occurrence(slot)).transpose()
     }
 
     /// [`resolution::Resolution::control_player`], with the program's slots.
@@ -198,7 +198,7 @@ impl Site<'_> {
             },
         ) = &mut player
         {
-            *slot = self.program_slot(*slot);
+            *slot = self.occurrence(*slot)?;
         }
         Ok(player)
     }
@@ -206,12 +206,13 @@ impl Site<'_> {
     /// CR 601.2c, 700.2c-d: the account numbers the targets of every printed
     /// mode in one row; a program holds only its chosen modes', the mode
     /// being lowered last.
-    fn program_slot(&self, slot: u32) -> u32 {
+    fn occurrence(&self, slot: u32) -> Result<u32, Failure> {
         (self.targets.iter())
             .rposition(|target| {
                 crate::references::slot_of_selection(&target.selection_id) == Some(i64::from(slot))
             })
-            .map_or(slot, |at| self.targets[at].slot)
+            .map(|at| self.targets[at].slot)
+            .ok_or_else(|| unsupported("compose.control", "target outside program"))
     }
 }
 
