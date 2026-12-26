@@ -150,6 +150,8 @@ keywords! {
     /// It never works on the battlefield.
     Flash "flash" printed(Permanent, FlashV1);
     Hexproof "hexproof" counter(Permanent, AttachmentsV1);
+    /// CR 502.1, 702.26a: the active player's phasing event.
+    Phasing "phasing" whole(Permanent, PhaseOutV1);
     Shroud "shroud" whole(Permanent, AttachmentsV1);
     Defender "defender" whole(Creature, DefenderV1);
     Flying "flying" counter(Creature, FlyingV1);
