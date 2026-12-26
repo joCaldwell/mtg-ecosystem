@@ -168,17 +168,16 @@ impl Bound {
     }
 
     /// This sum without `part`, which was added to it.
-    fn without(&self, part: &Self) -> Self {
-        let mut rest = self.clone();
+    fn without(mut self, part: &Self) -> Self {
         for batch in &part.batches {
-            let i = rest.batches.iter().position(|b| b == batch).unwrap();
-            rest.batches.swap_remove(i);
+            let i = self.batches.iter().position(|b| b == batch).unwrap();
+            self.batches.swap_remove(i);
         }
-        for (sum, n) in rest.sets.iter_mut().zip(part.sets) {
+        for (sum, n) in self.sets.iter_mut().zip(part.sets) {
             sum.units -= n.units;
             sum.kinds -= n.kinds;
         }
-        rest
+        self
     }
 }
 
@@ -269,7 +268,7 @@ impl Supply {
     fn reserving(&self, source: ObjectId) -> Bound {
         self.taps
             .get(&source)
-            .map_or_else(|| self.all.clone(), |tap| self.all.without(tap))
+            .map_or_else(|| self.all.clone(), |tap| self.all.clone().without(tap))
     }
 
     /// CR 702.51a, 702.126a: `taps` that each pay without making mana, beside
@@ -509,8 +508,11 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     loop {
         let mut grew = false;
         for ((_, _, group), made) in groups.iter().zip(&mut started) {
-            let others = startable.without(made);
-            let most = group.best(Some(&others), true)?.best(|_| true);
+            let others = startable.clone().without(made);
+            // Funding must only grow. A new alternative can tighten a batch
+            // constraint, so apply those only to the final payment below.
+            let mut most = group.best(Some(&others), true)?.best(|_| true);
+            most.batches = vec![];
             if most != *made {
                 (startable, grew) = (others, true);
                 startable.add(most.clone())?;
@@ -535,7 +537,7 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
         }
         // CR 605.3a,c: exclude every alternative using this same tap or
         // sacrifice. Any other that can start may fund it, whatever the order.
-        let others = Some(&startable.without(&made));
+        let others = Some(&startable.clone().without(&made));
         let made = [group.best(others, false)?, group.best(others, true)?];
         outputs.push((id, taps, made));
     }
