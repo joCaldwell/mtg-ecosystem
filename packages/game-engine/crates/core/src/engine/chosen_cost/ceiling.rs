@@ -31,12 +31,26 @@ struct Capacity {
 /// kinds (CR 106.1), indexed by the set's bit mask; the full set's entry
 /// also bounds the whole cost. A source counts once in a set, however many
 /// of its kinds it offers, so kinds that rely on one source are seen to.
+#[derive(Clone, PartialEq, Eq)]
+pub(in crate::engine) struct Bound {
+    sets: [Capacity; 1 << 6],
+    /// Flexible, indivisible choices included in the sums above.
+    batches: Vec<Batch>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::engine) struct Bound([Capacity; 1 << 6]);
+struct Batch {
+    offered: usize,
+    units: usize,
+    uses: usize,
+}
 
 impl Default for Bound {
     fn default() -> Self {
-        Self([Capacity::default(); 1 << 6])
+        Self {
+            sets: [Capacity::default(); 1 << 6],
+            batches: vec![],
+        }
     }
 }
 
@@ -51,18 +65,33 @@ impl Bound {
     /// `n` mana of a single type chosen from `colors`.
     fn one_of(colors: &[Color], n: usize) -> Self {
         let offered = set_of(colors);
-        Self(std::array::from_fn(|set| {
+        let sets = std::array::from_fn(|set| {
             let units = n * usize::from(set & offered != 0);
             Capacity {
                 units,
                 kinds: units.min(1),
             }
-        }))
+        });
+        let mut batches = vec![];
+        if n > 1 && offered.count_ones() > 1 {
+            batches.push(Batch {
+                offered,
+                units: n,
+                uses: 1,
+            });
+        }
+        Self { sets, batches }
     }
 
     /// This output made `n` times.
     fn times(mut self, n: usize) -> Option<Self> {
-        for made in &mut self.0 {
+        if n == 0 {
+            return Some(Self::default());
+        }
+        for batch in &mut self.batches {
+            batch.uses = batch.uses.checked_mul(n)?;
+        }
+        for made in &mut self.sets {
             made.units = made.units.checked_mul(n)?;
             made.kinds = made.kinds.checked_mul(n)?;
         }
@@ -71,14 +100,14 @@ impl Bound {
 
     /// Whether some of it could be of `color`.
     fn makes(&self, color: Color) -> bool {
-        self.0[set_of(&[color])].units > 0
+        self.sets[set_of(&[color])].units > 0
     }
 
     /// What is left of the scarcest of `symbols` once they are paid.
     pub(in crate::engine) fn spare(&self, symbols: &[Color]) -> usize {
         let left = |color: &Color| {
             let asked = symbols.iter().filter(|other| *other == color).count();
-            self.0[set_of(&[*color])].units.saturating_sub(asked)
+            self.sets[set_of(&[*color])].units.saturating_sub(asked)
         };
         symbols.iter().map(left).min().unwrap_or_default()
     }
@@ -96,27 +125,42 @@ impl Bound {
     /// for generic mana.
     pub(in crate::engine) fn tap(colors: &[Color]) -> Self {
         let mut bound = Self::one_of(colors, 1);
-        bound.0[FULL].units = 1;
+        bound.sets[FULL].units = 1;
         bound
     }
 
     /// This output once `price` of the whole is spent on it. Only the total
     /// is net: the input can be of other colours.
     fn net_of(mut self, price: usize) -> Self {
-        self.0[FULL].units = self.0[FULL].units.saturating_sub(price);
+        self.sets[FULL].units = self.sets[FULL].units.saturating_sub(price);
         self
     }
 
     /// The larger of two alternatives, per set.
     fn join(&mut self, other: Self) {
-        for (max, n) in self.0.iter_mut().zip(other.0) {
+        // A one-kind alternative inside a batch's palette can use the same
+        // choice. Otherwise keep only constraints shared by both alternatives.
+        let covers = |a: &Self, b: &Self| match (a.sets[FULL].kinds, b.sets[FULL].kinds) {
+            (_, 0) => true,
+            (1, 1) => a
+                .batches
+                .first()
+                .is_some_and(|x| b.sets[FULL ^ x.offered].units == 0),
+            _ => false,
+        };
+        if self.batches != other.batches && !covers(self, &other) {
+            let keep = covers(&other, self);
+            self.batches = if keep { other.batches } else { vec![] };
+        }
+        for (max, n) in self.sets.iter_mut().zip(other.sets) {
             max.units = max.units.max(n.units);
             max.kinds = max.kinds.max(n.kinds);
         }
     }
 
     pub(in crate::engine) fn add(&mut self, other: Self) -> Option<()> {
-        for (sum, n) in self.0.iter_mut().zip(other.0) {
+        self.batches.extend(other.batches);
+        for (sum, n) in self.sets.iter_mut().zip(other.sets) {
             sum.units = sum.units.checked_add(n.units)?;
             sum.kinds = sum.kinds.checked_add(n.kinds)?;
         }
@@ -124,12 +168,17 @@ impl Bound {
     }
 
     /// This sum without `part`, which was added to it.
-    fn without(mut self, part: Self) -> Self {
-        for (sum, n) in self.0.iter_mut().zip(part.0) {
+    fn without(&self, part: &Self) -> Self {
+        let mut rest = self.clone();
+        for batch in &part.batches {
+            let i = rest.batches.iter().position(|b| b == batch).unwrap();
+            rest.batches.swap_remove(i);
+        }
+        for (sum, n) in rest.sets.iter_mut().zip(part.sets) {
             sum.units -= n.units;
             sum.kinds -= n.kinds;
         }
-        self
+        rest
     }
 }
 
@@ -184,12 +233,12 @@ impl ManaCeiling {
         // filter whose output it can.
         let funded = (permitted.iter().zip(&self.funds_mana)).any(|(may, funds)| *funds && !may);
         let mut supply = Supply {
-            all: self.pool,
+            all: self.pool.clone(),
             ..Supply::default()
         };
-        for &(rule, output) in &self.restricted_pool {
-            if permitted[rule] {
-                supply.all.add(output)?;
+        for (rule, output) in &self.restricted_pool {
+            if permitted[*rule] {
+                supply.all.add(output.clone())?;
             }
         }
         for (id, taps, outputs) in &self.groups {
@@ -210,7 +259,7 @@ pub(in crate::engine) struct Supply {
 impl Supply {
     fn include(&mut self, id: ObjectId, taps: bool, output: Bound) -> Option<()> {
         if taps {
-            self.taps.insert(id, output);
+            self.taps.insert(id, output.clone());
         }
         self.all.add(output)
     }
@@ -220,7 +269,7 @@ impl Supply {
     fn reserving(&self, source: ObjectId) -> Bound {
         self.taps
             .get(&source)
-            .map_or(self.all, |&tap| self.all.without(tap))
+            .map_or_else(|| self.all.clone(), |tap| self.all.without(tap))
     }
 
     /// CR 702.51a, 702.126a: `taps` that each pay without making mana, beside
@@ -230,11 +279,11 @@ impl Supply {
         reserved: Option<ObjectId>,
         taps: impl IntoIterator<Item = (ObjectId, Bound)>,
     ) -> Option<Bound> {
-        let mut all = reserved.map_or(self.all, |source| self.reserving(source));
+        let mut all = reserved.map_or_else(|| self.all.clone(), |source| self.reserving(source));
         for (id, mut pays) in taps.into_iter().filter(|(id, _)| reserved != Some(*id)) {
-            if let Some(&makes) = self.taps.get(&id) {
+            if let Some(makes) = self.taps.get(&id) {
                 all = all.without(makes);
-                pays.join(makes);
+                pays.join(makes.clone());
             }
             all.add(pays)?;
         }
@@ -247,7 +296,7 @@ impl Supply {
 // mana of those colours: a surplus outside the set cannot cover them.
 pub(in crate::engine) fn bound_short(
     cost: &ManaCost,
-    available: Bound,
+    available: &Bound,
     grave: usize,
 ) -> Option<bool> {
     let grave = grave.min(cost.generic.to_usize()?);
@@ -267,16 +316,62 @@ pub(in crate::engine) fn bound_short(
     }
     let asked = |within: usize| -> usize {
         let parts = parts.iter().filter(|(set, _)| set & !within == 0);
-        needed.0[within].units + parts.map(|(_, amount)| amount).sum::<usize>()
+        needed.sets[within].units + parts.map(|(_, amount)| amount).sum::<usize>()
     };
-    Some(
-        cost.total().to_usize()? - grave > available.0[FULL].units
-            || (1..=FULL).filter(|set| set & !colors == 0).any(|set| {
-                let capacity = available.0[set];
-                asked(set) > capacity.units
-                    || (required & set).count_ones() as usize > capacity.kinds
-            }),
-    )
+    if cost.total().to_usize()? - grave > available.sets[FULL].units {
+        return Some(true);
+    }
+    let mut spare = [0; FULL + 1];
+    for set in (1..=FULL).filter(|set| set & !colors == 0) {
+        let capacity = available.sets[set];
+        let units = asked(set);
+        if units > capacity.units || (required & set).count_ones() as usize > capacity.kinds {
+            return Some(true);
+        }
+        spare[set] = capacity.units - units;
+    }
+    let batches = available
+        .batches
+        .iter()
+        .filter(|b| (b.offered & colors).count_ones() > 1)
+        .flat_map(|b| std::iter::repeat_n(*b, b.uses));
+    Some(!fits(batches, colors, &spare, &mut 128))
+}
+
+/// CR 107.4a-b: committing a batch to one type loses its entire contribution
+/// to every set missing that type. A choice outside the cost never helps more
+/// than one inside it. On exhausting the search budget leave the hint open.
+fn fits(
+    mut batches: impl Iterator<Item = Batch> + Clone,
+    colors: usize,
+    spare: &[usize; FULL + 1],
+    budget: &mut usize,
+) -> bool {
+    let Some(batch) = batches.next() else {
+        return true;
+    };
+    let choices = batch.offered & colors;
+    'choice: for color in (0..6).map(|i| 1 << i).filter(|bit| bit & choices != 0) {
+        if *budget == 0 {
+            return true;
+        }
+        *budget -= 1;
+        let mut next = *spare;
+        let mut set = colors ^ color;
+        while set != 0 {
+            if set & batch.offered != 0 {
+                if next[set] < batch.units {
+                    continue 'choice;
+                }
+                next[set] -= batch.units;
+            }
+            set = (set - 1) & (colors ^ color);
+        }
+        if fits(batches.clone(), colors, &next, budget) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Separate maxima for one tap or sacrifice so each price is checked once:
@@ -297,10 +392,10 @@ impl Outputs {
     }
 
     fn best(&self, permitted: impl Fn(usize) -> bool) -> Bound {
-        let mut best = self.unrestricted;
-        for (&rule, &output) in &self.restricted {
+        let mut best = self.unrestricted.clone();
+        for (&rule, output) in &self.restricted {
             if permitted(rule) {
-                best.join(output);
+                best.join(output.clone());
             }
         }
         best
@@ -317,7 +412,7 @@ struct Alternatives {
 
 impl Alternatives {
     /// `funded`: other mana than what counts pays the prices.
-    fn best(&self, available: Option<Bound>, funded: bool) -> Option<Outputs> {
+    fn best(&self, available: Option<&Bound>, funded: bool) -> Option<Outputs> {
         let mut best = self.free.clone();
         for (price, (output, spent), rule) in &self.priced {
             if let Some(mana) = available
@@ -325,7 +420,8 @@ impl Alternatives {
             {
                 continue;
             }
-            best.include(output.net_of(if funded { 0 } else { *spent }), *rule);
+            let price = if funded { 0 } else { *spent };
+            best.include(output.clone().net_of(price), *rule);
         }
         Some(best)
     }
@@ -393,7 +489,7 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     let mut restricted_pool = vec![];
     for unit in &account.mana {
         let output = Bound::one_of(&[unit.kind.color], unit.amount.to_usize()?);
-        startable.add(output)?;
+        startable.add(output.clone())?;
         match &unit.kind.rule {
             None => pool.add(output)?,
             Some(rule) => {
@@ -413,11 +509,11 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     loop {
         let mut grew = false;
         for ((_, _, group), made) in groups.iter().zip(&mut started) {
-            let others = startable.without(*made);
-            let most = group.best(Some(others), true)?.best(|_| true);
+            let others = startable.without(made);
+            let most = group.best(Some(&others), true)?.best(|_| true);
             if most != *made {
                 (startable, grew) = (others, true);
-                startable.add(most)?;
+                startable.add(most.clone())?;
                 *made = most;
             }
         }
@@ -439,7 +535,7 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
         }
         // CR 605.3a,c: exclude every alternative using this same tap or
         // sacrifice. Any other that can start may fund it, whatever the order.
-        let others = Some(startable.without(made));
+        let others = Some(&startable.without(&made));
         let made = [group.best(others, false)?, group.best(others, true)?];
         outputs.push((id, taps, made));
     }
@@ -481,7 +577,7 @@ fn source_ceiling_groups(
         .filter(|_| tappable)
     {
         let mut output = Bound::one_of(&[color], 1);
-        output.add(triggered_bound(txn, player, id, output, true, whole)?)?;
+        output.add(triggered_bound(txn, player, id, &output, true, whole)?)?;
         tap.free.include(output, None);
     }
     let mut stays = vec![];
@@ -519,8 +615,8 @@ fn source_ceiling_groups(
         }
         let mut output = production_bound(txn, player, id, &ability.production, &[], whole)?;
         let mut uses = 1;
-        let extra = triggered_bound(txn, player, id, output, taps_source, whole)?;
-        output.add(extra)?;
+        let extra = triggered_bound(txn, player, id, &output, taps_source, whole)?;
+        output.add(extra.clone())?;
         if taps_source {
             // Its tap is used once.
         } else if !ability.cost().terms.source_act(Sacrifice) {
@@ -572,8 +668,8 @@ fn source_ceiling_groups(
             }
             let price = costs::locked_activation_total(price, lock.as_ref()).ok()?;
             let spent = price.total().to_usize()?.checked_mul(uses)?;
-            for &(output, rule) in &offers {
-                (group.priced).push((price.clone(), (output, spent), rule));
+            for (output, rule) in &offers {
+                (group.priced).push((price.clone(), (output.clone(), spent), *rule));
             }
         }
     }
@@ -815,7 +911,7 @@ fn triggered_bound(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    output: Bound,
+    output: &Bound,
     taps: bool,
     board: &BoardProduction,
 ) -> Option<Bound> {
