@@ -23,6 +23,20 @@ pub enum SharedCharacteristic {
     CardType,
 }
 
+/// Which ability [`Atom::Has`] asks for.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum AbilityTest {
+    /// CR 605.1: a mana ability, activated or triggered.
+    Mana,
+    /// An activated ability that isn't a mana ability.
+    Nonmana,
+    /// CR 107.5: an activated ability with {T} in its cost.
+    TapCost,
+}
+
 /// One conjunct of an object predicate. Card types, supertypes and subtypes
 /// are the object's current ones (CR 205, 613.1d); colors are current colors
 /// (CR 105, 613.1e); power, toughness and keywords are fully derived
@@ -163,6 +177,10 @@ pub enum Atom {
         counter: Option<CounterKind>,
         cmp: Cmp,
         value: Quantity,
+    },
+    /// CR 605.1, 602.1: it has such an ability, printed or given.
+    Has {
+        ability: AbilityTest,
     },
     /// CR 700.9: a permanent with a counter on it, an Equipment attached
     /// to it, or an Aura attached to it that its controller controls.

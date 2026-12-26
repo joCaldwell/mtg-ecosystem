@@ -170,6 +170,7 @@ fn in_pred(filter: &Pred, test: Test<'_>) -> bool {
                 | Atom::Parity { .. }
                 | Atom::Counters { .. }
                 | Atom::Modified
+                | Atom::Has { .. }
                 | Atom::Equipped
                 | Atom::Enchanted
                 | Atom::BackFaceUp

@@ -501,7 +501,9 @@ fn printed_symbols(
                 .filter(|(_, position)| {
                     position.is_some_and(|at| {
                         (run_start..run_end).contains(&at)
-                            || text.get(at..run_start) == Some("the amount of ")
+                            || text.get(at..run_start).is_some_and(|before| {
+                                before == "the amount of " || before.ends_with(" ability with ")
+                            })
                     })
                 })
                 .flat_map(|(path, _)| {
@@ -583,6 +585,8 @@ fn printed_symbols(
 fn spent_symbols(node: ast::AbilityNode<'_>) -> Option<String> {
     use ast::ConditionManaSpentToCastMana as Mana;
     match node {
+        // CR 107.5: "an activated ability with {T} in its cost".
+        ast::AbilityNode::Filter(filter) if filter.tap_in_cost.is_some() => Some("{T}".into()),
         ast::AbilityNode::Condition(ast::Condition::ManaSpentToCast(mana)) => {
             let symbol = match mana.mana {
                 Mana::White => "{W}",

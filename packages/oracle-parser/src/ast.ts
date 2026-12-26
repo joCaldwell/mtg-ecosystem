@@ -3626,6 +3626,10 @@ export interface ObjectFilter {
    * 113.12 example): characteristics set or qualities stated by effects are
    * not abilities, abilities granted by effects are. */
   hasAbilities?: false;
+  /** "with a mana ability", "without mana abilities", "that has an activated
+   * ability with {T} in its cost": whether it has an ability of this
+   * description, printed or given by an effect. */
+  heldAbility?: { ability: ObjectFilter; held: boolean };
   /** Conjunctive counter-count requirements on the selected object itself. */
   counterConstraints?: { counter: CounterSpec | "any"; comparison: Comparison }[];
   relation?: ObjectRelation;

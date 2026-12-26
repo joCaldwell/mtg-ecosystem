@@ -111,7 +111,7 @@ impl Atom {
                 ValueKind::Colors => Needs::settled(Layer::Color),
                 _ => Needs::settled(Layer::Type),
             },
-            Self::Keyword { .. } => Needs::settled(Layer::Ability),
+            Self::Keyword { .. } | Self::Has { .. } => Needs::settled(Layer::Ability),
             // CR 208.4b: base values are final before any modification.
             Self::Power { value, base, .. } | Self::Toughness { value, base, .. } => Needs {
                 stats: true,
@@ -418,6 +418,7 @@ impl Knows for Site {
             Atom::SharesValue { .. } => part,
             Atom::Counters { .. } => self.place.card,
             // CR 613.8: what is attached is told by types layer 4 settles.
+            Atom::Has { .. } => self.entering || self.moment == Moment::InLayer4,
             Atom::Equipped | Atom::Enchanted | Atom::Modified => {
                 self.entering || self.moment == Moment::InLayer4
             }

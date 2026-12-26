@@ -580,6 +580,7 @@ fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
         | Atom::Power { .. }
         | Atom::Toughness { .. }
         | Atom::Modified
+        | Atom::Has { .. }
         | Atom::Equipped
         | Atom::Enchanted => false,
         // A sacrifice changes history and the sets these read; the rest

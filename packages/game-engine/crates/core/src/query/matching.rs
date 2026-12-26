@@ -208,6 +208,7 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
                 compare_quantities(&actual, *cmp, value).into()
             }),
         Atom::Modified => object.try_modified()?,
+        Atom::Has { ability } => object.try_has(*ability)?,
         Atom::Equipped => object.try_bears("Equipment")?,
         Atom::Enchanted => object.try_bears("Aura")?,
         Atom::BackFaceUp => base.transformed(),

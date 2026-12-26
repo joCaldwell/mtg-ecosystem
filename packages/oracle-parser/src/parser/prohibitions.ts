@@ -75,7 +75,7 @@ function parseSourceQuery(c: Cursor): ObjectRef | null {
 }
 
 /** "with {T} in their costs" / "with {T} in its cost" after "activated abilities". */
-function parseTapInCost(c: Cursor): true | null {
+export function parseTapInCost(c: Cursor): true | null {
   return c.attempt(c => {
     if (c.word("with") === null || c.peek()?.kind !== "symbol" || c.symbol() !== "T") return null;
     return c.words("in", "their", "costs") || c.words("in", "its", "cost") ? true : null;

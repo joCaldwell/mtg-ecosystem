@@ -52,6 +52,17 @@ fn each_part_keeps_its_own_test() {
             "act 0; t 1; pay 2,3; settle; chk kw 1=deathtouch; next_turn; recover",
             "kw 1=reach",
         ),
+        (
+            "CR 605.1a: an artifact with a mana ability is no legal target",
+            &[
+                record!(witness_only "d9ee7916-2c9d-4489-8dd8-86929b09c6ea"),
+                record!("6ad8011d-3471-4369-9d68-b264cc027487"),
+                ORNITHOPTER,
+            ],
+            "any; 0H Midnight Arsonist; 1B Sol Ring; 1B Ornithopter; 0B Mountain*4; libs Forest*8",
+            "cast 0; pay 3..=6; to_choice; chk offer_count=1; t 2; settle; recover",
+            "zone 1=B; zone 2=G1",
+        ),
     ]);
 }
 

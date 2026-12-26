@@ -162,6 +162,7 @@ pub(super) fn terms(
         or_player,
         or_opponent,
         has_abilities,
+        held_ability,
         relation,
         from_among,
     } = filter;
@@ -282,6 +283,10 @@ pub(super) fn terms(
         is.push(Atom::history(kir::HistoryQuery::paid_cost(
             mtg_contracts::PaidOptions::Keyword(mtg_contracts::CastKeyword::Kicker),
         )));
+    }
+    if let Some(has) = held_ability.as_deref() {
+        let ability = held_ability_test(&has.ability).ok_or_else(|| refused("held_ability"))?;
+        is.push(said_or_not(has.held, Atom::Has { ability }));
     }
     if adventure.is_some() {
         is.push(Atom::Layout {
@@ -695,5 +700,22 @@ fn aim(
                 object,
             }]))])
         }
+    }
+}
+
+/// CR 605.1, 602.1, 107.5: the kinds of ability a description asks for.
+fn held_ability_test(ability: &ast::ObjectFilter) -> Option<kir::AbilityTest> {
+    let activated = ability.ability_kind == Some(ast::ObjectFilterAbilityKind::Activated);
+    match present_fields(ability).as_slice() {
+        ["cls", "mana_ability"] if ability.mana_ability == Some(true) => {
+            Some(kir::AbilityTest::Mana)
+        }
+        ["cls", "ability_kind", "mana_ability"]
+            if activated && ability.mana_ability == Some(false) =>
+        {
+            Some(kir::AbilityTest::Nonmana)
+        }
+        ["cls", "ability_kind", "tap_in_cost"] if activated => Some(kir::AbilityTest::TapCost),
+        _ => None,
     }
 }

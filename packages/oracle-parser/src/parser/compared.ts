@@ -280,6 +280,8 @@ export function parseControlledSubset(c: Cursor, g: Grammar & {
   return c.attempt(c => {
     const who = g.parsePlayerRef(c);
     if (!who || c.word("control", "controls") === null) return null;
+    const each = who.player === "you" ? parseOneOfEach(c, g) : null;
+    if (each) return each;
     const comparison = g.parseComparison(c);
     // Upper bounds/negation quantify differently, and bare exact counts are
     // intentionally left to the ordinary control grammar.
@@ -289,6 +291,28 @@ export function parseControlledSubset(c: Cursor, g: Grammar & {
     const constraint = liftGroup(of)[0] ?? parseComparedGroup(c, g);
     if (constraint?.compared !== "differs" && constraint?.compared !== "shares") return null;
     return { condition: "controls-subset", who, of, minimum: comparison.value, groupConstraints: [constraint] };
+  });
+}
+
+/** "A land of each basic land type and a creature of each color": among them
+ * they are all five (CR 105.1, 305.6). */
+function parseOneOfEach(c: Cursor, g: { parseFilter(c: Cursor): ObjectFilter | null }): Condition | null {
+  return c.attempt((c): Condition | null => {
+    const conditions: Condition[] = [];
+    do {
+      const from = c.pos;
+      if (c.word("a", "an") === null) return null;
+      const of = c.tokens.findIndex((token, at) => at > from && token.kind === "word" && token.value === "of");
+      const noun = of > 0 ? new Cursor(c.tokens.slice(c.pos, of)) : null;
+      const filter = noun && g.parseFilter(noun);
+      if (!filter || !noun!.done()) return null;
+      c.pos = of;
+      const characteristic = c.words("of", "each", "color") ? "color" as const : c.words("of", "each", "basic", "land", "type") ? "basic-land-type" as const : null;
+      if (!characteristic) return null;
+      conditions.push({ condition: "compare", value: { amount: "distinct-count", characteristic, among: { ref: "each", filter: { ...filter, control: "you" } } },
+        comparison: { op: "ge", value: { amount: "fixed", value: 5 } } });
+    } while (c.word("and") !== null);
+    return conditions.length === 1 ? conditions[0] : { condition: "all-of", conditions };
   });
 }
 
