@@ -63,7 +63,7 @@ const AST_GENERATOR_PATHS = [
 const CATALOG_INPUT_PATHS = [
   'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'inputs.lock.json',
   'packages/game-engine/crates', 'packages/game-engine/tests/fixtures',
-  'packages/oracle-parser/src', 'scripts/archive-parser.ts', 'scripts/archive-r7.ts',
+  'packages/oracle-parser/src', 'scripts/archive-parser.ts', 'scripts/archive-r7.ts', 'scripts/lib/inputs.ts',
   ...AST_GENERATOR_PATHS,
 ];
 const ENGINE_INPUT_PATHS = [
@@ -225,7 +225,7 @@ async function ensureNodeModules(root, pkg, logFile) {
   const lockHash = sha256(readFileSync(join(pkgDir, 'package-lock.json'))).slice(0, 16);
   const dest = join(pkgDir, 'node_modules'), stamp = join(dest, '.release-lock-sha');
   if (existsSync(stamp) && readFileSync(stamp, 'utf8') === lockHash) return 'current';
-  const slug = pkg.replaceAll('/', '_'), key = `${slug}-${lockHash}`;
+  const slug = pkg === '.' ? 'root' : pkg.replaceAll('/', '_'), key = `${slug}-${lockHash}`;
   const cacheDir = join(CACHE_ROOT, 'node-modules', key), ready = join(cacheDir, '.ready');
   if (!existsSync(ready)) {
     let pending = inFlightModules.get(key);
@@ -336,6 +336,7 @@ async function syncBuildSource(commit) {
     await runAsync('git', ['-C', source, 'checkout', '--quiet', '--force', '--detach', commit]);
     // Clean untracked and stale ignored files, preserving cached node_modules and SDK outputs.
     await runAsync('git', ['-C', source, 'clean', '-fdxq',
+      '-e', 'node_modules',
       '-e', 'packages/game-server/sdk/node_modules',
       '-e', 'packages/game-server/sdk/generated',
       '-e', 'packages/game-server/sdk/dist',
@@ -435,6 +436,7 @@ async function buildBinaries(commit, source, { fill = false, logFile } = {}) {
     const hit = receipt?.compiler === compiler
       && bins.every(bin => verified(directory, bin, receipt.hashes?.[bin]));
     if (!hit) {
+      await ensureNodeModules(source, '.', logFile);
       const args = bins.flatMap(bin => bin === CAPTURE
         ? ['-p', 'mtg-witness', '--all-features', '--bin', bin]
         : ['-p', bin, '--bin', bin]);

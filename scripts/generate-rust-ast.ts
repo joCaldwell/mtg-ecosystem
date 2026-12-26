@@ -23,14 +23,26 @@ import type tsTypes from "typescript";
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 function loadTypeScript(): typeof tsTypes {
   const req = createRequire(import.meta.url);
-  const local = path.join(ROOT, "node_modules/typescript");
-  if (fs.existsSync(local)) return req(local) as typeof tsTypes;
+  const candidates = [
+    path.join(ROOT, "node_modules/typescript"),
+    path.join(ROOT, "packages/game-server/sdk/node_modules/typescript"),
+    path.join(ROOT, "packages/game/node_modules/typescript"),
+    path.join(ROOT, "packages/oracle-parser/node_modules/typescript"),
+  ];
   try {
     const common = execFileSync("git", ["rev-parse", "--git-common-dir"], { cwd: ROOT, encoding: "utf8" }).trim();
-    const shared = path.resolve(ROOT, common, "..", "node_modules/typescript");
-    if (fs.existsSync(shared)) return req(shared) as typeof tsTypes;
-  } catch { /* fall through to standard resolution */ }
-  return req("typescript") as typeof tsTypes;
+    candidates.splice(1, 0, path.resolve(ROOT, common, "..", "node_modules/typescript"));
+  } catch { /* fall through */ }
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return req(candidate) as typeof tsTypes;
+  }
+  try {
+    return req("typescript") as typeof tsTypes;
+  } catch (err) {
+    throw new Error(
+      `typescript not found for oracle-ast codegen; run: sh scripts/engine-env.sh npm ci --workspaces=false --ignore-scripts (${err instanceof Error ? err.message : err})`,
+    );
+  }
 }
 const ts = loadTypeScript();
 const SOURCES = ["packages/oracle-parser/src/ast.ts"];
