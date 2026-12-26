@@ -516,6 +516,10 @@ fn move_candidates(
                 MoveRule::Inset {
                     finish: mtg_contracts::Finish::ExileAndPlayFront,
                     ..
+                } if txn.state.rules.tokens.contains_key(&subject.id.card) => MoveExtra::None,
+                MoveRule::Inset {
+                    finish: mtg_contracts::Finish::ExileAndPlayFront,
+                    ..
                 }
                 | MoveRule::Rebound { .. } => MoveExtra::Play,
                 MoveRule::Inset {

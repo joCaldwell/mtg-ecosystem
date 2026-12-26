@@ -257,7 +257,7 @@ impl RulesTxn {
     }
 
     /// CR 716.3c–d, 721.3c–d: copies keep the chosen characteristics.
-    /// Only a physical Adventure card can be exiled to play later.
+    /// A copied Adventure also moves to exile before it ceases to exist.
     pub(super) fn inset_finish(
         &self,
         entry: &StackInstance,
@@ -266,9 +266,7 @@ impl RulesTxn {
             return Ok(None);
         }
         let root = self.physical_definition(entry.source_id()?.card)?;
-        Ok(root.layout.finish().filter(|finish| {
-            *finish == mtg_contracts::Finish::ShuffleOwner || !self.is_spell_copy(entry)
-        }))
+        Ok(root.layout.finish())
     }
 
     /// CR 702.34a, 702.133a, 702.127a: flashback and jump-start require

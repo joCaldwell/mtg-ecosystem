@@ -140,6 +140,7 @@ fn transforming_dfcs_activation_trigger_delayed_face_and_timestamp() {
 /// new incarnation uses the card's normal characteristics.
 #[test]
 fn inset_characteristics_and_completion() {
+    const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
     const DRAGON: &str = record!("23cda76b-6e47-4922-a38d-93f7aae1eb00");
     const CLOUDSHIFT: &str = record!("6879f5ce-7a1b-4606-bad1-885779b0d456");
     mtg_witness::run_cases(&[
@@ -155,8 +156,18 @@ fn inset_characteristics_and_completion() {
             "pt 0=6/4; col 0=-; pt 1=3/2; col 1=R; has_kw 1=haste",
         ),
         (
+            "copy exceptions modify the prototype the token enters as",
+            &[
+                record!("19f344ee-031d-4346-9553-c5d32b02df43"),
+                record!("a3faf698-1dac-45ef-9c43-c8cead489ffc"),
+            ],
+            "any; 0H Blitz Automaton; 0H Irenicus's Vile Duplication; 0B Mountain*3; 0B Island*4",
+            "cast_back 0; pay 2..=4; settle; play 1 t=0 pay=5..=8; settle; recover",
+            "pt T0=3/2; col T0=R; has_kw T0=flying; has_kw T0=haste",
+        ),
+        (
             "a copy and an untargeted Omen both draw, only the original remains",
-            &[DRAGON, record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb")],
+            &[DRAGON, TWINCAST],
             "any; 0H Dirgur Island Dragon; 0H Twincast; 0B Island*4; libs Forest*6",
             "cast_back 0; t -; pay 2,3; cast 1; t s0; pay 4,5; recover; settle_stack",
             "zone 0=L0; hand 0=2; lib 0=5; gy 0=1",
@@ -169,6 +180,25 @@ fn inset_characteristics_and_completion() {
             "zone 0=G0; hand 0=0; lib 0=6",
         ),
     ]);
+
+    // CR 716.3c–d, 704.5e: the copy exiles itself. Its original loses its only target.
+    let mut g = setup(
+        &[BORROWER, TWINCAST],
+        "any; 0H Brazen Borrower; 0H Twincast; 0B Island*4; 1B Grizzly Bears",
+    );
+    exec(
+        &mut g,
+        "cast_back 0; t 6; pay 2,3; cast 1; t s0; pay 4,5; recover",
+    );
+    let events = g.capture_table_events(|g| exec(g, "settle_stack"));
+    assert!(events[0].iter().any(|e| matches!(
+        e,
+        VisibleTableEvent::Departed {
+            destination: Some(Zone::Exile),
+            ..
+        }
+    )));
+    check(&g, "zone 6=H1; zone 0=G0; exile=0");
 }
 
 #[test]

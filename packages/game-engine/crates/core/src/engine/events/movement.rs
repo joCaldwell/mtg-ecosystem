@@ -373,6 +373,7 @@ fn settle_arrival(
     // CR 716.3d: the permission belongs to the applied Adventure rule
     // and to this actual exile incarnation.
     if entering.zone == Zone::Exile
+        && !txn.state.rules.tokens.contains_key(&previous.card)
         && redirect.is_some_and(|change| {
             change.applied.iter().any(|key| {
                 matches!(
