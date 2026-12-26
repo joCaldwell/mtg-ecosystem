@@ -4,6 +4,7 @@
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run_cases, setup};
 
+mod departures;
 mod redirection;
 
 const FOG_BANK: &str = record!("3a2bb47d-228d-499e-a34b-9e10d99e9b2c");

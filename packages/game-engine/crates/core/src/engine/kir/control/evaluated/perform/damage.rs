@@ -719,6 +719,7 @@ fn validate_damage_entries(
         Some(hit) if source_rows => *hit as usize % width,
         _ => 0,
     };
+    let departure = txn.someone_left();
     for (n, (entry, row)) in tx.entries.iter().zip(recipients).enumerate() {
         // CR 120.3: a source member's row is dealt by that member.
         let source_id = match sources.get(row_source(row)) {
@@ -741,7 +742,11 @@ fn validate_damage_entries(
             .iter()
             .find(|each| each.recipient == row.recipient && each.source == row_source(row));
         if entry.id != DamageId(n as u32)
-            || Some(entry.source.object) != source_id
+            || (Some(entry.source.object) != source_id
+                // CR 608.2h, 800.4a: a source that left still deals the damage.
+                && !(departure
+                    && source_id.is_none()
+                    && txn.current(entry.source.object).is_err()))
             || entry.controller != controller.unwrap_or(entry.source.controller)
             || row.hits.is_empty()
             || entry.original_amount != sum
@@ -762,10 +767,20 @@ fn validate_damage_entries(
             surviving.push((row_source(row), row.recipient));
         }
     }
-    if !surviving
-        .into_iter()
-        .eq(merged.into_iter().map(|each| (each.source, each.recipient)))
-    {
+    let mut named: Vec<_> = (merged.into_iter())
+        .map(|each| (each.source, each.recipient))
+        .collect();
+    // CR 800.4a: control a player's leaving ended can also move a permanent
+    // into or out of the step's scope. Its damage was already proposed.
+    if departure {
+        let kept = |others: &[(usize, TargetEntity)], row: &(usize, TargetEntity)| {
+            matches!(row.1, TargetEntity::Player { .. }) || others.contains(row)
+        };
+        let before = surviving.clone();
+        surviving.retain(|row| kept(&named, row));
+        named.retain(|row| kept(&before, row));
+    }
+    if surviving != named {
         return Err("kernel damage recipient differs from its step".into());
     }
     Ok(())
@@ -780,7 +795,7 @@ fn validate_damage_amounts(
     sources: &[ObjectId],
 ) -> Result<(), String> {
     let seating = txn.seating();
-    let departure = seating.all().any(|p| !txn.is_live(p));
+    let departure = txn.someone_left();
     let readers =
         damage_readers(txn, task, (members, sources))?.unwrap_or_else(|| vec![Task::clone(task)]);
     for (row, amount) in amounts.iter().enumerate() {

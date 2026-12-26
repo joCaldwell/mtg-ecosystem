@@ -683,7 +683,11 @@ fn consume_prevention_shields(txn: &mut RulesTxn, tx: &DamageGroup) -> Result<()
     }
     // CR 122.1c: the counters' one prevention effect removes one counter
     // per damage event, however many hits to the permanent it prevented.
+    // CR 800.4a: a permanent that left took its counters with it.
     for object in shielded {
+        if txn.current(object).is_err() {
+            continue;
+        }
         txn.rules_mut()
             .objects
             .get_mut(&object.card)
@@ -691,12 +695,14 @@ fn consume_prevention_shields(txn: &mut RulesTxn, tx: &DamageGroup) -> Result<()
             .remove_counters(&mtg_contracts::kir::CounterKind::Shield, &Quantity::from(1));
     }
     for (id, amount) in used {
-        let effect = txn
-            .rules_mut()
-            .effects
-            .iter_mut()
-            .find(|e| e.id == id)
-            .ok_or("missing applied prevention effect")?;
+        let left = txn.someone_left();
+        let Some(effect) = txn.rules_mut().effects.iter_mut().find(|e| e.id == id) else {
+            // CR 611.2b, 800.4a: a player's leaving ended it, nothing else.
+            if left {
+                continue;
+            }
+            return Err("missing applied prevention effect".into());
+        };
         if let ResolvedEffectKind::Replacement {
             remaining: Some(remaining),
             ..

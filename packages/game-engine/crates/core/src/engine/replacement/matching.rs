@@ -254,6 +254,37 @@ fn permanent_meets(
     txn.static_predicate(filter, holder, &effects::Facts::was(&before))
 }
 
+/// The effect the damage change `a` applied. CR 615.5, 800.4a: a static
+/// ability is read as it was then, since its holder may have left while a
+/// later choice was open.
+pub(in crate::engine) fn damage_replacement<'t>(
+    txn: &'t RulesTxn,
+    a: &'t effects::DamageApplication,
+) -> Result<Option<AppliedReplacement<'t>>, String> {
+    let EffectKey::StaticAbility { ability } = a.effect else {
+        return applied_replacement(txn, &ReplacementKey::Effect { effect: a.effect });
+    };
+    let kept = (a.qualification.as_deref()).ok_or("missing consumed static damage facts")?;
+    let holder = &kept.effect_source;
+    let used = ability_layers::used_static(txn, ability.at, holder, kept.given.as_ref())?
+        .ok_or("static damage change names no rule")?;
+    let StaticEffect::Rule {
+        rule: Rule::Replacement { replacement },
+        ..
+    } = &used.ability.effect
+    else {
+        return Ok(None);
+    };
+    Ok(Some(AppliedReplacement {
+        replacement,
+        controller: holder.controller,
+        source: holder.object,
+        source_facts: Some(holder),
+        values: used.values,
+        source_block: used.block.unwrap_or(0),
+    }))
+}
+
 /// The replacement effects instructions installed, by age, with what each
 /// one's names meant.
 pub(in crate::engine) fn installed_replacements(
