@@ -132,13 +132,16 @@ fn valid_spell_rule(
     bound: &RuleBound,
 ) -> bool {
     let step = |step: u32| {
-        e.origin.face_key().and_then(|key| txn.face_definition(key).ok()).is_some_and(|face| {
-            matches!(
-                face.grant_steps().get(step as usize),
-                Some((_, Verb::InstallRule { rule: Rule::SpellAbility(own), .. }))
-                    if own == printed
-            )
-        })
+        e.origin
+            .face_key()
+            .and_then(|key| txn.face_definition(key).ok())
+            .is_some_and(|face| {
+                matches!(
+                    face.grant_steps().get(step as usize),
+                    Some((_, Verb::InstallRule { rule: Rule::SpellAbility(own), .. }))
+                        if own == printed
+                )
+            })
     };
     let counts = matches!(&printed.gives, SpellRuleGift::Cost(change) if change.for_each.is_some());
     given_by_step(printed) == bound.step.is_some()

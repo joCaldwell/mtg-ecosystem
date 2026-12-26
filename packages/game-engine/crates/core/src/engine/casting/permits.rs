@@ -610,7 +610,7 @@ pub(in crate::engine) fn permission_costs(
                 }
                 _ => None,
             })
-            .filter_map(|change| LockedChange::installed(txn.seating(), origin, change))
+            .map(|change| LockedChange::installed(txn.seating(), origin, change))
             .collect()
     })
 }

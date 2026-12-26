@@ -3056,6 +3056,41 @@
       "oneOf": [
         {
           "additionalProperties": false,
+          "description": "CR 113.10a: a grant is addressed on the last face that supplied\nthe words. A chain of borrowers never nests grant identities.",
+          "properties": {
+            "change": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "inner": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "given",
+              "type": "string"
+            },
+            "place": {
+              "$ref": "#/$defs/GivenPlace"
+            }
+          },
+          "required": [
+            "kind",
+            "place",
+            "change",
+            "inner"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "index": {
               "format": "uint32",
@@ -5688,7 +5723,7 @@
       "description": "Counts the creatures declared at some candidates, each creature once.",
       "properties": {
         "candidates": {
-          "description": "None for every candidate. Only attacks name some.",
+          "description": "None for every candidate.",
           "items": {
             "format": "uint32",
             "maximum": 9007199254740991,
@@ -5708,6 +5743,16 @@
             "integer",
             "null"
           ]
+        },
+        "subjects": {
+          "description": "CR 509.1c: one of these subjects must block the named attacker.\nEmpty for a rule over the whole declaration.",
+          "items": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
         },
         "wants": {
           "description": "Obeyed when any creature is declared at one of them.",
@@ -6489,6 +6534,40 @@
       ],
       "type": "object"
     },
+    "GivenPlace": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "static": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "static"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "effect": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "effect"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "GoOnOffer": {
       "additionalProperties": false,
       "description": "`player` may send `CommandBody::GoOn { to }`; this limit is then `next`.",
@@ -7098,7 +7177,7 @@
         },
         {
           "const": "protection_from_white",
-          "description": "CR 702.16a,g: one colour each; given only as\n[`crate::kir::Change::ColorProtection`].",
+          "description": "CR 702.16a,g: one colour each; given only as\n[`crate::kir::Change::Protection`].",
           "type": "string"
         },
         {

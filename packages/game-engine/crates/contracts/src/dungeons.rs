@@ -591,9 +591,9 @@ static MAGE: LazyLock<Vec<Room>> = LazyLock::new(|| {
             &[4],
             creature(),
             vec![Node::Do(Verb::InstallRule {
-                rule:Rule::Combat {
+                rule: Rule::Combat {
                     affects: Subject::held(Ref::target(0)),
-                    rules:vec![CombatRule::cant(CombatAct::Attack)],
+                    rules: vec![CombatRule::cant(CombatAct::Attack)],
                 },
                 until: Until::ControllerNextTurn,
             })],

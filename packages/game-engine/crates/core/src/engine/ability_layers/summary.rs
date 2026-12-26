@@ -265,8 +265,12 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
             _ => None,
         });
         for step in steps {
-            match txn.face_definition(effect.origin.face_key()) {
-                Ok(face) => {
+            match effect
+                .origin
+                .face_key()
+                .and_then(|key| txn.face_definition(key).ok())
+            {
+                Some(face) => {
                     let quotes = (face.grant_steps().get(step).copied())
                         .into_iter()
                         .flat_map(|(_, verb)| mtg_contracts::step_grants(verb));
@@ -276,7 +280,7 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
                         }
                     }
                 }
-                Err(_) => unresolved = true,
+                None => unresolved = true,
             }
         }
     }

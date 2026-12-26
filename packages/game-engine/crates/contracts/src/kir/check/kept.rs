@@ -88,7 +88,7 @@ struct KeptStep {
     /// CR 118.12: for a step that records a decision, whether an `If`
     /// guards it, so that "doesn't" has no answer
     /// ([`crate::kir::decided_step`]).
-    decision: Option<bool>,
+    decision: Option<Result<bool, &'static str>>,
     /// CR 603.12: the payment itself, for "When you do".
     pay: Option<Box<Pay>>,
     /// CR 611.2c: how long the step's own continuous effect lasts, for a
@@ -537,7 +537,8 @@ impl Walk<'_, '_> {
     /// CR 118.12: whether an `If` guards the decision saved as `id`.
     pub(super) fn kept_decision(&self, id: u32) -> Result<bool, KirError> {
         match self.kept_step(id).and_then(|step| step.decision) {
-            Some(guarded) => Ok(guarded),
+            Some(Ok(guarded)) => Ok(guarded),
+            Some(Err(reason)) => unaudited(reason),
             None => scope("decision does not precede its reader"),
         }
     }
@@ -723,19 +724,16 @@ impl Walk<'_, '_> {
         {
             let producer = self.saved(node);
             let decided = crate::kir::decided_step(node);
-            // CR 118.12, 121.2b: an action followed by "if you do" is a
-            // cost. A sequence can do something even if a draw within it
-            // is impossible. Only a single draw instruction proves payment.
-            if let Some((
-                Node::Optional { node: action, .. } | Node::Attempt { node: action, .. },
-                _,
-            )) = decided
-                && action.any_node(&mut |n| matches!(n, Node::Do(Verb::Draw { .. })))
-                && !matches!(action.unnamed(), Node::Do(Verb::Draw { player, .. }) if !player.is_group())
-            {
-                return unaudited("compound draw cost");
-            }
-            let decision = decided.map(|(step, path)| !path.is_empty() && !crate::kir::plays(step));
+            // CR 118.12, 121.2b: only a reader of the decision treats
+            // the whole action as a cost. A draw in a reveal's consequence
+            // is an effect, as is a draw no later instruction depends on.
+            let decision = decided.map(|(step,path)| {
+                if let Node::Optional {node:action,..} | Node::Attempt{node:action,..} = step
+                    && action.any_node(&mut |n| matches!(n,Node::Do(Verb::Draw{..})))
+                    && !matches!(action.unnamed(),Node::Do(Verb::Draw{player,..}) if !player.is_group()) {
+                    Err("compound draw cost")
+                } else {Ok(!path.is_empty() && !crate::kir::plays(step))}
+            });
             if producer.is_none() && decision.is_none() {
                 return scope(format!("the step named {id} saves nothing"));
             }

@@ -428,8 +428,13 @@ impl Definition {
                 .any(|k| k.name == crate::KeywordAbility::Rebound)
         };
         let given = self.static_abilities.iter().any(|a| {
-            let kir::StaticEffect::Continuous(lasting) = &a.effect else {return false;};
-            lasting.changes.iter().any(|c| matches!(c,kir::Change::AddKeywords{keywords} if has(keywords)))
+            let kir::StaticEffect::Continuous(lasting) = &a.effect else {
+                return false;
+            };
+            lasting
+                .changes
+                .iter()
+                .any(|c| matches!(c,kir::Change::AddKeywords{keywords} if has(keywords)))
         });
         (has(&self.keywords) || given).then(kir::Node::rebound)
     }

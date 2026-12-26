@@ -939,7 +939,25 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
                 oracle: card(member)?,
                 index: *index,
             },
-            BorrowedPosition::Mana { .. } | BorrowedPosition::Intrinsic { .. } => return None,
+            BorrowedPosition::Given {
+                place,
+                change,
+                inner: None,
+            } => match place {
+                mtg_core::GivenPlace::Static(index) => AbilityKey::Granted {
+                    oracle: card(member)?,
+                    static_ability: *index,
+                    change: *change,
+                },
+                mtg_core::GivenPlace::Effect(step) => AbilityKey::Effect {
+                    oracle: card(member)?,
+                    step: *step,
+                    change: *change,
+                },
+            },
+            BorrowedPosition::Given { inner: Some(_), .. }
+            | BorrowedPosition::Mana { .. }
+            | BorrowedPosition::Intrinsic { .. } => return None,
         },
         ActivatedAbilityIdentity::Granted {
             grant:

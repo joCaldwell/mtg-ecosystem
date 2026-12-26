@@ -910,10 +910,7 @@ fn gives_up(step: &Node, chooser: Option<&PlayerExpr>) -> bool {
             | ExileLibraryTop { player, .. } => chooser.is_none_or(|who| who == player),
             Tap { .. } | RemoveCounters { .. } => true,
             Move {
-                to:
-                    Destination::Exile { .. }
-                    | Destination::ExileUntilSourceLeaves
-                    | Destination::ExileLinkedToSource { .. },
+                to: Destination::Exile { .. } | Destination::ExileUntilSourceLeaves,
                 ..
             } => true,
             Move {

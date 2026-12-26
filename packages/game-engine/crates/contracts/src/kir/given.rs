@@ -131,6 +131,11 @@ pub(super) fn emblem_static(a: &crate::StaticAbility) -> Given {
 
 /// A permanent with no text that is among the holders of a grant, or can be.
 fn holder_of(to: &Holders<'_>, ability: &GrantedAbility) -> Definition {
+    // CR 702.122a: crew animates its holder even if it became a
+    // Vehicle in the same continuous effect that granted this ability.
+    if matches!(ability,GrantedAbility::Activated(a) if a.counts_as(crate::KeywordAbility::Crew)) {
+        return bare(CardKind::Artifact, Some("Vehicle"));
+    }
     let attached = match ability {
         GrantedAbility::Static(a) => {
             matches!(&a.effect, StaticEffect::Continuous(l) if l.hold.scope.attachment().is_some())

@@ -1970,8 +1970,8 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         out.push(jstr(&s));
     }
     let mut lr = base;
-    let link = json!({"source": obj, "exiled": mid.obj(1), "movement": {"batch": 1, "path": []}});
-    lr["state"]["linked_exile"] = json!([link]);
+    let link = json!({"source": obj, "link": 0, "kept": {"Exiled": mid.obj(1)}, "movement": {"batch": 1, "path": []}});
+    lr["state"]["linked_exile"] = json!([link, {"source":obj,"link":1,"kept":{"Player":1}}]);
     out.push(jstr(&lr));
     lr["state"].as_object_mut().unwrap().remove("linked_exile");
     lr["state"]["linked_returns"] = json!([[link]]);

@@ -398,6 +398,8 @@ fn champion_backup_recover_and_earthbend() {
             "any; 0H Laquatus's Champion; 0H Murder; 0B Swamp*9; libs Island*8",
             "play 0 pay=2..=7 prio; to_choice; t p1; settle; chk life 1=34; restore; play 1 t=0 pay=8..=10; settle",
             "life 1=40; life 0=40",
+        ),
+        (
             "CR 701.66a: the artifact stays a land when the original effect ends",
             &[
                 record!(witness_only "fbfef028-b10c-4ade-9503-d9af5b0c211b"),
