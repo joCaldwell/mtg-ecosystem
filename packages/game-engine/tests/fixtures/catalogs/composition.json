@@ -13,6 +13,5 @@
     "../cards/236f318e-9bd1-4eb0-8b19-af015b3a74ea.json",
     "../cards/f3e8dc56-2810-474e-a6a7-9c3555f94ae9.json"
   ],
-  "expected_ir": "../expected-composition-ir.json",
   "output_order": "canonical"
 }

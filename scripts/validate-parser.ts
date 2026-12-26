@@ -92,8 +92,19 @@ export function evaluateCorpus(cards: ScryfallCard[], options: { parser?: typeof
   };
 }
 
+export const PARSER_SOURCE_FILES = [
+  "packages/oracle-parser/package.json",
+  "scripts/validate-parser.ts",
+  "scripts/archive-parser.ts",
+  "scripts/ingest-scryfall.ts",
+  "scripts/lib/scryfall.ts",
+  "scripts/lib/paper-evidence.ts",
+  "scripts/lib/inputs.ts",
+  "scripts/build-paper-evidence.ts",
+] as const;
+
 export function sourceDigest(extraFiles: readonly string[] = []): string {
-  const files = ["packages/oracle-parser/package.json", "scripts/validate-parser.ts", "scripts/archive-parser.ts", "scripts/ingest-scryfall.ts", "scripts/lib/scryfall.ts", "scripts/lib/paper-evidence.ts", "scripts/lib/inputs.ts", "scripts/build-paper-evidence.ts"];
+  const files: string[] = [...PARSER_SOURCE_FILES];
   function walk(directory: string) {
     for (const entry of fs.readdirSync(path.join(ROOT, directory), { withFileTypes: true }).sort((a,b) => a.name.localeCompare(b.name))) {
       const name = `${directory}/${entry.name}`;

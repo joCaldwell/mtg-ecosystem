@@ -3,9 +3,12 @@
 //! Binaries that link `mtg-compiler` (`mtg-server`, `mtg-sim`, `mtg-env`,
 //! `mtg-witness`) install an in-memory provider via [`install_catalog_provider`].
 //! Test crates that stay decoupled from `mtg-compiler` (`mtg-core-tests`) fall
-//! back to `generated/catalogs/<name>.json`, building all five catalogs on
-//! demand with `mtg-catalog build --all` whenever missing or older than the
-//! compiler/contract/fixture sources.
+//! back to `generated/catalogs/<name>.json`, keyed by the SHA-256 content stamp
+//! of all compiler, contract, AST-generator and fixture inputs and built via a
+//! verified `mtg-catalog` binary inside the engine build slots.
+#[path = "../../catalog_stamp.rs"]
+mod catalog_stamp;
+
 use mtg_contracts::{Catalog, canonical};
 use std::{
     collections::BTreeMap,
@@ -13,7 +16,6 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{Mutex, OnceLock},
-    time::UNIX_EPOCH,
 };
 
 pub type CatalogProvider = fn(&str) -> Result<Catalog, String>;
@@ -38,59 +40,39 @@ fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../..")
 }
 
-fn dir_stamp(root: &Path, dirs: &[&str]) -> (String, u128) {
-    let mut entries = Vec::new();
-    let mut max_mtime = 0u128;
-    fn walk(base: &Path, dir: &Path, out: &mut Vec<(String, u64, u128)>, max_mtime: &mut u128) {
-        let Ok(read) = fs::read_dir(dir) else {
-            return;
-        };
-        for entry in read.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(base, &path, out, max_mtime);
-            } else if let Ok(meta) = entry.metadata() {
-                let mtime = meta
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                    .map_or(0, |d| d.as_nanos());
-                if mtime > *max_mtime {
-                    *max_mtime = mtime;
-                }
-                let rel = path
-                    .strip_prefix(base)
-                    .unwrap_or(&path)
-                    .to_string_lossy()
-                    .into_owned();
-                out.push((rel, meta.len(), mtime));
-            }
-        }
+fn binary_matches_stamp(bin: &Path, expected: &str) -> bool {
+    if !bin.is_file() {
+        return false;
     }
-    for rel in dirs {
-        walk(root, &root.join(rel), &mut entries, &mut max_mtime);
+    Command::new(bin)
+        .arg("input-stamp")
+        .output()
+        .ok()
+        .is_some_and(|out| {
+            out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == expected
+        })
+}
+
+fn find_verified_binary(root: &Path, stamp: &str) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent().and_then(Path::parent)
+    {
+        candidates.push(dir.join("mtg-catalog"));
     }
-    entries.sort();
-    let mut text = String::new();
-    for (rel, len, mtime) in entries {
-        use std::fmt::Write;
-        let _ = writeln!(text, "{rel}\t{len}\t{mtime}");
+    if let Some(target) = std::env::var_os("CARGO_TARGET_DIR") {
+        candidates.push(PathBuf::from(target).join("debug/mtg-catalog"));
     }
-    (mtg_contracts::sha256(text.as_bytes()), max_mtime)
+    candidates.push(root.join("target/engine/debug/mtg-catalog"));
+    candidates
+        .into_iter()
+        .find(|bin| binary_matches_stamp(bin, stamp))
 }
 
 fn ensure_generated_catalogs(root: &Path) -> PathBuf {
     let out_dir = root.join("generated/catalogs");
     fs::create_dir_all(&out_dir).expect("create generated/catalogs");
-    let (stamp, max_src_mtime) = dir_stamp(
-        root,
-        &[
-            "packages/game-engine/crates/compiler/src",
-            "packages/game-engine/crates/contracts/src",
-            "packages/game-engine/tests/fixtures/catalogs",
-            "packages/game-engine/tests/fixtures/cards",
-        ],
-    );
+    let (stamp, _) = catalog_stamp::compute(root);
     let stamp_file = out_dir.join(".stamp");
     let all_present = ["base", "action", "composition", "match", "witness"]
         .iter()
@@ -115,48 +97,43 @@ fn ensure_generated_catalogs(root: &Path) -> PathBuf {
         return out_dir;
     }
 
-    // Prefer an already-built `mtg-catalog` binary next to this test executable
-    // when it is newer than all compiler/contract/fixture inputs (~80ms).
-    let sibling_bin = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent()?.parent().map(|dir| dir.join("mtg-catalog")))
-        .filter(|bin| {
-            bin.is_file()
-                && fs::metadata(bin)
-                    .ok()
-                    .and_then(|m| m.modified().ok())
-                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                    .is_some_and(|d| d.as_nanos() >= max_src_mtime)
-        });
-
-    let status = if let Some(bin) = sibling_bin {
-        Command::new(&bin)
-            .current_dir(root)
-            .args(["build", "--all", "--out"])
-            .arg(&out_dir)
-            .output()
-            .unwrap_or_else(|e| panic!("failed to run {}: {e}", bin.display()))
-    } else {
-        let cargo = std::env::var_os("MTG_ENGINE_REAL_CARGO")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("cargo"));
-        Command::new(&cargo)
+    let bin = find_verified_binary(root, &stamp).unwrap_or_else(|| {
+        // Build through `scripts/engine-env.sh cargo` so the build stays inside
+        // the machine-wide build slots and RAM guard, never bypassing them.
+        let build = Command::new("sh")
             .current_dir(root)
             .args([
-                "run",
+                "scripts/engine-env.sh",
+                "cargo",
+                "build",
                 "--quiet",
                 "--locked",
                 "-p",
                 "mtg-catalog",
-                "--",
-                "build",
-                "--all",
-                "--out",
+                "--bin",
+                "mtg-catalog",
             ])
-            .arg(&out_dir)
             .output()
-            .unwrap_or_else(|e| panic!("failed to run cargo mtg-catalog build --all: {e}"))
-    };
+            .unwrap_or_else(|e| panic!("failed to build mtg-catalog: {e}"));
+        if !build.status.success() {
+            panic!(
+                "building mtg-catalog failed ({}):\n{}\n{}",
+                build.status,
+                String::from_utf8_lossy(&build.stdout),
+                String::from_utf8_lossy(&build.stderr)
+            );
+        }
+        find_verified_binary(root, &stamp).unwrap_or_else(|| {
+            panic!("built mtg-catalog binary did not report expected input stamp {stamp}")
+        })
+    });
+
+    let status = Command::new(&bin)
+        .current_dir(root)
+        .args(["build", "--all", "--out"])
+        .arg(&out_dir)
+        .output()
+        .unwrap_or_else(|e| panic!("failed to run {}: {e}", bin.display()));
     if !status.status.success() {
         panic!(
             "building generated fixture catalogs failed ({}):\n{}\n{}",

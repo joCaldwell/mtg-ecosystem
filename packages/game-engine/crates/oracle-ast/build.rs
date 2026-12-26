@@ -8,6 +8,7 @@ use std::{
 };
 
 const INPUTS: &[&str] = &[
+    "package-lock.json",
     "packages/oracle-parser/src/ast.ts",
     "packages/oracle-parser/src/lexer.ts",
     "packages/oracle-parser/src/printed/schema.ts",
@@ -16,6 +17,37 @@ const INPUTS: &[&str] = &[
     "scripts/generate-rust-step-visitor.ts",
     "scripts/generate-rust-field-inventory.ts",
 ];
+
+fn ensure_root_typescript(node: &Path, root: &Path) {
+    if root.join("node_modules/typescript/package.json").is_file() {
+        return;
+    }
+    let npm = node
+        .parent()
+        .map(|p| p.join("npm"))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("npm"));
+    let output = Command::new(&npm)
+        .current_dir(root)
+        .args([
+            "ci",
+            "--workspaces=false",
+            "--ignore-scripts",
+            "--offline",
+            "--no-audit",
+            "--no-fund",
+        ])
+        .output()
+        .unwrap_or_else(|e| panic!("failed to run {} ci: {e}", npm.display()));
+    if !output.status.success() {
+        panic!(
+            "root typescript is not installed and offline npm ci failed ({}). Run: sh scripts/engine-env.sh npm ci --workspaces=false --ignore-scripts\n{}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
 
 fn node_bin() -> PathBuf {
     if let Some(root) = env::var_os("MTG_ENGINE_TOOLCHAIN_ROOT") {
@@ -59,6 +91,7 @@ fn main() {
         println!("cargo:rerun-if-changed={}", root.join(rel).display());
     }
     let node = node_bin();
+    ensure_root_typescript(&node, &root);
     run(
         &node,
         &root,

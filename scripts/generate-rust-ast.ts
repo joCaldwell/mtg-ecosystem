@@ -16,33 +16,28 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type tsTypes from "typescript";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 function loadTypeScript(): typeof tsTypes {
   const req = createRequire(import.meta.url);
-  const candidates = [
-    path.join(ROOT, "node_modules/typescript"),
-    path.join(ROOT, "packages/game-server/sdk/node_modules/typescript"),
-    path.join(ROOT, "packages/game/node_modules/typescript"),
-    path.join(ROOT, "packages/oracle-parser/node_modules/typescript"),
-  ];
-  try {
-    const common = execFileSync("git", ["rev-parse", "--git-common-dir"], { cwd: ROOT, encoding: "utf8" }).trim();
-    candidates.splice(1, 0, path.resolve(ROOT, common, "..", "node_modules/typescript"));
-  } catch { /* fall through */ }
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return req(candidate) as typeof tsTypes;
-  }
-  try {
-    return req("typescript") as typeof tsTypes;
-  } catch (err) {
+  const lock = JSON.parse(fs.readFileSync(path.join(ROOT, "package-lock.json"), "utf8"));
+  const expected = lock.packages?.["node_modules/typescript"]?.version as string | undefined;
+  const local = path.join(ROOT, "node_modules/typescript");
+  const pkgPath = path.join(local, "package.json");
+  if (!expected || !fs.existsSync(pkgPath)) {
     throw new Error(
-      `typescript not found for oracle-ast codegen; run: sh scripts/engine-env.sh npm ci --workspaces=false --ignore-scripts (${err instanceof Error ? err.message : err})`,
+      "pinned root typescript is not installed; run: sh scripts/engine-env.sh npm ci --workspaces=false --ignore-scripts",
     );
   }
+  const actual = JSON.parse(fs.readFileSync(pkgPath, "utf8")).version as string | undefined;
+  if (actual !== expected) {
+    throw new Error(
+      `root typescript version mismatch: installed ${actual ?? "unknown"}, package-lock.json pins ${expected}; run: sh scripts/engine-env.sh npm ci --workspaces=false --ignore-scripts`,
+    );
+  }
+  return req(local) as typeof tsTypes;
 }
 const ts = loadTypeScript();
 const SOURCES = ["packages/oracle-parser/src/ast.ts"];

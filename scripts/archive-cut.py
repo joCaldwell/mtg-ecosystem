@@ -99,9 +99,22 @@ def replace_lock_entry(lock, old_name, name, entry, captured_date):
 def refresh(args):
     """Build a fresh archive from locked sources, publish to the input store, and update inputs.lock.json."""
     old_name = inputs.current_archive_name()
+    pins = inputs.locked_inputs()
+    oracle_sha = pins[inputs.locked_by_prefix('oracle-source-', '.json')].sha256
+    paper_sha = pins[inputs.locked_by_prefix('paper-printing-evidence-', '.json')].sha256
+    rules_sha = pins[inputs.locked_by_prefix('ComprehensiveRules-', '.txt')].sha256
+    parser_sha, generator_sha = inputs.parser_identity()
+    try:
+        locked = inputs.current_archive()
+        if inputs.header_matches(locked, parser_sha, generator_sha, oracle_sha, paper_sha, rules_sha):
+            return {'status': 'current', 'archive': old_name, 'sha256': pins[old_name].sha256}
+    except ValueError:
+        pass
     head_short = git('rev-parse', '--short=10', 'HEAD')
     name = archive_name(args.name or f'batch-{head_short}')
-    with tempfile.TemporaryDirectory(prefix='.refresh-', dir=ROOT / 'generated') as scratch:
+    gen_dir = ROOT / 'generated'
+    gen_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.refresh-', dir=gen_dir) as scratch:
         output = Path(scratch) / name
         report = run_writer(output)
         entry = report['registryEntry']
@@ -110,7 +123,7 @@ def refresh(args):
     lock = json.loads(LOCK.read_bytes())
     captured = date.today().isoformat()
     pretty(LOCK, replace_lock_entry(lock, old_name, name, entry, captured))
-    return {'archive': name, 'sha256': entry['file_sha256'],
+    return {'status': 'refreshed', 'archive': name, 'sha256': entry['file_sha256'],
             'header_sha256': entry['manifest_sha256'], 'bytes': entry['r6']['file_bytes'],
             'replaced': old_name}
 

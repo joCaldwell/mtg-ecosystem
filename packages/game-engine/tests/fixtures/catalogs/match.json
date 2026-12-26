@@ -27,6 +27,5 @@
     "../cards/cfb756dd-6fe1-430a-8f04-8b10cac62a86.json",
     "../cards/dd3d4d96-1e88-49e1-8276-7f62c22ad91a.json"
   ],
-  "expected_ir": "../expected-match-ir.json",
   "output_order": "canonical"
 }

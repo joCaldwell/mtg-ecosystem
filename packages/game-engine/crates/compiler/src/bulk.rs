@@ -262,7 +262,14 @@ fn intake(
         threads,
     )?;
     evidence.finish()?;
-    archive.file_sha256 = hash.finalize_hex();
+    let actual_sha = hash.finalize_hex();
+    if !archive.file_sha256.is_empty() && archive.file_sha256 != actual_sha {
+        return Err(format!(
+            "archive SHA-256 mismatch: expected {}, got {actual_sha}",
+            archive.file_sha256
+        ));
+    }
+    archive.file_sha256 = actual_sha;
     definitions.sort_unstable_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     rows.sort_unstable_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     outcomes.sort_unstable_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
@@ -300,6 +307,18 @@ pub(crate) fn read_archive(archive: &Path) -> Result<Intake, IntakeError> {
     read_line(&mut reader, &mut header, ARCHIVE_MAX_LINE_BYTES).map_err(reader_error)?;
     let mut identity = crate::ingest::current_manifest(line_text(&header).map_err(reader_error)?)
         .map_err(reader_error)?;
+    // When reading from the content-addressed store (`.../sha256/<64-hex>`),
+    // verify the file's full SHA-256 matches its store address.
+    if archive
+        .parent()
+        .and_then(|p| p.file_name())
+        .is_some_and(|n| n == "sha256")
+        && let Some(name) = archive.file_name().and_then(|n| n.to_str())
+        && name.len() == 64
+        && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        identity.file_sha256 = name.to_owned();
+    }
     let (catalog, index, names, counts, _) =
         intake(reader, &header, &mut identity, threads).map_err(reader_error)?;
     catalog.validate().map_err(IntakeError::Compiler)?;

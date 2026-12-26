@@ -17,8 +17,8 @@ pub const USAGE: &str = "usage: mtg-catalog COMMAND
   build-ir ARCHIVE --out NEW_DIR                     (requires build-id feature or mtg-sim catalog)
   stages [PARENT]
   stages --remove STAGE
-  build MANIFEST [--write]
   build --all --out DIR
+  input-stamp
   try [--archive ARCHIVE] [--names-file FILE] [--oracle-ids FILE] [--blockers] [--all-legalities] [--limit N | --all] [NAME_OR_ID...]
   inspect [--archive ARCHIVE] [--catalog | --compact] NAME_OR_ID... | inspect --schema";
 
@@ -124,19 +124,6 @@ fn json_command(
                 }
                 serde_json::json!({"out": out_dir, "catalogs": written})
             }
-            [path] | [path, _] => {
-                let write = args.get(2).is_some_and(|f| f == "--write");
-                if args.len() == 3 && !write {
-                    return Err(USAGE.into());
-                }
-                match mtg_compiler::generate_catalog(Path::new(path), write) {
-                    Ok(report) => report,
-                    Err(error) => {
-                        eprintln!("{}", canonical(&error)?);
-                        std::process::exit(1);
-                    }
-                }
-            }
             _ => return Err(USAGE.into()),
         },
         _ => return Err(USAGE.into()),
@@ -148,6 +135,10 @@ pub fn run(build_id: Option<&str>, args: &[String]) -> Result<(), Box<dyn std::e
     match args.first().map(String::as_str) {
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
+            Ok(())
+        }
+        Some("input-stamp") if args.len() == 1 => {
+            println!("{}", env!("MTG_CATALOG_INPUT_STAMP"));
             Ok(())
         }
         Some("try") => query::cmd_try(&args[1..]),

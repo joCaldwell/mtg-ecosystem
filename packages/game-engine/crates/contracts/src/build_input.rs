@@ -19,6 +19,7 @@ pub fn engine_build_input(path: &str) -> bool {
         "Cargo.toml"
             | "Cargo.lock"
             | "rust-toolchain.toml"
+            | "package-lock.json"
             | "packages/oracle-parser/src/ast.ts"
             | "packages/oracle-parser/src/lexer.ts"
             | "packages/oracle-parser/src/printed/schema.ts"

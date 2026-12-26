@@ -42,6 +42,7 @@ pub fn emit(root: &Path) {
         root.join("Cargo.toml"),
         root.join("Cargo.lock"),
         root.join("rust-toolchain.toml"),
+        root.join("package-lock.json"),
         root.join("packages/oracle-parser/src/ast.ts"),
         root.join("packages/oracle-parser/src/lexer.ts"),
         root.join("packages/oracle-parser/src/printed/schema.ts"),

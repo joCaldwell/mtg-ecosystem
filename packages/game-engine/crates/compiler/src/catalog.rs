@@ -4,7 +4,6 @@ use mtg_contracts::*;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
-    fs,
     path::{Component, Path, PathBuf},
     sync::LazyLock,
 };
@@ -57,7 +56,6 @@ pub struct CatalogManifest {
     pub schema_version: u32,
     pub output_order: OutputOrder,
     pub records: Vec<String>,
-    pub expected_ir: String,
 }
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -65,17 +63,6 @@ pub enum OutputOrder {
     Sorted,
     Struct,
     Canonical,
-}
-fn expected_json(manifest: &CatalogManifest, catalog: &Catalog) -> Result<String, String> {
-    let json = match manifest.output_order {
-        OutputOrder::Sorted => {
-            serde_json::to_string_pretty(&serde_json::to_value(catalog).map_err(|e| e.to_string())?)
-        }
-        OutputOrder::Struct => serde_json::to_string_pretty(catalog),
-        OutputOrder::Canonical => return Ok(format!("{}\n", canonical(catalog)?)),
-    }
-    .map_err(|e| e.to_string())?;
-    Ok(format!("{json}\n"))
 }
 fn relative(base: &Path, name: &str) -> PathBuf {
     let mut out = PathBuf::new();
@@ -90,8 +77,9 @@ fn relative(base: &Path, name: &str) -> PathBuf {
     }
     out
 }
+#[cfg(test)]
 fn read_file(path: &Path) -> Result<String, String> {
-    fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+    std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 fn embedded_file(path: &Path) -> Result<String, String> {
     fixtures::FILES
@@ -257,28 +245,6 @@ pub fn embedded_catalog(name: &str) -> Result<Catalog, CatalogError> {
     build_with(&manifest, embedded_file).map(|(_, catalog)| catalog)
 }
 
-/// Build (and optionally write) a catalog manifest's compiled IR.
-pub fn generate_catalog(path: &Path, write: bool) -> Result<serde_json::Value, CatalogError> {
-    let (manifest, catalog) = build_with(path, read_file)?;
-    let base = path.parent().ok_or("manifest has no parent")?;
-    let expected = relative(base, &manifest.expected_ir);
-    let hash = digest(&catalog)?;
-    let bytes = expected_json(&manifest, &catalog)?;
-    if write {
-        fs::write(&expected, &bytes).map_err(|e| e.to_string())?;
-    } else if read_file(&expected)? != bytes {
-        return Err(format!(
-            "generated catalog differs: {} ({} definitions, SHA-256 {hash}); use --write",
-            path.display(),
-            catalog.definitions.len()
-        )
-        .into());
-    }
-    Ok(
-        serde_json::json!({"manifest":path,"definitions":catalog.definitions.len(),"schema_version":catalog.schema_version,"sha256":hash,"expected_ir":expected,"written":write}),
-    )
-}
-
 #[cfg(test)]
 mod guard_tests {
     use super::*;
@@ -286,7 +252,7 @@ mod guard_tests {
     #[test]
     fn manifests_lower_and_reject_malformed_inputs() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/catalogs");
-        let mut manifests: Vec<_> = fs::read_dir(&dir)
+        let mut manifests: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().path())
             .filter(|p| p.extension().is_some_and(|e| e == "json"))
@@ -303,8 +269,7 @@ mod guard_tests {
         }
 
         let manifest = serde_json::json!({"schema_version":CURRENT_IR_VERSION,"output_order":"canonical",
-            "records":["../cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json","../cards/6eb7a870-b626-4326-9e4c-45193f8ce138.json"],
-            "expected_ir":"unused.json"}).to_string();
+            "records":["../cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json","../cards/6eb7a870-b626-4326-9e4c-45193f8ce138.json"]}).to_string();
         for ch in ["none", "duplicate", "missing", "record", "version"] {
             let res = build_with(Path::new("catalogs/compose.json"), |p| {
                 let raw = if p == Path::new("catalogs/compose.json") {

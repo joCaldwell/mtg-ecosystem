@@ -112,18 +112,21 @@ def current_archive():
     return input_path(current_archive_name())
 
 
-def parser_source_sha256():
-    """Exact source digest matching scripts/archive-r7.ts's fingerprint()."""
+def parser_identity():
+    """Return (parser_source_sha256, printed_generator_sha256) matching scripts/archive-r7.ts."""
     done = subprocess.run(
         ['sh', 'scripts/engine-env.sh', 'node', '-e',
          'import { sourceDigest } from "./scripts/validate-parser.ts"; '
-         'console.log(sourceDigest(["scripts/archive-r7.ts"]));'],
+         'import { printedIdentity } from "./scripts/generate-rust-ast.ts"; '
+         'console.log(JSON.stringify({parser: sourceDigest(["scripts/archive-r7.ts"]), '
+         'generator: printedIdentity().generatorSha256}));'],
         cwd=ROOT, capture_output=True, text=True, check=True,
     )
-    return done.stdout.strip()
+    data = json.loads(done.stdout)
+    return data['parser'], data['generator']
 
 
-def header_matches(archive_path, parser_sha, oracle_sha, paper_sha, rules_sha):
+def header_matches(archive_path, parser_sha, generator_sha, oracle_sha, paper_sha, rules_sha):
     try:
         with archive_path.open('rb') as handle:
             line = handle.readline(1024 * 1024 + 1)
@@ -134,6 +137,7 @@ def header_matches(archive_path, parser_sha, oracle_sha, paper_sha, rules_sha):
             header.get('schemaVersion') == 5
             and header.get('cut') == 'r7'
             and header.get('parser', {}).get('sourceSha256') == parser_sha
+            and header.get('printed', {}).get('generatorSha256') == generator_sha
             and header.get('corpus', {}).get('sha256') == oracle_sha
             and header.get('paperEvidence', {}).get('sha256') == paper_sha
             and header.get('rules', {}).get('sha256') == rules_sha
@@ -143,13 +147,13 @@ def header_matches(archive_path, parser_sha, oracle_sha, paper_sha, rules_sha):
 
 
 def ensure_archive():
-    """Return an archive built with this checkout's parser and locked sources.
+    """Return an archive built with this checkout's parser, generator and locked sources.
 
-    Returns the locked batch archive from inputs.lock.json when its parser and
-    source hashes match (0 ms). Otherwise builds and caches a fresh standalone
-    archive from the locked Scryfall, paper-evidence and rules inputs so a
-    release between a parser merge and the next batch cut never ships stale or
-    missing cards.
+    Returns the locked batch archive from inputs.lock.json when its parser,
+    printed-generator and source hashes match. Otherwise builds and caches a
+    fresh standalone archive from the locked Scryfall, paper-evidence and rules
+    inputs so a release between a parser merge and the next batch cut never
+    ships stale or missing cards.
     """
     pins = locked_inputs()
     oracle_name = locked_by_prefix('oracle-source-', '.json')
@@ -158,27 +162,27 @@ def ensure_archive():
     oracle_sha = pins[oracle_name].sha256
     paper_sha = pins[paper_name].sha256
     rules_sha = pins[rules_name].sha256
-    parser_sha = parser_source_sha256()
+    parser_sha, generator_sha = parser_identity()
 
     try:
         locked = current_archive()
-        if header_matches(locked, parser_sha, oracle_sha, paper_sha, rules_sha):
+        if header_matches(locked, parser_sha, generator_sha, oracle_sha, paper_sha, rules_sha):
             return locked
     except ValueError:
         pass
 
     cache_key = hashlib.sha256(
-        f'{parser_sha}\0{oracle_sha}\0{paper_sha}\0{rules_sha}'.encode()
+        f'{parser_sha}\0{generator_sha}\0{oracle_sha}\0{paper_sha}\0{rules_sha}'.encode()
     ).hexdigest()
     cache = archive_cache_dir()
     cache.mkdir(parents=True, exist_ok=True)
     cached = cache / f'oracle-ast-{cache_key[:16]}.jsonl'
-    if cached.is_file() and header_matches(cached, parser_sha, oracle_sha, paper_sha, rules_sha):
+    if cached.is_file() and header_matches(cached, parser_sha, generator_sha, oracle_sha, paper_sha, rules_sha):
         return cached
 
     with (cache / f'.{cache_key[:16]}.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if cached.is_file() and header_matches(cached, parser_sha, oracle_sha, paper_sha, rules_sha):
+        if cached.is_file() and header_matches(cached, parser_sha, generator_sha, oracle_sha, paper_sha, rules_sha):
             return cached
         with tempfile.TemporaryDirectory(dir=cache, prefix='.build-') as tmp:
             built = Path(tmp) / 'oracle-ast.jsonl'

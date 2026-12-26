@@ -7,6 +7,5 @@
     "../cards/b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6.json",
     "../cards/cfb756dd-6fe1-430a-8f04-8b10cac62a86.json"
   ],
-  "expected_ir": "../expected-ir.json",
   "output_order": "canonical"
 }
