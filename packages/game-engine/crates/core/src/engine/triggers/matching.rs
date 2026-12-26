@@ -152,7 +152,9 @@ pub(in crate::engine) fn most_alike<'c>(
 }
 
 /// CR 205.2a: an object's card types.
-fn card_types(c: &Characteristics) -> impl Iterator<Item = mtg_contracts::CardKind> {
+pub(in crate::engine) fn card_types(
+    c: &Characteristics,
+) -> impl Iterator<Item = mtg_contracts::CardKind> {
     std::iter::once(c.kind).chain(c.additional_types.iter().copied())
 }
 

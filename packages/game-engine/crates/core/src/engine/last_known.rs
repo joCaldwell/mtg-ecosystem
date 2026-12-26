@@ -92,12 +92,21 @@ pub(super) fn reads_phased(rules: &RulesTables, object: ObjectId) -> bool {
     is_host(rules, object) || payments(rules).any(|id| id == object)
 }
 
-/// Whether pooled trigger mana, a payment, a declaration, a named
+/// CR 608.2b: whether `object` is one of several targets chosen together,
+/// which may be compared with each other once it has left.
+pub(super) fn is_joint_target(rules: &RulesTables, object: ObjectId) -> bool {
+    let groups = rules.stack.iter().flat_map(|entry| entry.targets.groups());
+    (groups.filter(|group| group.len() > 1).flatten())
+        .any(|pick| pick.target.object() == Some(object))
+}
+
+/// Whether pooled trigger mana, a payment, a joint target, a declaration, a named
 /// step of an unfinished resolution, a created trigger or something from a
 /// permanent attached to it still names `object`.
 pub(super) fn is_named(rules: &RulesTables, object: ObjectId) -> bool {
     triggers::pools_mana_from(rules, object)
         || reads_phased(rules, object)
+        || is_joint_target(rules, object)
         || declared_attackers(rules).any(|attacker| attacker == object)
         || (rules.frames.iter().chain([&rules.frame]))
             .any(|frame| matches!(frame, Frame::Resolve { frame } if frame.keeps(object)))

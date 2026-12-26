@@ -280,7 +280,14 @@ fn retain_source_facts(txn: &mut RulesTxn, fact: &ObjectBefore, departs: bool) {
     let retain = if departs {
         last_known::is_named(rules, object)
     } else {
-        fact.zone == Zone::Battlefield && last_known::reads_phased(rules, object)
+        match fact.zone {
+            Zone::Battlefield => {
+                last_known::reads_phased(rules, object)
+                    || last_known::is_joint_target(rules, object)
+            }
+            Zone::Graveyard { .. } => last_known::is_joint_target(rules, object),
+            _ => false,
+        }
     };
     if retain {
         last_known::remember(rules, fact.clone());

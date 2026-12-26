@@ -3,6 +3,7 @@
 //! CR 109.5, 115.1d, 115.3, 400.7, 601.2b-c, 603.3d, 608.2b, 903.9b.
 use mtg_witness::{record, run_cases};
 
+mod compared;
 mod declared;
 mod descriptions;
 mod graveyard;

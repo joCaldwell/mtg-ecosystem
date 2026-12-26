@@ -36,7 +36,7 @@ pub use events::{AttackDestination, DeclaredAttacker, GroupMember, TriggerEventW
 use history_query::HistoryFact;
 pub use matching::CreatureTypeSet;
 pub(in crate::engine) use matching::{
-    Frozen, SharedValues, all_hold, cast_facts_hold, cast_spell_holds, cast_zone_holds,
+    Frozen, SharedValues, all_hold, card_types, cast_facts_hold, cast_spell_holds, cast_zone_holds,
     frozen_role, holds, most, most_alike, names, step_begins, step_pattern_holds,
 };
 use matching::{

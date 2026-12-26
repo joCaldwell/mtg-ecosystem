@@ -592,7 +592,8 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_actions_state()?;
 
     // CR 608.2h, 702.26b: a retained row is an earlier incarnation's or a
-    // phased-out permanent's, last seen on the battlefield.
+    // phased-out permanent's, last seen on the battlefield, or a targeted
+    // card's that left a graveyard.
     let ledger = &s.rules.departed_facts;
     if !ledger
         .windows(2)
@@ -602,7 +603,7 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     }
     for fact in ledger {
         let object = fact.object;
-        if fact.zone != Zone::Battlefield
+        if !matches!(fact.zone, Zone::Battlefield | Zone::Graveyard { .. })
             || s.rules
                 .objects
                 .get(&object.card)

@@ -598,8 +598,10 @@ impl RulesTxn {
         Ok(legality)
     }
 
-    /// CR 608.2b: no pick of a group is legal once its legal ones don't
-    /// satisfy the group's own condition.
+    /// CR 608.2b, 608.2h: no pick of a group is legal once the group doesn't
+    /// satisfy its own condition. A comparison still reads what a pick that is
+    /// no longer legal is or last was; a total counts the legal ones. Objects
+    /// of a targeted player are judged one by one.
     fn legal_together(
         &self,
         by: &Targeting<'_>,
@@ -607,8 +609,14 @@ impl RulesTxn {
         entry: &StackInstance,
         legal: Vec<bool>,
     ) -> Result<Vec<bool>, String> {
+        let all = match &spec.together {
+            None => return Ok(legal),
+            Some(Together::Same { with: Some(_), .. }) => return Ok(legal),
+            Some(Together::Same { .. } | Together::Different { .. }) => true,
+            Some(_) => false,
+        };
         let picks = (entry.targets.group(spec.slot).iter().zip(&legal))
-            .filter(|(_, legal)| **legal)
+            .filter(|(_, legal)| all || **legal)
             .map(|(pick, _)| pick.target.candidate())
             .collect::<Vec<_>>();
         Ok(if self.holds_together(by, spec, picks)? {
@@ -711,14 +719,7 @@ fn together_rule(
     };
     let stat = |object: &Object, stat| txn.total_stat([object.id], stat);
     let (by, same) = match together {
-        Together::Each { .. }
-        | Together::Same {
-            by: Compared::LandType,
-            ..
-        }
-        | Together::Different {
-            by: Compared::LandType,
-        } => return Err("targets that a search compares".into()),
+        Together::Each { .. } => return Err("targets that a search compares".into()),
         Together::Same { by, .. } => (by, true),
         Together::Different { by } => (by, false),
         Together::TotalAtLeast { .. } => return Err("targets with a least total".into()),
@@ -747,36 +748,97 @@ fn together_rule(
             }));
         }
     };
-    let mut seen: Vec<String> = vec![];
-    let keys = (0..candidates.len())
-        .map(|index| {
-            let key = match object(index) {
-                None => match candidates[index] {
-                    Candidate::Player { player } => player.0.to_string(),
-                    _ => format!("none {index}"),
-                },
-                Some(object) => match by {
-                    Compared::Owner => {
-                        let card = txn.state.rules.cards.get(&object.id.card);
-                        card.ok_or("target without its card")?.owner.0.to_string()
-                    }
-                    Compared::Controller => object.controller.0.to_string(),
-                    Compared::LandType => return Err("targets compared by land type".into()),
-                    Compared::Name => txn.object_names(object)?.join(" // "),
-                    Compared::Power => stat(object, mtg_contracts::kir::Stat::Power)?.to_string(),
-                    Compared::ManaValue => {
-                        stat(object, mtg_contracts::kir::Stat::ManaValue)?.to_string()
-                    }
-                },
-            };
-            let known = seen.iter().position(|seen| *seen == key);
-            Ok(known.unwrap_or_else(|| {
-                seen.push(key);
-                seen.len() - 1
-            }) as u32)
+    let mut read = vec![];
+    for (index, candidate) in (0..).zip(candidates) {
+        read.push(match candidate {
+            Candidate::Player { player } => Keys::of([player.0.to_string()]),
+            Candidate::Object { object } if members.contains(&index) => {
+                let mut keys = compared_keys(txn, *object, *by)?;
+                // CR 201.2b: things without a name don't have different ones.
+                if !same && *by == Compared::Name && keys.named.is_empty() {
+                    keys.named.push(String::new());
+                }
+                keys
+            }
+            _ => Keys::default(),
+        });
+    }
+    let named: BTreeSet<_> = read.iter().flat_map(|keys| &keys.named).collect();
+    let keys = (read.iter())
+        .map(|keys| {
+            let of = |key| keys.every || keys.named.contains(key);
+            let own = (0..).zip(&named).filter(|(_, key)| of(key));
+            // Two of every creature type share one that nothing else names.
+            let any = keys.every.then_some(named.len() as u32);
+            own.map(|(at, _)| at).chain(any).collect()
         })
-        .collect::<Result<_, String>>()?;
+        .collect();
     Ok(Some(JointRule::Keys { slots, keys, same }))
+}
+
+/// What an object is compared by: the values it has, or every creature type
+/// (CR 702.73a).
+#[derive(Default)]
+struct Keys {
+    named: Vec<String>,
+    every: bool,
+}
+
+impl Keys {
+    fn of(named: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            named: named.into_iter().collect(),
+            every: false,
+        }
+    }
+}
+
+/// CR 201.2a, 205.2a, 608.2h: what `object` has of the quality `by`, as it is
+/// or as it last was; nothing if no one kept that.
+fn compared_keys(txn: &RulesTxn, object: ObjectId, by: Compared) -> Result<Keys, String> {
+    if by == Compared::Owner {
+        let owner = txn.card_owner(object.card);
+        return Ok(Keys::of(owner.map(|owner| owner.0.to_string())));
+    }
+    let live = (txn.current(object).ok()).filter(|object| object.phased_out.is_none());
+    let left = match live {
+        Some(_) => None,
+        None => last_known::departed(txn, object),
+    };
+    let (controller, facts) = match (live, left) {
+        (Some(live), _) => (live.controller, txn.characteristics(object)?),
+        (_, Some(left)) => (left.controller, left.characteristics.clone()),
+        _ => return Ok(Keys::default()),
+    };
+    let kinds = || triggers::card_types(&facts);
+    let number = |value: Option<Quantity>| Keys::of([value.unwrap_or_default().to_string()]);
+    Ok(match by {
+        Compared::Owner | Compared::Controller => Keys::of([controller.0.to_string()]),
+        Compared::Name => {
+            let names = match (live, left) {
+                (Some(live), _) => txn.object_names(live)?,
+                (_, Some(left)) => txn.fact_names(left)?,
+                _ => vec![],
+            };
+            Keys::of(names.into_iter().map(str::to_owned))
+        }
+        Compared::CardType => Keys::of(kinds().map(|kind| format!("{kind:?}"))),
+        Compared::PermanentType => {
+            let permanent = kinds().filter(|kind| kind.is_permanent_type());
+            Keys::of(permanent.map(|kind| format!("{kind:?}")))
+        }
+        Compared::CreatureType => {
+            let mut types = triggers::CreatureTypeSet::default();
+            types.add(&facts);
+            Keys {
+                named: types.types,
+                every: types.every,
+            }
+        }
+        Compared::LandType => return Err("targets compared by land type".into()),
+        Compared::Power => number(facts.power.clone()),
+        Compared::ManaValue => number(Some(facts.printed_mana_value())),
+    })
 }
 
 /// CR 115.3: whether picks of these two groups must differ. The picks of one
@@ -793,54 +855,34 @@ fn has_required_targets(
     by: &Targeting<'_>,
 ) -> Result<bool, String> {
     let mut required = vec![];
-    for (slot, spec) in (0..).zip(&program.targets) {
+    for spec in &program.targets {
         let least = least_targets(txn, by.entry, spec)?;
         if least != 0 {
-            required.push((slot, spec, least));
+            required.push((spec, least));
         }
     }
-    let linked = |slot: u32| {
-        (required.iter()).any(|&(other, ..)| other != slot && must_differ(program, slot, other))
+    let related = |one: &TargetSpec, other: &TargetSpec| {
+        one.slot != other.slot && must_differ(program, one.slot, other.slot)
+            || one.related_player() == Some(other.slot)
     };
-    // The linked groups' choices, one row for each required pick.
-    let mut rows = vec![];
-    for &(slot, spec, least) in &required {
-        if linked(slot) {
-            let legal = std::rc::Rc::new(txn.legal_targets(by, spec, None)?);
-            rows.extend((0..least).map(|_| (slot, legal.clone())));
-            continue;
-        }
-        if let Some(slot) = spec.related_player() {
-            let legal = txn.legal_targets(by, spec, None)?;
-            let players = txn.legal_targets(by, &program.targets[slot as usize], None)?;
-            let mut possible = false;
-            for player in players {
-                let mut matches = 0;
-                for object in &legal {
-                    if txn.holds_together(by, spec, vec![player.clone(), object.clone()])? {
-                        matches += 1;
-                    }
-                    if matches >= least {
-                        possible = true;
-                        break;
-                    }
-                }
-                if possible {
-                    break;
-                }
-            }
-            if !possible {
-                return Ok(false);
-            }
-            continue;
-        }
-        if spec.together.is_some() && least > 1 {
-            let legal = txn.legal_targets(by, spec, None)?;
-            let all = (0..legal.len() as u32).collect::<Vec<_>>();
-            let rule = txn.together_rule(by, spec, vec![0], &legal, &all)?;
-            if !rule.is_none_or(|rule| rule.shared_by(&all) >= least as usize) {
-                return Ok(false);
-            }
+    let mut candidates = vec![];
+    let mut slots: Vec<Slot> = vec![];
+    for &(spec, least) in &required {
+        // A group no other pick limits only needs enough candidates.
+        let joint = spec.together.is_some() && least > 1
+            || (required.iter()).any(|(other, _)| related(spec, other) || related(other, spec));
+        if joint {
+            let allowed = (txn.legal_targets(by, spec, None)?.into_iter())
+                .map(|target| candidate_index(&mut candidates, target))
+                .collect();
+            slots.push(Slot {
+                role: SlotRole::Target { spec: spec.slot },
+                subject: None,
+                min: least,
+                max: least,
+                allowed,
+                repeat: false,
+            });
             continue;
         }
         let mut missing = least;
@@ -852,36 +894,58 @@ fn has_required_targets(
             return Ok(false);
         }
     }
-    Ok(assignable(program, &rows, &mut vec![]))
+    if slots.is_empty() {
+        return Ok(true);
+    }
+    let asked: Vec<Vec<u32>> = (program.targets.iter())
+        .map(|spec| {
+            let own =
+                |slot: &Slot| matches!(slot.role, SlotRole::Target { spec: of } if of == spec.slot);
+            (slots.iter().position(own).into_iter())
+                .map(|at| at as u32)
+                .collect()
+        })
+        .collect();
+    let rules = joint_rules(txn, by, &program.targets, &slots, &asked, &candidates)?;
+    let mut picks = vec![vec![]; slots.len()];
+    Ok(mtg_view::pick_feasible(&slots, &rules, &mut picks, 0))
 }
 
-/// CR 115.3, 601.2c: whether each row can be given one of its candidates so
-/// that the picks that must differ do.
-fn assignable<'a>(
-    program: &SpellProgram,
-    rows: &'a [(u32, std::rc::Rc<Vec<Candidate<Rules>>>)],
-    chosen: &mut Vec<(u32, usize, &'a Candidate<Rules>)>,
-) -> bool {
-    let Some((slot, legal)) = rows.get(chosen.len()) else {
-        return true;
-    };
-    // The picks of one group are interchangeable, so they are tried in order.
-    let from = (chosen.last())
-        .filter(|(group, ..)| group == slot)
-        .map_or(0, |(_, index, _)| index + 1);
-    for (index, candidate) in legal.iter().enumerate().skip(from) {
-        if (chosen.iter())
-            .any(|(other, _, prior)| must_differ(program, *slot, *other) && *prior == candidate)
-        {
-            continue;
+/// CR 115.3, 601.2c: what ties the picks of one announcement together.
+/// `asked` lists the `slots` that ask for each group.
+fn joint_rules(
+    txn: &RulesTxn,
+    by: &Targeting<'_>,
+    specs: &[TargetSpec],
+    slots: &[Slot],
+    asked: &[Vec<u32>],
+    candidates: &[Candidate<Rules>],
+) -> Result<Vec<JointRule>, String> {
+    let of = |group: u32| asked.get(group as usize).ok_or("unasked target group");
+    // CR 115.3: "other" refers to the already-announced group.
+    let mut rules = vec![];
+    for (spec, own) in specs.iter().zip(asked) {
+        for other in &spec.distinct_from {
+            for (&other, &own) in (of(*other)?.iter()).flat_map(|o| own.iter().map(move |s| (o, s)))
+            {
+                rules.push(JointRule::Distinct {
+                    slots: vec![other, own],
+                });
+            }
         }
-        chosen.push((*slot, index, candidate));
-        if assignable(program, rows, chosen) {
-            return true;
-        }
-        chosen.pop();
     }
-    false
+    for (spec, own) in specs.iter().zip(asked).filter(|(_, own)| !own.is_empty()) {
+        let members: Vec<u32> = (own.iter())
+            .flat_map(|slot| slots[*slot as usize].allowed.iter().copied())
+            .collect();
+        let mut together = own.clone();
+        // The player who owns or controls the objects is picked with them.
+        if let Some(player) = spec.related_player() {
+            together.extend(of(player)?);
+        }
+        rules.extend(txn.together_rule(by, spec, together, candidates, &members)?);
+    }
+    Ok(rules)
 }
 
 /// CR 601.2c, 107.3: the fewest targets `spec` may be given. A proposal may
@@ -990,29 +1054,7 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
         }
         asked.push(own);
     }
-    // CR 115.3: "other" refers to the already-announced group.
-    let mut rules = vec![];
-    for (spec, own) in program.targets.iter().zip(&asked) {
-        for other in &spec.distinct_from {
-            let other = asked.get(*other as usize).ok_or("unasked target group")?;
-            for (&other, &own) in other.iter().flat_map(|o| own.iter().map(move |s| (o, s))) {
-                rules.push(JointRule::Distinct {
-                    slots: vec![other, own],
-                });
-            }
-        }
-    }
-    for (spec, own) in program.targets.iter().zip(&asked) {
-        let members: Vec<u32> = (own.iter())
-            .flat_map(|slot| slots[*slot as usize].allowed.iter().copied())
-            .collect();
-        let mut together = own.clone();
-        // The player who owns or controls the objects is picked with them.
-        if let Some(player) = spec.related_player() {
-            together.extend(asked.get(player as usize).ok_or("unasked target group")?);
-        }
-        rules.extend(txn.together_rule(&by, spec, together, &candidates, &members)?);
-    }
+    let rules = joint_rules(txn, &by, &program.targets, &slots, &asked, &candidates)?;
     Ok(txn.decision(
         entry.controller,
         Reason::Targets {

@@ -118,13 +118,27 @@ pub(crate) fn together(
 ) -> Result<Option<Together>, Failure> {
     use ast::ComparedRanksAttribute as Attribute;
     use ast::{ComparedDiffersCharacteristic as Property, ComparedSharesCharacteristic as Shared};
+    let refused = || operand("target", "group_constraints");
+    let shared = |shared: &ast::ComparedShares| match shared.characteristic {
+        _ if shared.among.is_some() => Err(refused()),
+        Shared::Controller => Ok(Compared::Controller),
+        Shared::Name => Ok(Compared::Name),
+        Shared::CardType => Ok(Compared::CardType),
+        Shared::PermanentType => Ok(Compared::PermanentType),
+        Shared::CreatureType => Ok(Compared::CreatureType),
+        Shared::Color | Shared::LandType => Err(refused()),
+    };
     Ok(match constraints {
         None => None,
-        Some([ast::Compared::Shares(shared)]) if shared.characteristic == Shared::Controller => {
-            Some(Together::Same {
-                by: Compared::Controller,
-                with: None,
-            })
+        Some([ast::Compared::Shares(same)]) => Some(Together::Same {
+            by: shared(same)?,
+            with: None,
+        }),
+        // "That share no creature types".
+        Some([ast::Compared::Not(inner)])
+            if let ast::Compared::Shares(none) = inner.of.as_ref() =>
+        {
+            Some(Together::Different { by: shared(none)? })
         }
         Some([ast::Compared::Differs(different)]) => Some(Together::Different {
             by: match different.characteristic {
@@ -144,7 +158,7 @@ pub(crate) fn together(
                 amount: number(&sum.comparison.value)?,
             })
         }
-        Some(_) => return Err(operand("target", "group_constraints")),
+        Some(_) => return Err(refused()),
     })
 }
 

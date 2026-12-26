@@ -66,6 +66,12 @@ pub enum Compared {
     Owner,
     Controller,
     Name,
+    /// CR 205.2a: a card type.
+    CardType,
+    /// CR 110.4: a card type a permanent can have.
+    PermanentType,
+    /// CR 205.3m: a creature type.
+    CreatureType,
     /// CR 205.3i: any two share one.
     LandType,
     Power,

@@ -337,7 +337,7 @@ pub(super) fn bind(
             Some((at, player.target_slot()?))
         })
     {
-        if target.together.is_some() || !target.number.is_one() {
+        if target.together.is_some() {
             return Err(operand("target", "group_constraints"));
         }
         kind.is.0.remove(at);

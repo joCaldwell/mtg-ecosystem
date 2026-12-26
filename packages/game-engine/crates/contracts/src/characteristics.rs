@@ -346,6 +346,11 @@ impl CardKind {
         )
     }
 
+    /// CR 110.4: a card type a permanent can have.
+    pub fn is_permanent_type(self) -> bool {
+        !matches!(self, Self::Instant | Self::Sorcery | Self::Kindred)
+    }
+
     /// CR 205.2a: all admitted card types in declaration order. Battle
     /// remains outside the admitted set.
     pub const CARD_TYPES: [CardKind; 8] = [

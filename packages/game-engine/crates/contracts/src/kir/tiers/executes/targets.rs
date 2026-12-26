@@ -140,37 +140,24 @@ fn validate_number(target: &TargetSpec) -> Result<(), String> {
     Ok(())
 }
 
-/// CR 601.2c, 608.2b: a condition on the whole of a group of objects. A group
-/// that must be filled shares one quality and no pick with another group, so
-/// counting its candidates says whether it can be. A total is summed over every
-/// pick of the announcement, so its group is the only one.
+/// CR 601.2c, 608.2b: a condition on the whole of a group of objects. A total
+/// is summed over every pick of the announcement, so its group is the only one
+/// and may be left empty.
 fn validate_together(p: &SpellProgram, target: &TargetSpec) -> Result<(), String> {
     let Some(together) = &target.together else {
         return Ok(());
     };
     let battlefield = target.permanent().is_some();
     let graveyard = target.graveyard().is_some();
-    let countable = matches!(together, Together::Same { .. })
-        && target.number.fixed().is_some()
-        && target.distinct_from.is_empty()
-        && !(p.targets.iter()).any(|other| other.distinct_from.contains(&target.slot));
-    if !(target.number.is_optional() || countable)
-        || target.number.each.is_some()
-        || !(battlefield || graveyard)
-    {
-        return cell("target", "together:group");
-    }
+    let objects = target.number.each.is_none() && (battlefield || graveyard);
     let valid = match together {
+        _ if !objects => false,
         Together::Same {
             by,
             with: Some(player),
         } => {
             ((*by == Compared::Owner && graveyard)
-                || (*by == Compared::Controller
-                    && battlefield
-                    && target.number.is_one()
-                    && *player < target.slot
-                    && p.targets.len() == 2))
+                || (*by == Compared::Controller && battlefield && *player < target.slot))
                 && (p.targets.get(*player as usize)).is_some_and(|spec| {
                     spec.is_player() && spec.number.is_one() && spec.mode == target.mode
                 })
@@ -179,10 +166,17 @@ fn validate_together(p: &SpellProgram, target: &TargetSpec) -> Result<(), String
             Compared::Owner => graveyard,
             Compared::Controller => battlefield,
             Compared::LandType => false,
-            Compared::Name | Compared::Power | Compared::ManaValue => true,
+            Compared::Name
+            | Compared::CardType
+            | Compared::PermanentType
+            | Compared::CreatureType
+            | Compared::Power
+            | Compared::ManaValue => true,
         },
         Together::TotalAtMost { amount, .. } => {
-            p.targets.len() == 1 && (amount.as_fixed().is_some() || amount.is_announced_x())
+            p.targets.len() == 1
+                && target.number.is_optional()
+                && (amount.as_fixed().is_some() || amount.is_announced_x())
         }
         // Only a cost asks for a least total.
         Together::TotalAtLeast { .. } | Together::Each { .. } => false,
