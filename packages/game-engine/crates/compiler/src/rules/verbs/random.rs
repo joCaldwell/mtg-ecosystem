@@ -67,7 +67,7 @@ pub(super) fn die(
 pub(super) fn table(
     cx: &mut StepCx<'_>,
     s: &ast::Effect,
-    mut branch: impl FnMut(
+    branch: impl Fn(
         &mut SpellProgram,
         &mut BTreeMap<String, u32>,
         &[ast::Sentence],
@@ -106,16 +106,18 @@ pub(super) fn table(
     let var = die.id();
     let mut covered: Vec<(u32, u32)> = Vec::with_capacity(rows.len());
     let mut branches = Vec::with_capacity(rows.len());
-    for row in rows {
-        if row.label.is_some() {
-            return Err(reject_roll("row_label"));
-        }
+    let at = crate::references::step_path(s).ok_or_else(|| reject_roll("table"))?;
+    for (index, row) in rows.iter().enumerate() {
         let (low, high) = faces(&row.range, sides)?;
         if covered.iter().any(|&(a, b)| low <= b && a <= high) {
             return Err(reject_roll("overlapping_rows"));
         }
         covered.push((low, high));
-        let then = coin::outcome(cx, &mut branch, &row.effects, reject_roll)?;
+        let (at, known) = (format!("{at}/table/rows/{index}"), (cx.vars, cx.context));
+        let mut own = |program: &mut SpellProgram, slots: &mut BTreeMap<_, _>, effects: &_| {
+            for_each::controlled(program, slots, known, effects, &at, &branch).map(|_| ())
+        };
+        let then = coin::outcome(cx, &mut own, &row.effects, reject_roll)?;
         let result = || Amount::Var {
             of: Ref::BoundVar { id: var },
         };

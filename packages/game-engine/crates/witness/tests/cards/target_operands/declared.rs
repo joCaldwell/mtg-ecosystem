@@ -55,5 +55,12 @@ fn declared_targets_are_told_apart_by_their_words() {
             "play 0 pay=1,2,3 prio; choice; t 4; settle; chk tap 4=y; to_main 1",
             "tap 4=y",
         ),
+        (
+            "\"those cards\" of the search in the row \"9 or less\"",
+            &[record!("acf54a85-0e9e-43fb-99d9-c223c02f13c4")],
+            "any; seed=9; 0H Druid of the Emerald Grove; 0B Forest*4; libs Forest*4",
+            "play 0 pay=1..=4 prio; choice; pickc 5,6; settle",
+            "zone 5=H0; zone 6=H0",
+        ),
     ]);
 }
