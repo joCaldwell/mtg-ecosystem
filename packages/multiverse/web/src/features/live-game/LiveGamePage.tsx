@@ -46,7 +46,7 @@ export function LiveGamePage({ gameId, replay }: { gameId: string; replay?: stri
   useEffect(() => () => clearPendingLaunches(), [userId]);
   const { toast } = useToast();
   const [naming, setNaming] = useState<{ id: string; title?: string | null }>();
-  const [recap, setRecap] = useState<{ board: GameHistoryItem["outcome"]; replay?: ReplayLink }>();
+  const [recap, setRecap] = useState<{ board: GameHistoryItem["outcome"]; replay?: ReplayLink; beforeRematch?: () => Promise<void> }>();
   const [sideboarding, setSideboarding] = useState<string>();
   const flush = useMemo(() => {
     const pending: GameRound[] = [];
@@ -73,19 +73,18 @@ export function LiveGamePage({ gameId, replay }: { gameId: string; replay?: stri
   const settle = useMemo(() => () => briefly(flush()), [flush]);
   const saveReplay = useMemo(() => {
     type Packer = (startIndex?: number) => StoredReplay | null;
-    let latest: Packer | null = null;
+    let latest: { pack: Packer; final: boolean } | null = null;
     let inflight: Promise<boolean> | null = null;
+    const take = () => { const cur = latest; latest = null; return cur; };
     const drain = async (): Promise<boolean> => {
       let ok = false;
-      while (latest) {
-        const pack = latest;
-        latest = null;
-        let res = await api.saveReplay(gameId, pack, REPLAY_LIMITS);
-        // Retry once if the host still needs to confirm the result or the upload was interrupted.
-        if (res.status === 409 || res.status === 0 || res.status >= 500) {
+      for (let current = take(); current; current = take()) {
+        let res = await api.saveReplay(gameId, current.pack, REPLAY_LIMITS);
+        // Retry once on final saves if the host still needs to confirm the result or the upload was interrupted.
+        // Mid-game checkpoints skip retrying and simply try again at the next moment.
+        if (current.final && (res.status === 409 || res.status === 0 || res.status >= 500)) {
           await new Promise(resolve => setTimeout(resolve, 2500));
-          const retry = latest ?? pack;
-          latest = null;
+          const retry = take()?.pack ?? current.pack;
           res = await api.saveReplay(gameId, retry, REPLAY_LIMITS);
         }
         if (res.status === 200 && (res.data?.saved || res.data?.kept)) ok = true;
@@ -94,8 +93,9 @@ export function LiveGamePage({ gameId, replay }: { gameId: string; replay?: stri
       if (ok) setRecap(current => current?.replay ? { ...current, replay: { ...current.replay, saved: true } } : current);
       return ok;
     };
-    return (pack: Packer): Promise<boolean> => {
-      latest = pack;
+    return (pack: Packer, options?: { final?: boolean }): Promise<boolean> => {
+      const final = options?.final !== false;
+      latest = { pack, final: final || Boolean(latest?.final) };
       if (!inflight) {
         inflight = drain().finally(() => { inflight = null; });
         trackUpload(gameId, Promise.allSettled([inflight, flush()]));
@@ -106,11 +106,11 @@ export function LiveGamePage({ gameId, replay }: { gameId: string; replay?: stri
   const recapHost = useMemo(() => ({ ...host, onRename: async () => {
     try { setNaming((await api.getGame(gameId)).game); }
     catch { toast("Couldn’t load the game name.", { tone: "error" }); }
-  }, onRecap: (board: GameHistoryItem["outcome"], link?: ReplayLink) => setRecap({ board, replay: link }), navigateRecap: (id: string, opts?: { replace?: boolean; noReplay?: boolean }) => { void flush(); host.navigateRecap(id, opts); }, onSideboard: setSideboarding, recordRounds: flush, saveReplay }), [host, flush, saveReplay, gameId, toast]);
+  }, onRecap: (board: GameHistoryItem["outcome"], link?: ReplayLink, beforeRematch?: () => Promise<void>) => setRecap({ board, replay: link, beforeRematch }), navigateRecap: (id: string, opts?: { replace?: boolean; noReplay?: boolean }) => { void flush(); host.navigateRecap(id, opts); }, onSideboard: setSideboarding, recordRounds: flush, saveReplay }), [host, flush, saveReplay, gameId, toast]);
   return <>
     <GameLiveGamePage key={userId} host={recapHost} gameId={gameId} initialReplay={replay} TableAppearance={TableAppearance} />
     {naming && <RenameGame item={naming} onClose={() => setNaming(undefined)} />}
-    {recap && <Recap gameId={gameId} onClose={() => setRecap(undefined)} finalBoard={recap.board} replay={recap.replay} beforeLoad={settle} />}
+    {recap && <Recap gameId={gameId} onClose={() => setRecap(undefined)} finalBoard={recap.board} replay={recap.replay} beforeLoad={settle} beforeRematch={recap.beforeRematch} />}
     {sideboarding && <Sideboarding matchId={sideboarding} after={gameId} back="Final board" beforeStart={settle} onClose={() => setSideboarding(undefined)} />}
   </>;
 }

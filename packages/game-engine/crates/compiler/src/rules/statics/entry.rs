@@ -450,7 +450,7 @@ fn cast_condition(clause: &ast::Condition) -> Option<Result<Cond, Failure>> {
         ast::Condition::Not(not) => (not.of.as_ref(), true),
         _ => (clause, false),
     };
-    let own = matches!(test, ast::Condition::WasCast(cast) if crate::compose::condition::own_hand_cast(cast));
+    let own = matches!(test, ast::Condition::Happened(cast) if crate::compose::turn_facts::own_hand_cast(&cast.of));
     own.then(|| {
         let cast = kir::HistoryQuery::own_cast_from(HistoryZone::OwnHand)
             .compare(kir::Cmp::AtLeast, 1.into());
@@ -481,9 +481,7 @@ fn spent_on_entrant(clause: &ast::Condition) -> Option<Result<Cond, &'static str
                     ast::Condition::Not(not),
                     spent @ ast::Condition::ManaSpentToCast(mana),
                 ] = either.conditions.as_slice()
-                && matches!(&*not.of, ast::Condition::WasCast(cast)
-                    if (&cast.by, &cast.from, &cast.not_from, &cast.when)
-                        == (&None, &None, &None, &None))
+                && crate::compose::turn_facts::was_cast_at_all(&not.of).is_some()
                 && matches!(&*mana.comparison.value, ast::Amount::Fixed(n) if n.value == 0)
                 && mana.comparison.op == ast::ComparisonOp::Eq =>
         {
@@ -530,7 +528,7 @@ fn chosen_on_entry(
 /// exactly one card, from the entering controller's own hand, by printed
 /// characteristics (the library-card filter vocabulary).
 fn entry_reveal_filter(cost: &ast::CostReveal) -> Result<Pred, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::ZoneRefOwner as Owner;
     let ast::ObjectRef::Filter(what) = &*cost.what else {
         return Err(gap("entry-choice:reveal:object"));
     };

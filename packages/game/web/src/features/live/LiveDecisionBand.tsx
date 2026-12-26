@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, type CSSProperties, type Dispatch, type Re
 import { PlayManaText, PlayReplacedCost, spokenMana, TableAction, TableActionFind, TableActionHeading, TableActionNote, TableActions, TableDecisionBar, TableMenu, TableSetAsideMark, useSpaceAction, useStageTakesSpace, useTableMenu } from '@multiverse/game-ui';
 import type { LateSpace } from '../../decisions/late-space.ts';
 import { finishAnswer } from '../../decisions/payment.ts';
-import { answerLabel, yieldLabel } from '../../decisions/priority-stops.ts';
+import { yieldLabel } from '../../decisions/priority-stops.ts';
 import { saysName } from '../../decisions/table-choice.ts';
 import { abilitySays } from '../../presentation/live-stack.ts';
 import { useDecisionRow, type DecisionRowInput, type RowAction, type RowGroup } from './live-decision-rows.tsx';
@@ -12,7 +12,7 @@ import type { Company } from './company.ts';
 import { AwayBar, useAway, useNudgeButton, useWaiting, WaitingBar, WaitingFor } from './WaitingBar.tsx';
 import type { TableNudge } from './use-table-signals.ts';
 import type { LiveAutopilot } from './use-live-autopilot.ts';
-import type { LiveBarState } from './use-live-bar.tsx';
+import { answerLabel, type LiveBarState } from './use-live-bar.tsx';
 import styles from './LivePlayTable.module.css';
 
 /** Keep the counted button and commits still while the chooser inspects individual copies. */

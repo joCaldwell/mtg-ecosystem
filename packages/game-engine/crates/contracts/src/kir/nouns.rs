@@ -54,6 +54,9 @@ pub fn asked(player: &PlayerExpr) -> Option<Whose> {
                     role: EventPlayerRole::DefendingPlayer,
                 },
         } => Some(Whose::one("defending player")),
+        _ if player.marked() == Some(MarkName::Initiative) => {
+            Some(Whose::one("the player who has the initiative"))
+        }
         _ if player.marked() == Some(MarkName::Monarch) => Some(Whose::one("the monarch")),
         _ => None,
     }

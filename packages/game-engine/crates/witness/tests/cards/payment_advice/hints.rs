@@ -136,6 +136,10 @@ fn mana_hints_match_the_payment_that_follows() {
         COUNTED_SIZES[2],
         COUNTED_SIZES[3],
         COUNTED_SIZES[5],
+        record!("9d95d173-5c7f-4e0c-bcdc-9b90fcd7339b"),
+        record!(witness_only "3b7d4206-0d88-407b-ace5-d5d28881bf95"),
+        record!("15679808-baba-4a11-b111-f313ce24197f"),
+        record!(witness_only "5502741a-e3b9-454e-8121-4360a6db6750"),
     ];
     let stolen = "step=Untap; 1L Grizzly Bears; 0B Stolen Strategy; libs Island*6; 0B Mountain";
     let haven = "0B Haven of the Spirit Dragon; 0B Mountain";
@@ -145,6 +149,8 @@ fn mana_hints_match_the_payment_that_follows() {
     let ranks = "0H Endless Ranks of the Dead; 0B Sol Ring";
     let own_ban = format!("{ranks}; 0B Clarion Conqueror");
     let their_ban = format!("{ranks}; 1B Clarion Conqueror; 0B Grizzly Bears");
+    let sphere = |spell: &str| format!("0H {spell}; 0B Glistening Sphere; 0B Glistener Elf*3");
+    let corrupted = "atk 2->1,3->1,4->1; to PostcombatMain; chk poison 1=3";
     for (board, steps, take, short) in [
         (&*suns, "", "cast 0", true),
         ("0B Glassworks; 0B Mountain*5", "", "unlock_right 0", false),
@@ -281,6 +287,23 @@ fn mana_hints_match_the_payment_that_follows() {
             "cast 0",
             false,
         ),
+        // CR 400.7, 602.5: Mirrex makes a color only the turn it enters, and the
+        // Sphere three mana only beside an opponent with three poison counters.
+        (
+            "0H Coiling Oracle; 0B Mirrex; 0B Glistening Sphere; 0B Mountain",
+            "",
+            "cast 0",
+            true,
+        ),
+        (
+            "0H Coiling Oracle; 0H Mirrex; 0B Glistening Sphere; 0B Mountain",
+            "land 1",
+            "cast 0",
+            false,
+        ),
+        // CR 107.4a-b: three of one color pays {1}{W}{W}, never {W}{B}{G}.
+        (&sphere("Glorious Anthem"), corrupted, "cast 0", false),
+        (&sphere("Abzan Ascendancy"), corrupted, "cast 0", true),
         // CR 118.9, 608.2g: the resolving trigger's {1}{U}, not {3}{U}{U}.
         (
             "step=Upkeep; 0L Devastation Tide; 0B Island",
@@ -411,5 +434,38 @@ fn mana_hints_count_triggers_and_sources_that_stay() {
         let hint = read(&mut g, 0).decision.unwrap().mana_hint;
         assert_eq!(hint, Some(ManaHint::Insufficient), "{board}");
         assert_recoverable((&g).into());
+    }
+}
+
+/// CR 400.7d, 601.2h: the colors of a hybrid symbol are asked only while a text
+/// may read what the spell being cast was paid with.
+#[test]
+fn colors_are_asked_only_of_a_spell_whose_mana_is_read() {
+    use mtg_core::ManaHint;
+    let cards = [
+        record!("68ca91ba-31fb-47e0-9b32-e4f3504cbbca"), // Safehold Elite
+        record!("74fedfc4-3eb7-4845-9d3e-9d5243a0062a"), // Court Hussar
+        record!("08aaafc7-5fc0-4c28-a361-2a22536ec080"), // Void Mirror
+        record!("52867cdd-8bf2-4cae-bb8d-0f16a18a455b"), // Vibrance
+    ];
+    for (board, asks) in [
+        // Court Hussar reads only its own cast.
+        ("0H Safehold Elite; 0B Court Hussar", false),
+        // Void Mirror reads the cast of every spell.
+        ("0H Safehold Elite; 0B Void Mirror", true),
+        // Vibrance reads its own.
+        ("0H Vibrance", true),
+    ] {
+        let mut g = setup(&cards, &format!("any; {board}; 0B Forest*3; 0B Plains"));
+        exec(&mut g, "cast 0");
+        let hint = read(&mut g, 0).decision.unwrap().mana_hint;
+        let announced = matches!(
+            hint,
+            Some(ManaHint::CostOutcomes {
+                announce: Some(_),
+                ..
+            })
+        );
+        assert_eq!(announced, !asks, "{board}");
     }
 }

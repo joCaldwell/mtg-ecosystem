@@ -1,27 +1,19 @@
 // Counts, amounts, attribute extrema, possessive objects, and comparisons.
 
-import type { Amount, Comparison, ObjectFilter, ObjectRef } from "../ast.ts";
-import { singularize, wordNumber } from "../vocab.ts";
+import type { Amount, Color, Comparison, ObjectFilter, ObjectRef } from "../ast.ts";
+import { COLORS, singularize, wordNumber } from "../vocab.ts";
 import { Cursor } from "./cursor.ts";
 import { parseDiceResultAmount } from "./dice.ts";
-import { hasCombatHistory, parseAggregateAmount } from "./aggregates.ts";
-import { parsePartySize, parseQuantity } from "./quantities.ts";
-import { parseManaSymbolCount } from "./mana-symbol-counts.ts";
-import { parseUnlockedDoorCount } from "./rooms.ts";
-import { parseKickCount } from "./history-units.ts";
-import { parseAttackedPlayerCountAmount, parseOpponentCountAmount } from "./player-counts.ts";
+import { endsQuantity, parseMeasured, parseUnit } from "./units.ts";
 import { parsePlayerExtremum } from "./player-extrema.ts";
-import { isPluralObjectRef } from "./quantified-selections.ts";
-import { parseHistoryUnit, parseTimesCastUnit } from "./history-amounts.ts";
 import { parseVoteCountAmount } from "./votes.ts";
 import { parseSpeedAmount } from "./keyword-actions.ts";
 import { deferredHalf } from "./half-amounts.ts";
 import { parseConditionDifference } from "./condition-differences.ts";
 import { parseChosenColorRef } from "./choices.ts";
-import { parsePooledFilter } from "./pooled-counts.ts";
-import { parseCounterSpec } from "./refs.ts";
+import { parseCounted } from "./filter-lists.ts";
 import { parseFilter } from "./ref-filters.ts";
-import { isPluralPlayerRef, parsePlayerQualifiers, parsePlayerRef, parsePossessivePlayer } from "./ref-players.ts";
+import { isPluralPlayerRef, parsePossessivePlayer } from "./ref-players.ts";
 import { parseObjectRef } from "./ref-objects.ts";
 
 // ---------------------------------------------------------------------------
@@ -118,6 +110,8 @@ function parseAmountTerm(c: Cursor): Amount | null {
     if (diceResult) return diceResult;
     const difference = parseConditionDifference(c);
     if (difference) return difference;
+    const between = parseDifferenceBetween(c);
+    if (between) return between;
     if (c.words("that", "number")) return { amount: "that-number" };
     const chosenNumber = c.attempt((c): Amount | null => {
       if (c.word("the") === null) return null;
@@ -125,89 +119,93 @@ function parseAmountTerm(c: Cursor): Amount | null {
       return c.words("chosen", "number") ? { amount: "chosen-number", which: last ? "last-chosen" : "chosen" } : null;
     });
     if (chosenNumber) return chosenNumber;
-    const quantity = parseQuantity(c, { parseObjectRef, parsePlayerRef, parsePossessivePlayer, isPluralPlayerRef, parseChosenColor: c => parseChosenColorRef(c, parseFilter) });
+    const quantity = parseDevotion(c) ?? parseStated(c);
     if (quantity) return quantity;
     const attr = c.attempt(parseAttributeAmount);
     if (attr) return attr;
     const extremum = parseAttributeExtremum(c) ?? parseReferencedExtremum(c);
     if (extremum) return extremum;
-    const opponentCount = parseOpponentCountAmount(c, { parsePlayerRef, isPluralPlayerRef, parsePlayerQualifiers });
-    if (opponentCount) return opponentCount;
-    const attackedPlayers = parseAttackedPlayerCountAmount(c);
-    if (attackedPlayers) return attackedPlayers;
     const playerExtremum = parsePlayerExtremum(c, { parseFilter });
     if (playerExtremum) return playerExtremum;
-    const aggregate = parseAggregateAmount(c, { parseObjectRef });
-    if (aggregate) return aggregate;
     // "The total number of" counts one pooled set ("cards in all players'
     // hands"); the pooling is stated by the counted description itself.
-    if (c.attempt((c) => (c.words("the", "number", "of") || c.words("the", "total", "number", "of") ? true : null))) {
-      const kicks = parseKickCount(c, parseObjectRef);
-      if (kicks) return kicks;
-      const party = parsePartySize(c, "plural");
-      if (party) return party;
-      const symbols = parseManaSymbolCount(c, parseFilter);
-      if (symbols) return symbols;
-      const identity = c.attempt((c): Amount | null => {
-        if (!c.words("colors", "in", "your") || c.possessive("commander", "commanders") === null
-          || !c.words("color", "identity")) return null;
-        return { amount: "commander-color-identity-count", whose: { player: "you" } };
-      });
-      if (identity) return identity;
-      const doors = parseUnlockedDoorCount(c);
-      if (doors) return doors;
-      if (c.words("cards", "looked", "at", "while", "scrying", "this", "way")) return { amount: "event-quantity", event: "scry-looked-at", scope: "this-way" };
-      const counters = c.attempt((c): Amount | null => {
-        // Counter kinds are distinct from the number of counters (CR 122.1).
-        if (c.isWord("different", "kinds", "types", "each", "of")) return null;
-        const counter = c.isWord("counter", "counters") ? "any" : parseCounterSpec(c);
-        if (!counter || c.word("counter", "counters") === null) return null;
-        if (c.words("removed", "this", "way")) return { amount: "event-quantity", event: "counter-removal", counter, scope: "this-way" };
-        if (c.word("on") !== null) {
-          const on = parsePlayerRef(c) ?? parseObjectRef(c);
-          // Counters exist on permanents and players; a following zone phrase
-          // qualifies the enclosing selection, never this counted object.
-          if (on && "ref" in on && on.ref === "that" && on.filter.zone) return c.fail("counted object without a zone qualifier");
-          return on && { amount: "counter-count", counter, on };
-        }
-        // "Counters among permanents you control": the same total as the
-        // counters on them; "among" always ranges over a group.
-        if (c.word("among") !== null) {
-          const on = parseObjectRef(c);
-          return on && isPluralObjectRef(on) ? { amount: "counter-count", counter, on } : null;
-        }
-        // CR 122.1: player counters belong to that player, including
-        // experience, poison, and energy counters. "Have" is current state;
-        // past-tense possession needs an explicit history representation.
-        const on = parsePlayerRef(c);
-        // "Each player has" denotes separately evaluated values, not an
-        // implicitly summed total. Wait for an explicit per-player binding.
-        return on && !isPluralPlayerRef(on) && c.word("have", "has") !== null ? { amount: "counter-count", counter, on } : null;
-      });
-      if (counters) return counters;
-      // "The number of spells you've cast this turn": completed actions.
-      const history = parseHistoryUnit(c) ?? parseTimesCastUnit(c, true, { ref: "it" });
-      if (history) return history;
-      const countedAt = c.pos;
-      let of = parseFilter(c);
-      // "Reveal a creature card with mana value less than or equal to the
-      // number of lands you control from among them": the pool qualifies the
-      // enclosing selection, as a following zone phrase does for counters.
-      if (of?.fromAmong) {
-        const from = c.tokens.findIndex((token, index) => index >= countedAt && index < c.pos && token.kind === "word"
-          && token.value === "from" && c.tokens[index + 1]?.kind === "word" && (c.tokens[index + 1] as { value: string }).value === "among");
-        const counted = from > countedAt ? new Cursor(c.tokens.slice(countedAt, from)) : null;
-        const narrowed = counted && parseFilter(counted);
-        if (!counted || !narrowed || !counted.done() || narrowed.fromAmong) return null;
-        c.pos = from;
-        of = narrowed;
-      }
-      if (!of || hasCombatHistory(of)) return null;
-      return { amount: "count", of };
-    }
+    if (c.words("the", "number", "of") || c.words("the", "total", "number", "of")) return parseUnit(c, { plural: true, objects: parseFilter });
     const base = c.attempt(parseCount);
     if (base) return base;
     return c.fail("amount");
+  });
+}
+
+/** "The difference between its power and [its] toughness": the larger minus
+ * the smaller, each measured once. */
+function parseDifferenceBetween(c: Cursor): Amount | null {
+  return c.attempt((c): Amount | null => {
+    if (!c.words("the", "difference", "between")) return null;
+    const a = parseAmountTerm(c);
+    if (!a || c.word("and") === null) return null;
+    const other = a.amount === "attribute" && (a.attribute === "power" || a.attribute === "toughness")
+      ? c.word(a.attribute === "power" ? "toughness" : "power") as "power" | "toughness" | null : null;
+    const b = other && a.amount === "attribute" ? { ...a, of: c.alias(a.of), attribute: other } : parseAmountTerm(c);
+    return b && { amount: "minus", a, b, absolute: true };
+  });
+}
+
+/** CR 700.5 defines devotion only to one color or to a pair of colors.
+ * Faction names and "hybrid" are not colors here and stay rejected instead of
+ * becoming an unqualified symbol count. "That color" / "the chosen color" is
+ * the one color an earlier instruction of this ability chose (608.2c). */
+function parseDevotion(c: Cursor): Amount | null {
+  return c.attempt((c): Amount | null => {
+    const who = parsePossessivePlayer(c);
+    if (!who || isPluralPlayerRef(who) || !c.words("devotion", "to")) return null;
+    const chosen = parseChosenColorRef(c, parseFilter);
+    if (chosen) return { amount: "devotion", who, colors: chosen };
+    const color = (c: Cursor) => c.attempt(c => {
+      const word = c.anyWord()?.value;
+      return word && COLORS.has(word) ? word as Color : null;
+    });
+    const first = color(c);
+    if (!first) return c.fail("color");
+    const second = c.attempt(c => c.word("and") !== null ? color(c) : null);
+    return second === first ? null : { amount: "devotion", who, colors: second ? [first, second] : [first] };
+  });
+}
+
+/** "The [total] [amount of] life you gained", "that excess damage", "the
+ * total power of creatures you control", "their total mana value". */
+function parseStated(c: Cursor): Amount | null {
+  return c.attempt((c): Amount | null => {
+    // No printed scope: the event an earlier clause of the sentence tested
+    // (CR 120.3, 120.4a, 120.10). A following "from"/"without" belongs to the
+    // enclosing description ("... less than or equal to that damage from your hand").
+    if (c.word("that") !== null) {
+      const measure = c.word("excess") !== null ? "excess" : "dealt";
+      return c.word("damage") !== null && (endsQuantity(c) || measure === "dealt" && c.isWord("from", "without"))
+        ? { amount: "event-quantity", event: "damage", measure, scope: "contextual" } : null;
+    }
+    // "Their total power" sums the objects "they" stand for: players have no
+    // power, toughness or mana value.
+    const their = c.word("their") !== null;
+    const the = !their && c.word("the") !== null;
+    const total = c.word("total") !== null;
+    const attribute = total ? c.words("mana", "value") ? "mana-value" : c.word("power", "toughness") as "power" | "toughness" | null : null;
+    if (attribute && their) return { amount: "attribute-sum", attribute, among: { ref: "them" } };
+    if (attribute) {
+      if (c.word("of") === null) return null;
+      const cast = attribute === "mana-value" && c.attempt((c): Amount | null => {
+        const start = c.pos;
+        if (!c.words("other", "spells") || !c.words("you've", "cast", "this", "turn") && !c.words("you", "have", "cast", "this", "turn")) return null;
+        return { amount: "happened", of: c.mark({ act: "cast", who: c.mark({ player: "you" }, start + 2, start + 3), measure: "mana-value",
+          excluding: { ref: "this", noun: "spell" }, during: "this-turn" }, start) };
+      });
+      if (cast) return cast;
+      const among = parseObjectRef(c);
+      return among && { amount: "attribute-sum", attribute, among };
+    }
+    // Every measured quantity already is the total of its matching events.
+    if (!the) return null;
+    c.words("amount", "of");
+    return parseMeasured(c);
   });
 }
 
@@ -238,8 +236,7 @@ export function parseAttributeExtremum(c: Cursor): Extract<Amount, { amount: "at
       return c.words("your", "commanders") ? c.mark({ commander: true, own: "you" }, start) : null;
     }) : null;
     if (commanders) return { amount: "attribute-extremum", extremum: adjective === "greatest" || adjective === "highest" ? "maximum" : "minimum", attribute, among: commanders };
-    const first = parseFilter(c);
-    const among = first && viaAmong ? (parsePooledFilter(c, first, parseFilter, false) ?? first) : first;
+    const among = viaAmong ? parseCounted(c) : parseFilter(c);
     return among && { amount: "attribute-extremum", extremum: adjective === "greatest" || adjective === "highest" ? "maximum" : "minimum", attribute, among };
   });
 }
@@ -348,7 +345,6 @@ export function parseEqualTo(c: Cursor): Amount | null {
 // Comparisons
 // ---------------------------------------------------------------------------
 
-/** "3 or greater", "2 or less", "X", "less than 4", "exactly 2" */
 /** An unrounded "half X" compared against: the exact half (CR 107.1a
  * concerns generated numbers; a comparison generates none). A stated
  * rounding keeps the ordinary amount. */
@@ -361,53 +357,26 @@ function parseExactHalf(c: Cursor): Amount | null {
   });
 }
 
+const OPERATORS: readonly [Comparison["op"], ...string[]][] = [
+  ["le", "equal", "to", "or", "less", "than"], ["ge", "equal", "to", "or", "greater", "than"],
+  ["ge", "at", "least"], ["le", "at", "most"], ["eq", "exactly"], ["eq", "equal", "to"],
+  ["le", "less", "than", "or", "equal", "to"], ["ge", "greater", "than", "or", "equal", "to"],
+  ["lt", "less", "than"], ["lt", "fewer", "than"], ["gt", "greater", "than"], ["gt", "more", "than"],
+];
+
+/** "3 or greater", "2 or less", "X", "less than 4", "exactly 2". */
 export function parseComparison(c: Cursor): Comparison | null {
   return c.attempt((c): Comparison | null => {
-    const half = c.attempt((c): Comparison | null => {
-      const op = c.words("less", "than", "or", "equal", "to") ? "le" : c.words("greater", "than", "or", "equal", "to") ? "ge"
-        : c.words("less", "than") ? "lt" : c.words("greater", "than") ? "gt" : null;
-      const value = op && parseExactHalf(c);
-      return value ? { op, value } : null;
-    });
-    if (half) return half;
-    if (c.words("at", "least")) {
-      const value = parseAmount(c);
-      return value && { op: "ge", value };
+    const op = OPERATORS.find(([, ...words]) => c.words(...words))?.[0];
+    if (op) {
+      const value = parseExactHalf(c) ?? parseAmount(c);
+      // "At least 10 greater than your starting life total" raises the bound.
+      const over = value && op === "ge" ? c.attempt(c => c.word("greater", "more") !== null && c.word("than") !== null ? parseAmount(c) : null) : null;
+      return value && { op, value: over ? { amount: "plus", a: over, b: value } : value };
     }
-    if (c.words("at", "most")) {
-      const value = parseAmount(c);
-      return value && { op: "le", value };
-    }
-    if (c.words("less", "than", "or", "equal", "to")) {
-      const value = parseAmount(c);
-      return value && { op: "le", value };
-    }
-    if (c.words("greater", "than", "or", "equal", "to")) {
-      const value = parseAmount(c);
-      return value && { op: "ge", value };
-    }
-    if (c.words("equal", "to")) {
-      const value = parseAmount(c);
-      return value && { op: "eq", value };
-    }
-    if (c.words("less", "than") || c.words("fewer", "than")) {
-      const v = parseAmount(c);
-      return v && { op: "lt", value: v };
-    }
-    if (c.words("greater", "than") || c.words("more", "than")) {
-      const v = parseAmount(c);
-      return v && { op: "gt", value: v };
-    }
-    if (c.words("exactly")) {
-      const v = parseAmount(c);
-      return v && { op: "eq", value: v };
-    }
-    const v = c.attempt(parseAmount);
-    if (!v) return c.fail("comparison");
-    if (c.attempt((c) => (c.word("or") !== null && c.word("greater", "more") !== null ? true : null)))
-      return { op: "ge", value: v };
-    if (c.attempt((c) => (c.word("or") !== null && c.word("less", "fewer") !== null ? true : null)))
-      return { op: "le", value: v };
-    return { op: "eq", value: v };
+    const value = parseAmount(c);
+    if (!value) return c.fail("comparison");
+    const bound = c.attempt(c => c.word("or") !== null ? c.word("greater", "more", "less", "fewer") : null);
+    return { op: bound === null ? "eq" : bound === "greater" || bound === "more" ? "ge" : "le", value };
   });
 }

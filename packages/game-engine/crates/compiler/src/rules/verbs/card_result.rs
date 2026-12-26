@@ -15,7 +15,7 @@ mod counts;
 mod players;
 mod zones;
 
-pub(crate) use counts::{acting, count_this_way, damage_role, dealt_to, revealed_count};
+pub(crate) use counts::{acting, count_this_way, damage_role, measures_damage, revealed_count};
 pub(super) use counts::{
     counted, counters_removed, damage, greatest_discarded, last_controlled_count, linked_count,
     measured, paid_group, reads_part,
@@ -182,7 +182,7 @@ impl Did {
 /// The zone a printed "this way" says its objects reached.
 #[derive(Clone, Copy)]
 pub(crate) enum Arrival<'a> {
-    Graveyard(&'a ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner),
+    Graveyard(&'a ast::ZoneRefOwner),
     YourHand,
     Battlefield,
     Exile,
@@ -210,11 +210,11 @@ pub(crate) fn says_this_way(filter: &ast::ObjectFilter) -> bool {
 /// The "this way" `filter` prints. A different relation is handled by its
 /// own operand lowerer.
 pub(crate) fn this_way(filter: &ast::ObjectFilter) -> Result<Option<ThisWay<'_>>, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::{Any, Your};
     use ast::ObjectRelationEventResultEvent as Event;
+    use ast::ZoneRefOwner::{Any, Your};
     if referent::dealt_this_way(filter).is_some() {
         let mut filter = filter.clone();
-        filter.damage_history = None;
+        filter.happened = None;
         return Ok(Some(ThisWay {
             did: Did::Damage,
             filter,
@@ -307,7 +307,7 @@ impl ThisWay<'_> {
         context: Context,
         milled: bool,
     ) -> Result<SetExpr, Failure> {
-        use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+        use ast::ZoneRefOwner as Owner;
 
         let step = kir::step_of(node).expect("a checked producer");
         let you = PlayerExpr::you(context);

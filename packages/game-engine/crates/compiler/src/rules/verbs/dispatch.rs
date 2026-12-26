@@ -131,6 +131,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::ExchangeValues(_)
         | E::Variant103(_)
         | E::GetEmblem(_)
+        | E::Venture(_)
         | E::SetDayNight(_)
         | E::AddPhases(_)
         | E::AddTurns(_)
@@ -169,7 +170,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::ChaosEnsues(_)
         | E::Behold(_)
         | E::CollectEvidence(_)
-        | E::Venture(_)
         | E::EmpowerJace(_)
         | E::Vote(_)
         | E::Amass(_)
@@ -861,6 +861,11 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
                 ast::EffectVariant4Effect::EndCombat => Err(step(name, "end_combat")),
             }
         }
+        E::Venture(e) => {
+            reads_only(s, &["who"])?;
+            let player = cx.doer(&e.who)?;
+            Ok(cx.act(Verb::Venture { player, into: None }))
+        }
         E::SetDayNight(e) => {
             reads_only(s, &["to"])?;
             Ok(cx.act(Verb::SetDayNight {
@@ -874,13 +879,15 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
             {
                 return Ok(emblem::tempt(cx));
             }
-            if e.effect != ast::EffectVariant53Effect::BecomeMonarch {
-                return Err(step(name, "designation_holder"));
-            }
+            let name = match e.effect {
+                ast::EffectVariant53Effect::BecomeMonarch => kir::MarkName::Monarch,
+                ast::EffectVariant53Effect::TakeInitiative => kir::MarkName::Initiative,
+                _ => return Err(step(name, "designation_holder")),
+            };
             let holder = cx.doer(&e.who)?;
             Ok(cx.act(Verb::Mark {
                 on: kir::MarkHolder::Player(holder),
-                name: kir::MarkName::Monarch,
+                name,
                 change: kir::MarkChange::Give,
             }))
         }

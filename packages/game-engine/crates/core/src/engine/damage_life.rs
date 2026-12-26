@@ -268,11 +268,20 @@ fn retain_source_lki(txn: &mut RulesTxn, object: ObjectId, departs: bool) -> Res
 }
 fn retain_source_facts(txn: &mut RulesTxn, fact: &ObjectBefore, departs: bool) {
     let object = fact.object;
+    // CR 702.26b,k, 800.4a: if its owner leaves, a phased-out permanent
+    // leaves too. It never reappeared to supply a newer set of facts.
+    if fact.phased_out.is_some() && last_known::departed(txn, object).is_some() {
+        return;
+    }
     let rules = txn.rules_mut();
-    // CR 608.2h: pooled trigger mana and convoked spells read a departed
-    // permanent as it last existed.
-    // What was attached to it reads it so once it phased out too.
-    if departs && last_known::is_named(rules, object) || last_known::is_host(rules, object) {
+    // CR 608.2h, 702.26b: phasing out is not a zone change, but
+    // certain operands still need the permanent's last appearance.
+    let retain = if departs {
+        last_known::is_named(rules, object)
+    } else {
+        fact.zone == Zone::Battlefield && last_known::reads_phased(rules, object)
+    };
+    if retain {
         last_known::remember(rules, fact.clone());
     }
     if !rules.resolution_triggers.is_empty() {

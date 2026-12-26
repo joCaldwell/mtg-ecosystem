@@ -20,6 +20,7 @@ mod characteristics;
 mod color_hybrid_cost;
 mod controller_library;
 mod definition;
+pub mod dungeons;
 pub mod equipped_trigger;
 pub mod fixed_color_protection;
 pub mod format;
@@ -101,7 +102,7 @@ pub use mana_units::{
 pub use play_window::{CastRestriction, PlayWindow, WindowStep};
 pub use predefined_tokens::{PredefinedToken, PrintedAbilities, TokenRecipe};
 pub use quantity::Quantity;
-pub use remembered::{RememberedFact, spent_mana_read};
+pub use remembered::{RememberedFact, names_spent_mana_of_casts, spent_mana_read};
 pub(crate) use spell::modal_programs;
 pub use spell::{
     ConditionalModeCount, ModalCountCondition, ModalSpell, ModeChooser, ModeCost, SpellProgram,

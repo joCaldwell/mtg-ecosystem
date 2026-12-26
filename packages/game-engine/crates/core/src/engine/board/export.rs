@@ -69,6 +69,8 @@ fn renumber(
         mana: _,
         marks: _,
         ring_temptations: _,
+        dungeon: _,
+        completed: _,
         commanders,
         hand,
         library,
@@ -393,6 +395,8 @@ impl Export<'_> {
         let Player {
             marks,
             temptations,
+            dungeon,
+            completed,
             counters,
             life,
             mana,
@@ -456,6 +460,8 @@ impl Export<'_> {
             mana,
             marks: marks.clone(),
             ring_temptations: temptations.clone(),
+            dungeon: *dungeon,
+            completed: completed.clone(),
             commanders,
             hand: self.cards(owned(Zone::Hand { owner: seat }))?,
             library: self.cards(library)?,
@@ -832,7 +838,9 @@ impl Export<'_> {
                 && effect.duration.until != Until::Indefinite
         });
         if let Some(effect) = ending {
-            return self.key_id(effect.origin.face_key()).map(Some);
+            return self
+                .key_id(effect.origin.face_key().ok_or("missing copy face")?)
+                .map(Some);
         }
         let mut inexact = object.copy_ends.is_some();
         for _ in 1..object.components().len() {
@@ -912,7 +920,9 @@ impl Export<'_> {
             return Ok(None);
         }
         let maker = own_token.and_then(|token| token.origin.as_ref());
-        maker.map_or(Ok(Some(None)), |origin| self.key_id(origin.key).map(Some))
+        maker
+            .and_then(|o| o.key.face())
+            .map_or(Ok(Some(None)), |key| self.key_id(key).map(Some))
     }
 
     /// CR 613.7: loading gives a keyword counter and what being suspected
@@ -1023,7 +1033,12 @@ impl Export<'_> {
             (_, Until::AsLongAs { .. } | Until::Indefinite) => DropKind::LastingEffect,
             _ => DropKind::TemporaryEffect,
         };
-        let source = self.key_id(effect.origin.face_key())?;
+        let source = effect
+            .origin
+            .face_key()
+            .map(|key| self.key_id(key))
+            .transpose()?
+            .flatten();
         for at in self.affected(effect) {
             self.drop_fact(at, source.clone(), kind);
         }

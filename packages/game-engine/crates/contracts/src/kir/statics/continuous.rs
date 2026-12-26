@@ -217,5 +217,5 @@ fn reached_from_graveyard(affects: &Scope, condition: Option<&Cond>) -> bool {
             && filter.0.contains(&Atom::ControlledBy { player: PlayerExpr::static_controller() }))
         && condition.is_none_or(guard)
         // CR 702.178b: a max speed ability of the card there.
-        || *affects == Scope::Source && matches!(condition, Some(Cond::Marked { .. }))
+        || *affects == Scope::Source && matches!(condition, Some(Cond::CompletedDungeon{..} | Cond::Marked { .. }))
 }

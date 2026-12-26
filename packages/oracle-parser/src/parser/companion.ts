@@ -4,7 +4,8 @@
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { CompanionCondition, KeywordInstance, ObjectFilter } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
-import { parseFilter } from "./refs.ts";
+import { parseComparedGroup } from "./compared.ts";
+import { parseFilter, parseObjectRef } from "./refs.ts";
 
 /** A predicate after "has", read through the equivalent "card with ..." filter. */
 function parseHasPredicate(c: Cursor): ObjectFilter | null {
@@ -25,8 +26,8 @@ function parseCondition(c: Cursor): CompanionCondition | null {
     if (c.word("each") !== null) {
       const of = parseFilter(c);
       if (!of || of.cls !== "card" || of.zone || !c.words("in", "your", "starting", "deck")) return null;
-      if (c.words("has", "a", "different", "name")) return { deck: "group", of, constraint: { constraint: "pairwise-different", property: "name" } };
-      if (c.words("shares", "a", "card", "type")) return { deck: "group", of, constraint: { constraint: "shared-value", characteristic: "card-type" } };
+      const constraint = parseComparedGroup(c, { parseObjectRef }, true);
+      if (constraint) return { deck: "group", of, constraint };
       if (c.word("has") !== null) {
         const matches = parseHasPredicate(c);
         return matches && { deck: "each", of, matches };

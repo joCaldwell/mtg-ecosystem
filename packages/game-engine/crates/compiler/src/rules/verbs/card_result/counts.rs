@@ -35,7 +35,7 @@ pub(in super::super) fn last_controlled_count(
     let (index, id) = link(cx, way.did)?;
     let destination = match way.reached {
         None => None,
-        Some(Arrival::Graveyard(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any))
+        Some(Arrival::Graveyard(ast::ZoneRefOwner::Any))
             if Did::Event(Event::Destroy).by(action_of(cx, index)) =>
         {
             Some(kir::ZoneExpr::Graveyards)
@@ -296,7 +296,7 @@ pub(in super::super) fn damage(
     amount: &ast::Amount,
     printed: &ast::AmountVariantDamage,
 ) -> Result<Amount, Failure> {
-    use ast::DamageHistoryPredicateSourceTo as To;
+    use ast::ObjectFilterAttachedTo as To;
     let other = || operand("amount", "damage:other_event");
     let role = damage_role(printed);
     let measured = measured(cx, amount, role)?;
@@ -359,7 +359,7 @@ pub(in super::super) fn damage(
         Some(To::PlayerRef(_)) => return Err(other()),
     };
     let step = (cx.kept(id)).and_then(|Instruction::Kernel { node, .. }| kir::step_of(node));
-    if all || !step.is_some_and(|step| dealt_to(step.verb, by.as_ref(), to.as_ref())) {
+    if all || !step.is_some_and(|step| measures_damage(step.verb, role, by.as_ref(), to.as_ref())) {
         return Err(other());
     }
     Ok(measured)
@@ -369,25 +369,24 @@ pub(in super::super) fn damage(
 pub(crate) fn damage_role(printed: &ast::AmountVariantDamage) -> kir::StepRole {
     match printed.measure {
         ast::AmountVariantDamageMeasure::Dealt => kir::StepRole::Amount,
+        ast::AmountVariantDamageMeasure::Excess if printed.to.is_some() => {
+            kir::StepRole::ExcessToNamed
+        }
         ast::AmountVariantDamageMeasure::Excess => kir::StepRole::Excess,
     }
 }
 
-/// Whether `verb` deals damage, all of it from `by` and to `to` where the
-/// words name them.
-pub(crate) fn dealt_to(verb: &Verb, by: Option<&Ref>, to: Option<&Ref>) -> bool {
-    let Verb::Damage { source, hits, .. } = verb else {
-        return false;
-    };
-    let hit = |object: &Ref| {
-        matches!(hits.as_slice(), [kir::DamageHit { to, .. }]
-        if match to.as_slice() {
-            [kir::DamageTo::Ref { who }] => who == object,
-            [kir::DamageTo::Objects { set: SetExpr::One { object: one } }] => one == object,
-            _ => false,
+/// CR 614.9: only the recipient-specific excess excludes redirected damage.
+pub(crate) fn measures_damage(
+    verb: &Verb,
+    role: kir::StepRole,
+    by: Option<&Ref>,
+    to: Option<&Ref>,
+) -> bool {
+    matches!(verb, Verb::Damage { source, .. } if by.is_none_or(|by| by == source))
+        && to.is_none_or(|who| {
+            role == kir::StepRole::ExcessToNamed && verb.row().named_recipient() == Some(who)
         })
-    };
-    by.is_none_or(|by| by == source) && to.is_none_or(hit)
 }
 
 /// CR 603.2, 608.2c: lower the account's quantity producer. A local step
@@ -591,7 +590,7 @@ pub(in super::super) fn counters_removed(
             from: SetExpr::One { .. },
             counter: kir::CounterPick::Named(taken),
             ..
-        }) if *taken == kind && removed.scope == ast::AmountVariantLifeChangeScope::ThisWay => {
+        }) if *taken == kind && removed.scope == ast::ObjectRelationEventResultScope::ThisWay => {
             Ok(Amount::Var {
                 of: Ref::kept(id, kir::StepRole::Amount),
             })

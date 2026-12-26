@@ -365,8 +365,8 @@ fn asks_first(effects: &[ast::Sentence]) -> Option<bool> {
         return None;
     }
     match control::decision_read(reader.condition.as_deref()?)? {
-        (None, ast::PlayerFilterPrecedingAction::Performed) => Some(true),
-        (None, ast::PlayerFilterPrecedingAction::NotPerformed) => Some(false),
+        (None, ast::ConditionPrecedingActionOutcome::Performed) => Some(true),
+        (None, ast::ConditionPrecedingActionOutcome::NotPerformed) => Some(false),
         _ => None,
     }
 }

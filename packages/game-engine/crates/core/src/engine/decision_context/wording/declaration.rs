@@ -252,9 +252,9 @@ fn shared_requirement(
 }
 
 /// CR 508.1d, 701.15b: the creature's attack requirements as one consequence
-/// ("X must attack, Seat 2 if able"), each clause naming the ability's source
-/// when it is another object. A directed requirement keeps the bare "attack":
-/// with only excluded players to attack, the creature still must attack.
+/// ("X must attack Seat 2 if able"), each clause naming the ability's source
+/// when it is another object. A source that also says whom to attack says both
+/// in that one clause.
 fn attack_requirement(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -262,14 +262,16 @@ fn attack_requirement(
     handle: &ObjectHandle,
 ) -> Option<String> {
     let object = txn.resolve_handle(viewer, handle).ok()?;
-    let mut clauses = vec![];
+    let elsewhere = |names: &str| format!(" a player other than {names} if able");
+    // Whom, then the source.
+    let mut clauses: Vec<(String, String)> = vec![];
     let live = txn.combat_rules(None, Asked::Declaration).ok()?;
     let on = txn.combat_rules_on(&live, object, None).ok()?;
     let said = on
         .into_iter()
         .flat_map(|live| live.rules.iter().map(|rule| (live.source(txn), rule)));
     for (source, rule) in said {
-        let clause = match rule {
+        let whom = match rule {
             CombatRule::Declare {
                 act: CombatAct::Attack,
                 other,
@@ -278,15 +280,12 @@ fn attack_requirement(
                 CombatOther::Defender {
                     player: Some(BoundPlayer::Is(player)),
                     ..
-                } => format!("attack, {} if able", player_name(*player)),
+                } => format!(" {} if able", player_name(*player)),
                 CombatOther::Defender {
                     player: Some(BoundPlayer::AllBut(player)),
                     ..
-                } => format!(
-                    "attack, a player other than {} if able",
-                    player_name(*player)
-                ),
-                _ => "attack".to_owned(),
+                } => elsewhere(&player_name(*player)),
+                _ => String::new(),
             },
             _ => continue,
         };
@@ -302,23 +301,23 @@ fn attack_requirement(
             }
             _ => None,
         };
-        let clause = match named {
-            Some(name) => format!("{clause} ({name})"),
-            None => clause,
-        };
-        if !clauses.contains(&clause) {
-            clauses.push(clause);
+        let by = named.map_or(String::new(), |name| format!(" ({name})"));
+        if !clauses.contains(&(whom.clone(), by.clone())) {
+            clauses.push((whom, by));
         }
     }
     let goaders = txn.effective_marks(txn.current(object).ok()?).ok()?;
     let names: Vec<_> = goaders.givers(MarkName::Goaded).map(player_name).collect();
     if !names.is_empty() {
-        clauses.push(format!(
-            "attack, a player other than {} if able",
-            names.join(" and ")
-        ));
+        clauses.push((elsewhere(&names.join(" and ")), String::new()));
     }
-    (!clauses.is_empty()).then(|| format!("{subject} must {}", clauses.join(" and ")))
+    let said: Vec<_> = (clauses.iter())
+        .filter(|(whom, by)| {
+            !whom.is_empty() || !clauses.iter().any(|(to, of)| of == by && !to.is_empty())
+        })
+        .map(|(whom, by)| format!("attack{whom}{by}"))
+        .collect();
+    (!said.is_empty()).then(|| format!("{subject} must {}", said.join(" and ")))
 }
 
 /// Why a drafted declaration is refused: the first restriction it breaks,

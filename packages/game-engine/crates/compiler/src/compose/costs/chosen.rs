@@ -194,7 +194,7 @@ fn takes_all(cost: &ast::Cost) -> Result<Option<Things>, Failure> {
             };
             let mut filter = (*all.filter).clone();
             let graveyard = (filter.zone.take()).is_some_and(|zone| {
-                let theirs = ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Their;
+                let theirs = ast::ZoneRefOwner::Their;
                 your_graveyard(&zone)
                     || zone.zone == ast::Zone::Graveyard
                         && zone.position.is_none()
@@ -259,11 +259,11 @@ fn total_power(what: &ast::ObjectRef) -> Option<(ast::ObjectFilter, u32)> {
     else {
         return None;
     };
-    let [ast::GroupConstraint::AttributeSum(sum)] = constraints.as_slice() else {
+    let [ast::Compared::Total(sum)] = constraints.as_slice() else {
         return None;
     };
     if !any_number(count)
-        || sum.attribute != ast::ObjectFilterImplicitComparisonAttribute::Power
+        || sum.attribute != ast::ComparedRanksAttribute::Power
         || sum.comparison.op != ast::ComparisonOp::Ge
     {
         return None;

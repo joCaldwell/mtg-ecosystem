@@ -85,6 +85,14 @@ pub enum ProposedEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         x: Option<Quantity>,
     },
+    Venture {
+        player: PlayerId,
+        destination: mtg_contracts::dungeons::Dungeon,
+    },
+    CompleteDungeon {
+        player: PlayerId,
+        dungeon: mtg_contracts::dungeons::DungeonName,
+    },
     /// CR 732.1: it becomes day or night.
     SetDayNight {
         to: mtg_contracts::kir::DayNight,
@@ -151,7 +159,7 @@ pub enum ProposedEvent {
     /// CR 111.1–3: one simultaneous creation under the creating player's control.
     CreateTokens {
         controller: PlayerId,
-        source: ObjectId,
+        source: Option<ObjectId>,
         count: u32,
         spec: TokenCreationSpec,
         /// CR 614.1c: the tokens enter tapped.

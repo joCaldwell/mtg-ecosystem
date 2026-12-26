@@ -34,6 +34,28 @@ pub(crate) fn lowered_at(step: String, instruction: usize) {
     });
 }
 
+/// CR 611.2c: does this change repeat the preceding instruction's
+/// printed subject? Two separately printed selectors need not agree.
+pub(crate) fn shares_subject(previous: &ast::Effect, step: &ast::Effect, index: usize) -> bool {
+    BLOCK.with(|block| {
+        let table = block.borrow();
+        let Some(table) = table.as_ref() else {
+            return false;
+        };
+        let Some(first) = placed(table, previous) else {
+            return false;
+        };
+        let Some(second) = placed(table, step) else {
+            return false;
+        };
+        table.lowered.get(&first) == Some(&index)
+            && table
+                .subjects
+                .get(&first)
+                .is_some_and(|at| table.subjects.get(&second) == Some(at))
+    })
+}
+
 /// The archive path of `step`, as [`lowered`] places it.
 pub(crate) fn step_path(step: &ast::Effect) -> Option<String> {
     BLOCK.with(|block| placed(block.borrow().as_ref()?, step))

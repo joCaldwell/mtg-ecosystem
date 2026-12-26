@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { usePlay } from './play-context.ts';
 import { useDrop } from './play-drag.tsx';
 import { readOnlyAdapter, type PlayCandidate, type PlayMenuItem } from './play-adapter.ts';
@@ -24,6 +24,9 @@ const POISON_NEAR = 7;
 
 /** A seat candidate's word on its chip: the host's, or "Choose" where that is cut. */
 const PLAIN = 'Choose';
+/** Whether a bubble can hang from its seat out of the top layer. */
+const ANCHORED = typeof CSS !== 'undefined' && CSS.supports?.('position-area: block-end') && typeof HTMLElement !== 'undefined' && Object.hasOwn(HTMLElement.prototype, 'popover');
+const raise = (bubble: HTMLElement | null) => { if (bubble?.popover) bubble.togglePopover(true); };
 const seatWord = (candidate: PlayCandidate) => candidate.short ?? candidate.label;
 
 /** Whether the band's seats all say PLAIN: one seat with no room for its own
@@ -169,10 +172,13 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
   });
   // A compact cell drops its life steps (the total still edits on click).
   const form = seatForm(cells, width);
-  const tone = { '--game-seat': `var(--game-seat-${self ? seat.tone ?? 0 : seat.tone ?? 1})`, ...(width ? { inlineSize: `${width}px`, flex: 'none' } : {}) } as CSSProperties;
+  const anchor = `--game-bubble-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const tone = { ...(seat.bubble && { anchorName: anchor }), '--game-seat': `var(--game-seat-${self ? seat.tone ?? 0 : seat.tone ?? 1})`, ...(width ? { inlineSize: `${width}px`, flex: 'none' } : {}) } as CSSProperties;
   const keywords = seat.keywords ?? [];
   const keywordList = keywords.map((badge) => badge.label).join(', ');
-  const bubble = seat.bubble && <span key={seat.bubble.id} className={styles.bubble} data-play-bubble="" aria-hidden="true">{seat.bubble.text}</span>;
+  // In the top layer, over a stage's blur and any open menu; the name shows only where the seat itself is blurred.
+  const bubble = seat.bubble && <span key={seat.bubble.id} ref={raise} popover={ANCHORED ? 'manual' : undefined} className={styles.bubble} style={{ positionAnchor: anchor } as CSSProperties}
+    data-play-bubble="" aria-hidden="true"><span className={styles.who}>{seat.name}: </span>{seat.bubble.text}</span>;
   const outItems = self ? host.seatMenu?.(seat.id) ?? [] : [];
   if (seat.out) return <section className={styles.seat} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="" data-form={form} data-lit={lit || undefined}>
     <button ref={opened} type="button" className={styles.final} title={seat.out.label} aria-label={`${seat.out.label}: final totals`}
@@ -258,7 +264,7 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
   // initiative and what may soon end the game, whatever the seat's width, then the cards attached to
   // the player, then the rest; a compact seat's most telling ones before its counters, as fewer fit
   // (PlaySeatTags). The wide skips come after poison and crowns on every seat, so they fold first.
-  const glyph = form === 'stack' && width! < FIT.seatWords;
+  const glyph = form === 'stack' ? width! < FIT.seatWords : narrow && !!forecast;
   const badgeTag = (badge: PlayBadge): PlaySeatTag => ({ key: badge.key, label: `${badge.label}: ${badge.value}`, view: () => {
     const hand = badge.key === 'hand';
     // An icon stands for its counter's name, which stays its label. The viewer's own step on hover where there is room.
@@ -271,10 +277,10 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
   const isDeadly = (badge: PlayBadge) => isPoison(badge) ? Number(badge.value) >= POISON_NEAR : badge.tone === 'bad' && seat.damage.includes(badge);
   const isTitle = ({ key }: { key: string }) => key === 'monarch' || key === 'initiative';
   const crownTag = (d: PlaySeat['designations'][number]): PlaySeatTag => ({ key: `designation:${d.key}`, label: d.label,
-    view: () => self ? <button type="button" className={styles.designation} aria-pressed="true"
+    view: () => self ? <button type="button" className={styles.designation} data-play-title={isTitle(d) ? d.key : undefined} data-play-first={d.key} aria-pressed="true"
       title={d.label} aria-label={d.label} disabled={!adapter.toggleDesignation} onClick={() => adapter.toggleDesignation?.(d.key, handle)}>
       {d.icon && <PlayIcon name={d.icon} />}
-    </button> : <span className={styles.designation} title={d.label}>
+    </button> : <span className={styles.designation} data-play-title={isTitle(d) ? d.key : undefined} data-play-first={d.key} title={d.label}>
       {d.icon && <PlayIcon name={d.icon} />}<span className={styles.hidden}>{d.label}</span>
     </span> });
   const titles = active.filter(isTitle).map(crownTag), crowns = active.filter((d) => !isTitle(d)).map(crownTag);
@@ -354,11 +360,11 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
         {below && count}
       </div>
     </div>
-    {forecast ? <div className={styles.forecast} title={forecast.label} data-lethal={forecast.lethal || undefined}>
+    {forecast && <div className={styles.forecast} title={forecast.label} data-lethal={forecast.lethal || undefined}>
       <span className={styles.hidden}>{forecast.label}</span>
       <span aria-hidden="true" className={styles.total}>{forecast.lead && <span className={styles.lead} data-word={/\w/.test(forecast.lead) || undefined}><PlayArrowText text={forecast.lead} /></span>}{forecast.total}</span>
       <span aria-hidden="true" className={styles.note} data-words={forecast.note.includes(' · ') ? undefined : ''}>{forecast.note.includes(' · ') ? forecast.note : forecast.note.split(' ').map((word, i) => <span key={i}>{word}</span>)}</span>
-    </div> : forecast === null && candidate && <div className={styles.forecast} />}
+    </div>}
     <button ref={opened} type="button" className={styles.more} aria-label={`${seat.name}: actions, counters and designations`}
       title="Actions" aria-haspopup="menu" aria-expanded={menu !== null || panel !== null}
       onClick={(e) => { if (panel || menu) { setPanel(null); setMenu(null); return; }

@@ -482,10 +482,10 @@ pub(super) fn effect_line(txn: &RulesTxn, effect: &EffectKey) -> Option<String> 
         EffectKey::Resolved { id } => {
             let origin = &txn.effect_row(id)?.0.origin;
             if let Some(granted) = origin.granted {
-                let own = ability_layers::grant_source(txn, granted.grant) == Some(origin.source);
+                let own = ability_layers::grant_source(txn, granted.grant) == origin.source;
                 return txn.granted_line(granted.grant, Some(granted.key), own);
             }
-            let labels = (txn.face_definition(origin.face_key()).ok()?.source_labels).as_ref()?;
+            let labels = (txn.face_definition(origin.face_key()?).ok()?.source_labels).as_ref()?;
             Some(block_line(labels, None, origin.source_block)?.to_owned())
         }
         _ => None,
@@ -512,9 +512,9 @@ pub(super) fn effect_candidate_source(
                 .find(|effect| effect.id == id)?
                 .origin;
             if origin.granted.is_some() {
-                (origin.source, None, effect_line(txn, effect)?)
+                (origin.source?, None, effect_line(txn, effect)?)
             } else {
-                identified_candidate_object(txn, viewer, origin.source)?;
+                identified_candidate_object(txn, viewer, origin.source?)?;
                 return txn.effect_decision_context(viewer, effect)?.source;
             }
         }
@@ -827,8 +827,8 @@ pub(super) fn effect_decision_context(
         EffectKey::Resolved { id } => {
             let effect = txn.state.rules.effects.iter().find(|e| e.id == *id)?;
             (
-                effect.origin.source,
-                effect.origin.face_key(),
+                effect.origin.source?,
+                effect.origin.face_key()?,
                 effect.origin.source_block,
                 effect
                     .origin

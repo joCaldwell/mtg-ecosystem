@@ -196,6 +196,7 @@ fn visible_trigger_ability<
             VisibleTriggerAbility::Followup { about }
         }
         EffectiveTriggerAbility::Rule { ability } => VisibleTriggerAbility::Rule {
+            designation: ability.designation(),
             label: ability.label().into(),
         },
         EffectiveTriggerAbility::Emblem { emblem, index } => VisibleTriggerAbility::Emblem {

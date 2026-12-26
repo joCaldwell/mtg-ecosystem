@@ -411,11 +411,15 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     if (s.rules.previous_turn_owner).is_some_and(|p| usize::from(p.0) >= s.rules.players.len()) {
         return Err("snapshot previous turn owner is absent".into());
     }
-    let monarch = |row: &&Player| row.marks.has(MarkName::Monarch);
-    if !(s.rules.players.iter()).all(|row| row.marks.valid(true, |_| false))
-        || s.rules.players.iter().filter(monarch).count() > 1
-        || (s.rules.players.iter().filter(monarch)).any(|row| row.status != PlayerStatus::Live)
-    {
+    let mut unique = BTreeSet::new();
+    if !s.rules.players.iter().all(|row| {
+        row.marks.valid(true, |_| false)
+            && row
+                .marks
+                .iter()
+                .filter(|m| m.name.share() == mtg_contracts::marks::MarkShare::One)
+                .all(|m| row.status == PlayerStatus::Live && unique.insert(m.name))
+    }) {
         return Err("invalid marks of a player".into());
     }
     // CR 113.7a, 701.27g: an ability's face and transform baseline name

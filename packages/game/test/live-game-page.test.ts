@@ -32,7 +32,7 @@ function text(value: any): string {
   if (Array.isArray(value)) return value.map(text).join(" ");
   return value?.props ? text(value.props.children) : typeof value === "string" ? value : "";
 }
-const backToPlay = (lobby?: string) => ({ href: lobby ? `/play/lobbies/${lobby}#back` : "/play", go() {} });
+const useBackToPlay = (lobby?: string) => ({ href: lobby ? `/play/lobbies/${lobby}#back` : "/play", go() {} });
 const ui = { ...Object.fromEntries(["Button", "ConfirmDialog", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {} };
 
 function rig(boot = true, final: unknown = null, host: Record<string, unknown> = {}) {
@@ -118,8 +118,8 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
   const render = () => {
     cursor = 0;
     const view = exported.LiveGamePage({ gameId, TableAppearance: "TableAppearance", host: {
-      api: { getGame() { const d = deferred(); reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; }, endGame: host.endGame, leaveGame: host.leaveGame, say: host.say, getReplay: host.getReplay }, ApiError,
-      backToPlay, navigateRecap: () => {}, startRequestBudget, ui, ...host,
+      api: { getGame() { const d = deferred(); reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; }, endGame: host.endGame, leaveGame: host.leaveGame, say: host.say, getReplay: host.getReplay, resumeGame: host.resumeGame }, ApiError,
+      useBackToPlay, navigateRecap: () => {}, startRequestBudget, ui, ...host,
     } });
     flushEffects(); return view;
   };
@@ -333,7 +333,7 @@ test("ended games without a table lead to recap or replay, and never jump before
   // Replay address without a replay redirects to recap with noReplay.
   const mr = rig(false);
   new vm.Script(code).runInContext(mr.context);
-  const missHost = { ...baseHost, ui, backToPlay, ApiError: mr.ApiError, api: { recap() { const d = deferred(); mr.reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); mr.grants.push(d); return d.promise; }, getReplay: async () => null } };
+  const missHost = { ...baseHost, ui, useBackToPlay, ApiError: mr.ApiError, api: { recap() { const d = deferred(); mr.reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); mr.grants.push(d); return d.promise; }, getReplay: async () => null } };
   const renderMiss = () => { mr.resetCursor(); const v = mr.exported.LiveGamePage({ gameId, initialReplay: "start", TableAppearance: "TableAppearance", host: missHost }); mr.flushEffects(); return v; };
   try {
     renderMiss(); mr.reads[0]!.resolve(mr.status("completed", { kind: "win", winner: 0 })); await flush(); renderMiss(); await flush(); renderMiss();
@@ -382,7 +382,7 @@ test("LiveGameStarting renders immediate table shell, preserves requestId on unc
   const r = rig(false), retries: Array<{ reqId: string }> = [], navs: Array<{ id: string; hasGame: boolean }> = [];
   const d1 = deferred(), d2 = deferred();
   const host = {
-    account: "42", backToPlay, ApiError: r.ApiError,
+    account: "42", useBackToPlay, ApiError: r.ApiError,
     api: { getGame() { const d = deferred(); r.reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); r.grants.push(d); return d.promise; }, listGames: async () => ({ games: [] }) },
     beginLaunch({ requestId: reqId }: { requestId: string }) { retries.push({ reqId }); return true; },
     navigateGame(id: string, _opening: unknown, game: unknown) { navs.push({ id, hasGame: Boolean(game) }); },
@@ -425,7 +425,7 @@ test("a replay opens from one's own record, without a seat, also while the other
   const r = rig(false);
   new vm.Script(code).runInContext(r.context);
   const host = {
-    account: "1", backToPlay, ApiError: r.ApiError,
+    account: "1", useBackToPlay, ApiError: r.ApiError,
     api: {
       recap() { const d = deferred(); r.reads.push(d); return d.promise; },
       humanGameSeat() { const d = deferred(); r.grants.push(d); return d.promise; },
@@ -446,4 +446,32 @@ test("a replay opens from one's own record, without a seat, also while the other
     assert.equal(table?.props.company, undefined);
     assert.deepEqual([r.grants.length, r.timers.size], [0, 0]);
   } finally { r.stop(); }
+  // Live table mounts immediately from resume without waiting on getReplay, exposing loadReplay for background restore,
+  // rejects another seat's recording, and saves through keep.current before Resume reopens cleanly.
+  const slowReplay = deferred();
+  const order: string[] = [];
+  const resumeCall = deferred();
+  const live = rig(true, null, { onRecap: () => {}, saveReplay: async () => true, getReplay: () => slowReplay.promise, resumeGame: () => { order.push("resume"); return resumeCall.promise; } });
+  try {
+    live.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{\"v\":1}" });
+    live.reads[0]!.resolve(live.status("active"));
+    await flush();
+    const session = elements(live.render()).find(n => n.type === "GameSession");
+    assert.ok(session, "table is playable immediately while stored replay has not loaded yet");
+    assert.equal(typeof session.props.back.loadReplay, "function");
+    const loaded = session.props.back.loadReplay(new AbortController().signal);
+    slowReplay.resolve({ recording: { steps: [{}, {}] }, read: { match_id: gameId, viewer: 1, outcome: null }, cards: [{ oracle_id: "secret" }] });
+    assert.equal(await loaded, null, "another seat's recording is ignored completely");
+    session.props.back.keep.current = async () => { order.push("keep"); };
+    live.nextPoll(); live.reads[1]!.resolve(live.status("paused")); await flush();
+    const resumeBtn = elements(live.render()).find(n => n.type === "Button" && text(n) === "Resume")!;
+    resumeBtn.props.onClick(); await flush();
+    assert.deepEqual(order, ["keep", "resume"], "Resume saves what the page has before calling resumeGame");
+    resumeCall.resolve({ admission: { state: "supported", launch_ready: true }, game: live.status("active").game, opening: { bootstrap_file: "{\"v\":2}", client_config: "{}", resume: "{}" } });
+    await flush();
+    live.render();
+    const reopened = elements(live.render()).find(n => n.type === "GameSession");
+    assert.ok(reopened, "Resume reopens the table instead of sticking on Opening game");
+    assert.notEqual(reopened.props.bootstrapFile, session.props.bootstrapFile);
+  } finally { live.stop(); }
 });

@@ -370,7 +370,8 @@
 /* Tapped, the card is wide: the column sits low on the left, beside the
    power/toughness in the lower-right. Where a lane of creatures overlaps, the
    next card's column would cover that, so each sits above its line instead. */
-[data-overlap]:has(> .slot > .stats) > .slot[data-tapped] { --game-badge-lift: calc(var(--game-w) * .04 + max(var(--game-h) * .066, 1.125rem) + .1875rem); }
+[data-overlap]:has(> .slot > .stats) > .slot[data-tapped],
+.slot[data-tapped][data-stacked][data-attacking]:has(> .card[data-text]):has(> .stats) { --game-badge-lift: calc(var(--game-w) * .04 + max(var(--game-h) * .066, 1.125rem) + .1875rem); }
 .slot[data-tapped] > .badges { inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-badge-lift, .25rem)); max-inline-size: calc(var(--game-h) - 3.25rem); }
 .slot[data-size='tucked'] > .badges { display: none; }
 /* On a card's art the column grows up from the art's lower-left corner,
@@ -389,13 +390,16 @@
 .slot[data-tapped]:not([data-edge]):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-w) - .25rem - var(--game-badge-lift, .25rem) - max(var(--game-token-room, 0px), var(--game-fights-room, 0px))); }
 /* A text-only face has no art to hold them: its words end clear of a foot
    that holds the current power/toughness and the badges, laid in one row
-   there; only a decision's mark too wide for it goes above. Tapped, that foot is the rotated face's right edge. */
+   there; a decision's mark or a pile's extra badges can wrap above it. Tapped, that foot is the rotated face's right edge. */
 .slot:not([data-size='mini']):has(> .card[data-text]) {
   --game-badge-row: calc(clamp(.625rem, var(--game-w) * .085, .75rem) * 1.8 + .1875rem);
   --game-stats-top: calc(var(--game-h) * .039 + max(var(--game-h) * .066, 1.125rem) + .1875rem);
 }
 .slot:not([data-size='mini']):has(> .card[data-text]) > .badges { flex-flow: row nowrap; align-items: flex-end; }
-.slot:not([data-size='mini']):has(> .card[data-text]) > .badges:has(> [data-choice]) { flex-flow: row wrap-reverse; align-items: flex-start; }
+/* Above the stats the row has the whole card. The aim still leaves the
+   same room at the right, now for the pile count. */
+.slot[data-tapped][data-stacked][data-attacking]:has(> .card[data-text]) > .badges { max-inline-size: calc(var(--game-h) - .5rem); }
+.slot:not([data-size='mini']):has(> .card[data-text]) > .badges:has(> [data-choice], > [data-identity]) { flex-flow: row wrap-reverse; align-items: flex-start; }
 .slot:not([data-size='mini']):has(> .card[data-text]) > .badges > * { flex-shrink: 0; }
 .slot:not([data-size='mini']):has(> .card[data-text]) > .badges > .counters { flex-direction: row; }
 /* What does not fit folds into the "⋯N" chip (PlayCardView), whose width the fit assumes. */
@@ -463,6 +467,9 @@
 .slot[data-attacking] > .badges { --game-lane-shift: var(--game-attacker-shift, 0px); --game-lane-wide: var(--game-attacker-wide, 0px); }
 /* No card covers the last one. */
 [data-overlap] > .slot:last-child > .badges { --game-lane-shift: 0px; --game-lane-wide: 0px; }
+/* A block line already identifies the pair. Hide its redundant mark whole
+   when it is wider than the exposed strip (100% here is the badge width). */
+[data-overlap] .badges [data-lined] { clip-path: inset(0 clamp(0%, (100% - var(--game-mark-room)) * 9999, 100%) 0 0); }
 .badgeNamed {
   display: inline-block;
   max-inline-size: clamp(0px, (var(--game-mark-room, 100vw) - var(--game-mark-letters) * .54em - var(--game-mark-frame, 2.1em)) * 9999, 100vw);
@@ -671,7 +678,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 }
 [data-opponent-mat] [data-overlap] .slot > .stats,
 [data-compact-mat] [data-overlap] > .slot > .stats { inset-inline: .125rem auto; }
-[data-compact-mat] .slot[data-tapped]:not([data-edge]) > .badges {
+[data-compact-mat] .slot[data-tapped]:not([data-edge], [data-stacked][data-attacking]:has(> .card[data-text])) > .badges {
   --game-mark-room: min(var(--game-h) - .25rem, var(--game-h) + var(--game-lane-wide, 0px));
   max-inline-size: calc(var(--game-h) - .25rem);
 }

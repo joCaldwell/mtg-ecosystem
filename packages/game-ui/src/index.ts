@@ -22,6 +22,7 @@ export { PlayImg, PlayPanel, PlayPanelCounts, PlayPanelDigest, PlayPanelDigestMa
 export type { PlayPanelNames } from './PlayPanel.tsx';
 export { PlayLog } from './PlayLog.tsx';
 export type { PlayLogCard, PlayLogLine, PlayLogMore, PlayLogPart, PlayLogRun, PlayLogTurn, PlayLogWord } from './PlayLog.tsx';
+export { PlayDungeons, type PlayDungeonPanel } from './PlayDungeons.tsx';
 export { PlayEffectArt, PlayEffectLines, PlayEffectMarks, PlayEffectTip, PlayEffects, effectSubline } from './PlayEffects.tsx';
 export { usePlay } from './play-context.ts';
 export type * from './play-model.ts';

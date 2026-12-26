@@ -112,7 +112,7 @@ fn valid_held(
     match what {
         SetExpr::One {
             object: Ref::Source,
-        } => object == e.origin.source,
+        } => Some(object) == e.origin.source,
         SetExpr::Past {
             of: Past::Step { id },
             ..
@@ -132,7 +132,7 @@ fn valid_spell_rule(
     bound: &RuleBound,
 ) -> bool {
     let step = |step: u32| {
-        txn.face_definition(e.origin.face_key()).is_ok_and(|face| {
+        e.origin.face_key().and_then(|key| txn.face_definition(key).ok()).is_some_and(|face| {
             matches!(
                 face.grant_steps().get(step as usize),
                 Some((_, Verb::InstallRule { rule: Rule::SpellAbility(own), .. }))

@@ -695,22 +695,29 @@ pub(super) fn identity_holds(
 
 pub(super) fn attack_defender_holds(
     test: Option<&kir::AttackDefenderTest>,
-    defender: AttackDestination,
+    defender: &AttackDestination,
     players: PlayerView,
 ) -> bool {
     let Some(test) = test else {
         return true;
     };
     match defender {
-        AttackDestination::Player { player, most_life } => match &test.player {
-            Some(kir::AttackPlayerTest::Player { who }) => player_in(who, Some(player), players),
-            Some(kir::AttackPlayerTest::MostLife) => most_life,
+        AttackDestination::Player {
+            player,
+            most_life,
+            marks,
+        } => match &test.player {
+            Some(kir::AttackPlayerTest::Player { who }) => who.marked().map_or_else(
+                || player_in(who, Some(*player), players),
+                |name| marks.has(name),
+            ),
+            Some(kir::AttackPlayerTest::MostLife) => *most_life,
             None => false,
         },
         AttackDestination::Planeswalker { controller, .. } => test
             .planeswalker_controller
             .as_ref()
-            .is_some_and(|who| player_in(who, Some(controller), players)),
+            .is_some_and(|who| player_in(who, Some(*controller), players)),
     }
 }
 
@@ -738,7 +745,7 @@ pub(super) fn combatant_holds<'a>(
             W::CreatureAttacked {
                 attacker, defender, ..
             },
-        ) => attack_defender_holds(test.as_ref(), *defender, players) && facts(attacker, pred),
+        ) => attack_defender_holds(test.as_ref(), defender, players) && facts(attacker, pred),
         (
             EventPattern::AttacksAlone {
                 attacker: pred,
@@ -753,7 +760,7 @@ pub(super) fn combatant_holds<'a>(
             },
         ) => {
             (if test.is_some() { *alone_there } else { *alone })
-                && attack_defender_holds(test.as_ref(), *defender, players)
+                && attack_defender_holds(test.as_ref(), defender, players)
                 && facts(attacker, pred)
         }
         (
@@ -764,7 +771,7 @@ pub(super) fn combatant_holds<'a>(
             W::AttackerUnblocked {
                 attacker, defender, ..
             },
-        ) => attack_defender_holds(test.as_ref(), *defender, players) && facts(attacker, pred),
+        ) => attack_defender_holds(test.as_ref(), defender, players) && facts(attacker, pred),
         (
             EventPattern::AttacksWithGreaterPower { attacker: pred },
             W::CreatureAttacked {
@@ -850,7 +857,7 @@ pub(super) fn counted_attackers<'a>(
     let counted: Vec<_> = attackers
         .iter()
         .filter(|row| {
-            attack_defender_holds(defender.as_ref(), row.defender, players)
+            attack_defender_holds(defender.as_ref(), &row.defender, players)
                 && facts(&row.attacker, pred)
         })
         .map(|row| row.attacker.object)

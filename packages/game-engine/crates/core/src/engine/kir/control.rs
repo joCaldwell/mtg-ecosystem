@@ -326,6 +326,9 @@ enum Stage {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "stage", rename_all = "snake_case", deny_unknown_fields)]
 enum AskKind {
+    Route {
+        chooser: PlayerId,
+    },
     Optional {
         chooser: PlayerId,
     },
@@ -713,8 +716,12 @@ impl Task {
         }
     }
 
-    /// CR 118.12: the next instruction, only if it follows this step not being accepted.
-    pub(in crate::engine) fn on_decline<'a>(&self, txn: &'a RulesTxn) -> Option<&'a Node> {
+    /// CR 118.12: the next instruction if it depends on this exact answer.
+    pub(in crate::engine) fn on_answer<'a>(
+        &self,
+        txn: &'a RulesTxn,
+        yes: bool,
+    ) -> Option<&'a Node> {
         let frame = txn.kernel_root().ok()?;
         let program = txn.program_for(txn.entry(frame.stack_id).ok()?).ok()?;
         let Instruction::Kernel { node, .. } = program.instructions.get(frame.cursor as usize)?;
@@ -733,9 +740,9 @@ impl Task {
             }
         };
         let Node::If {
-            condition: Cond::Not { condition },
+            condition,
             then,
-            otherwise: None,
+            otherwise,
         } = next.unnamed()
         else {
             return None;
@@ -744,7 +751,16 @@ impl Task {
             of: Past::Step { id },
             is: StepDecision::Accepted,
         };
-        (**condition == accepted).then_some(then.as_ref())
+        let take = match condition {
+            Cond::Not { condition } if **condition == accepted => !yes,
+            condition if *condition == accepted => yes,
+            _ => return None,
+        };
+        if take {
+            Some(then)
+        } else {
+            otherwise.as_deref()
+        }
     }
 
     /// CR 608.2c: the nearest enclosing pass, only when its total is known.
@@ -1135,7 +1151,7 @@ impl Task {
             | Stage::Repeat { .. }
             // Worked out each time, from the members left (`in_turn`).
             | Stage::Order { .. } => None,
-            Stage::Ask(AskKind::Optional { chooser })
+            Stage::Ask(AskKind::Route {chooser}) | Stage::Ask(AskKind::Optional { chooser })
             | Stage::Ask(AskKind::Pick { chooser, .. })
             | Stage::Ask(AskKind::PickInspected { chooser, .. })
             | Stage::Ask(AskKind::Divide { chooser, .. })
@@ -1153,10 +1169,15 @@ impl Task {
 impl RulesTxn {
     /// CR 608.2d: a player chooses among the options it is possible to
     /// perform; each option is a checked verb, judged by
-    /// the same feasibility as an optional instruction.
+    /// the same feasibility as an optional instruction, as `by` knows.
     #[inline]
-    fn possible_options(&self, task: &Task, domain: &ChoiceDomain) -> Result<Vec<u8>, String> {
-        possible_options(self, task, domain)
+    fn possible_options(
+        &self,
+        task: &Task,
+        domain: &ChoiceDomain,
+        by: Option<PlayerId>,
+    ) -> Result<Vec<u8>, String> {
+        possible_options(self, task, domain, by)
     }
 
     #[inline]
@@ -1199,7 +1220,12 @@ impl RulesTxn {
     }
 }
 
-fn possible_options(txn: &RulesTxn, task: &Task, domain: &ChoiceDomain) -> Result<Vec<u8>, String> {
+fn possible_options(
+    txn: &RulesTxn,
+    task: &Task,
+    domain: &ChoiceDomain,
+    by: Option<PlayerId>,
+) -> Result<Vec<u8>, String> {
     let ChoiceDomain::Instructions {
         options,
         may_be_impossible,
@@ -1209,7 +1235,13 @@ fn possible_options(txn: &RulesTxn, task: &Task, domain: &ChoiceDomain) -> Resul
     };
     let mut possible = Vec::new();
     for (index, option) in options.iter().enumerate() {
-        if *may_be_impossible || txn.performable(&task.child(index as u32 + 1), option)? {
+        let child = task.child(index as u32 + 1);
+        let possible_now = match by {
+            _ if *may_be_impossible => true,
+            Some(by) => txn.performable_by(&child, option, by)?,
+            None => txn.performable(&child, option)?,
+        };
+        if possible_now {
             possible.push(u8::try_from(index).map_err(|_| "too many options")?);
         }
     }
@@ -1244,6 +1276,17 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
     let Frame::Kernel { task } = &txn.state.rules.frame else {
         return None;
     };
+    if let Stage::Ask(AskKind::Route { chooser }) = task.stage {
+        let d = *dungeons::destinations(txn, chooser, None).get(usize::from(index))?;
+        return Some(
+            if d.room == 0 {
+                d.name.title()
+            } else {
+                d.current()?.name
+            }
+            .into(),
+        );
+    }
     let (Node::Choose { domain, .. }, _) = txn.node_at(task).ok()? else {
         return None;
     };

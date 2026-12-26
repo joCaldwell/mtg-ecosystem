@@ -173,6 +173,9 @@ pub enum KeywordAction {
     Connive,
     /// CR 701.54d: completed even if no selection was possible.
     Tempt,
+    /// CR 701.49 and 309.7.
+    Venture,
+    CompleteDungeon,
     /// CR 701.62a-b: completed even if no card could be manifested.
     ManifestDread,
     /// CR 701.43a: done as a cost (701.43c-d), never by an instruction.
@@ -214,7 +217,9 @@ impl KeywordAction {
     pub fn stands_alone(self) -> bool {
         matches!(
             self,
-            Self::Surveil
+            Self::Venture
+                | Self::CompleteDungeon
+                | Self::Surveil
                 | Self::Scry
                 | Self::Shuffle
                 | Self::Search

@@ -172,7 +172,7 @@ impl<'a> Binder<'a> {
                 _ => &[],
             },
             lasting: true,
-            ..Self::sourced(effect.origin.controller, Some(effect.origin.source))
+            ..Self::sourced(effect.origin.controller, effect.origin.source)
         }
     }
 

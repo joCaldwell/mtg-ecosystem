@@ -509,17 +509,13 @@ impl Carriers {
             // CR 508.1a: "if [it] attacked during [a player's] last turn" says
             // when by a second "during", which a static counts with its "if".
             if matches!(ability, ast::Ability::Static(_))
-                && let ast::AbilityNode::Condition(condition) = node
-                && match condition {
-                    ast::Condition::AttackedPlayer(_) => true,
-                    ast::Condition::CombatActionHistory(said) => matches!(
-                        said.during.as_ref(),
-                        ast::ConditionCombatActionHistoryDuring::LastTurnOf(_)
-                    ),
-                    _ => false,
-                }
+                && let ast::AbilityNode::Condition(ast::Condition::Happened(said)) = node
+                && matches!(
+                    said.of.during.as_deref(),
+                    Some(ast::HappenedPeriod::OwnLastTurn | ast::HappenedPeriod::LastTurnOf(_))
+                )
             {
-                clauses.push((format!("{path}/during"), PrintedClause::Condition));
+                clauses.push((format!("{path}/of/during"), PrintedClause::Condition));
             }
             // CR 601.3: "only during [a turn or its steps]" prints one
             // "during"; "before" and "after" print none.
@@ -596,7 +592,7 @@ impl Carriers {
             }) = permission
                 && let ast::Condition::Conditions(all) = &**condition
                 && all.condition == ast::ConditionConditionsCondition::AllOf
-                && let [ast::Condition::YourTurn(_), _] = all.conditions.as_slice()
+                && let [ast::Condition::Turn(_), _] = all.conditions.as_slice()
             {
                 let turn = format!("{path}/permission/condition/conditions/0");
                 clauses.push((turn, PrintedClause::Condition));
@@ -1027,7 +1023,7 @@ fn quotes_printed(
 /// outcome its AST condition reads: "If [a player] do/does," "... don't/
 /// doesn't/do not/does not," or "... can't/cannot,".
 fn outcome_printed(text: &str, condition: Option<&ast::Condition>) -> Result<(), Failure> {
-    use ast::PlayerFilterPrecedingAction as O;
+    use ast::ConditionPrecedingActionOutcome as O;
     let Some((_, outcome)) = condition.and_then(super::control::decision_read) else {
         return Ok(());
     };

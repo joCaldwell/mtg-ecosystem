@@ -72,7 +72,7 @@ impl Walker<'_> {
             if self
                 .paths
                 .filter(parent)
-                .is_some_and(|f| f.characteristic_relations.is_some())
+                .is_some_and(|f| f.compared.is_some())
                 || self.context_mentioned(path)
             {
                 return Err(no("other:context"));

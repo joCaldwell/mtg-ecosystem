@@ -887,9 +887,11 @@ fn resolved_effect(
     drop(targets);
     let entry = txn.entry(frame.stack_id)?;
     let granted = entry.kind.granted_origin();
-    let source_key = entry.program_key()?;
-    let fallback = granted.map_or(source_key, |granted| granted.key);
-    let face = txn.program_face(entry).filter(|face| *face != fallback);
+    let source_key = crate::engine::emblems::ProgramKey::of(txn, entry)?;
+    let fallback = granted.map(|g| g.key).or(source_key.face());
+    let face = txn
+        .program_face(entry)
+        .filter(|face| Some(*face) != fallback);
     let activated_ability = entry.kind.activated();
     let effect = ResolvedEffect {
         target_handles,
@@ -903,7 +905,7 @@ fn resolved_effect(
             own_key: publish::visibility::borrowing_key(txn, entry)?,
             face,
             stack_id: frame.stack_id,
-            source: txn.entry(frame.stack_id)?.source_id()?,
+            source: entry.source,
             controller: txn.entry(frame.stack_id)?.controller,
             source_handles: handles,
             cursor: frame.cursor,

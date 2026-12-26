@@ -40,6 +40,12 @@ pub enum Cond {
         object: Ref,
         filter: Pred,
     },
+    /// CR 309.7. Completions belong to a player for the whole game.
+    CompletedDungeon {
+        player: PlayerExpr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<crate::dungeons::DungeonName>,
+    },
     /// CR 726.3, 702.131c, 702.195b: some player in `players` holds
     /// the mark. A membership test over the holder set, which may be
     /// empty (CR 726.1); the reader never sees it absent.

@@ -564,7 +564,12 @@ fn validate_result(
             .events
             .windows(2)
             .all(|pair| (&pair[0].batch, &pair[0].path) < (&pair[1].batch, &pair[1].path))
-        || result.amount.as_ref().is_none_or(Quantity::is_negative)
+        || result
+            .amount
+            .as_ref()
+            .is_none_or(|amount| amount.is_negative() || result.named_excess > *amount)
+        || result.named_excess.is_negative()
+        || verb != EvaluatedVerb::Damage && !result.named_excess.is_zero()
         || result.players.iter().collect::<BTreeSet<_>>().len() != result.players.len()
         || result.players.iter().any(|p| !txn.seating().has(*p))
         || result.objects.iter().any(|object| {

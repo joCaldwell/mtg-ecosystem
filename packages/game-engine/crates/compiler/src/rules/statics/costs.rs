@@ -84,15 +84,13 @@ fn targeting(
     // The account knows the printed node, not a copy of it.
     let targets = match filter.targets.as_deref() {
         None => None,
-        Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(target)) => {
-            Some(match target.as_ref() {
-                ast::ObjectRef::Filter(one) => one_target(one)?,
-                other => match scope(other, false)? {
-                    Scope::Source => Scope::Source,
-                    _ => return Err(gap("cost-modification:targets")),
-                },
-            })
-        }
+        Some(ast::ObjectFilterAttachedTo::ObjectRef(target)) => Some(match target.as_ref() {
+            ast::ObjectRef::Filter(one) => one_target(one)?,
+            other => match scope(other, false)? {
+                Scope::Source => Scope::Source,
+                _ => return Err(gap("cost-modification:targets")),
+            },
+        }),
         Some(_) => return Err(gap("cost-modification:targets")),
     };
     let mut rest = filter.clone();
@@ -257,7 +255,7 @@ pub(super) fn own_targets(clause: &ast::Condition) -> Option<Result<Scope, Failu
         return None;
     };
     Some(match (t.what.as_ref(), t.target.as_ref()) {
-        (ast::ObjectRef::It(_), ast::AmountCounterCountOn::ObjectRef(target)) => {
+        (ast::ObjectRef::It(_), ast::ConditionTargetsTarget::ObjectRef(target)) => {
             match target.as_ref() {
                 ast::ObjectRef::Filter(f) => one_target(f),
                 _ => Err(gap("cost-modification:targets")),
@@ -445,7 +443,7 @@ fn target_amount(amount: &ast::Amount) -> Option<Amount> {
         ast::Amount::CounterCount(x) => match (x.counter.as_ref(), x.on.as_ref()) {
             (
                 ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter),
-                ast::AmountCounterCountOn::ObjectRef(on),
+                ast::ConditionTargetsTarget::ObjectRef(on),
             ) if one(on) => Some(Amount::CountersOn {
                 object: Ref::Recipient,
                 counter: Some(crate::operands::object_counter_kind(&counter.r#type).ok()?),

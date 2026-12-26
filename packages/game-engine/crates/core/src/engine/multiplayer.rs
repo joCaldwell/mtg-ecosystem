@@ -507,6 +507,7 @@ fn begin_departure(
     txn.rules_mut().players[player.0 as usize].status = PlayerStatus::Left;
     // Also a player who lost to the answer their concession waited for.
     txn.rules_mut().pending_concessions.retain(|p| *p != player);
+    txn.rules_mut().players[player.0 as usize].dungeon = None;
     // CR 800.4a: the leaving player's emblems leave the game too.
     txn.rules_mut()
         .emblems

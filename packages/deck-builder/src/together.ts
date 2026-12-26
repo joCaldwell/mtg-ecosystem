@@ -46,10 +46,15 @@ export interface OwnSelection {
   check: DeckCheck;
 }
 
+/** Other players who chose Rematch and are still in the reopened lobby. */
+export interface LobbyRematch {
+  players: { handle: string; art: CommanderArt | null }[];
+}
+
 export interface LobbySeat {
   seat: number;
   /** By handle, never the sign-in name; null while nobody sits here. */
-  person: { handle: string; art: CommanderArt | null; online: boolean } | null;
+  person: { handle: string; art: CommanderArt | null; online: boolean; at_recap?: true } | null;
   /** A bot sits here: `person` is null, and it is always ready. Without either the seat is free. */
   bot?: true;
   host: boolean;
@@ -85,8 +90,8 @@ export interface LobbyView {
   mine?: OwnSelection;
   /** Every seat, the host's first. */
   seats: LobbySeat[];
-  /** Which seat just changed decks and invalidated the reader's Ready. */
-  readyResetBy?: number;
+  /** Latest lineup edit since the reader marked Ready. Only the host can edit bots or size. */
+  readyReset?: { kind: "deck" | "bot"; seat: number } | { kind: "size" };
   /** Beyond what the seats show: the server, and why the last start failed. */
   problems: LobbyProblem[];
   /** Only while the viewer still has a seat in the running game. */
@@ -113,6 +118,8 @@ export interface LobbyRequests {
   /** Take a free seat first, then the highest numbered bot. The bot returns
    * when the person leaves. Either change clears everyone's Ready. */
   join: { code: string };
+  /** Only "join" expresses interest. It never confirms Ready. */
+  rematch: { game_id: string; action: "table" | "recap" | "join" };
   /** Follows the caller, even if other players change the lineup while the picker is open. */
   deck: LobbyDeckPick;
   /** The host's: a bot with this deck takes a free seat or changes its deck; null takes it away.
@@ -155,6 +162,7 @@ export const LOBBY_ROUTES = {
   preview: route("GET", "/api/public/lobby-links/:code", ["anyone"]),
   join: route("POST", "/api/lobbies/join", ["link"]),
   read: route("GET", "/api/lobbies/:id", ["host", "guest"]),
+  rematch: route("POST", "/api/lobbies/:id/rematch", ["host", "guest"]),
   deck: route("POST", "/api/lobbies/:id/deck", ["host", "guest"]),
   bot: route("POST", "/api/lobbies/:id/bot", ["host"]),
   size: route("POST", "/api/lobbies/:id/size", ["host"]),

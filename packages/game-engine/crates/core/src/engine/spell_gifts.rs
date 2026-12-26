@@ -463,7 +463,10 @@ pub(super) fn given_options(
         if let SpellRuleGift::Option(gift) = &rule.gives
             && instead
         {
-            let key = effect.origin.face_key();
+            let key = effect
+                .origin
+                .face_key()
+                .ok_or("missing spell option face")?;
             let step = bound.step.ok_or("a cast option without its step")?;
             let grant = GrantKey::Effect {
                 effect: GrantEffect::Resolved { id: effect.id },

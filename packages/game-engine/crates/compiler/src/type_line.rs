@@ -80,7 +80,15 @@ pub(super) fn parse(line: &str, adventure: bool, room: bool) -> Result<ParsedTyp
             "adventure part requires an instant or sorcery Adventure",
         ));
     }
-    for subtype in tail.split_whitespace() {
+    // CR 205.3m: "Time Lord" is the one subtype of two words.
+    let mut subtypes: Vec<String> = Vec::new();
+    for word in tail.split_whitespace() {
+        match subtypes.last_mut() {
+            Some(last) if last == "Time" && word == "Lord" => last.push_str(" Lord"),
+            _ => subtypes.push(word.to_owned()),
+        }
+    }
+    for subtype in subtypes.iter().map(String::as_str) {
         if unsupported_rules_subtype(subtype)
             && !adventure
             && !matches!(subtype, "Saga" | "Class" | "Case" | "Spacecraft")
@@ -99,6 +107,6 @@ pub(super) fn parse(line: &str, adventure: bool, room: bool) -> Result<ParsedTyp
         basic: supertypes.contains("Basic"),
         legendary: supertypes.contains("Legendary"),
         snow: supertypes.contains("Snow"),
-        subtypes: tail.split_whitespace().map(str::to_owned).collect(),
+        subtypes,
     })
 }

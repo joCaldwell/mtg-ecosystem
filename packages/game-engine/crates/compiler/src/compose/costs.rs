@@ -28,7 +28,7 @@ pub(super) fn exile_top(cost: &ast::Cost) -> Option<Result<CostTerm, Failure>> {
     let ast::ObjectRef::LibraryCards(cards) = &*exile.what else {
         return None;
     };
-    let top = cards.position == ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top;
+    let top = cards.position == ast::ZoneRefPosition::Top;
     (top && exile.from.is_none() && your_zone(&cards.of, ast::Zone::Library)).then(|| {
         Ok(CostTerm::Top {
             exile: true,
@@ -151,7 +151,7 @@ fn your_zone(zone: &ast::ZoneRef, named: ast::Zone) -> bool {
         position: None,
         depth: None,
         owner: Some(owner),
-    } if *zone == named && matches!(**owner, ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your))
+    } if *zone == named && matches!(**owner, ast::ZoneRefOwner::Your))
 }
 
 /// The symbols of an unmultiplied mana term. "{1} for each ..." has no
@@ -1156,6 +1156,6 @@ fn paid_reduction(
 }
 
 pub(super) fn this_spell_cost_paid(condition: &ast::Condition) -> bool {
-    matches!(condition, ast::Condition::Variant28(paid)
+    matches!(condition, ast::Condition::Variant19(paid)
         if matches!(paid.what.as_ref(), ast::ObjectRef::This(source) if source.noun == "spell"))
 }

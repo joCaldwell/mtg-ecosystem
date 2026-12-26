@@ -638,6 +638,13 @@ fn cards_an_object_exiled_and_what_one_or_more_did() {
 fn a_word_means_what_its_own_sentence_is_about() {
     run_cases(&[
         (
+            "CR 611.2c: flying applies to the same set after its type changes",
+            &[record!(witness_only "67dbc5dd-6d05-43e7-83f7-70e10eb54807")],
+            "any; 0B Sarkhan the Masterless; libs Forest*8",
+            "act 0.0; settle",
+            "pt 0=4/4; has_kw 0=flying",
+        ),
+        (
             "CR 202.3, 118.12a: its controller pays X, the mana value of the spell itself",
             &[RETHINK],
             "any; 0H Grizzly Bears; 1H Rethink; 0B Forest*4; 1B Island*3",

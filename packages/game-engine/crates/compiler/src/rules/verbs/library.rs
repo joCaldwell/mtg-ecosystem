@@ -16,8 +16,8 @@
 use super::*;
 use crate::compose::vars::ids_in;
 use crate::references::Shown;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition as Position;
+use ast::ZoneRefOwner as Owner;
+use ast::ZoneRefPosition as Position;
 
 fn search_error(detail: &str) -> Failure {
     step("search", detail)
@@ -515,14 +515,14 @@ fn found<'f>(cx: &mut StepCx<'_>, find: &'f ast::ObjectRef) -> Result<Found<'f>,
     };
     let together = match found.group_constraints.as_deref() {
         None => None,
-        Some([ast::GroupConstraint::PairwiseDifferent(different)])
-            if different.property == ast::GroupConstraintPairwiseDifferentProperty::Name =>
+        Some([ast::Compared::Differs(different)])
+            if different.characteristic == ast::ComparedDiffersCharacteristic::Name =>
         {
             Some(Together::Different { by: Compared::Name })
         }
         // CR 205.3i: "basic land cards that share a land type".
-        Some([ast::GroupConstraint::SharedValue(shared)])
-            if shared.characteristic == ast::SharedCharacteristic::LandType =>
+        Some([ast::Compared::Shares(shared)])
+            if shared.characteristic == ast::ComparedSharesCharacteristic::LandType =>
         {
             Some(Together::Same {
                 by: Compared::LandType,

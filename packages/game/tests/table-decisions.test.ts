@@ -1,4 +1,4 @@
-import { seatLines, usedOpeningHand, waitClock, waitedFor } from '../web/src/features/live/company.ts';
+import { openedAt, seatLines, usedOpeningHand, waitClock, waitedFor } from '../web/src/features/live/company.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, DecisionContext, Observation } from '@multiverse/game-server-sdk';
@@ -625,6 +625,9 @@ test('between people the table waits for people only, each on a clock that a lat
   const seen = waitClock(undefined, 'b', maya, 100_000, 99_000, false);
   assert.deepEqual([seen.start, waitClock(seen, 'b', maya, 105_000, 105_000, false).start], [99_000, 99_000]);
   assert.equal(waitClock({ ...seen, start: 120_000 }, 'b', maya, 150_000, 150_000, false).start, 108_000);
+  // Going on after a pause, the page finds the decision the game stood at open; one that came meanwhile it saw open itself.
+  const stood = openedAt(openedAt(undefined, 'a', company), 'b', { ...company, people: [] });
+  assert.deepEqual([stood, openedAt(stood, 'c', { ...company, people: [] }), openedAt(stood, 'b', company)].map(({ cursor }) => cursor), ['b', 'b', 'b']);
   // One used card of an opening hand is the one confirmation.
   const used = (more: object) => usedOpeningHand({ ...base, ...more } as unknown as Observation['view']);
   assert.deepEqual([used({}), used({ objects: [{ zone: { zone: 'battlefield' }, controller: 1 }] }), used({ objects: [{ zone: { zone: 'battlefield' }, controller: 0 }] }),

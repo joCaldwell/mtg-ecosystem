@@ -234,6 +234,7 @@ fn moves_library_card(verb: &Verb) -> Option<bool> {
         | Verb::LoseMana { .. }
         | Verb::Skip { .. }
         | Verb::EndTurn {}
+        | Verb::Venture { .. }
         | Verb::SetDayNight { .. }
         | Verb::Fight { .. }
         | Verb::Damage { .. }

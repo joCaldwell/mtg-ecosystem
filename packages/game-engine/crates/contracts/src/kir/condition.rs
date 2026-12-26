@@ -137,6 +137,7 @@ fn parts(site: &impl Knows, cond: &Cond, negated: bool) -> Result<(), KirError> 
             Fact::Is { object, is: filter }
         }
         Cond::Among { player, players } => Fact::Among { player, players },
+        Cond::CompletedDungeon { player, .. } => Fact::Marked { players: player },
         Cond::Marked { players, name, is } => {
             require(
                 name.of_player() && MarkIs::fits(is.as_ref(), *name),

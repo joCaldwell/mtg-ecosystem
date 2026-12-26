@@ -283,6 +283,12 @@ fn origin_programs<'a>(
     txn: &'a RulesTxn,
     origin: &EffectOrigin,
 ) -> Result<Vec<&'a SpellProgram>, String> {
+    let source_key = match origin.source_key {
+        crate::engine::emblems::ProgramKey::Face(key) => key,
+        crate::engine::emblems::ProgramKey::Emblem { grant, index } => {
+            return Ok(vec![&txn.emblem_trigger(grant, index)?.program]);
+        }
+    };
     // CR 113.7a: the program of the face that created the effect.
     // CR 113.7a, 113.10a: a granted program is on its grantor's face.
     if let Some(granted) = origin.granted {
@@ -290,11 +296,11 @@ fn origin_programs<'a>(
         return ability_layers::granted_programs(d, granted.grant);
     }
     if let Some(at) = origin.permission {
-        let key = origin.source_key;
+        let key = source_key;
         let program = permission_riders::gains(txn, &ability_layers::StaticOrigin { key, at });
         return Ok(vec![program.ok_or("missing permission effect origin")?]);
     }
-    let d = txn.face_definition(origin.source_key)?;
+    let d = txn.face_definition(source_key)?;
     if let Some(ActivatedAbilityIdentity::Printed { index }) = origin.activated_ability {
         return Ok(d
             .activated

@@ -8,7 +8,6 @@ import { takeWords } from '../../decisions/payment.ts';
 import { partWords } from '../../presentation/live-mana.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import type { PrintedSource, View, VisibleObject } from '../../presentation/live-printings.ts';
-import type { LiveDecisionDraft } from '../../session/live-decision.ts';
 import { muteItems } from './ability-mutes.ts';
 import { TABLE_PHRASES, type TablePhrase } from './company.ts';
 import { moveBefore, pairCandidate, pairChoose, sourceName, type BrowseState, type DraftState, type DraftStep, type Move, type TableRules } from './live-table-model.ts';
@@ -25,7 +24,6 @@ export interface LiveAdapterInput {
   readonly asked: DecisionRequest | null;
   /** Core's words for `asked`. */
   readonly explanation: DecisionContext | null;
-  readonly draft: LiveDecisionDraft | null;
   readonly binding: DecisionBinding | null;
   readonly current: boolean;
   readonly identity: string;
@@ -65,7 +63,7 @@ const paysWords = (symbols: readonly string[]) => symbols.map((symbol) => /^\d+$
  * drag-and-drop combat and hand plays, in-place split steppers, candidates
  * and click dispatch. */
 export function useLiveAdapter({
-  own, model, view, asked, explanation, draft, binding, current, identity, handIds, setHandOrder,
+  own, model, view, asked, explanation, binding, current, identity, handIds, setHandOrder,
   pick, pairing, declaring, attacking, ordering, state, draftStep, take, takes, offered,
   move, browse, setBrowse, autopilot, payment, stage, form, piles, goHome, stackMenu, printed, cardAt, rules, onRulesChange, phrases,
 }: LiveAdapterInput): PlayAdapter {
@@ -263,7 +261,7 @@ export function useLiveAdapter({
       // A seat's chip says core's action, not the target slot's name.
       const actions = [...new Set(here.map((option) => option.action))];
       // Offered to several of the bar's numbered targets, it says which it is chosen for.
-      const mine = picked && !pick.single ? (namedSlots(asked!, draft?.explanation) ?? []).flatMap(({ slot, name }, i) => here.some((option) => option.slot === slot && state.picks[slot]?.includes(option.index)) ? [{ at: i + 1, name }] : []) : [];
+      const mine = picked && !pick.single ? (namedSlots(asked!, explanation) ?? []).flatMap(({ slot, name }, i) => here.some((option) => option.slot === slot && state.picks[slot]?.includes(option.index)) ? [{ at: i + 1, name }] : []) : [];
       const action = actions.length === 1 && actions[0] ? [actions[0], mine.map(({ at }) => at).join(', ')].filter(Boolean).join(' ') : undefined;
       // CR 601.2c: a target too dear may still be chosen.
       const dear = asked!.reason.reason === 'targets' && here.every(({ index }) => short.includes(index)), price = prices.get(here[0]!.index);
@@ -308,5 +306,5 @@ export function useLiveAdapter({
       }
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, explanation, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.probe, payment.probing, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, phrases?.ready, phrases?.speak, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, piles.key, stage.handPlaces, form.formDraft, goHome]);
+  }), [own, current, pick, pairing, declaring, asked, explanation, state, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.probe, payment.probing, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, phrases?.ready, phrases?.speak, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, piles.key, stage.handPlaces, form.formDraft, goHome]);
 }

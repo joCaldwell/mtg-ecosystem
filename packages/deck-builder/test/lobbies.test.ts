@@ -57,7 +57,7 @@ test("an invite seats one guest, and a start holds both people only for the line
     await member(other, "/ready", { revision: deck.revision, ready: true });
     const agreed = await member(host, "/deck", { precon: 98 });
     assert.equal(agreed.seats[1].ready, false);
-    assert.equal((await member(other)).readyResetBy, 0);
+    assert.deepEqual((await member(other)).readyReset, { kind: "deck", seat: 0 });
     assert.equal((await ask(other, "/"+id+"/ready", { revision: deck.revision, ready: true })).status, 409);
     const ready = async (revision: number) => {
       for (const who of [host, other]) await member(who, "/ready", { revision, ready: true });
@@ -76,7 +76,7 @@ test("an invite seats one guest, and a start holds both people only for the line
     assert.equal((await member(host)).state, "starting");
     f.db.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES('match',1,'req','hash',?)")
       .run(JSON.stringify({ shared: true, modes: ["person", "person"] }));
-    f.db.prepare("INSERT INTO game_people(game_id,seat,user_id,handle) VALUES('match',1,?,'guest')").run(other === one ? guest : otherId);
+    f.db.prepare("INSERT INTO game_people(game_id,seat,user_id,handle) VALUES('match',0,1,'owner'),('match',1,?,'guest')").run(other === one ? guest : otherId);
     notified.length = 0;
     const commit = () => withTransaction(f.db, () => port.commit(id, retry.revision, "match"));
     assert.throws(() => withTransaction(f.db, () => { commit(); throw new Error("rollback"); }));
@@ -87,9 +87,16 @@ test("an invite seats one guest, and a start holds both people only for the line
     assert.deepEqual(notified, [OWNER.user_id, other === one ? guest : otherId]);
     f.db.exec("UPDATE game_people SET revoked_at=1 WHERE game_id='match' AND seat=1");
     assert.equal((await member(other)).game_id, undefined);
+    const again = async (who: string, action: string) => (await (await ask(who, "/"+id+"/rematch", { action, game_id: "match" })).json()).rematch;
+    assert.equal(await again(other, "join"), null);
     port.ended("match");
+    assert.deepEqual((await again(other, "recap")).players, []);
     const reopened = await member(host);
-    assert.ok(reopened.seats.every(s => !s.ready));
+    assert.ok(reopened.seats[1].person?.at_recap);
+    await again(other, "join");
+    assert.deepEqual((await again(host, "table")).players, [{ handle: other === one ? "guest" : "other", art: null }]);
+    assert.ok((await member(host)).seats.every(s => !s.ready));
+    assert.equal(reopened.game_id, undefined);
     const own = await member(other, "/deck", { deck_id: other === one ? guest : otherId, deck_revision: 1 });
     assert.ok(own.mine?.check.state === "lands");
     const consent = { revision: own.revision, ready: true };
@@ -108,9 +115,12 @@ test("an invite seats one guest, and a start holds both people only for the line
     const refreshed = await member(other);
     assert.ok(refreshed.seats.every(s => !s.ready));
     const back = await member(other, "/deck", { precon: 98 });
+    await member(other, "/ready", { revision: back.revision, ready: true });
     const mixed = await member(host, "/size", { revision: back.revision, players: 4, bots: [{ seat: 2, precon: 7 }, { seat: 3, precon: 8 }] });
+    assert.deepEqual((await member(other)).readyReset, { kind: "size" });
     assert.equal((await ask(other, "/"+id+"/bot", { revision: mixed.revision, seat: 2, precon: 9 })).status, 404);
     const edited = await member(host, "/bot", { revision: mixed.revision, seat: 2, precon: 9 });
+    assert.deepEqual((await member(other)).readyReset, { kind: "bot", seat: 2 });
     assert.deepEqual((await ready(edited.revision)).filter(s => s.bot).map(s => s.deck), [{ precon: 9 }, { precon: 8 }]);
     f.db.prepare("UPDATE users SET standing='suspended' WHERE id=?").run(other === one ? guest : otherId);
     assert.throws(() => port.commit(id, edited.revision, "match"), { status: 409 });

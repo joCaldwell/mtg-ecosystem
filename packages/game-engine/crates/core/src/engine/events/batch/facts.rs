@@ -329,7 +329,9 @@ fn collect_event_facts(
         ProposedEvent::CompleteAction { completion } => {
             collected.players.insert(completion.player());
         }
-        ProposedEvent::PlayerActed { player, .. } => {
+        ProposedEvent::Venture { player, .. }
+        | ProposedEvent::CompleteDungeon { player, .. }
+        | ProposedEvent::PlayerActed { player, .. } => {
             collected.players.insert(*player);
         }
         ProposedEvent::Mill {
@@ -406,8 +408,10 @@ fn collect_event_facts(
             collect_setup_facts(txn, action, collected)?;
         }
         ProposedEvent::CreateEffect { effect } => {
-            if txn.current(effect.origin.source).is_ok() {
-                collected.objects.insert(effect.origin.source);
+            if let Some(source) = effect.origin.source
+                && txn.current(source).is_ok()
+            {
+                collected.objects.insert(source);
             }
             collected.players.insert(effect.origin.controller);
             if txn

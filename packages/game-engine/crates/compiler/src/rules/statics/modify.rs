@@ -134,7 +134,7 @@ fn pt_modifier(
         {
             let count = match multiplier {
                 ast::Amount::CounterCount(count)
-                    if let ast::AmountCounterCountOn::ObjectRef(on) = &*count.on
+                    if let ast::ConditionTargetsTarget::ObjectRef(on) = &*count.on
                         && refers_to_member(on, what)? =>
                 {
                     if m.value_scope.is_none() {

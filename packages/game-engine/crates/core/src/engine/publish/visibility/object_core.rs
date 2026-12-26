@@ -611,19 +611,20 @@ fn object_core(
                     GrantedAbilityId::Effect { effect, .. } => match effect {
                         GrantEffect::Resolved { id } => txn
                             .effect_row(id)
-                            .map(|(e, _)| {
+                            .and_then(|(e, _)| {
                                 let oracle = txn
-                                    .key_oracle_id(e.origin.source_key)
+                                    .key_oracle_id(e.origin.source_key.face()?)
                                     .ok()
                                     .flatten()
                                     .or_else(|| {
-                                        txn.visible_ability_oracle_id(e.origin.source)
+                                        txn.visible_ability_oracle_id(e.origin.source?)
                                             .ok()
                                             .filter(|s| !s.is_empty())
                                             .map(str::to_owned)
                                     });
-                                let face = mtg_view::ViewCardFace::from(e.origin.face_key().face());
-                                (oracle, face)
+                                let face =
+                                    mtg_view::ViewCardFace::from(e.origin.face_key()?.face());
+                                Some((oracle, face))
                             })
                             .unwrap_or((None, mtg_view::ViewCardFace::Front)),
                         GrantEffect::Emblem { .. } => ability_layers::grant_origin(txn, grant)

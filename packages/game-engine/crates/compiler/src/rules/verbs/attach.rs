@@ -22,7 +22,7 @@ fn permanent(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failur
 }
 
 pub(super) fn lower(cx: &mut StepCx<'_>, e: &ast::EffectAttach) -> Result<Instruction, Failure> {
-    let ast::AmountCounterCountOn::ObjectRef(host) = &*e.to else {
+    let ast::ConditionTargetsTarget::ObjectRef(host) = &*e.to else {
         return Err(step("attach", "player_host"));
     };
     if !matches!(e.who.as_deref(), Some(ast::PlayerRef::You(_))) {
@@ -129,7 +129,7 @@ pub(super) fn unattach(
     }
     let from = match e.from.as_deref() {
         None => None,
-        Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(host)) => Some(permanent(cx, host)?),
+        Some(ast::ObjectFilterAttachedTo::ObjectRef(host)) => Some(permanent(cx, host)?),
         Some(_) => return Err(step("unattach", "from")),
     };
     let what = match &*e.what {

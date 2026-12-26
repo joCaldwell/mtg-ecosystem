@@ -15,6 +15,10 @@ use std::sync::LazyLock;
 pub enum RuleTriggeredAbility {
     MonarchDraws,
     MonarchIsDealtDamage,
+    /// CR 727.2.
+    InitiativeUpkeep,
+    InitiativeIsDealtDamage,
+    InitiativeTaken,
     /// CR 729.1: the active player's rad counters, as their precombat main
     /// phase begins.
     Radiation,
@@ -23,9 +27,21 @@ pub enum RuleTriggeredAbility {
 }
 
 impl RuleTriggeredAbility {
+    pub(super) fn designation(self) -> Option<MarkName> {
+        match self {
+            Self::MonarchDraws | Self::MonarchIsDealtDamage => Some(MarkName::Monarch),
+            Self::InitiativeUpkeep | Self::InitiativeTaken | Self::InitiativeIsDealtDamage => {
+                Some(MarkName::Initiative)
+            }
+            Self::Radiation | Self::SpeedRises => None,
+        }
+    }
+
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::MonarchDraws => "The monarch draws a card",
+            Self::InitiativeUpkeep | Self::InitiativeTaken => "Venture into Undercity",
+            Self::InitiativeIsDealtDamage => "The creatures’ controller takes the initiative",
             Self::MonarchIsDealtDamage => "The creature's controller becomes the monarch",
             Self::Radiation => "Rad counters: mill, then lose life for each nonland card",
             Self::SpeedRises => "Your speed increases by 1",
@@ -39,15 +55,23 @@ impl RuleTriggeredAbility {
                 amount: Amount::fixed(1),
             }))
         });
-        static TRANSFER: LazyLock<SpellProgram> = LazyLock::new(|| {
+        fn transfer(name: MarkName) -> SpellProgram {
             program(Node::Do(Verb::Mark {
                 on: MarkHolder::Player(PlayerExpr::ControllerOf {
                     object: Ref::EventObject {
                         role: EventObjectRole::DealtDamage,
                     },
                 }),
-                name: MarkName::Monarch,
+                name,
                 change: MarkChange::Give,
+            }))
+        }
+        static CROWN: LazyLock<SpellProgram> = LazyLock::new(|| transfer(MarkName::Monarch));
+        static FLAG: LazyLock<SpellProgram> = LazyLock::new(|| transfer(MarkName::Initiative));
+        static VENTURE: LazyLock<SpellProgram> = LazyLock::new(|| {
+            program(Node::Do(Verb::Venture {
+                player: PlayerExpr::you(Context::Triggered),
+                into: Some(mtg_contracts::dungeons::DungeonName::Undercity),
             }))
         });
         // CR 603.4, 608.2h, 729.1: without rad counters as it resolves, the
@@ -105,7 +129,9 @@ impl RuleTriggeredAbility {
         });
         match self {
             Self::MonarchDraws => &DRAW,
-            Self::MonarchIsDealtDamage => &TRANSFER,
+            Self::MonarchIsDealtDamage => &CROWN,
+            Self::InitiativeIsDealtDamage => &FLAG,
+            Self::InitiativeUpkeep | Self::InitiativeTaken => &VENTURE,
             Self::Radiation => &RADIATION,
             Self::SpeedRises => &SPEED,
         }
@@ -264,71 +290,89 @@ pub(super) fn grant_automatic(txn: &mut RulesTxn) -> Result<(), String> {
     }
 }
 
-/// CR 726.4: the crown of a player who left goes to the active player, else to
-/// the next one in turn order.
+/// CR 726.4, 727.4. Pass every unique designation at the same departure.
 pub(super) fn pass_on(txn: &mut RulesTxn, left: PlayerId) -> Result<(), String> {
-    if !txn.player(left).marks.has(MarkName::Monarch) {
-        return Ok(());
-    }
-    let next = (txn.state.rules.active)
+    let next = txn
+        .state
+        .rules
+        .active
         .filter(|p| txn.is_live(*p))
         .or_else(|| txn.next_live(txn.state.rules.turn_owner));
-    let Some(player) = next else {
-        take(
-            txn,
-            AttachmentHost::Player { player: left },
-            MarkName::Monarch,
-        );
-        return Ok(());
-    };
-    let proposed = ProposedEvent::Mark {
-        holder: AttachmentHost::Player { player },
-        mark: Mark::flag(MarkName::Monarch),
-        by: player,
-    };
-    txn.commit_batch(
-        BatchCause::Departure { player: left },
-        EventGroup::Occurrence { proposed },
-    )?;
+    let names: Vec<_> = txn
+        .player(left)
+        .marks
+        .iter()
+        .map(|m| m.name)
+        .filter(|n| n.share() == MarkShare::One)
+        .collect();
+    let mut occurrences = vec![];
+    for name in names {
+        if let Some(player) = next {
+            occurrences.push(ProposedEvent::Mark {
+                holder: AttachmentHost::Player { player },
+                mark: Mark::flag(name),
+                by: player,
+            });
+        } else {
+            take(txn, AttachmentHost::Player { player: left }, name);
+        }
+    }
+    if !occurrences.is_empty() {
+        txn.commit_batch(
+            BatchCause::Departure { player: left },
+            EventGroup::Simultaneous { occurrences },
+        )?;
+    }
     Ok(())
 }
 
-fn monarch(txn: &RulesTxn) -> Option<PlayerId> {
-    (txn.seating().all()).find(|p| txn.holds_mark(*p, MarkName::Monarch))
-}
-/// What the rules' own abilities watch, and whose ability it is.
+/// CR 726.2, 727.2, 729.1. Read designations at the event. A player can
+/// hold both, so a single hit may trigger both transfers.
 fn rule_triggered(
     witness: &TriggerEventWitness,
-    monarch: Option<PlayerId>,
-) -> Option<(RuleTriggeredAbility, PlayerId)> {
+    holds: impl Fn(PlayerId, MarkName) -> bool,
+) -> Vec<(RuleTriggeredAbility, PlayerId)> {
+    use RuleTriggeredAbility::*;
     match witness {
         TriggerEventWitness::StepBegan {
             turn,
             active: Some(active),
             owner,
         } if active == owner => match turn.step {
-            TurnStep::End if monarch == Some(*active) => {
-                Some((RuleTriggeredAbility::MonarchDraws, *active))
+            TurnStep::End if holds(*active, MarkName::Monarch) => vec![(MonarchDraws, *active)],
+            TurnStep::Upkeep if holds(*active, MarkName::Initiative) => {
+                vec![(InitiativeUpkeep, *active)]
             }
-            // CR 505.1, 729.1.
-            TurnStep::PrecombatMain => Some((RuleTriggeredAbility::Radiation, *active)),
-            _ => None,
+            TurnStep::PrecombatMain => vec![(Radiation, *active)],
+            _ => vec![],
         },
-        // CR 726.2: "Whenever a creature deals combat damage to the monarch, ..."
+        TriggerEventWitness::MarkGained {
+            player: Some(player),
+            mark,
+            ..
+        } if mark.name == MarkName::Initiative => vec![(InitiativeTaken, *player)],
         TriggerEventWitness::DamageDealt {
             kind: DamageKind::Combat,
             damage,
             match_source,
             ..
-        } => {
-            let player = monarch?;
-            let source = match_source.as_deref().unwrap_or(&damage.source);
-            (damage.recipient == DamageRecipient::Player { player }
-                && damage.amount > Quantity::zero()
-                && source.characteristics.has_type(CardKind::Creature))
-            .then_some((RuleTriggeredAbility::MonarchIsDealtDamage, player))
+        } if let DamageRecipient::Player { player } = damage.recipient
+            && damage.amount > Quantity::zero()
+            && match_source
+                .as_deref()
+                .unwrap_or(&damage.source)
+                .characteristics
+                .has_type(CardKind::Creature) =>
+        {
+            [
+                (MarkName::Monarch, MonarchIsDealtDamage),
+                (MarkName::Initiative, InitiativeIsDealtDamage),
+            ]
+            .into_iter()
+            .filter_map(|(name, ability)| holds(player, name).then_some((ability, player)))
+            .collect()
         }
-        _ => None,
+        _ => vec![],
     }
 }
 /// CR 702.179d: whose speed a loss of life can raise.
@@ -355,13 +399,14 @@ fn validate_rule_trigger(
             witness,
             TriggerEventWitness::LifeChanged { player, gain: false, .. } if *player != controller
         ),
-        _ => rule_triggered(witness, Some(controller)) == Some((ability, controller)),
+        _ => rule_triggered(witness, |player, _| player == controller)
+            .contains(&(ability, controller)),
     };
     if !txn.seating().has(controller) || !matches {
         return Err("rule trigger does not match its occurrence".into());
     }
     match witness {
-        TriggerEventWitness::LifeChanged { .. } => Ok(()),
+        TriggerEventWitness::LifeChanged { .. } | TriggerEventWitness::MarkGained { .. } => Ok(()),
         TriggerEventWitness::StepBegan { turn, .. }
             if turn.number <= txn.state.rules.turn.number =>
         {
@@ -384,6 +429,7 @@ fn collect_rule_trigger(
     txn: &mut RulesTxn,
     occurrence: &OccurrenceId,
     witness: &TriggerEventWitness,
+    hits: &mut BTreeSet<PlayerId>,
 ) -> Result<(), String> {
     if let Some(player) = speeding(txn, witness) {
         let turn = txn.state.rules.turn.number;
@@ -396,31 +442,49 @@ fn collect_rule_trigger(
         }
         return Ok(());
     }
-    let monarch = monarch(txn);
-    let mut witness = witness.clone();
-    if monarch.is_some()
-        && let TriggerEventWitness::DamageDealt {
-            damage,
-            match_source,
-            ..
-        } = &mut witness
+    let mut observed;
+    let mut witness = witness;
+    if let TriggerEventWitness::DamageDealt {
+        kind: DamageKind::Combat,
+        damage,
+        ..
+    } = witness
+        && let DamageRecipient::Player { player } = damage.recipient
+        && (txn.holds_mark(player, MarkName::Monarch)
+            || txn.holds_mark(player, MarkName::Initiative))
         && txn
             .current(damage.source.object)
-            .is_ok_and(|object| object.present_on_battlefield())
+            .is_ok_and(|o| o.present_on_battlefield())
     {
-        *match_source = Some(Box::new(txn.object_before(damage.source.object)?));
+        observed = witness.clone();
+        if let TriggerEventWitness::DamageDealt { match_source, .. } = &mut observed {
+            *match_source = Some(Box::new(txn.object_before(damage.source.object)?));
+        }
+        witness = &observed;
     }
-    let Some((ability, player)) = rule_triggered(&witness, monarch) else {
-        return Ok(());
-    };
-    if ability == RuleTriggeredAbility::Radiation
-        && !txn
-            .player_counter_total(player, Some(PlayerCounterKind::Rad))
-            .is_positive()
-    {
-        return Ok(());
+    for (ability, player) in rule_triggered(witness, |p, name| txn.holds_mark(p, name)) {
+        if ability == RuleTriggeredAbility::Radiation
+            && !txn
+                .player_counter_total(player, Some(PlayerCounterKind::Rad))
+                .is_positive()
+        {
+            continue;
+        }
+        // CR 727.2: "one or more creatures a player controls", once per
+        // controller within this simultaneous damage batch.
+        if ability == RuleTriggeredAbility::InitiativeIsDealtDamage
+            && let TriggerEventWitness::DamageDealt {
+                damage,
+                match_source,
+                ..
+            } = witness
+            && !hits.insert(match_source.as_deref().unwrap_or(&damage.source).controller)
+        {
+            continue;
+        }
+        enqueue_rule_trigger(txn, occurrence, ability, player, witness.clone())?;
     }
-    enqueue_rule_trigger(txn, occurrence, ability, player, witness)
+    Ok(())
 }
 fn enqueue_rule_trigger(
     txn: &mut RulesTxn,
@@ -468,8 +532,9 @@ impl RulesTxn {
         &mut self,
         occurrence: &OccurrenceId,
         witness: &TriggerEventWitness,
+        hits: &mut BTreeSet<PlayerId>,
     ) -> Result<(), String> {
-        collect_rule_trigger(self, occurrence, witness)
+        collect_rule_trigger(self, occurrence, witness, hits)
     }
 
     /// What `object` is now, also through a static ability.
@@ -559,7 +624,8 @@ pub(super) fn proposed(
             for player in txn.control_players(task, player)? {
                 let marks = &txn.player(player).marks;
                 let mark = changed(marks);
-                if txn.is_live(player) && !marks.contains(&mark) {
+                // CR 727.5: taking the initiative again is still an event.
+                if txn.is_live(player) && (name == MarkName::Initiative || !marks.contains(&mark)) {
                     let holder = AttachmentHost::Player { player };
                     events.push(ProposedEvent::Mark { holder, mark, by });
                 }
@@ -641,7 +707,7 @@ pub(super) fn apply(
     {
         return Err("selection no longer controlled".into());
     }
-    if !give(txn, holder, mark)? {
+    if !give(txn, holder, mark)? && mark.name != MarkName::Initiative {
         return Err("repeated mark".into());
     }
     let (object, player) = match holder {

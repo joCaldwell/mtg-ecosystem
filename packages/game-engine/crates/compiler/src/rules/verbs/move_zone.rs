@@ -1,6 +1,6 @@
 //! Targeted battlefield entry and owner-zone moves (CR 400.3, 401.4, 614.1c).
 use super::*;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+use ast::ZoneRefOwner as Owner;
 
 /// CR 608.2f, 110.2a: shown cards moved `to` one place. What several searchers
 /// found enters together, each under its searcher's control.

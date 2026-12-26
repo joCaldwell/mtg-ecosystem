@@ -336,10 +336,24 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
         EffectKey::Resolved { id } => {
             let (e, _) = txn.effect_row(*id).ok_or("missing visible effect")?;
             // CR 708.2: a face-down source is not named.
-            let face_up = !txn.is_face_down(e.origin.source);
+            let (Some(source), Some(key)) = (e.origin.source, e.origin.source_key.face()) else {
+                let crate::engine::emblems::ProgramKey::Emblem { grant, index } =
+                    e.origin.source_key
+                else {
+                    return Err("missing effect source".into());
+                };
+                return Ok(VisibleEffectSource {
+                    source: None,
+                    oracle_id: String::new(),
+                    source_oracle_id: None,
+                    source_name: Some(txn.emblem_line(&grant, index)?.into()),
+                    controller: e.origin.controller,
+                });
+            };
+            let face_up = !txn.is_face_down(source);
             let printed = e.origin.granted.is_none() && e.origin.face.is_none() && face_up;
             (
-                e.origin.source,
+                source,
                 e.origin.controller,
                 e.origin
                     .source_handles
@@ -352,14 +366,14 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
                 // granted ability's program is another card's, so its source
                 // keeps its own name.
                 match printed {
-                    true => txn.key_oracle_id(e.origin.source_key)?,
+                    true => txn.key_oracle_id(key)?,
                     false => None,
                 },
                 match e.origin.own_key {
                     Some(own) if face_up => publish::visibility::key_source(txn, own)?,
                     None if printed => publish::visibility::AbilitySource {
                         source_oracle_id: None,
-                        ..publish::visibility::key_source(txn, e.origin.source_key)?
+                        ..publish::visibility::key_source(txn, key)?
                     },
                     _ => Default::default(),
                 },
@@ -495,7 +509,7 @@ fn project_effect<
         return Err("intrinsic prevention is visible on the damage occurrence".into());
     };
     let (e, pending) = txn.effect_row(*id).ok_or("missing effect row")?;
-    let source_obj = txn.current(e.origin.source).ok().map(|o| o.id);
+    let source_obj = e.origin.source.filter(|&s| txn.current(s).is_ok());
     let target_view = |object: ObjectId| -> Result<(Option<ObjectId>, O), String> {
         match txn.object_handle_id(viewer, object) {
             Ok(id) => Ok((Some(object), O::from(id))),

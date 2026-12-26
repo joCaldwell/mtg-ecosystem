@@ -87,28 +87,6 @@ fn your_commander(purchase: &ast::ManaSpendingUse, context: kir::Context) -> Opt
     })
 }
 
-/// CR 903.8: the object whose casts from the command zone this game
-/// "the number of times [it]'s been cast from the command zone" counts.
-pub(in crate::rules) fn command_zone_cast_object(
-    cast: &ast::AmountTimesCast,
-) -> Option<&ast::ObjectRef> {
-    let ast::AmountTimesCast {
-        what,
-        from,
-        during: ast::LitThisGame::ThisGame,
-    } = cast;
-    let ast::AmountTimesCastWhat::ObjectRef(what) = what.as_ref() else {
-        return None;
-    };
-    let command = ast::ZoneRef {
-        zone: ast::Zone::Command,
-        position: None,
-        depth: None,
-        owner: None,
-    };
-    (**from == command).then_some(what)
-}
-
 /// CR 106.6, 614.1c: "If that mana is spent on [spell], that creature
 /// enters with N additional [kind] counters on it." "That creature" or "it"
 /// is the spell's permanent; a filter on it may only restate the purchase.
@@ -144,8 +122,11 @@ fn entry_counters_rider(rider: &ast::ManaSpendingRiderEntry) -> Result<ManaSpend
     let kind =
         crate::operands::object_counter_kind(&effect.counter.r#type).map_err(|_| reject())?;
     let amount = match effect.count.as_ref() {
-        ast::Amount::TimesCast(cast)
-            if matches!(command_zone_cast_object(cast), Some(ast::ObjectRef::It(_))) =>
+        ast::Amount::Happened(said)
+            if matches!(
+                crate::compose::turn_facts::command_casts_of(&said.of),
+                Some(ast::ObjectRef::It(_))
+            ) =>
         {
             kir::HistoryQuery::source_command_casts().amount()
         }
@@ -381,7 +362,7 @@ pub(in crate::rules) fn spend_purchases(
 
 /// CR 601.2a: the zone a purchase says the spell is cast from.
 fn cast_origin(zone: &ast::ZoneRef) -> Result<HistoryZone, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::ZoneRefOwner as Owner;
     match (zone.zone, zone.owner.as_deref()) {
         _ if zone.position.is_some() || zone.depth.is_some() => None,
         (ast::Zone::Graveyard, Some(Owner::Your)) => Some(HistoryZone::OwnGraveyard),

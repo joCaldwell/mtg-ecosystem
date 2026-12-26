@@ -1,8 +1,8 @@
 //! Resolution selection prompts and optional/yes-no/payment offer wording.
 
 use super::{
-    PROMPT_LIMIT, casting, choices, counter_name, decline, menu, nouns, payment, replacement,
-    source_name, targets,
+    CounterKind, PROMPT_LIMIT, casting, choices, counter_name, decline, menu, nouns, payment,
+    replacement, source_name, targets,
 };
 use crate::engine::decision_context::{
     identified_candidate_object, object_candidate_text, reminders,
@@ -833,7 +833,7 @@ fn optional_words(
             ..words
         }),
     };
-    let decline = task.on_decline(txn);
+    let decline = task.on_answer(txn, false);
     let several = words.as_ref().is_some_and(|words| words.several);
     let no = match (optional_step(node).and_then(Node::verb), decline) {
         (_, None) if several => None,
@@ -868,6 +868,10 @@ fn drawn_now(txn: &RulesTxn, task: &kir::Task, node: &Node, prompt: &str) -> Opt
 }
 
 fn optional_step(node: &Node) -> Option<&Node> {
+    optional_body(node).map(first_step)
+}
+
+fn optional_body(node: &Node) -> Option<&Node> {
     match node {
         Node::Optional { node, .. }
         | Node::Choose {
@@ -875,8 +879,56 @@ fn optional_step(node: &Node) -> Option<&Node> {
             domain: ChoiceDomain::Players { .. },
             body: node,
             ..
-        } => Some(first_step(node)),
+        } => Some(node),
         _ => None,
+    }
+}
+
+/// CR 608.2c-d: what saying yes itself gives up, even when several
+/// instructions share one answer. A nested offer has its own decision.
+fn gives_up(step: &Node, chooser: Option<&PlayerExpr>) -> bool {
+    use Verb::*;
+    match step.unnamed() {
+        Node::Seq(steps) => steps.iter().any(|step| gives_up(step, chooser)),
+        Node::Choose { body, .. } => {
+            (from_battlefield(Some(step))
+                && matches!(choices::movement(step), Some(Destination::OwnerHand)))
+                || gives_up(body, chooser)
+        }
+        Node::Inspect {
+            visibility: mtg_contracts::kir::InspectVisibility::Public,
+            ..
+        } => true,
+        Node::Pay(pay) => pay.must,
+        Node::Do(verb) => match verb {
+            // Each-player offers bind the players who said yes as a group.
+            Discard { player, .. }
+            | Sacrifice { player, .. }
+            | Mill { player, .. }
+            | LoseLife { player, .. }
+            | LoseMana { player }
+            | ExileLibraryTop { player, .. } => chooser.is_none_or(|who| who == player),
+            Tap { .. } | RemoveCounters { .. } => true,
+            Move {
+                to:
+                    Destination::Exile { .. }
+                    | Destination::ExileUntilSourceLeaves
+                    | Destination::ExileLinkedToSource { .. },
+                ..
+            } => true,
+            Move {
+                what: SetExpr::One {
+                    object: Ref::Source,
+                },
+                to: Destination::OwnerHand,
+            } => true,
+            PutCounters { parts } => parts
+                .iter()
+                .any(|p| p.counter == CounterKind::MinusOneMinusOne),
+            Damage { .. } => accepted_damage(verb).is_some(),
+            _ => false,
+        },
+        _ => false,
     }
 }
 
@@ -1189,6 +1241,7 @@ pub(super) fn optional(
     let frame = &txn.state.rules.frame;
     let mut mana = None;
     let mut show_instruction = false;
+    let mut priced = false;
     let (prompt, yes, no) = if matches!(frame, Frame::DamageChoice { .. }) {
         offer(
             "Assign damage as if unblocked?",
@@ -1203,11 +1256,16 @@ pub(super) fn optional(
                 node.and_then(choices::movement),
                 Some(Destination::Battlefield { tapped: true, .. })
             );
+        priced = true;
         replacement::entry(choice, tapped, d, ctx)
     } else {
         match frame {
-            Frame::RevealAsDrawn { .. } => offer("Reveal for miracle?", "Reveal", "Keep private"),
+            Frame::RevealAsDrawn { .. } => {
+                priced = true;
+                offer("Reveal for miracle?", "Reveal", "Keep private")
+            }
             Frame::Paying { payment } => {
+                priced = true;
                 show_instruction = true;
                 if let Ok(task) = payment.task(txn)
                     && let Some(node) = node
@@ -1262,6 +1320,16 @@ pub(super) fn optional(
                     };
                     (prompt, yes, no)
                 } else {
+                    if let Some(body) = optional_body(node) {
+                        let chooser = match node {
+                            Node::Optional { chooser, .. } => Some(chooser),
+                            _ => None,
+                        };
+                        priced = gives_up(body, chooser)
+                            || task
+                                .on_answer(txn, true)
+                                .is_some_and(|step| gives_up(step, chooser));
+                    }
                     let (words, decline) = optional_words(txn, task, node);
                     if let (Some((prompt, yes)), Some(no)) = (words, &decline) {
                         let prompt = if prompt.chars().count() > 36 {
@@ -1279,7 +1347,10 @@ pub(super) fn optional(
             _ => match replacement::request(frame) {
                 Some(ReplacementChoice::EntryQuestion {
                     question: kir::EntryQuestion::Pay { .. },
-                }) => offer("Pay life as the token enters?", "Pay life", "Don't pay"),
+                }) => {
+                    priced = true;
+                    offer("Pay life as the token enters?", "Pay life", "Don't pay")
+                }
                 Some(ReplacementChoice::EntryQuestion {
                     question: kir::EntryQuestion::Give { cost, .. },
                 }) => {
@@ -1297,6 +1368,7 @@ pub(super) fn optional(
                             instance,
                         },
                 }) => {
+                    priced = *counter == CounterKind::MinusOneMinusOne;
                     ctx.detail = Some(entry_keyword(txn, d.player, *entrant, otherwise, *instance));
                     let counters = match count.to_u32() {
                         Some(1) => format!("a {} counter", counter_name(counter)),
@@ -1359,6 +1431,7 @@ pub(super) fn optional(
     for (i, (c, l)) in d.candidates.iter().zip(&mut ctx.candidates).enumerate() {
         match c {
             Candidate::Flag { flag: Flag::Accept } => {
+                l.priced = priced;
                 l.text = yes.clone();
                 l.mana = mana.clone();
             }

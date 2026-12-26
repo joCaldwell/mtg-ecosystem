@@ -7,7 +7,7 @@
 use super::statics::{self, StaticSite, fixed_value, gap};
 use super::verbs::{self, StepCx};
 use super::*;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+use ast::ZoneRefOwner as Owner;
 use kir::{
     Atom, Change, Cond, Follows, Permit, PermitHolder, PlayAction, PlayPrice, PlayerExpr, Pred,
     SetExpr, SpendAs, Then, Until, Uses, ZoneExpr,
@@ -476,7 +476,7 @@ pub(super) fn zones(
     place: &mut Place<'_, '_>,
     from: &ast::CardPlayInstructionFrom,
 ) -> Result<Vec<ZoneExpr>, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top;
+    use ast::ZoneRefPosition::Top;
     let mut read = |zone: ast::Zone, owner: Option<&Owner>, position: Option<_>, depth: bool| {
         // CR 608.2c: "their hand", "that player's graveyard".
         if let (Place::Now(cx) | Place::Lasting(cx), Some(Owner::ThatPlayer | Owner::Their)) =

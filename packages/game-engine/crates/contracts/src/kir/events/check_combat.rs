@@ -9,7 +9,7 @@ pub(super) fn check_event(pattern: &EventPattern) -> Result<(), KirError> {
         if defender.player.is_none() && defender.planeswalker_controller.is_none() {
             return Err(KirError::Unaudited("empty attack defender test".into()));
         }
-        if matches!(&defender.player, Some(AttackPlayerTest::Player { who }) if !event_players(who))
+        if matches!(&defender.player, Some(AttackPlayerTest::Player { who }) if !event_players(who) && !who.marked().is_some_and(crate::marks::MarkName::of_player))
             || defender
                 .planeswalker_controller
                 .as_ref()

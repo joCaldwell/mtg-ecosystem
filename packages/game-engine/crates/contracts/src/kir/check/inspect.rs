@@ -88,6 +88,25 @@ impl Walk<'_, '_> {
                     return unaudited("inspected objects");
                 }
                 match set {
+                    // CR 121.6c, 400.7j: only the actual draws that remain
+                    // in this player's hand. No test of hidden characteristics.
+                    SetExpr::Past {
+                        of: Past::Step { id },
+                        reached: Some(ZoneExpr::Hand { of }),
+                        filter,
+                    } if of.is_you() && of == viewer && filter.is_empty() => {
+                        self.expect(
+                            &Ref::kept(*id, StepRole::Objects),
+                            &[RefKind::Pool],
+                            "drawn cards",
+                        )?;
+                        if !self.scan
+                            && self.producer(*id).and_then(StepProducer::verb)
+                                != Some(EvaluatedVerb::Draw)
+                        {
+                            return unaudited("reveal without a draw");
+                        }
+                    }
                     set if set.shown_cards().is_some() => self.control_set(set)?,
                     SetExpr::Pool {
                         pool: Ref::BoundVar { id },
@@ -142,6 +161,11 @@ impl Walk<'_, '_> {
                 Some((of.clone(), zones[..] == [SearchZone::Hand]))
             }
             InspectSource::Objects { set } => match set.whole() {
+                SetExpr::Past {
+                    of: Past::Step { .. },
+                    reached: Some(ZoneExpr::Hand { of }),
+                    ..
+                } => Some((of.clone(), true)),
                 SetExpr::Past {
                     of: Past::Shown { var },
                     ..

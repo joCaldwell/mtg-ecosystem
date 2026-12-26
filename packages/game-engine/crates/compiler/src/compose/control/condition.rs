@@ -278,7 +278,10 @@ impl Site<'_> {
         &self,
         path: &str,
         top: &str,
-        (who, outcome): (Option<&ast::PlayerRef>, ast::PlayerFilterPrecedingAction),
+        (who, outcome): (
+            Option<&ast::PlayerRef>,
+            ast::ConditionPrecedingActionOutcome,
+        ),
         siblings: Option<&Siblings<'_>>,
     ) -> Result<Cond, Failure> {
         // CR 107.1c, 608.2d: "you may discard any number of cards. If you do,
@@ -312,8 +315,8 @@ impl Site<'_> {
                 right: kir::Amount::fixed(1),
             };
             return match outcome {
-                ast::PlayerFilterPrecedingAction::Performed => Ok(took),
-                ast::PlayerFilterPrecedingAction::NotPerformed => Ok(Cond::Not {
+                ast::ConditionPrecedingActionOutcome::Performed => Ok(took),
+                ast::ConditionPrecedingActionOutcome::NotPerformed => Ok(Cond::Not {
                     condition: Box::new(took),
                 }),
                 _ => reject("decision:up_to_unable"),
@@ -344,10 +347,10 @@ impl Site<'_> {
         // "doesn't" or "can't" means when nothing was offered is unsettled.
         // A card nobody was offered was not cast.
         let plays = kir::plays(decided);
-        if plays && outcome == ast::PlayerFilterPrecedingAction::Unable {
+        if plays && outcome == ast::ConditionPrecedingActionOutcome::Unable {
             return reject("decision:play_unable");
         }
-        if conditional && !plays && outcome != ast::PlayerFilterPrecedingAction::Performed {
+        if conditional && !plays && outcome != ast::ConditionPrecedingActionOutcome::Performed {
             return reject("decision:conditional_step");
         }
         let decider = match (who, decided) {
@@ -377,11 +380,11 @@ impl Site<'_> {
                 }
             )
         });
-        if outcome == ast::PlayerFilterPrecedingAction::Unable && hidden {
+        if outcome == ast::ConditionPrecedingActionOutcome::Unable && hidden {
             return reject("decision:hidden_choice");
         }
         let of = siblings.past(index);
-        use ast::PlayerFilterPrecedingAction as O;
+        use ast::ConditionPrecedingActionOutcome as O;
         let is = |is| Cond::Past { of, is };
         let not_done = || Cond::Not {
             condition: Box::new(is(kir::StepDecision::Accepted)),
@@ -580,10 +583,13 @@ impl Site<'_> {
                 }
             }
             // CR 608.2c, 701.23a: "if you search your library this way".
-            C::SearchedZone(read)
+            C::Happened(said)
                 if let Some(siblings) = siblings
-                    && matches!(*read.who, ast::PlayerRef::You(_))
-                    && read.zone.zone == ast::Zone::Library
+                    && let Some((ast::HappenedWho::PlayerRef(who), zone)) =
+                        turn_facts::happened::searched(&said.of)
+                    && matches!(**who, ast::PlayerRef::You(_))
+                    && zone.zone == ast::Zone::Library
+                    && matches!(zone.owner.as_deref(), None | Some(ast::ZoneRefOwner::Your))
                     && let Some(step) =
                         siblings.nodes.iter().rposition(|node| node.searches_library()) =>
             {
@@ -597,8 +603,12 @@ impl Site<'_> {
                     },
                 }
             }
-            C::PutActionHistory(put) if let Some(siblings) = siblings => {
-                self.put_this_way(path, put, siblings)?
+            C::Happened(said)
+                if said.of.act == ast::HappenedAct::PutIntoZone
+                    && said.of.scope.is_some()
+                    && let Some(siblings) = siblings =>
+            {
+                self.put_this_way(&format!("{path}/of"), &said.of, siblings)?
             }
             // CR 607.2i, 702.33d: "if this spell was kicked", "if this
             // spell's prowl cost was paid" and "if the {1}{B} cost was paid"
@@ -616,15 +626,15 @@ impl Site<'_> {
             // the spell's own committed cast; a copy was not cast, so it
             // reads false both ways. Only the whole condition: a printed
             // "not" over it would read true for a copy.
-            C::WasCast(cast)
-                if (path == top || cast.when.is_some())
+            C::Happened(said)
+                if (path == top || said.of.when.is_some())
                     && self.context == Context::Spell
-                    && turn_facts::names_this_spell(&cast.what)
-                    && let Some(was) = turn_facts::was_cast(cast, None) =>
+                    && turn_facts::own_cast(&said.of).is_some_and(turn_facts::names_this_spell)
+                    && let Some(was) = turn_facts::was_cast(&said.of, None) =>
             {
                 was
             }
-            C::Variant28(_)
+            C::Variant19(_)
                 if self.context == Context::Spell
                     && crate::compose::costs::this_spell_cost_paid(condition)
                     && self.optional_sentence =>
@@ -649,8 +659,8 @@ impl Site<'_> {
             .ok_or_else(|| unsupported("compose.control", "condition:this_way"))
     }
 
-    /// CR 120.10, 608.2h: "if excess damage was dealt to that creature this
-    /// way": the number the account's step or event holds.
+    /// CR 120.10, 608.2h: "if excess damage was dealt this way": the
+    /// number the account's step or event holds.
     fn measured(
         &self,
         at: &str,
@@ -681,20 +691,21 @@ impl Site<'_> {
         let step = siblings.step(step).ok_or_else(refused)?;
         let to = match damage.to.as_deref() {
             None => None,
-            Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(what)) => {
+            Some(ast::ObjectFilterAttachedTo::ObjectRef(what)) => {
                 Some(self.acted_on(&format!("{at}/to"), what)?)
             }
             Some(_) => return Err(refused()),
         };
+        let role = card_result::damage_role(damage);
         let dealt = kir::step_of(&siblings.nodes[step])
-            .is_some_and(|step| card_result::dealt_to(step.verb, None, to.as_ref()));
+            .is_some_and(|step| card_result::measures_damage(step.verb, role, None, to.as_ref()));
         if damage.by.is_some() || !dealt {
             return Err(refused());
         }
         Ok(Some(kir::Amount::Var {
             of: Ref::Past {
                 of: siblings.past(step),
-                role: card_result::damage_role(damage),
+                role,
                 side: None,
             },
         }))
@@ -720,60 +731,72 @@ impl Site<'_> {
     fn put_this_way(
         &self,
         path: &str,
-        put: &ast::ConditionPutActionHistory,
+        put: &ast::Happened,
         siblings: &Siblings<'_>,
     ) -> Result<Cond, Failure> {
-        use ast::PutActionSubject as Subject;
+        use ast::HappenedThing as Thing;
         let refused = || unsupported("compose.control", "condition:put_card");
-        let you = matches!(*put.who, ast::PlayerRef::You(_));
-        let contextual = put.scope == ast::AmountVariantLifeChangeScope::Contextual;
-        let (set, (cmp, value)) = match &*put.subject {
-            Subject::Filter(cards) if you && !contextual => {
-                let printed = card_result::put_this_way(&cards.filter, &put.to);
+        turn_facts::happened::only(put, &["scope", "who", "what", "comparison", "to"])
+            .map_err(|_| refused())?;
+        let you = matches!(put.who.as_deref(), Some(ast::HappenedWho::PlayerRef(who))
+            if matches!(**who, ast::PlayerRef::You(_)));
+        let contextual = put.scope == Some(ast::ObjectRelationEventResultScope::Contextual);
+        let (Some(what), Some(put_to)) = (put.what.as_deref(), put.to.as_deref()) else {
+            return Err(refused());
+        };
+        let some = (Cmp::AtLeast, Quantity::from(1));
+        let (set, (cmp, value)) = match what {
+            Thing::Filter(cards) if you && !contextual => {
+                let printed = card_result::put_this_way(&cards.filter, put_to);
                 let Some(kir::Amount::Count { set }) = self.this_way(&printed, None, siblings)?
                 else {
                     return Err(refused());
                 };
-                (set, compare_fixed(&cards.comparison)?)
+                (
+                    set,
+                    (put.comparison.as_deref()).map_or(Ok(some), compare_fixed)?,
+                )
             }
-            subject @ (Subject::DefiniteDescription(_) | Subject::Object(_))
-                if you && contextual =>
+            subject @ (Thing::DefiniteDescription(_) | Thing::Object(_))
+                if you && contextual && put.comparison.is_none() =>
             {
                 let step = siblings.nodes.len().checked_sub(1).ok_or_else(refused)?;
-                let (what, to) = match kir::step_of(&siblings.nodes[step]) {
+                let (moved, to) = match kir::step_of(&siblings.nodes[step]) {
                     Some(kir::Step {
                         verb: kir::Verb::Move { what, to },
                         ..
                     }) => (what, to),
                     _ => return Err(refused()),
                 };
-                let same = match (subject, what.clone()) {
+                let same = match (subject, moved.clone()) {
                     (
-                        Subject::DefiniteDescription(card),
+                        Thing::DefiniteDescription(card),
                         SetExpr::Past {
                             of: Past::Shown { .. },
                             ..
                         },
                     ) => card_result::bare_card_filter(&card.filter),
                     (
-                        Subject::Object(card),
+                        Thing::Object(_),
                         SetExpr::Past {
                             of: Past::Shown { var },
                             ..
                         },
-                    ) => crate::references::shown(&card.what).is_some_and(|shown| shown.var == var),
+                    ) => (turn_facts::happened::named(Some(what)))
+                        .and_then(crate::references::shown)
+                        .is_some_and(|shown| shown.var == var),
                     (
-                        Subject::Object(_),
+                        Thing::Object(_),
                         SetExpr::One {
                             object: Ref::Target { slot, .. },
                         },
                     ) => {
-                        let named = format!("{path}/subject/what");
+                        let named = format!("{path}/what/what");
                         self.target_slot(&named)? == Some(slot)
                     }
                     _ => false,
                 };
-                let reached = match (put.to.zone, to) {
+                let reached = match (put_to.zone, to) {
                     (ast::Zone::Hand, kir::Destination::OwnerHand) => kir::ZoneExpr::Hand {
                         of: PlayerExpr::you(self.context),
                     },
@@ -790,7 +813,7 @@ impl Site<'_> {
                     reached: Some(reached),
                     filter: kir::Pred::default(),
                 };
-                (set, (Cmp::AtLeast, Quantity::from(1)))
+                (set, some)
             }
             _ => return Err(refused()),
         };
@@ -861,7 +884,7 @@ pub(crate) fn decision_sentence<'e>(
     reader: usize,
     at: impl Fn(usize) -> Option<&'e ast::Sentence>,
 ) -> Option<usize> {
-    use ast::PlayerFilterPrecedingAction as O;
+    use ast::ConditionPrecedingActionOutcome as O;
     let read = |index| {
         let sentence: &'e ast::Sentence = at(index)?;
         let read = decision_read(sentence.condition.as_deref()?)?;
@@ -902,8 +925,11 @@ pub(crate) fn required_action(sentence: &ast::Sentence) -> Option<&ast::Effect> 
 /// every decision condition.
 pub(crate) fn decision_read(
     condition: &ast::Condition,
-) -> Option<(Option<&ast::PlayerRef>, ast::PlayerFilterPrecedingAction)> {
-    use ast::PlayerFilterPrecedingAction as O;
+) -> Option<(
+    Option<&ast::PlayerRef>,
+    ast::ConditionPrecedingActionOutcome,
+)> {
+    use ast::ConditionPrecedingActionOutcome as O;
     match condition {
         ast::Condition::YouDo(_) => Some((None, O::Performed)),
         ast::Condition::YouDont(_) => Some((None, O::NotPerformed)),

@@ -59,6 +59,7 @@ fn triggers(g: &Game) -> Vec<Option<CardId>> {
                             .unwrap()
                             .origin
                             .source
+                            .unwrap()
                             .card,
                     ),
                     grant => grant.grantor().map(|g| g.card),

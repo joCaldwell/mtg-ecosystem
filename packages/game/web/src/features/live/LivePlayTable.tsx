@@ -40,6 +40,7 @@ import { useLiveAdapter } from './use-live-adapter.ts';
 import { useOutLine } from './use-out-line.ts';
 import { useLiveAutopilot } from './use-live-autopilot.ts';
 import { useLiveBar } from './use-live-bar.tsx';
+import { liveDungeons } from '../../presentation/live-dungeons.ts';
 import { useLiveDrawers } from './use-live-drawers.tsx';
 import { useLiveForm } from './use-live-form.tsx';
 import { useLivePayment } from './use-live-payment.ts';
@@ -550,7 +551,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const signals = useTableSignals({ company, viewer: view.viewer, moveSound, seatName });
 
   const adapter = useLiveAdapter({
-    own, model, view, asked, explanation, draft, binding, current, identity, handIds, setHandOrder,
+    own, model, view, asked, explanation, binding, current, identity, handIds, setHandOrder,
     pick, pairing, declaring, attacking, ordering, state, draftStep, take, takes, offered,
     move, browse, setBrowse, autopilot, payment, stage, form, piles, goHome, stackMenu: bar.stackMenuAdapter, printed, cardAt, rules, onRulesChange: company ? undefined : onRulesChange,
     phrases: signals.canSpeak ? { ready: signals.phraseReady, speak: signals.speak } : undefined,
@@ -568,10 +569,12 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const { shown, table, rollNotice, revealNotice } = useLiveTableView({
     visibleSeats: panorama?.seats, focus, own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
     request, asked, explanation, current, inFlight, pick, pairing, boardPick, picks: state.picks, exerted, move, payment,
-    company, bubbles: signals.bubbles, acting: bar.acting, passing: autopilot.passing, beat, ended, forecast: beat.playingView ? beat.playingView.combat_forecast : forecastRows, attacking: !!attacking, coin, coinSources, onCoinDone, reveal, onRevealDone,
+    company, bubbles: signals.bubbles, acting: bar.acting, passing: autopilot.passing, beat, ended, forecast: beat.playingView ? beat.playingView.combat_forecast : forecastRows, coin, coinSources, onCoinDone, reveal, onRevealDone,
   });
 
   const drawers = useLiveDrawers({
+    dungeons: liveDungeons(view, seatName, tones, asked, explanation, pick?.options ?? [], state.picks[0]?.[0], current,
+      (index) => draftStep({ picks: [[index]], focus: null, armed: null })),
     scope, model, shown, log, effectsAuto, focus, setFocus, pickedHere, toggleLayout: layout.available ? layout.toggle : undefined,
     current, paymentRunning: !!payment.running, hasChoices: payment.choices.length > 0,
     produce: !!payment.produce, undo: payment.undo, stepBack,
@@ -626,10 +629,13 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
         back.practice && back.replayBack ?
           <TableDecisionBar label="Practice result" layoutKey={`result:${ended ? over : endNote}`} name="Practice" prompt={<strong>{ended ? over : 'Game ended'}</strong>} note={!ended ? endNote : undefined}
             commits={<TableAction tone="go" onClick={back.replayBack}>Back to replay</TableAction>} />
-        : <TableDecisionBar label="Game result" layoutKey={`result:${ended ? over : endNote}`} name={[match && match.title, view.setup ? null : match ? `round ${view.turn.round}` : `Round ${view.turn.round}`].filter(Boolean).join(', ') || null} prompt={<strong>{ended ? (decided ? `${seatName(winner!)} ${winner === view.viewer ? 'win' : 'wins'} the match` : over) : 'Game ended'}</strong>} note={!ended ? endNote : match && wins ? `Match ${wins.join('–')}` : fell && (fell.took ? <span>{fell.took.map((part, i) => typeof part === 'string' ? part : <PlayReference key={i} card={part.handle ? cardAt(part.handle) : null}>{part.name}</PlayReference>)}</span> : `You: ${fell.n ? `${fell.n} ` : ''}${fell.text}`)}
-            commits={<><TableAction tone={back.recap || (match?.sideboard && !decided) ? undefined : 'go'} onClick={back.go}>{back.label}</TableAction>{match?.sideboard && !decided ? <TableAction tone="go" onClick={match.sideboard}>Sideboard</TableAction>
+        : <TableDecisionBar label="Game result" layoutKey={`result:${ended ? over : endNote}`} name={[match && match.title, view.setup ? null : match ? `round ${view.turn.round}` : `Round ${view.turn.round}`].filter(Boolean).join(', ') || null} prompt={<strong>{ended ? (decided ? `${seatName(winner!)} ${winner === view.viewer ? 'win' : 'wins'} the match` : over) : 'Game ended'}</strong>} note={back.rematch?.note || (!ended ? endNote : match && wins ? `Match ${wins.join('–')}` : fell && (fell.took ? <span>{fell.took.map((part, i) => typeof part === 'string' ? part : <PlayReference key={i} card={part.handle ? cardAt(part.handle) : null}>{part.name}</PlayReference>)}</span> : `You: ${fell.n ? `${fell.n} ` : ''}${fell.text}`))}
+            commits={back.rematch && back.recap ? <>
+              <TableAction onClick={() => back.recap?.(winner)}>View recap</TableAction>
+              <TableAction tone="go" disabled={back.rematch.busy} onClick={back.rematch.join}>Rematch</TableAction>
+            </> : <><TableAction tone={back.recap || (match?.sideboard && !decided) ? undefined : 'go'} onClick={back.go}>{back.label}</TableAction>{match?.sideboard && !decided ? <TableAction tone="go" onClick={match.sideboard}>Sideboard</TableAction>
               : back.recap ? <TableAction tone="go" onClick={() => back.recap?.(winner)}>View recap</TableAction> : null}</>} />
-        : band)} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} answering={answering} turn={view.turn.number} casts={replay || over === null || limit ? casts : null} onCastsDismiss={onCastsSeen}
+        : band)} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} answering={answering} turn={view.turn.number} casts={casts && (replay || over === null || limit) ? { ...casts, log: drawers.logBar } : null} onCastsDismiss={onCastsSeen}
         selected={NONE} onSelectionChange={() => {}} drawer={drawers.drawer} highlight={drawers.highlight}
         panorama={panorama} focus={focus} onFocusChange={setFocus} keepFocus={pickedHere} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
         stage={stage.buildStage(stackDecision.stage)}

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type Componen
 import { useTableVoid } from '@multiverse/game-ui';
 import { stepName } from '../../decisions/priority-stops.ts';
 import { askedPrompt } from '../../decisions/table-choice.ts';
-import { seatName } from '../../presentation/seat-names.ts';
+import { byName, seatName } from '../../presentation/seat-names.ts';
 import { roundOf, type Recording } from '../../presentation/replay.ts';
 import { replayCasts } from '../../presentation/live-casts.ts';
 import { lineText } from '../../presentation/live-log-panel.ts';
@@ -114,7 +114,7 @@ export function ReplayTable({ endNote, recording, index, seek, exit, stackAt, pl
   const actor = endNote && index === last ? '' : choice ? 'Your decision' : event ? run?.name || seat(view.turn_owner) : turn;
   const answer = summaries.get(index);
   const caption = endNote && index === last ? endNote : resumed ? 'Recording resumed'
-    : choice && decision && decision_context ? [askedPrompt(decision, decision_context), answer].filter(Boolean).join(' → ')
+    : choice && decision && decision_context ? byName([askedPrompt(decision, decision_context), answer].filter(Boolean).join(' → '))
     : event ? eventText
     : view.priority != null ? `${seat(view.priority)} ${view.priority === view.viewer ? 'have' : 'has'} priority` : '';
   const description = [roundName(round), phase, actor, caption].filter(Boolean).join(', ');
@@ -122,6 +122,17 @@ export function ReplayTable({ endNote, recording, index, seek, exit, stackAt, pl
   const unit = only ? 'decision' : 'action';
   const toggle = playing ? 'Pause' : next === undefined ? 'Restart replay' : 'Play';
   const labels = useMemo(() => [...rounds], [rounds]);
+  // Only the painted diamonds thin out. Moving a pass to the next choice
+  // can only increase the distance from the preceding mark.
+  const marks = useMemo(() => {
+    const visible: number[] = [];
+    for (const at of decisions) {
+      const previous = visible.at(-1);
+      if (previous === undefined || (at - previous) * roundsWidth >= 8 * last) visible.push(at);
+      else if (summaries.get(previous) === 'Pass' && summaries.get(at) !== 'Pass') visible[visible.length - 1] = at;
+    }
+    return visible;
+  }, [decisions, summaries, roundsWidth, last]);
   const compact = roundsWidth > 0 && roundsWidth < 360;
   const visibleRounds = useMemo(() => {
     const width = roundsWidth || 560;
@@ -177,7 +188,7 @@ export function ReplayTable({ endNote, recording, index, seek, exit, stackAt, pl
       <div className={styles.scrubber}>
         <div className={styles.track} style={{ '--progress': pct(index) } as CSSProperties}>
           {labels.slice(1).map(([n, i]) => <span key={n} style={{ left: pct(i) }} />)}
-          {decisions.map(i => <i key={i} style={{ left: pct(i) }} />)}
+          {marks.map(i => <i key={i} data-played={i <= index || undefined} style={{ left: pct(i) }} />)}
         </div>
         <input type="range" min={0} max={last} value={index} aria-label="Replay timeline"
           aria-valuetext={description} onChange={e => go(e.currentTarget.valueAsNumber)} />

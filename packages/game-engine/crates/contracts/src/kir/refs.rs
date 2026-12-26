@@ -167,6 +167,8 @@ pub enum StepRole {
     Amount,
     /// CR 120.10: how much of the damage the step dealt was more than lethal.
     Excess,
+    /// CR 120.10, 614.9: excess dealt to the step's named recipient alone.
+    ExcessToNamed,
 }
 
 /// What an earlier step, event, target or ability left, by its one address

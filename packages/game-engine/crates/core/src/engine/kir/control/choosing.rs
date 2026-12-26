@@ -102,9 +102,9 @@ fn offer(txn: &RulesTxn, task: &Task, choice: &Choice<'_>, asked: Asked) -> Resu
             kind: ValueDomain::CounterKind,
         } => ask(!task.movable_kinds(txn)?.is_empty()),
         ChoiceDomain::Value { .. } | ChoiceDomain::Words { .. } => Offer::Ask,
-        ChoiceDomain::Instructions { .. } => {
-            ask(!txn.possible_options(task, choice.domain)?.is_empty())
-        }
+        ChoiceDomain::Instructions { .. } => ask(!txn
+            .possible_options(task, choice.domain, Some(asked.by))?
+            .is_empty()),
         // CR 700.3d: either pile may be empty; only when both are is there
         // nothing to choose.
         ChoiceDomain::Pile { set, .. } => {
@@ -678,7 +678,10 @@ fn picked(
                 return Err("expected an instruction option".into());
             };
             // CR 608.2d: the answer is one of the options offered.
-            if !txn.possible_options(task, choice.domain)?.contains(&index) {
+            if !txn
+                .possible_options(task, choice.domain, Some(asked.by))?
+                .contains(&index)
+            {
                 return Err("instruction option not possible".into());
             }
             Ok(Picked::Option(u32::from(index)))

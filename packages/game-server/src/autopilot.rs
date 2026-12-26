@@ -406,7 +406,7 @@ pub(crate) fn named(entry: &VisibleStackEntry, view: &PermittedView) -> PilotNam
         named.source_name = t.source_name.clone();
         named.creator_oracle_id = t.creator_oracle_id.clone();
         match &t.ability {
-            VisibleTriggerAbility::Rule { label } => named.label = Some(label.clone()),
+            VisibleTriggerAbility::Rule { label, .. } => named.label = Some(label.clone()),
             VisibleTriggerAbility::Emblem { label } => named.emblem = Some(label.clone()),
             VisibleTriggerAbility::Intrinsic { .. } if t.oracle_id.is_none() => {
                 named.label = t.text.clone();
@@ -1019,27 +1019,6 @@ fn decline(stops: &PassStops, decision: &Decision<Viewer>) -> Option<Answer> {
     (alone && decision.check(&answer).is_ok()).then_some(answer)
 }
 
-/// How core words an answer that gives something up (CR 118.12): a cost is the
-/// seat's to weigh each time. Core sends no other mark of one it can pay.
-const PRICES: [&str; 16] = [
-    "Pay",
-    "Choose X",
-    "Discard",
-    "Sacrifice",
-    "Exile",
-    "Return",
-    "Reveal",
-    "Tap",
-    "Unattach",
-    "Exert",
-    "Behold",
-    "Remove",
-    "Mill",
-    "Blight",
-    "Collect evidence",
-    "Lose",
-];
-
 /// CR 608.2d: the bare yes or no a trigger on top of the stack asks the seat,
 /// and that trigger's id. Not one about its targets or with a price, nor one
 /// another object asks meanwhile.
@@ -1064,8 +1043,7 @@ fn question(observation: &Observation) -> Option<(TriggerQuestion, Option<String
         context.candidates.get(at)
     };
     let (yes, no) = (label(Flag::Accept)?, label(Flag::Decline)?);
-    let price = PRICES.iter().any(|price| yes.text.starts_with(price));
-    if yes.mana.is_some() || price || yes.text.contains("-1/-1") {
+    if yes.priced {
         return None;
     }
     // A granted trigger's key names its grantor, not the card that has it.
@@ -1163,7 +1141,7 @@ fn trigger_key(entry: &VisibleStackEntry, view: &PermittedView) -> Option<Trigge
             oracle: t.oracle_id.clone()?,
             index: *index,
         }),
-        VisibleTriggerAbility::Rule { label } => Some(TriggerKey::Rule {
+        VisibleTriggerAbility::Rule { label, .. } => Some(TriggerKey::Rule {
             label: label.clone(),
         }),
         VisibleTriggerAbility::Granted {

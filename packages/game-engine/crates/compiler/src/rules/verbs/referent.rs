@@ -13,6 +13,7 @@ use super::named::Referent;
 use super::*;
 use crate::compose::resolution_triggers::Watched;
 use crate::compose::takes::Source;
+use crate::compose::turn_facts::happened;
 use crate::references::{self, Resolved};
 use crate::resolution::vocabulary::{Past, PlayerRelation, RefEntry, ResolvedRef};
 
@@ -251,14 +252,10 @@ pub(super) fn describes(related: &ast::ObjectRefRelated) -> bool {
 
 /// `filter` when it describes the objects "dealt damage this way".
 pub(crate) fn dealt_this_way(filter: &ast::ObjectFilter) -> Option<&ast::ObjectFilter> {
-    matches!(
-        filter.damage_history.as_deref(),
-        Some(ast::DamageHistoryPredicate::Recipient(hit))
-            if hit.damage.is_none()
-                && hit.source.is_none()
-                && matches!(&*hit.window, ast::PlayerFilterDamageHistoryWindow::Event(_))
-    )
-    .then_some(filter)
+    let [said] = filter.happened.as_deref()? else {
+        return None;
+    };
+    happened::damaged_this_way(said).then_some(filter)
 }
 
 /// CR 603.7c: the entry of its creator's target, or of the object of its
@@ -545,7 +542,7 @@ pub(super) fn zone_owner(
 /// player, so together the players move the matching cards of every
 /// graveyard.
 pub(super) fn each_graveyard(who: &ast::PlayerRef, what: &ast::ObjectRef) -> bool {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::ZoneRefOwner as Owner;
     matches!(who, ast::PlayerRef::EachPlayer(_))
         && matches!(what, ast::ObjectRef::All(set)
             if set.filter.zone.as_deref().is_some_and(|zone| {
@@ -563,8 +560,8 @@ pub(super) fn mover_matches(
     mover: &PlayerExpr,
     what: &ast::ObjectRef,
 ) -> Result<bool, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     use ast::PlayerRef as P;
+    use ast::ZoneRefOwner as Owner;
     // CR 101.4, 608.2c: each of a group acts on their own.
     if mover.is_group() {
         let Some(path) = references::player_path(who) else {
@@ -691,8 +688,25 @@ fn bound_ref(
     }
     // CR 608.2h: each of those this instruction acts on.
     match crate::references::acted_group(&bound.id) {
-        true => Ok(Ref::Recipient),
-        false => Err(operand("ref", "member_out_of_scope")),
+        Some(_) => Ok(Ref::Recipient),
+        None => Err(operand("ref", "member_out_of_scope")),
+    }
+}
+
+/// CR 608.2h: the group its instruction acts on, where `what` names all of it
+/// at once ("those creatures") and not each member.
+pub(super) fn acted_together(cx: &StepCx<'_>, what: &ast::ObjectRef) -> Option<ast::ObjectFilter> {
+    if super::named::plural(what) != Some(true) {
+        return None;
+    }
+    let RefEntry::Ref(entry) = references::object(what)?.entry else {
+        return None;
+    };
+    match &*entry.r#ref {
+        ResolvedRef::BoundVar(bound) if cx.vars.named(&bound.id).is_none() => {
+            references::acted_group(&bound.id)
+        }
+        _ => None,
     }
 }
 

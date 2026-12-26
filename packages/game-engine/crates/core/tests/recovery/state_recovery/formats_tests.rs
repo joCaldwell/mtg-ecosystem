@@ -1922,7 +1922,8 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let orig = copy0.state.rules.stack[0].source.unwrap();
     let def = B.get().definitions[0].clone();
     let p = &def.oracle_id;
-    let o42 = json!({"stack_id": 42, "key": {"card": orig.card}, "instruction": 0, "path": []});
+    let o42 =
+        json!({"stack_id": 42, "key": {"face": {"card": orig.card}}, "instruction": 0, "path": []});
     let tok_rows = json!([
         ["100000", null, {"original": orig, "stack_id": 42, "original_face_down": true}],
         ["100001", o42, mtg_contracts::PredefinedToken::Treasure.recipe()],

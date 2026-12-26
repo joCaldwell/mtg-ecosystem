@@ -81,15 +81,23 @@ fn validate_effect_origin(txn: &RulesTxn, e: &ResolvedEffect) -> Result<(), Stri
         } else {
             e.duration.turn != txn.state.rules.turn.number
         }
-        || !txn.handles_fit(&e.origin.source_handles, 1)
-        || !txn.state.rules.cards.contains_key(&e.origin.source.card)
+        || !txn.handles_fit(
+            &e.origin.source_handles,
+            usize::from(e.origin.source.is_some()),
+        )
+        || e.origin
+            .source
+            .is_some_and(|o| !txn.state.rules.cards.contains_key(&o.card))
     {
         return Err("effect state identity invariant".into());
     }
     if e.origin.stack_id.0 >= txn.state.rules.next_stack_id
         // CR 113.7a: the saved key names a printed face, and a copy
         // exception's ability is saved as the printed one it is.
-        || txn.face_definition(e.origin.source_key).is_err()
+        || match e.origin.source_key{
+            crate::engine::emblems::ProgramKey::Face(key)=>e.origin.source.is_none()||txn.face_definition(key).is_err(),
+            crate::engine::emblems::ProgramKey::Emblem{grant,index}=> e.origin.source.is_some() || e.origin.face.is_some() || e.origin.granted.is_some() || e.origin.permission.is_some() || e.origin.own_key.is_some() || e.origin.activated_ability.is_some() || txn.emblem_trigger(grant,index).is_err(),
+        }
         || (e.origin.own_key).is_some_and(|key| txn.face_definition(key).is_err())
         || matches!(
             e.origin.activated_ability,
@@ -100,7 +108,7 @@ fn validate_effect_origin(txn: &RulesTxn, e: &ResolvedEffect) -> Result<(), Stri
     }
     let known = e.origin.source_facts.as_deref();
     if known.is_some() != e.kind.body().is_some()
-        || known.is_some_and(|facts| facts.object != e.origin.source)
+        || known.is_some_and(|facts| Some(facts.object) != e.origin.source)
     {
         return Err("effect origin source facts invariant".into());
     }

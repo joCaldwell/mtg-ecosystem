@@ -2,15 +2,18 @@ import type { Observation, PrintedCard, RulesResult, VisibleTableEvent } from "@
 
 /** Archived replay payload version. Breaking observation/envelope changes bump this. */
 export const REPLAY_SCHEMA_VERSION = 2;
+/** The first publication can already be in play when rules start from a playtest board. */
+export const FIRST_REPLAY_CURSOR = '1';
 /** Compressed payload cap (768 KiB), safely under deck-builder's 1 MiB request body cap. */
 export const MAX_REPLAY_COMPRESSED_BYTES = 768 * 1024;
-/** Expanded pooled JSON cap (6 MiB), bounding decompression against zip bombs. */
-export const MAX_REPLAY_EXPANDED_BYTES = 6 * 1024 * 1024;
-/** Maximum recorded steps (Recording's weight cap 100,000 / min step cost 40 = 2,500). */
-export const MAX_REPLAY_WEIGHT = 100_000;
+/** Expanded pooled JSON cap (20 MiB), sized to fit MAX_REPLAY_WEIGHT (~24-26x gzip)
+ * so weight stops long recordings rather than upload trimming, while still bounding gunzip. */
+export const MAX_REPLAY_EXPANDED_BYTES = 20 * 1024 * 1024;
+/** Maximum recorded steps (Recording's weight cap 240,000 / min step cost 40 = 6,000). */
+export const MAX_REPLAY_WEIGHT = 240_000;
 export const MAX_REPLAY_STEPS = MAX_REPLAY_WEIGHT / 40;
 /** Maximum distinct entries in each visible pool. */
-export const MAX_REPLAY_POOL = 16_384;
+export const MAX_REPLAY_POOL = 32_768;
 /** Charge each pooled row once, plus one unit per 32 references (roughly
  * 256 bytes of pointers), so even a long static board still has a cost. */
 export function replayStepWeight(view: Record<PooledKey, readonly unknown[]>, candidates: number, events: number) {

@@ -87,6 +87,8 @@ fn load_player(
     player.counters = facts.counters.clone();
     player.counters.retain(|_, amount| some(amount));
     player.temptations = facts.ring_temptations.clone();
+    player.dungeon = facts.dungeon;
+    player.completed.clone_from(&facts.completed);
     player.steps = StepCounts::with_upkeeps(PAST_UPKEEPS);
     player.mana = facts.mana.clone().into();
     player.marks = facts.marks.iter().copied().collect();
@@ -101,6 +103,13 @@ fn load_player(
         }
         history.combat_damage = commander.damage.clone();
         history.combat_damage.retain(|_, amount| some(amount));
+    }
+    if let Some(d) = facts.dungeon {
+        crate::engine::emblems::push(
+            txn,
+            seat,
+            crate::engine::emblems::EmblemSource::Dungeon(d.name),
+        )?;
     }
     if some(&facts.ring_temptations) {
         txn.grant_ring(seat)?;
@@ -167,7 +176,7 @@ fn load_player(
 /// only a card is a copy of is no object.
 fn load_tokens(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Result<(), String> {
     for token in &loaded.tokens {
-        let id = token.identity.source;
+        let id = token.identity.source.ok_or("missing board token")?;
         txn.insert_token_definition(id.card, token.owner, token.identity.clone());
         if token.copied {
             continue;

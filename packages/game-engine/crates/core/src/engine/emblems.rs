@@ -24,9 +24,44 @@ pub struct Emblem {
 pub(super) enum EmblemSource {
     /// The grant step `step` of the face `face` (`Definition::grant_steps`),
     /// a `kir::Verb::CreateEmblem`.
-    Granted { face: ValuesKey, step: u32 },
+    Granted {
+        face: ValuesKey,
+        step: u32,
+    },
     /// CR 701.54c: The Ring, which the rules make ([`ring`]).
     Ring,
+    Dungeon(mtg_contracts::dungeons::DungeonName),
+}
+
+/// CR 113.7a, 309.4c. Identify a creating program even after its
+/// source leaves. A command-zone ability needs no physical card key.
+#[mtg_de::via_value]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ProgramKey {
+    Face(ValuesKey),
+    Emblem { grant: Emblem, index: u32 },
+}
+impl From<ValuesKey> for ProgramKey {
+    fn from(face: ValuesKey) -> Self {
+        Self::Face(face)
+    }
+}
+impl ProgramKey {
+    pub(super) fn face(self) -> Option<ValuesKey> {
+        match self {
+            Self::Face(key) => Some(key),
+            Self::Emblem { .. } => None,
+        }
+    }
+    pub(super) fn of(txn: &RulesTxn, entry: &StackInstance) -> Result<Self, String> {
+        if let StackKind::Triggered { ability, .. } = entry.kind
+            && let Some((grant, index)) = ability.emblem_origin(txn)
+        {
+            return Ok(Self::Emblem { grant, index });
+        }
+        Ok(Self::Face(entry.program_key()?))
+    }
 }
 
 impl Emblem {
@@ -48,7 +83,7 @@ impl EmblemSource {
     pub(super) fn granted(self) -> Option<(ValuesKey, u32)> {
         match self {
             Self::Granted { face, step } => Some((face, step)),
-            Self::Ring => None,
+            Self::Ring | Self::Dungeon(_) => None,
         }
     }
 }
@@ -136,10 +171,24 @@ fn emblem_trigger(txn: &RulesTxn, grant: Emblem, index: u32) -> Result<&Triggere
     // Its immutable key supplies only this ability, never a live static.
     if !txn.state.rules.timestamps.contains(grant.timestamp)
         || !txn.seating().has(grant.owner)
-        || (txn.is_live(grant.owner) && txn.emblem(grant.timestamp)? != &grant)
+        || (txn.is_live(grant.owner)
+            && match txn.emblem(grant.timestamp) {
+                Ok(live) => live != &grant,
+                // CR 309.5b, 113.7a: a completed dungeon may have a room on the stack.
+                Err(_) => {
+                    !matches!(grant.source, EmblemSource::Dungeon(name) if txn.state.rules.players[grant.owner.0 as usize].completed.contains_key(&name))
+                }
+            })
         || (!txn.is_live(grant.owner) && txn.emblem(grant.timestamp).is_ok())
     {
         return Err("invalid retained emblem origin".into());
+    }
+    if let EmblemSource::Dungeon(name) = grant.source {
+        return name
+            .rooms()
+            .get(index as usize)
+            .map(|r| &r.ability)
+            .ok_or_else(|| "missing room".into());
     }
     txn.emblem_abilities(&grant)?
         .0
@@ -185,6 +234,13 @@ fn emblem_line<'txn>(
     emblem: &Emblem,
     index: u32,
 ) -> Result<&'txn str, String> {
+    if let EmblemSource::Dungeon(name) = emblem.source {
+        return name
+            .rooms()
+            .get(index as usize)
+            .map(|r| r.text)
+            .ok_or_else(|| "missing room text".into());
+    }
     let EmblemSource::Granted { face, step } = emblem.source else {
         let line = ring::TRIGGERED.get(index as usize).copied();
         return line.ok_or_else(|| "missing emblem text".into());
@@ -206,7 +262,11 @@ fn emblem_triggered_abilities<'txn>(
     txn: &'txn RulesTxn,
     emblem: &Emblem,
 ) -> Result<Vec<ability_layers::HeldTrigger<'txn>>, String> {
-    Ok((0u32..)
+    let first = match emblem.source {
+        EmblemSource::Dungeon(_) => u32::from(marker(txn, emblem)?.room),
+        _ => 0,
+    };
+    Ok((first..)
         .zip(txn.emblem_abilities(emblem)?.0)
         .map(|(index, definition)| ability_layers::HeldTrigger {
             ability: triggers::EffectiveTriggerAbility::Emblem {
@@ -245,7 +305,11 @@ fn create_emblems(
     Ok(())
 }
 
-fn push(txn: &mut RulesTxn, owner: PlayerId, source: EmblemSource) -> Result<(), String> {
+pub(super) fn push(
+    txn: &mut RulesTxn,
+    owner: PlayerId,
+    source: EmblemSource,
+) -> Result<(), String> {
     let timestamp = txn.allocate_timestamp(None)?;
     txn.rules_mut().emblems.push(Emblem {
         owner,
@@ -267,10 +331,23 @@ fn has_ring(txn: &RulesTxn, player: PlayerId) -> bool {
     emblems.any(|emblem| emblem.owner == player && emblem.source == EmblemSource::Ring)
 }
 
+fn marker(txn: &RulesTxn, emblem: &Emblem) -> Result<mtg_contracts::dungeons::Dungeon, String> {
+    txn.state.rules.players[emblem.owner.0 as usize]
+        .dungeon
+        .filter(|d| EmblemSource::Dungeon(d.name) == emblem.source)
+        .ok_or_else(|| "missing venture marker".into())
+}
+
 fn emblem_abilities<'a>(
     txn: &'a RulesTxn,
     emblem: &Emblem,
 ) -> Result<(&'a [TriggeredAbility], &'a [StaticAbility]), String> {
+    if let EmblemSource::Dungeon(_) = emblem.source {
+        let room = marker(txn, emblem)?
+            .current()
+            .ok_or("invalid venture marker")?;
+        return Ok((std::slice::from_ref(&room.ability), &[]));
+    }
     let EmblemSource::Granted { face, step } = emblem.source else {
         return Ok(ring::abilities());
     };
@@ -288,6 +365,7 @@ fn emblem_abilities<'a>(
 fn validate_emblems_state(txn: &RulesTxn) -> Result<(), String> {
     let rules = &txn.state.rules;
     let mut previous = 0;
+    let mut visiting = BTreeSet::new();
     let mut rings = BTreeSet::new();
     for emblem in &rules.emblems {
         if !txn.is_live(emblem.owner)
@@ -297,6 +375,9 @@ fn validate_emblems_state(txn: &RulesTxn) -> Result<(), String> {
             return Err("invalid emblem".into());
         }
         txn.emblem_abilities(emblem)?;
+        if matches!(emblem.source, EmblemSource::Dungeon(_)) && !visiting.insert(emblem.owner) {
+            return Err("multiple dungeons".into());
+        }
         if emblem.source == EmblemSource::Ring && !rings.insert(emblem.owner) {
             return Err("a player has The Ring twice".into());
         }
@@ -306,6 +387,12 @@ fn validate_emblems_state(txn: &RulesTxn) -> Result<(), String> {
     // counted as tempted once it is done.
     let tempting = kir::unfinished_temptations(txn)?;
     for player in txn.seating().all() {
+        let p = &rules.players[player.0 as usize];
+        if p.dungeon.is_some() != visiting.contains(&player)
+            || p.completed.values().any(|&n| n == 0)
+        {
+            return Err("invalid dungeon record".into());
+        }
         let count = &rules.players[usize::from(player.0)].temptations;
         let earned = *count != Quantity::zero() || tempting.contains(&player);
         if count.is_negative() || (txn.is_live(player) && earned != rings.contains(&player)) {

@@ -21,6 +21,7 @@ impl Cond {
             | Self::Among { .. }
             | Self::Exists { .. }
             | Self::Satisfies { .. }
+            | Self::CompletedDungeon { .. }
             | Self::Marked { .. }
             | Self::Past { .. }
             | Self::DeclaredAttackers { .. }

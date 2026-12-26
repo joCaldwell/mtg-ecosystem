@@ -176,7 +176,10 @@ fn create_effect_event(
         || effect.timestamp != timestamp
         || effect.duration.turn != txn.state.rules.turn.number
         || !txn.seating().has(effect.origin.controller)
-        || !txn.handles_fit(&effect.origin.source_handles, 1)
+        || !txn.handles_fit(
+            &effect.origin.source_handles,
+            usize::from(effect.origin.source.is_some()),
+        )
     {
         return Err("invalid effect creation identity".into());
     }
@@ -197,8 +200,8 @@ fn create_effect_event(
     }
     let entry = txn.entry(frame.stack_id)?;
     if entry.kind.activated() != effect.origin.activated_ability
-        || entry.source_id()? != effect.origin.source
-        || entry.program_key()? != effect.origin.source_key
+        || entry.source != effect.origin.source
+        || crate::engine::emblems::ProgramKey::of(txn, entry)? != effect.origin.source_key
         || frame.stack_id != effect.origin.stack_id
         || entry.controller != effect.origin.controller
         || frame.cursor != effect.origin.cursor

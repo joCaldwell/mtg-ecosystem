@@ -161,11 +161,23 @@ impl<'a> StepRow<'a> {
         }
     }
 
+    /// CR 614.9: the one recipient named before damage can be redirected.
+    pub fn named_recipient(&self) -> Option<&'a Ref> {
+        if !self.much.contains(&Measure::Excess) {
+            return None;
+        }
+        match self.takes {
+            Takes::One(who) | Takes::Set(SetExpr::One { object: who }) => Some(who),
+            _ => None,
+        }
+    }
+
     /// Whether its record answers for `role`.
     pub fn tells(&self, role: StepRole) -> bool {
         match role {
             StepRole::Amount => !self.much.is_empty(),
             StepRole::Excess => self.much.contains(&Measure::Excess),
+            StepRole::ExcessToNamed => self.named_recipient().is_some(),
             StepRole::Objects => self.leaves != Leaves::Nothing,
             StepRole::Player => self.lists_players,
         }
@@ -574,6 +586,7 @@ impl Verb {
             } => Row::own(You).takes(what).lasting(),
             Self::InstallReplacement { .. } | Self::InstallRule { .. } => Row::own(You).lasting(),
             Self::Attach { what, .. } => Row::own(You).takes(what),
+            Self::Venture { player, .. } => Row::own(Players(player)),
             Self::Fight { .. } | Self::AddPhases { .. } | Self::SetDayNight { .. } => Row::own(You),
             Self::CopyStackObject { copier, .. } => Row::own(Players(copier)),
             Self::AddTurns { player, .. }

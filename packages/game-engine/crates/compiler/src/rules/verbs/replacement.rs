@@ -30,8 +30,8 @@ pub(crate) fn move_replaced<'a>(
     replacement: &'a ast::ReplacementInstruction,
     duration: Option<&ast::Duration>,
 ) -> Result<MoveExile<'a>, &'static str> {
-    use ast::ObjectFilterZoneChangeHistoryFrom as From;
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::ObjectRelationZoneChangeFrom as From;
+    use ast::ZoneRefOwner as Owner;
     let ast::ReplacementInstruction {
         event,
         occurrence,
@@ -134,7 +134,7 @@ pub(crate) fn move_replaced<'a>(
     match &**what {
         ast::ObjectRef::That(that) if that.plural.is_none() => Ok(MoveExile::Named(what)),
         ast::ObjectRef::It(_) => Ok(MoveExile::Named(what)),
-        ast::ObjectRef::Filter(f) if one(f) => match f.filter.damage_history.as_deref() {
+        ast::ObjectRef::Filter(f) if one(f) => match f.filter.happened {
             None => Ok(MoveExile::Matching(&f.filter)),
             Some(_) => referent::dealt_this_way(&f.filter)
                 .map(MoveExile::DealtThisWay)
@@ -188,8 +188,8 @@ fn lower_move(
     effect: &ast::EffectCreateReplacement,
     event: &ast::ReplacementEventMoveZone,
 ) -> Result<Instruction, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFrom::Anywhere;
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your;
+    use ast::ObjectRelationZoneChangeFrom::Anywhere;
+    use ast::ZoneRefOwner::Your;
     let reject = |code: &str| step("create-replacement", code);
     let subject = move_exile(effect).map_err(reject)?;
     let mut cause = None;

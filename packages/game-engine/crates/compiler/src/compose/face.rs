@@ -289,7 +289,8 @@ fn lower_block(
     // reference nodes names while it lowers. The table borrows the
     // block's final tree, so none of its nodes moves or frees while
     // it answers.
-    let _references = crate::references::install(&ability, refs);
+    let _references =
+        crate::references::install(&ability, refs, &face.result.lines[block].node_starts);
     let installed = &ability;
     let _resolving_quotes = ResolvingQuotes::install(&QuotedSite {
         card: &face.card,

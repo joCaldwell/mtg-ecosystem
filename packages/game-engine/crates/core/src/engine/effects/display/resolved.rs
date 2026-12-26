@@ -547,7 +547,10 @@ pub(super) fn continuous_effect<O: Clone + PartialEq>(
         if ctx.origin.oracle_id.is_empty() {
             return None;
         }
-        let face = ctx.txn.face_definition(ctx.effect.origin.face_key()).ok()?;
+        let face = ctx
+            .txn
+            .face_definition(ctx.effect.origin.face_key()?)
+            .ok()?;
         let line = face.source_labels.as_ref()?.clause(ClauseAt::Step {
             step: *step,
             change: u32::try_from(at).ok()?,
@@ -721,7 +724,7 @@ pub(super) fn spell_rule_effect<O>(
                 change: 0,
                 inner: None,
             },
-            Some(ctx.effect.origin.face_key()),
+            ctx.effect.origin.face_key(),
             true,
         ),
         _ => None,

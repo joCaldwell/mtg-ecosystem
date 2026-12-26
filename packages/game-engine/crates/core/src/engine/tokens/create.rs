@@ -62,7 +62,7 @@ impl RulesTxn {
     pub(in crate::engine) fn apply_token_creation(
         &mut self,
         controller: PlayerId,
-        source: ObjectId,
+        source: Option<ObjectId>,
         count: u32,
         spec: &TokenCreationSpec,
         entry: (
@@ -369,7 +369,11 @@ fn create_evaluated_tokens(
     // that created it, including members a replacement added.
     let origin = TokenOrigin {
         stack_id,
-        key: txn.printed_key(txn.entry(stack_id)?)?,
+        key: if txn.entry(stack_id)?.source.is_some() {
+            crate::engine::emblems::ProgramKey::Face(txn.printed_key(txn.entry(stack_id)?)?)
+        } else {
+            crate::engine::emblems::ProgramKey::of(txn, txn.entry(stack_id)?)?
+        },
         instruction: cursor,
         path: task.path().to_vec(),
     };
@@ -466,7 +470,7 @@ fn token_entry_payments(
 fn apply_token_creation(
     txn: &mut RulesTxn,
     controller: PlayerId,
-    source: ObjectId,
+    source: Option<ObjectId>,
     count: u32,
     spec: &TokenCreationSpec,
     (tapped, attacking, counters, attached): (

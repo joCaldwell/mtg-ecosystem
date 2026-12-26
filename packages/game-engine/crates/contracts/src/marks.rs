@@ -41,6 +41,8 @@ pub enum MarkName {
     Speed,
     /// CR 726.1.
     Monarch,
+    /// CR 727.1–3.
+    Initiative,
 }
 
 /// What a mark carries besides its name.
@@ -84,7 +86,7 @@ pub const MAX_SPEED: u32 = 4;
 impl MarkName {
     pub fn share(self) -> MarkShare {
         match self {
-            Self::Monarch => MarkShare::One,
+            Self::Monarch | Self::Initiative => MarkShare::One,
             Self::RingBearer => MarkShare::OnePerController,
             Self::Monstrous
             | Self::Prepared
@@ -104,7 +106,11 @@ impl MarkName {
     pub fn of_player(self) -> bool {
         matches!(
             self,
-            Self::CitysBlessing | Self::EnduringStory | Self::Speed | Self::Monarch
+            Self::CitysBlessing
+                | Self::EnduringStory
+                | Self::Speed
+                | Self::Monarch
+                | Self::Initiative
         )
     }
     pub fn form(self) -> MarkForm {
@@ -118,7 +124,8 @@ impl MarkName {
             | Self::Saddled
             | Self::CitysBlessing
             | Self::EnduringStory
-            | Self::Monarch => MarkForm::Flag,
+            | Self::Monarch
+            | Self::Initiative => MarkForm::Flag,
             Self::Goaded | Self::Exerted => MarkForm::Giver,
             Self::Level | Self::Speed => MarkForm::Number,
             Self::Unlocked => MarkForm::Half,
@@ -140,7 +147,8 @@ impl MarkName {
             | Self::CitysBlessing
             | Self::EnduringStory
             | Self::Speed
-            | Self::Monarch => MarkEnd::Never,
+            | Self::Monarch
+            | Self::Initiative => MarkEnd::Never,
         }
     }
     /// The number a holder without the mark has.

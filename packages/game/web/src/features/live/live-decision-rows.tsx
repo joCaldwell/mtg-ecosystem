@@ -5,6 +5,7 @@ import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionCont
 import { costText } from '../../mana/cost.ts';
 import { anyManaText, poolText, priceText, type PayShape, type Pilot } from '../../decisions/payment.ts';
 import { admitsTablePick, anotherTarget, askedPrompt, countTablePick, emptyTableDraft, hasLeft, keepsTargets, keepsWords, namedSlots, noneLabel, noneShort, choiceNote, listNote, noneOf, offeredPass, openingTableDraft, ownTablePicks, pickProgress, reopensTargets, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, tiedTo, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { routeChoice } from '../../presentation/live-dungeons.ts';
 import { commanderNote } from '../../presentation/live-effects.ts';
 import { chargedNote, draftedCost, draftedPairs, pairTablePick, subjectSlots, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
 import { ownCreatureTypes } from '../../presentation/creature-types.ts';
@@ -427,6 +428,12 @@ export function useDecisionRow({
         space: null, commits: [{ id: 'confirm', label: explanation.submit!, keys: ['Enter'], disabled: picked === null, onSelect: nameIt }] };
     }
     if (!pick) return formRow();
+    if (routeChoice(asked)) {
+      const index = state.picks[0]?.[0];
+      const place = index == null ? null : explanation.candidates?.[index]?.text;
+      return { ...words, options: [], busy: !current, primary: 'confirm',
+        commits: [{ id: 'confirm', label: place ? `Enter ${place}` : 'Enter', disabled: !current || !place, onSelect: () => send(state.picks) }] };
+    }
     const focusId = state.focus;
     const focused = focusId ? offered(focusId) : null;
     const picked = (option: TableOption) => state.picks[option.slot]?.includes(option.index) ?? false;

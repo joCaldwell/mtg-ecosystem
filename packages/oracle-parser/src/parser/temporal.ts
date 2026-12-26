@@ -108,8 +108,9 @@ export function parseStaticSkip(c: Cursor, g: {
 
 export function parseCurrentPhaseCondition(c: Cursor): Condition | null {
   return c.attempt(c => {
-    if (c.word("it's") === null && !c.words("it", "is")) return null;
-    const negate = c.word("not") !== null;
+    const isnt = c.words("it", "isn't");
+    if (!isnt && c.word("it's") === null && !c.words("it", "is")) return null;
+    const negate = isnt || c.word("not") !== null;
     let whose: PlayerRef | undefined;
     if (c.word("your") !== null) whose = { player: "you" };
     else if (c.word("the") === null) return null;

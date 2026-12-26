@@ -56,6 +56,21 @@ impl RulesTxn {
         paid_object(self, entry, term).map(|(_, paid)| &paid.before)
     }
 
+    /// CR 608.2h: measure a permanent left in play when the effect
+    /// applies. A sacrifice already supplied its final appearance.
+    pub(in crate::engine) fn measured_payment(
+        &self,
+        entry: &StackInstance,
+        term: Option<u8>,
+    ) -> Result<ObjectBefore, String> {
+        let (_, paid) = paid_object(self, entry, term).ok_or("missing paid cost result")?;
+        match paid.stayed() {
+            Some(id) => crate::engine::last_known::known(self, id)
+                .ok_or_else(|| "missing paid permanent facts".into()),
+            None => Ok(paid.before.clone()),
+        }
+    }
+
     /// CR 118.8, 608.2h: every object paid for one chosen-object cost.
     pub(in crate::engine) fn paid_cost_objects<'e>(
         &self,

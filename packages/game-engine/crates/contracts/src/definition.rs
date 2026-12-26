@@ -427,7 +427,11 @@ impl Definition {
                 .iter()
                 .any(|k| k.name == crate::KeywordAbility::Rebound)
         };
-        (has(&self.keywords) || self.static_abilities.iter().any(|a| matches!(&a.effect,kir::StaticEffect::Continuous(lasting) if lasting.changes.iter().any(|c|matches!(c,kir::Change::AddKeywords{keywords} if has(keywords)))))).then(kir::Node::rebound)
+        let given = self.static_abilities.iter().any(|a| {
+            let kir::StaticEffect::Continuous(lasting) = &a.effect else {return false;};
+            lasting.changes.iter().any(|c| matches!(c,kir::Change::AddKeywords{keywords} if has(keywords)))
+        });
+        (has(&self.keywords) || given).then(kir::Node::rebound)
     }
 
     /// Visits every node this face's text performs: its programs, those of

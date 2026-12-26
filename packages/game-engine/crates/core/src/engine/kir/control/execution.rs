@@ -105,6 +105,10 @@ fn step_suspended_stage(
         choose::step_pick_inspected_answer(txn, task, node)?;
         return Ok(None);
     }
+    if matches!(task.stage, Stage::Ask(AskKind::Route { .. })) {
+        verbs::venture(txn, task, node, block)?;
+        return Ok(None);
+    }
     if let Some(player) = task.chooser() {
         control::step_chooser_answer(txn, task, node, player)?;
         return Ok(None);
@@ -369,6 +373,7 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             let phases = phases.clone();
             txn.nested_add_phases(task, &phases)?;
         }
+        Node::Do(Verb::Venture { .. }) => verbs::venture(txn, task, &node, block)?,
         Node::Do(Verb::SetDayNight { to }) => {
             let to = *to;
             txn.nested_set_day_night(task, to, block)?;

@@ -275,7 +275,7 @@ fn link_exiled_batch(txn: &mut RulesTxn, batch: &CommittedBatch, link: u32) -> R
     let ends = |effect: &ResolvedEffect| {
         exiles
             && effect.duration.until == mtg_contracts::kir::Until::NextLinkedExile
-            && effect.origin.source == source
+            && effect.origin.source == Some(source)
     };
     if txn.state.rules.effects.iter().any(ends) {
         effects::damage::end_effects(txn.rules_mut(), ends);
@@ -407,7 +407,7 @@ fn linked_source_readable(txn: &RulesTxn, source: ObjectId) -> bool {
             .any(|watcher| names(watcher.source()))
         // CR 611.2a: a lasting permission outlives the object that gave it.
         || rules.effects.iter().any(|effect| {
-            effect.kind.reads_linked_exile() && names(Some(effect.origin.source))
+            effect.kind.reads_linked_exile() && names(effect.origin.source)
         })
 }
 /// A link made while its source's ability resolved after the source left is

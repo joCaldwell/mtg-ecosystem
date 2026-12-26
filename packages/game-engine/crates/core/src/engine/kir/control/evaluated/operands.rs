@@ -293,11 +293,7 @@ pub(in crate::engine) fn measured_object(
             of: Past::Cost { term },
             role: StepRole::Objects,
             ..
-        } => txn
-            .paid_cost_object(entry, *term)
-            .cloned()
-            .map(Some)
-            .ok_or_else(|| "missing paid cost result".into()),
+        } => txn.measured_payment(entry, *term).map(Some),
         Ref::EventObject { role } => entry.kind.event_binding()?.measured_object(txn, *role),
         // CR 608.2h: "If the effect requires information from a specific
         // object, including the source of the ability itself, the effect

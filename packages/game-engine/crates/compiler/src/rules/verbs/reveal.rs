@@ -19,7 +19,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::references::Shown;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+use ast::ZoneRefOwner as Owner;
 use kir::Node;
 
 fn reject(detail: &str) -> Failure {
@@ -41,7 +41,7 @@ fn library_prefix(
         count,
         of,
     } = prefix.as_ref();
-    if *position != ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top {
+    if *position != ast::ZoneRefPosition::Top {
         return Err(reject("library_prefix"));
     }
     let ast::ZoneRef {

@@ -208,7 +208,7 @@ pub struct EffectOrigin {
     pub permission: Option<ability_layers::StaticAt>,
     /// CR 113.7a, 712.15: the program key of the stack item that created the
     /// effect: a granted ability's grantor values, else its source's.
-    pub source_key: copiable_identity::ValuesKey,
+    pub source_key: emblems::ProgramKey,
     /// CR 113.7a, 608.2h: the values the source was last known by, only when
     /// another card, `source_key`, lent it the ability.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -219,7 +219,7 @@ pub struct EffectOrigin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face: Option<copiable_identity::ValuesKey>,
     pub stack_id: StackId,
-    pub source: ObjectId,
+    pub source: Option<ObjectId>,
     pub controller: PlayerId,
     pub source_handles: Vec<publish::StoredObjectHandle>,
     pub cursor: u32,
@@ -238,10 +238,10 @@ impl EffectOrigin {
     /// CR 113.7a, 113.10a: the face whose program created the effect: its
     /// recorded face, else a granted ability's grantor face, else the
     /// source's.
-    pub(crate) fn face_key(&self) -> copiable_identity::ValuesKey {
+    pub(crate) fn face_key(&self) -> Option<copiable_identity::ValuesKey> {
         self.face
             .or(self.granted.map(|granted| granted.key))
-            .unwrap_or(self.source_key)
+            .or(self.source_key.face())
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

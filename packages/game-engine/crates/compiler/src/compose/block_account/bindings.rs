@@ -266,7 +266,7 @@ impl Walker<'_> {
         if field == Some("condition") {
             match self.paths.condition(path) {
                 Some(ast::Condition::Pays(pays)) => self.names_payer(path, &pays.who),
-                Some(ast::Condition::Variant27(_)) => {
+                Some(ast::Condition::Variant18(_)) => {
                     return Err(no("payer:condition"));
                 }
                 _ => {}
@@ -311,22 +311,20 @@ impl Walker<'_> {
             self.refer(format!("{path}/who"), you);
         }
         let your_turn = tree.nodes(path).any(|node| {
-            use ast::{Condition, Duration, EffectGrantPlayPermissionDuration as Permission};
+            use ast::{Duration, EffectGrantPlayPermissionDuration as Permission};
             matches!(
                 node,
-                AbilityNode::Condition(Condition::YourTurn(_) | Condition::NotYourTurn(_))
-                    | AbilityNode::Duration(
-                        Duration::YourNextTurn(_)
-                            | Duration::EndOfYourNextTurn(_)
-                            | Duration::YourNextEndStep(_)
-                            | Duration::YourNextUpkeep(_)
-                    )
-                    | AbilityNode::PermissionDuration(
-                        Permission::YourNextTurn(_)
-                            | Permission::EndOfYourNextTurn(_)
-                            | Permission::YourNextEndStep(_)
-                            | Permission::YourNextUpkeep(_)
-                    )
+                AbilityNode::Duration(
+                    Duration::YourNextTurn(_)
+                        | Duration::EndOfYourNextTurn(_)
+                        | Duration::YourNextEndStep(_)
+                        | Duration::YourNextUpkeep(_)
+                ) | AbilityNode::PermissionDuration(
+                    Permission::YourNextTurn(_)
+                        | Permission::EndOfYourNextTurn(_)
+                        | Permission::YourNextEndStep(_)
+                        | Permission::YourNextUpkeep(_)
+                )
             )
         });
         if your_turn {
@@ -388,10 +386,13 @@ impl Walker<'_> {
                 .partition(|(named, at)| {
                     // "Cards equal to the mana value of target permanent"
                     // moves the cards, not the permanent it measures.
+                    // CR 303.4i: creating an attached token likewise
+                    // leaves its host in place, distinct from the token.
                     !matches!(named, Named::Player(_) | Named::Paid(_))
                         && at.starts_with(&inside)
                         && !(matches!(named, Named::Target(_))
-                            && at[inside.len()..].starts_with("amount/"))
+                            && (at[inside.len()..].starts_with("amount/")
+                                || &at[inside.len()..] == "attachedTo"))
                 });
             self.mentions = kept;
             // CR 608.2c: the group a loop runs over is still there after it.

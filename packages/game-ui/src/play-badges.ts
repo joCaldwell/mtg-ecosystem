@@ -135,6 +135,7 @@ export function temptationsBadge(value: PlayAmount, adjustable = false): PlayBad
 /** What a player has become, as both tables' seats say it. */
 export const PLAYER_MARKS: Readonly<Record<string, PlayBadge>> = {
   monarch: { key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' },
+  initiative: { key: 'initiative', short: 'Initiative', label: 'Has the initiative', icon: 'initiative' },
   citys_blessing: { key: 'citys_blessing', short: "City's blessing", label: "The city's blessing", icon: 'citys_blessing' },
   enduring_story: { key: 'enduring_story', short: 'Enduring story', label: 'An enduring story' },
   speed: { key: 'speed', short: 'Speed', label: 'Speed' },

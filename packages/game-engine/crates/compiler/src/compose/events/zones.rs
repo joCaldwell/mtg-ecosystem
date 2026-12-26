@@ -9,7 +9,7 @@ use crate::compose::{
     Atom, Card, Context, EventPattern, Failure, PlayerExpr, Pred, rules, unsupported,
 };
 use crate::operands::one_filter as one;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as GraveyardOwner;
+use ast::ZoneRefOwner as GraveyardOwner;
 
 pub(super) fn enters(
     card: &Card<'_>,
@@ -173,7 +173,7 @@ fn moved_from(zone: ast::Zone, ordered: bool, owner: Option<&GraveyardOwner>) ->
 pub(in super::super) fn put_into_exile(
     put: &ast::TriggerPutIntoZone,
 ) -> Option<Vec<Option<Origin>>> {
-    use ast::ObjectFilterZoneChangeHistoryFrom as From;
+    use ast::ObjectRelationZoneChangeFrom as From;
     if one(&put.what).and_then(|filter| filter.cls) != Some(ast::ObjectFilterCls::Card)
         || rules::cast_origin(&put.to) != Some(kir::HistoryZone::Exile)
     {
@@ -479,7 +479,7 @@ fn discard_event(
 pub(in super::super) fn leave_destination(
     put: &ast::TriggerPutIntoZone,
 ) -> Option<kir::HistoryZone> {
-    use ast::ObjectFilterZoneChangeHistoryFrom as From;
+    use ast::ObjectRelationZoneChangeFrom as From;
     let permanent = match put.what.as_ref() {
         ast::ObjectRef::Filter(f) => {
             matches!(f.filter.cls, None | Some(ast::ObjectFilterCls::Permanent))

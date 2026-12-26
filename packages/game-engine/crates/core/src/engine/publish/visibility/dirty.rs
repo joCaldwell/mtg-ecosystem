@@ -114,7 +114,7 @@ pub(super) fn compute_dirty_cards(
     // CR 708.2: a ban on a permanent names its source only while that is face up.
     for effect in rules.effects.iter() {
         if let Some((_, bound)) = effect.rule()
-            && raw.contains(&effect.origin.source.card)
+            && effect.origin.source.is_some_and(|s| raw.contains(&s.card))
         {
             dirty.extend(bound.object.map(|object| object.card));
         }

@@ -107,7 +107,7 @@ impl LockedChange {
     /// rule was installed.
     pub(super) fn installed(seating: Seating, origin: &EffectOrigin, change: ManaChange) -> Self {
         Self {
-            source: Some(origin.source),
+            source: origin.source,
             handles: seating
                 .seats(|seat| (origin.source_handles.get(usize::from(seat.0))).cloned()),
             change,

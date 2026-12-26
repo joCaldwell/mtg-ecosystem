@@ -317,7 +317,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                     StepRole::Objects => RefKind::Object,
                     StepRole::Player => RefKind::Player,
                     StepRole::Amount => RefKind::Number,
-                    StepRole::Excess => return scope("a cost deals no excess damage"),
+                    StepRole::Excess | StepRole::ExcessToNamed => {
+                        return scope("a cost deals no excess damage");
+                    }
                 }
             }
             Ref::ChosenOpponent => {
@@ -354,7 +356,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 match role {
                     StepRole::Objects => RefKind::Pool,
                     StepRole::Player => RefKind::Player,
-                    StepRole::Amount | StepRole::Excess => RefKind::Number,
+                    StepRole::Amount | StepRole::Excess | StepRole::ExcessToNamed => {
+                        RefKind::Number
+                    }
                 }
             }
             // CR 301.5f, 303.4m: a permanent's ability names the object its

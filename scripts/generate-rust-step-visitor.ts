@@ -55,14 +55,13 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     ["StaticEffectCastRestrictionWhat", "CastRestrictionObject"],
     ["StaticEffectCommanderPregameChoiceWhat", "PregameChoiceObject"],
     ["StaticEffectPaymentRestrictionWhat", "PaymentRestrictionObject"],
-    ["AmountLifeLostOnEntryWhat", "EntryObject"],
     ["EffectGainAbilitiesWhatRecipient", "AbilityRecipient"],
     ["EffectGrantCastKeywordWhat", "CastKeywordRecipient"],
     ["PlayerRef", "Player"],
     ["PlayerFilter", "PlayerFilter"],
     ["VoteChoicesPlayers", "VotePlayers"],
     ["DamageTarget", "DamageTarget"],
-    ["ObjectFilterZoneChangeHistoryFromZoneRefOwner", "ZoneOwner"],
+    ["ZoneRefOwner", "ZoneOwner"],
   ]);
   // A single step's antecedent and X facts need these operands. The ability
   // walk keeps its existing node stream for the block's account evidence.
@@ -74,7 +73,7 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     ["ObjectFilterOtherThan", "OtherThan"],
     ["ObjectRefTargetedBySource", "TargetedBySource"],
     ["AmountTargetCountOf", "TargetCountOf"],
-    ["AmountTimesCastWhat", "TimesCastWhat"],
+    ["HappenedThingObjectWhat", "HappenedObject"],
     ["EffectPutCountersOfCountersThoseCounters", "CountersRef"],
     ["CascadeExiledCards", "CascadeExiledCards"],
     ["TextReplacement", "TextReplacement"],
@@ -571,14 +570,13 @@ pub enum AbilityNode<'a> {
     CastRestrictionObject(&'a StaticEffectCastRestrictionWhat),
     PregameChoiceObject(&'a StaticEffectCommanderPregameChoiceWhat),
     PaymentRestrictionObject(&'a StaticEffectPaymentRestrictionWhat),
-    EntryObject(&'a AmountLifeLostOnEntryWhat),
     AbilityRecipient(&'a EffectGainAbilitiesWhatRecipient),
     CastKeywordRecipient(&'a EffectGrantCastKeywordWhat),
     Player(&'a PlayerRef),
     PlayerFilter(&'a PlayerFilter),
     VotePlayers(&'a VoteChoicesPlayers),
     DamageTarget(&'a DamageTarget),
-    ZoneOwner(&'a ObjectFilterZoneChangeHistoryFromZoneRefOwner),
+    ZoneOwner(&'a ZoneRefOwner),
 ${[...operandNodes, ...treeNodes].map(([type, node]) => `    ${node}(&'a ${type}),`).join("\n")}
 }
 

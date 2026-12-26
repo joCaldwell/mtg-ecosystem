@@ -6,7 +6,8 @@ import { useFolders } from "../../app/Folders.tsx";
 import { gameBrowserHost, navigateReplay, playAgain, type ReplayLink } from "../../app/game-host.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { gameResult, resultFor, seatDeck } from "../../domain/gameHistory.ts";
-import { DeckArt, DeckThumbnail } from "../../mtg/index.ts";
+import { useLobbyRematch } from "../../app/useLobbyRematch.ts";
+import { Avatar, DeckArt, DeckThumbnail } from "../../mtg/index.ts";
 import { Button, ButtonLink, Dialog, ErrorLine, ErrorPanel, Icon, IconButton, Loading, Segmented, TextArea, TextField, Toolbar, useToast } from "../../ui/index.ts";
 import { admissionMessage, matchScore, opened, REPORT_NOTE_MAX, ReportForm, seatNames, useReport } from "./GameLaunch.tsx";
 import { RecapGraph, stats } from "./RecapGraph.tsx";
@@ -190,13 +191,13 @@ function replayCoverage(rounds: readonly number[]) {
 export function Recap({ gameId: opened, ...props }: Parameters<typeof OneRecap>[0]) {
   const [gameId, setGameId] = useState(opened);
   // Only the game it opened on is the one still on the table.
-  const { finalBoard, replay, beforeLoad, ...rest } = props;
-  return <OneRecap {...rest} gameId={gameId} atTable={finalBoard !== undefined} onGame={setGameId} {...(gameId === opened ? { finalBoard, replay, beforeLoad } : {})} />;
+  const { finalBoard, replay, beforeLoad, beforeRematch, ...rest } = props;
+  return <OneRecap {...rest} gameId={gameId} atTable={finalBoard !== undefined} onGame={setGameId} {...(gameId === opened ? { finalBoard, replay, beforeLoad, beforeRematch } : {})} />;
 }
 
-function OneRecap({ gameId, onClose, onRename, finalBoard, replay, noReplay, beforeLoad, atTable, onGame }: {
+function OneRecap({ gameId, onClose, onRename, finalBoard, replay, noReplay, beforeLoad, beforeRematch, atTable, onGame }: {
   atTable?: boolean; onGame?(id: string): void;
-  gameId: string; onClose(): void; onRename?(): void; finalBoard?: GameHistoryItem["outcome"]; replay?: ReplayLink; noReplay?: boolean; beforeLoad?: () => Promise<void>;
+  gameId: string; onClose(): void; onRename?(): void; finalBoard?: GameHistoryItem["outcome"]; replay?: ReplayLink; noReplay?: boolean; beforeLoad?: () => Promise<void>; beforeRematch?: () => Promise<void>;
 }) {
   const recap = useQuery(async () => { await beforeLoad?.(); return api.recap(gameId); }, [gameId], { resources: [] });
   const report = useReport(gameId, REPORT_NOTE_MAX, api.reportGame);
@@ -210,6 +211,7 @@ function OneRecap({ gameId, onClose, onRename, finalBoard, replay, noReplay, bef
   const saved = recap.data, loadingGame = !!saved && saved.item.id !== gameId;
   const busy = starting || loadingGame && !recap.error;
   const pending = saved && !loadingGame && !["completed", "interrupted"].includes(saved.game.state);
+  const friends = useLobbyRematch(saved?.game.lobby_id, !loadingGame && !pending ? saved?.item.id : undefined, "recap", beforeRematch);
   useEffect(() => {
     if (!pending || recap.error) return;
     // The table has seen the end, so the site has it in a moment; a game that others play on may take an hour.
@@ -277,8 +279,15 @@ function OneRecap({ gameId, onClose, onRename, finalBoard, replay, noReplay, bef
         <div className={styles.verdict} data-won={(games ? wonMatch : youWon) || undefined}>{games ? matchVerdict(data, games, nameOf) : verdict(data, nameOf)}{!games && !!item.round && rounds.at(-1)?.final && <span>Round {item.round}</span>}</div>
         <div className={styles.title}><h2>{title}</h2><IconButton label="Rename game" onClick={() => setEditing(true)}><Icon name="pencil" /></IconButton></div>
         {exchange && <p>{exchange}</p>}
-        {(selection || same || replayLink) && <Toolbar label="Game actions" className={styles.play}>
-          {replayLink && <Button variant="primary" disabled={busy} onClick={() => watch()}><Icon name="play" />{replayLink.partial ? "Watch partial replay" : "Watch replay"}</Button>}
+        {(selection || same || replayLink || friends) && <Toolbar label="Game actions" className={styles.play}>
+          {friends && <>
+            <Button variant="primary" disabled={friends.busy} onClick={friends.join}><Icon name="retry" />Rematch</Button>
+            {friends.players.length > 0 && <span role="status" className={styles.again}>
+              {friends.players.map(p => <Avatar key={p.handle} name={p.handle} art={p.art} online />)}
+              {friends.note}
+            </span>}
+          </>}
+          {replayLink && <Button variant={friends ? "ghost" : "primary"} disabled={busy} onClick={() => watch()}><Icon name="play" />{replayLink.partial ? "Watch partial replay" : "Watch replay"}</Button>}
           {same && <Button variant={replayLink ? "ghost" : "primary"} disabled={busy || !!pending} onClick={() => void rematch()}><Icon name="retry" />{starting ? "Starting…" : "Rematch"}</Button>}
           {selection && <Button variant="ghost" disabled={busy} onClick={() => {
             onClose();

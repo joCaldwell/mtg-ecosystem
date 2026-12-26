@@ -272,7 +272,7 @@ fn recipients(
         // CR 608.2c: the printed "them" is no player node the block account
         // resolves.
         ast::DamageTarget::Each(to) => {
-            use ast::AmountCounterCountOn::{ObjectRef, PlayerRef};
+            use ast::ConditionTargetsTarget::{ObjectRef, PlayerRef};
             let parts = to
                 .refs
                 .iter()

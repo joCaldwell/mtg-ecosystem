@@ -37,6 +37,14 @@ impl Binder<'_> {
                     .zip(players)
                     .map(|(player, players)| player.iter().any(|one| players.contains(one)))
             }
+            Cond::CompletedDungeon { player, name } => {
+                present(self.named(txn, player)?).map(|players| {
+                    players.iter().any(|&p| {
+                        let completed = &txn.player(p).completed;
+                        name.map_or(!completed.is_empty(), |n| completed.contains_key(&n))
+                    })
+                })
+            }
             // CR 726.3, 702.131c.
             Cond::Marked { name, is, players } => present(self.named(txn, players)?).map(|named| {
                 named.iter().any(|one| {

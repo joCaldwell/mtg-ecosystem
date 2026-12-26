@@ -9,14 +9,10 @@ pub(crate) fn uncast_entry(
 ) -> bool {
     use ast::Condition as C;
     let uncast = matches!(replacement.condition.as_deref(), Some(C::Not(not))
-        if matches!(&*not.of, C::WasCast(cast)
-            if matches!(&**cast, ast::ConditionWasCast {
-                what,
-                by: None,
-                from: None,
-                not_from: None,
-                when: None,
-            } if matches!(&**what, ast::ObjectRef::ReplacementEventObject(_)))));
+    if matches!(
+        crate::compose::turn_facts::was_cast_at_all(&not.of),
+        Some(ast::ObjectRef::ReplacementEventObject(_))
+    ));
     uncast
         && event.from.is_none()
         && event.not_controlled_by_before.is_none()
@@ -38,7 +34,7 @@ pub(super) fn move_replacement(
     site: &StaticSite<'_>,
 ) -> Result<StaticAbility, Failure> {
     use crate::resolution::{RefEntry, ResolvedRef};
-    use ast::ObjectFilterZoneChangeHistoryFrom as From;
+    use ast::ObjectRelationZoneChangeFrom as From;
     let reject = |reason| unsupported("static.replacement", format!("replacement:move:{reason}"));
     let ast::ReplacementEventMoveZone {
         what,
@@ -50,7 +46,7 @@ pub(super) fn move_replacement(
     else {
         return Err(reject("event_qualifier"));
     };
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::ZoneRefOwner as Owner;
     let uncast = uncast_entry(replacement, event);
     let to = Some(match to.as_deref() {
         _ if uncast => ZoneExpr::Battlefield,
@@ -390,7 +386,7 @@ fn destination(steps: &[ast::Effect]) -> Option<(&ast::ObjectRef, kir::EventChan
                 position: None,
                 depth: None,
                 owner: Some(owner),
-            } if **owner == ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ItsOwner);
+            } if **owner == ast::ZoneRefOwner::ItsOwner);
             let you = |who: &ast::PlayerRef| matches!(who, ast::PlayerRef::You(_));
             // Both steps name the one affected object, which is the source.
             (its_owners
@@ -432,7 +428,7 @@ fn destination(steps: &[ast::Effect]) -> Option<(&ast::ObjectRef, kir::EventChan
             ))
         }
         [ast::Effect::MoveZone(entry)] => {
-            use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ItsOwner;
+            use ast::ZoneRefOwner::ItsOwner;
             let ast::EffectMoveZone {
                 optional: None,
                 decided_by: None,
@@ -455,7 +451,7 @@ fn destination(steps: &[ast::Effect]) -> Option<(&ast::ObjectRef, kir::EventChan
             };
             let top = matches!(to.as_ref(), ast::ZoneRef {
                 zone: ast::Zone::Library,
-                position: Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top),
+                position: Some(ast::ZoneRefPosition::Top),
                 depth: None,
                 owner: Some(owner),
             } if **owner == ItsOwner);
@@ -567,7 +563,7 @@ pub(crate) fn entry_gift(replacement: &ast::ReplacementInstruction) -> Option<(a
                 && to.zone == ast::Zone::Battlefield
                 && to.owner.is_none()
         } else {
-            use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+            use ast::ZoneRefOwner as Owner;
             matches!(&**condition, ast::Condition::YouDont(_))
                 && to.zone == ast::Zone::Graveyard
                 && to.owner.as_deref() == Some(&Owner::ItsOwner)
@@ -655,7 +651,7 @@ pub(crate) fn entry_gift(replacement: &ast::ReplacementInstruction) -> Option<(a
     }
 }
 
-fn on_battlefield(zone: &ast::ObjectFilterZoneChangeHistoryFromZoneRef) -> bool {
+fn on_battlefield(zone: &ast::ObjectRelationZoneChangeFromZoneRef) -> bool {
     zone.zone == ast::Zone::Battlefield
         && zone.position.is_none()
         && zone.depth.is_none()
