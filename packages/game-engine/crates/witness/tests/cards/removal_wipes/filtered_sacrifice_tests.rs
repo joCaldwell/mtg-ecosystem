@@ -70,15 +70,7 @@ fn apnap_filtered_fixed_count_and_greatest_power_sacrifices() {
         .rules
         .pending_triggers
         .iter()
-        .map(|t| match &t.witness {
-            TriggerEventWitness::ZoneChange { change, .. } => {
-                (t.source.unwrap().card, change.previous)
-            }
-            TriggerEventWitness::Sacrificed { object, .. } => {
-                (t.source.unwrap().card, object.object)
-            }
-            other => panic!("unexpected {other:?}"),
-        })
+        .map(|t| (t.source.unwrap().card, t.deed.subject().unwrap()))
         .collect();
     witnessed.sort();
     assert_eq!(

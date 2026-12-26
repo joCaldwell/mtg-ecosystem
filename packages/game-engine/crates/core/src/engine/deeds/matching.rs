@@ -245,6 +245,8 @@ impl Reader<'_> {
             ) => {
                 matches!(proof, Proof::Payment(payment) if payment.keyword == *paid)
             }
+            // Read with the creatures it counts.
+            (Proof::Declaration { .. }, _) => true,
             (_, detail) => detail.is_none(),
         }
     }

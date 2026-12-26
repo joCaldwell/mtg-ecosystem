@@ -97,7 +97,7 @@ err|0|{"event":"any_of","first":{"event":"happens","act":"enters","what":$C,"tog
 err|0|{"event":"any_of","first":{"event":"happens","act":"enters","what":[{"atom":"is","object":{"ref":"source"}}]},"second":{"event":"happens","act":"enters","what":[{"atom":"is","object":{"ref":"attached_to"}}]}}
 err|0|{"event":"any_of","first":{"event":"happens","act":"enters","what":[{"atom":"is","object":{"ref":"source"}}]},"second":{"event":"happens","act":"casts","who":$YT,"what":[{"atom":"is","object":{"ref":"source"}}]}}
 err|0|{"event":"happens","act":"casts","who":$YT,"what":[],"not_from":"own_hand","from":"own_graveyard"}
-err|0|{"event":"happens","act":"taps_for_mana","what":$C,"who":{"player":"each_player"}}
+err|0|{"event":"happens","act":"becomes_untapped","what":$C,"who":{"player":"each_player"}}
 err|0|{"event":"happens","act":"casts","who":{"player":"each_player"},"what":[{"atom":"tapped"}]}
 err|0|{"event":"happens","act":"attacks","what":[{"atom":"any_of","alternatives":[[{"atom":"untapped"}]]}]}
 err|1|{"event":"happens","act":"dies","what":[{"atom":"type","kind":"creature"},{"atom":"is_not","object":{"ref":"attached_to"}}]}
@@ -315,7 +315,7 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","hold":{"what":$
 "#,
         &ab,
     );
-    let atk = EventAct::AttacksUnblocked.of_source().happens();
+    let atk = EventAct::AttacksUnblocked.of_source();
     let combat = Env {
         event: Some(&atk),
         in_combat: atk.only_in_combat(),

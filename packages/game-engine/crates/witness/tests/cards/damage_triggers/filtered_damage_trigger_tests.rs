@@ -1,6 +1,6 @@
 //! Research Thief + Alpha Myr: grouped combat damage triggers, owner/damager separation, stack capacity rollback, departure.
 use super::*;
-use mtg_contracts::kir::{EventGroupBy, EventPattern};
+use mtg_contracts::kir::EventGroupBy;
 use mtg_witness::{check, exec, record, setup};
 use std::collections::BTreeMap;
 
@@ -63,11 +63,9 @@ fn grouped_combat_damage_and_stack_capacity_rollback() {
         .iter_mut()
         .find(|d| d.name == "Research Thief")
         .unwrap();
-    let pat = def.triggered[0].condition.event().unwrap().clone();
-    def.triggered[0].condition = TriggerCondition::on(EventPattern::Grouped {
-        pattern: Box::new(pat),
-        by: EventGroupBy::Recipient,
-    });
+    let one = (def.triggered[0].condition.event().unwrap().happening().unwrap()).clone();
+    def.triggered[0].condition =
+        TriggerCondition::on(one.together(EventGroupBy::Recipient).into());
     def.capabilities = def.requirements();
     let b = Board::from_catalog(cat, "grouped-combat-damage")
         .battlefield(0, "Research Thief")
@@ -92,20 +90,14 @@ fn grouped_combat_damage_and_stack_capacity_rollback() {
         .pending_triggers
         .iter()
         .map(|t| {
-            let TriggerEventWitness::Grouped {
-                player: Some(p),
-                members,
-            } = &t.witness
-            else {
-                panic!("grouped")
-            };
-            assert!(members.windows(2).all(|w| w[0].id < w[1].id));
+            let members = t.deed.members();
+            assert!(members.windows(2).all(|w| w[0].member < w[1].member));
             let mut srcs: Vec<_> = members
                 .iter()
-                .map(|m| m.witness.subject().unwrap().card.0)
+                .map(|m| m.subject().unwrap().card.0)
                 .collect();
             srcs.sort_unstable();
-            (*p, srcs)
+            (t.deed.whom.unwrap(), srcs)
         })
         .collect();
     assert_eq!(g.state.rules.pending_triggers.len(), 2);
@@ -180,7 +172,7 @@ fn filtered_damage_observer_damager_owner_and_departures() {
             && t.source_facts.as_ref().unwrap().owner == PlayerId(2)
     );
     assert!(
-        matches!(&t.witness, TriggerEventWitness::DamageDealt { damage, .. } if damage.source.object == g.obj(1) && damage.source.owner == PlayerId(3) && damage.source.controller == PlayerId(0))
+        matches!(&t.deed.proof, Proof::Hit { hit: damage, .. } if damage.source.object == g.obj(1) && damage.source.owner == PlayerId(3) && damage.source.controller == PlayerId(0))
     );
     let n = g.state.rules.libraries[&PlayerId(0)].len();
     place_and_resolve(&mut g, 1);
@@ -190,7 +182,7 @@ fn filtered_damage_observer_damager_owner_and_departures() {
         let mut g = fixture();
         exec(&mut g, "atk 1->1");
         pending(&mut g);
-        let frozen = g.state.rules.pending_triggers[0].witness.clone();
+        let frozen = g.state.rules.pending_triggers[0].deed.clone();
         for &p in departing {
             g.concede(PlayerId(p)).unwrap();
         }
@@ -202,7 +194,7 @@ fn filtered_damage_observer_damager_owner_and_departures() {
             }
         }
         assert!(
-            matches!(&g.top().unwrap().kind, StackKind::Triggered { witness, .. } if witness == &frozen)
+            matches!(&g.top().unwrap().kind, StackKind::Triggered { deed, .. } if deed == &frozen)
         );
         let n = g.state.rules.libraries[&PlayerId(0)].len();
         let live = g.live_players().len();

@@ -163,19 +163,20 @@ fn visible_event_player(
         return None;
     };
     match &d.triggered.get(*index as usize)?.condition {
-        TriggerCondition::Event {
-            pattern: kir::EventPattern::StepBegins { .. },
-            ..
-        } => v.active,
-        TriggerCondition::Event {
-            pattern: kir::EventPattern::Cast { caster, .. },
-            ..
-        } if caster.is_you() => Some(entry.controller),
+        TriggerCondition::Event { pattern, .. } => {
+            let one = pattern.happening()?;
+            match one.act {
+                kir::EventAct::StepBegins => v.active,
+                // A public stack row does not identify the caster of an
+                // arbitrary spell that caused a trigger.
+                kir::EventAct::Casts => (one.who.as_ref())
+                    .filter(|caster| caster.is_you())
+                    .map(|_| entry.controller),
+                _ => None,
+            }
+        }
         // CR 603.8: a state trigger has no event and so no event player.
         TriggerCondition::State { .. } => None,
-        // A public stack row does not identify the caster of an arbitrary
-        // spell that caused a trigger.
-        _ => None,
     }
 }
 

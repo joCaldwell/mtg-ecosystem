@@ -185,9 +185,12 @@ impl Walk<'_, '_> {
             Amount::BlockersOf { object, .. } => self
                 .expect(object, &[RefKind::Object], "blocked object")
                 .map(drop),
-            // CR 608.2h, 903.8: the reference proves the event supplies the
-            // spell whose retained total this reads.
+            // CR 608.2h, 903.8: only an event that names a spell supplies one
+            // whose retained total this reads.
             Amount::History { query } if **query == HistoryQuery::event_command_casts() => {
+                if !(self.env.event).is_some_and(|event| event.names_spell(EventObjectRole::Subject)) {
+                    return scope("command-zone casts of no event spell");
+                }
                 self.reference(&HistoryQuery::EVENT_SPELL).map(drop)
             }
             Amount::History { query } => {
