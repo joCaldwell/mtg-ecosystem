@@ -728,9 +728,13 @@ fn exile_link_source(txn: &RulesTxn, exiled: ObjectId) -> Option<(ObjectId, bool
 }
 
 fn release_linked_exile(txn: &mut RulesTxn, source: ObjectId) {
+    // CR 607.2a, 607.5: this leaves trigger reads only its own exile ability.
+    let entry = running(txn);
+    let group = reader(txn, source, entry);
+    let lenders = borrowed_group(entry, source);
     let mut returning = Vec::new();
     txn.rules_mut().linked_exile.retain(|link| {
-        if link.exiled().is_some() && link.belongs_to(source) {
+        if link.exiled().is_some() && link.link == 0 && link.read_by(source, group, &lenders) {
             returning.push(link.clone());
             false
         } else {

@@ -264,10 +264,11 @@ fn abilities_of_public_objects() {
             &[
                 record!("1916f120-4418-404a-aed5-b95ebf60d3a3"),
                 record!(witness_only "4993e373-4b76-4582-a789-6a3123e7ca89"),
+                record!(witness_only "cb9d557a-fc06-428c-8be6-7d28add33028"),
             ],
-            "any; 0B Dimir Doppelganger; 0G Bane Alley Broker; 0G Grizzly Bears; 0H Island; 0B Island*3; 0B Swamp*2; libs Forest*10",
-            "use 0 t=1 pay=4,5,7; act 0; choice; pickc 3; settle; chk zone 3=E; to_main 0; act 0.1; pay 4,7; req; act 0.g0; t 2; pay 5,6,8; pass 4; recover; settle",
-            "subtypes 0=Bear; zone 3=H0",
+            "any; 0B Dimir Doppelganger; 0G Bane Alley Broker; 0G Fiend Hunter; 0H Island; 0B Island*3; 0B Swamp*2; 0H Unsummon; 0B Island; libs Forest*10",
+            "use 0 t=1 pay=4,5,7; act 0; choice; pickc 3; settle; chk zone 3=E; to_main 0; act 0.1; pay 4,7; req; act 0.g0; t 2; pay 5,6,8; pass 4; recover; cast 9; t 0; pay 10; settle",
+            "zone 0=H0; zone 3=H0",
         ),
         (
             "CR 602.5c: all eight uses through three borrowing creatures remain available",
