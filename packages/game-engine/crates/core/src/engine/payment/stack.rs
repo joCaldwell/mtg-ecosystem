@@ -284,6 +284,27 @@ fn complete_stack_payment(
             &attacks,
         )?;
     }
+    // CR 601.2h, 608.2h: a permanent tapped for one term (including
+    // convoke or a source tap) may leave for another before the receipt
+    // names it. Retain the movement's facts, not the earlier tap's.
+    let departed = txn
+        .top()?
+        .declaration
+        .paid_permanents()
+        .filter(|&id| txn.current(id).is_err())
+        .map(|id| {
+            occurrences
+                .iter()
+                .rev()
+                .flat_map(|event| &event.before.objects)
+                .find(|fact| fact.object == id)
+                .cloned()
+                .ok_or("missing departing payment facts")
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    for fact in departed {
+        last_known::remember(txn.rules_mut(), fact);
+    }
     txn.rules_mut()
         .stack
         .last_mut()
@@ -349,16 +370,6 @@ fn record_tap_payment_receipt(
                 continue;
             };
             rows.push(payment_receipt::paid_permanent(before, object)?);
-        }
-        // CR 608.2h: a creature tapped for convoke may also be sacrificed
-        // for the same cost, before the spell names it.
-        let departed = convoked_by
-            .iter()
-            .filter(|row| txn.current(row.object).is_err())
-            .map(|row| before.object_before(row.object))
-            .collect::<Result<Vec<_>, _>>()?;
-        for fact in departed {
-            last_known::remember(txn.rules_mut(), fact);
         }
     }
     if !receipt.is_empty() || !convoked_by.is_empty() {

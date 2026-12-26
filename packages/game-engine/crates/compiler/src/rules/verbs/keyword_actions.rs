@@ -866,7 +866,7 @@ pub(super) fn earthbend(
         },
         changes: vec![
             Change::AddTypes {
-                kinds: vec![CardKind::Creature],
+                kinds: vec![CardKind::Land, CardKind::Creature],
             },
             Change::AddKeywords {
                 keywords: vec![KeywordAbility::Haste.into()],

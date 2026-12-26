@@ -488,11 +488,32 @@ fn lower_sentence_steps<'a>(
         let original = set_aside_original(&mut cx, s);
         let instruction = lower_step(&mut cx, s);
         cx.program.instructions.extend(original);
-        let instruction = instruction?;
+        let mut instruction = instruction?;
         if cx.x.is_some() && !cx.x_consumed {
             return Err(unsupported("bindings", "unconsumed count binding"));
         }
-        push_step_instruction(program, s, instruction)?;
+        // CR 611.2c: coordinated changes to one printed subject form
+        // one effect. Capture before any part changes the selector's
+        // membership. Both steps name that same result.
+        let index = program.instructions.len().saturating_sub(1);
+        if at > 0
+            && let Instruction::Kernel {
+                node: kir::Node::Do(Verb::Continuous(next)),
+                ..
+            } = &mut instruction
+            && let Some(Instruction::Kernel {
+                node: kir::Node::Do(Verb::Continuous(first)),
+                ..
+            }) = program.instructions.last_mut()
+            && matches!(first.hold.what, SetExpr::Matching { .. })
+            && first.hold == next.hold
+            && references::shares_subject(&sentence.steps[at - 1], s, index)
+        {
+            first.changes.append(&mut next.changes);
+            references::lowered(s, index);
+        } else {
+            push_step_instruction(program, s, instruction)?;
+        }
         at += 1;
     }
     if readers == 0 && !sentence.bindings.as_deref().unwrap_or_default().is_empty() {

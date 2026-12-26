@@ -306,15 +306,17 @@ impl Walker<'_> {
         body.printed_block = false;
         body.player_anaphors.clear();
         body.copies.clear();
-        body.permanent_targets.clear();
+        // CR 603.12: the action may name a permanent without moving it,
+        // e.g. the host of a token created attached. Its target belongs
+        // to the creator, distinct from the trigger's own targets.
+        let retained = |at: &str| performed.as_ref().is_some_and(|p| at.starts_with(p));
         body.mentions.retain(|(named, at)| {
             matches!(
                 named,
                 Named::TriggerRole { .. } | Named::Produced { .. } | Named::Selection
             ) || (matches!(named, Named::Player(_)) && at.starts_with("/trigger"))
-                || (matches!(named, Named::Source)
-                    && (at == "/trigger/what"
-                        || performed.as_ref().is_some_and(|p| at.starts_with(p))))
+                || (matches!(named, Named::Source) && (at == "/trigger/what" || retained(at)))
+                || (matches!(named, Named::Target(_)) && retained(at))
         });
         // CR 603.12, 608.2h: after "you may sacrifice [an object]",
         // the payment is the body's event, and its sacrificed
@@ -381,6 +383,15 @@ impl Walker<'_> {
                             *row.r#ref = announced_x()
                         }
                         ResolvedRef::Target(_) if self.paths.selection_id(&row.path).is_some() => {}
+                        ResolvedRef::Target(target)
+                            if self.mentions.iter().any(|(named, at)| {
+                                matches!(named, Named::Target(slot) if *slot == target.slot)
+                                    && retained(at)
+                            }) =>
+                        {
+                            self.out.push(entry);
+                            continue;
+                        }
                         r if own(r) => {}
                         _ => return Err(no("scope:nested-ability")),
                     },

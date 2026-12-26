@@ -43,10 +43,14 @@ fn tapped_for(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
 /// CR 608.2h, 701.44c, 701.50b: a member as it is, or as it last existed on
 /// the battlefield.
 pub(super) fn member_facts(txn: &RulesTxn, member: ObjectId) -> Result<ObjectBefore, String> {
-    match last_known::departed(txn, member) {
-        Some(facts) => Ok(facts.clone()),
-        None => txn.object_before(member),
+    // CR 702.26b: a phased-out member is still the same incarnation.
+    // Its retained appearance must not put it back in the action.
+    if txn.current(member).is_err()
+        && let Some(facts) = last_known::departed(txn, member)
+    {
+        return Ok(facts.clone());
     }
+    txn.object_before(member)
 }
 
 /// CR 101.4, 701.44d: the first player in APNAP order who controls, or last
