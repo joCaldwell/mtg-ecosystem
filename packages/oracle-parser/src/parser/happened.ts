@@ -620,6 +620,16 @@ function shareComplement(first: Part, second: Part): void {
   if (first.other && second.other && JSON.stringify(first.other.thing) === JSON.stringify(second.other.thing)) first.other.thing = second.other.thing;
 }
 
+/** Two events in one clause are asked one by one, which is what it says only
+ * when nothing ties them together: "a creature attacked and died" is one
+ * creature that did both, "an opponent cast … and …" one player, and "two or
+ * more creatures entered or died" counts both events at once. */
+function joinable(subject: Subject, parts: [Part, Told][], join?: "and" | "or"): boolean {
+  if (!join || subject.is === "object") return true;
+  if (join === "and") return subject.is === "player" && (subject.who === "candidate" || ["you", "that-player"].includes(subject.who.player));
+  return subject.is === "player" || parts.every(([{ comparison }]) => !comparison || comparison.op === "ge" && comparison.value.amount === "fixed" && comparison.value.value === 1);
+}
+
 /** Everything after the subject. Coordinated verbs share the complement and
  * the period ("attacked or blocked this turn", "gained or lost life"), and
  * complete coordinated phrases the period alone ("cast a spell from a
@@ -636,6 +646,10 @@ function parsePredicate(c: Cursor, g: HappenedGrammar, subject: Subject, options
     const finish = (parts: [Part, Told][], join?: "and" | "or"): Clauses | null => {
       // "Didn't gain and lose" has no single reading.
       if (join === "and" && clause.negate) return null;
+      if (!clause.head && !joinable(subject, parts, join)) return null;
+      // "A creature you controlled was dealt damage": whose it was is part of
+      // what is asked, and only some events keep it (CR 608.2i).
+      if (subject.is === "group" && subject.under && !parts.every(([part]) => part.under)) return null;
       // Only the steps of this resolution are told in the present tense.
       if ((present || step) && !parts.every(([part]) => part.scope)) return null;
       for (const [index, [part]] of parts.entries()) if (index && part.during && part.during !== parts[0][0].during) return null;

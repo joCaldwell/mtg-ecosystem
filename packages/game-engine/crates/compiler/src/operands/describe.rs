@@ -179,7 +179,10 @@ pub(super) fn terms(
         ("ability_keyword", ability_keyword.is_some()),
         ("sticker", sticker.is_some()),
         ("kicked", kicked.is_some() && !matches!(of, Thing::Spell)),
-        ("controller_matches", controller_matches.is_some()),
+        (
+            "controller_matches",
+            controller_matches.is_some() && !matches!(of, Thing::Permanent),
+        ),
         ("cast", cast.is_some()),
         ("cast_for_keyword_cost", cast_for_keyword_cost.is_some()),
         ("outside_game", outside_game.is_some()),
@@ -376,6 +379,11 @@ pub(super) fn terms(
         Some(_) => return Err(refused("has_attached")),
     }
     is.extend(related(filter, at)?);
+    if let Some(who) = controller_matches {
+        is.extend(crate::compose::turn_facts::of_controller(who, &|why| {
+            refused(why)
+        })?);
+    }
     if let Some(source) = ability_source {
         let (Thing::Ability, Some(source)) = (of, one_filter(source)) else {
             return Err(refused("ability_source"));

@@ -204,6 +204,9 @@ export function parseSentence(c: Cursor, ctx: EffectContext): Sentence | null {
 
     const tailCondition = c.word("unless", "if");
     if (tailCondition && leadingUnless) return c.fail("one payment clause scope");
+    // "For each 1 life you lost, sacrifice a permanent unless you discard a
+    // card" offers the payment once for each.
+    if (leadingScale && sentence.conditionKind !== "unless" && tailCondition === "unless") return c.fail("one payment for each repeated instruction");
     if (tailCondition && sentence.conditionKind === "unless") return c.fail("one condition for a leading unless");
     let prefix: Sentence | undefined;
     if (tailCondition && steps.length !== 1) {

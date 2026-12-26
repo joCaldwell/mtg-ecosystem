@@ -218,7 +218,10 @@ export function parseComparedQualifier(c: Cursor, g: Grammar): ObjectFilter | nu
     if (JSON.stringify(said.standard ?? {}).includes('"fromAmong"')) return c.fail("pool of the outer selection, not of the compared object");
     const filters = reads({ ...said, standard: said.standard ?? { operand: "unstated" } })?.map((read): ObjectFilter =>
       "is" in read ? { compared: [read.is] } : { properties: [{ property: read.attribute, comparison: read.comparison }] });
-    return filters ? filters.length === 1 ? filters[0] : { anyOf: filters } : null;
+    if (!filters) return null;
+    // "Shares no colors or creature types" denies each of them.
+    if (said.denied) return { compared: filters.flatMap(filter => filter.compared ?? []) };
+    return filters.length === 1 ? filters[0] : { anyOf: filters };
   });
 }
 

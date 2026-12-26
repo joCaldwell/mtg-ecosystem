@@ -41,7 +41,12 @@ pub(super) struct Check {
 impl Check {
     /// `query` against what `said` compares it with: at least one, unprinted.
     fn asked(query: HistoryQuery, said: &ast::Happened) -> Result<Self, &'static str> {
-        match said.comparison.as_deref() {
+        let comparison = match said.group_constraints.as_deref() {
+            // "Creatures with total power 6 or greater".
+            Some([ast::Compared::Total(sum)]) => Some(sum.comparison.as_ref()),
+            _ => said.comparison.as_deref(),
+        };
+        match comparison {
             None => Ok(Self::occurred(query)),
             Some(comparison) => Self::compared(query, comparison).ok_or("comparison"),
         }
@@ -297,13 +302,7 @@ fn said(said: &ast::Happened, reject: &dyn Fn(&str) -> Failure) -> Result<Option
     let Some((query, one)) = recorded(said, None, reject)? else {
         return Ok(None);
     };
-    let mut check = match said.group_constraints.as_deref() {
-        // "Creatures with total power 6 or greater".
-        Some([ast::Compared::Total(sum)]) => {
-            Check::compared(query, &sum.comparison).ok_or_else(|| refuse("comparison"))?
-        }
-        _ => Check::asked(query, said).map_err(refuse)?,
-    };
+    let mut check = Check::asked(query, said).map_err(refuse)?;
     if one {
         check = check.of_one();
     }
@@ -329,12 +328,42 @@ pub(crate) fn of_member(
     player: HistoryPlayer,
     reject: &dyn Fn(&str) -> Failure,
 ) -> Result<kir::Cond, Failure> {
+    let check = member_check(said, player, reject)?;
+    Ok(check.query.compare(check.cmp, check.value))
+}
+
+/// CR 109.4, 608.2h: what a description of permanents says their current
+/// controllers did or were done to: "whose controller was dealt combat damage
+/// by ~ this turn".
+pub(crate) fn of_controller(
+    filter: &ast::PlayerFilter,
+    reject: &dyn Fn(&str) -> Failure,
+) -> Result<Vec<Atom>, Failure> {
+    if crate::operands::player_filter_fields(filter) != ["happened"] {
+        return Err(reject("controller_matches"));
+    }
+    (filter.happened.iter().flatten())
+        .map(|said| {
+            let check = member_check(said, HistoryPlayer::CandidateController, reject)?;
+            Ok(Atom::History {
+                query: Box::new(check.query),
+                cmp: check.cmp,
+                value: check.value,
+            })
+        })
+        .collect()
+}
+
+fn member_check(
+    said: &ast::Happened,
+    player: HistoryPlayer,
+    reject: &dyn Fn(&str) -> Failure,
+) -> Result<Check, Failure> {
     let refuse = |why: &str| reject(&happened::refusal(said, why));
     let (query, _) = recorded(said, Some(player), reject)?
         .filter(|(query, _)| query.player == player)
         .ok_or_else(|| refuse("member"))?;
-    let check = Check::asked(query, said).map_err(refuse)?;
-    Ok(check.query.compare(check.cmp, check.value))
+    Check::asked(query, said).map_err(refuse)
 }
 
 /// CR 608.2i: how many, or how much: the life you gained, the cards you've

@@ -228,7 +228,19 @@ function parseFilterNominalStep(
   state.sawNominal = true;
   state.creatureTail = list.creature;
   if (list.own) state.independentAlternative = true;
-  if (list.union) (f.allOf ??= []).push(list.union);
+  if (list.union) {
+    // "Creature token, player, or planeswalker": the type before "token" is
+    // the token's own. Anything more before it has no clear reach.
+    const [token, ...others] = list.union.anyOf!;
+    if (token.cls === "token" && f.types && others.some(other => !other.cls)) {
+      if (Object.keys(f).length > 1) { c.fail("unambiguous compound nominal alternatives"); return "fail"; }
+      token.types = f.types;
+      delete f.types;
+      c.fold(token, filterStart, start);
+      c.fold(list.union, filterStart, start);
+    }
+    (f.allOf ??= []).push(list.union);
+  }
   for (const { cls, word } of list.nouns) {
     if (cls === "type") (f.types ??= []).push(word);
     else if (cls === "subtype") (f.subtypes ??= []).push(word);

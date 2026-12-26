@@ -589,6 +589,7 @@ impl Site<'_> {
                         turn_facts::happened::searched(&said.of)
                     && matches!(**who, ast::PlayerRef::You(_))
                     && zone.zone == ast::Zone::Library
+                    && matches!(zone.owner.as_deref(), None | Some(ast::ZoneRefOwner::Your))
                     && let Some(step) =
                         siblings.nodes.iter().rposition(|node| node.searches_library()) =>
             {

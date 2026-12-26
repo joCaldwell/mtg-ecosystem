@@ -19,7 +19,7 @@ fn numbers_and_things_done_this_turn() {
             ],
             "any; 0B The Fifth Doctor; 0B Grizzly Bears*2; 0H Ornithopter; 1B Grizzly Bears; libs Forest*8",
             "play 3; atk 1->1; blk -; to End; settle; recover",
-            "pt 0=3/3; pt 1=2/2; pt 2=3/3; pt 3=0/2; pt 4=2/2",
+            "pt 0=3/3; pt 1=2/2; pt 2=3/3; pt 3=0/2; pt 4=2/2; subtypes 0=Doctor,Time Lord",
         ),
         (
             "CR 120.4: X is the damage opponents were dealt, and a paid prowl cost gives another turn",
