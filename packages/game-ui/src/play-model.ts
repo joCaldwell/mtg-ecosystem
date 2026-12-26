@@ -117,9 +117,31 @@ export interface PlayLink {
   readonly faceDown: boolean;
   readonly player?: { readonly id: string; readonly name: string; readonly tone: number };
   readonly place: string;
-  readonly untilLeaves: boolean;
-  /** Only on the end that does not already print the ability. */
+  /** The ability's printed duration groups the rows and is spoken on the
+   * source. Only the other end needs the consequence in the preview. */
+  readonly duration?: string;
   readonly consequence?: string;
+}
+
+/** Keep one heading and consequence for each pile and duration. */
+export function linkGroups(links: readonly PlayLink[]) {
+  const groups = new Map<string, PlayLink[]>();
+  for (const link of links) {
+    const key = JSON.stringify([link.kind, link.player?.id, link.place, link.duration, link.consequence]);
+    const group = groups.get(key);
+    if (group) group.push(link);
+    else groups.set(key, [link]);
+  }
+  return [...groups.values()];
+}
+
+/** The preview is visual only. Speak each group on its card or pile instead. */
+export function linkLabel(card: PlayCard) {
+  return card.links && linkGroups(card.links).map((group) => {
+    const { kind, player, place, consequence, duration } = group[0]!;
+    const names = group.map(({ face }) => face.name).join(', ');
+    return [`${kind} ${names}${duration ? ` ${duration}` : ''}`, player?.name, place, consequence?.replace(/\.$/, '')].filter(Boolean).join(', ');
+  }).join('. ');
 }
 
 export interface PlayCard {

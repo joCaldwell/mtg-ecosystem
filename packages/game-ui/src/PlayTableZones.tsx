@@ -3,7 +3,7 @@ import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type P
 import { usePlay, type PlayContextValue } from './play-context.ts';
 import { dragQuiet, useDrop } from './play-drag.tsx';
 import { candidateSplit, decodeHandles, fitLane, groupCards, pileCandidates, rowStacks, tappedParts, type PlayStackSplit } from './play-groups.ts';
-import type { PlayLane, PlayPile, PlaySeat, PlayZone } from './play-model.ts';
+import { linkLabel, type PlayLane, type PlayPile, type PlaySeat, type PlayZone } from './play-model.ts';
 import { FaceDownMark, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { seenFaceDown } from './play-badges.ts';
 import { PlayIcon } from './PlayIcon.tsx';
@@ -322,6 +322,9 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
   const hasMenu = (play.adapter.pileMenu?.(pile.id).length ?? 0) > 0;
   const choices = pileCandidates([pile], play.adapter);
   const lit = pileLit(pile, play.lit);
+  const ids = play.linked;
+  const linked = !open && ids && (top && ids.has(top.id) || pile.ids?.some((id) => ids.has(id)));
+  const links = top && linkLabel(top);
   // The top card is the pointer's card, as any card on the table is: again
   // when another takes its place under a resting pointer (not while the
   // keyboard is on a card), and once the pointer moves on after a drop or
@@ -349,8 +352,8 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
   return <div ref={drop.ref} className={`${styles.stack} ${styles.pile}`} data-play-pile={pile.id} data-empty={empty || undefined}
     data-open={open || undefined} data-candidates={choices || undefined} {...drop.state}>
     <StackHead label={pile.label} count={pile.count} />
-    <button ref={button} type="button" className={styles.pileCard} data-play-id={top?.id} data-lit={lit} data-current={top?.current}
-      aria-label={`${pile.label}, ${pile.count} ${pile.count === 1 ? 'card' : 'cards'}${top ? `, ${pile.revealed ? 'revealed' : ''} top card ${seenFaceDown(top) ? `${seenFaceDown(top)!.name}, face down` : top.face.name}`.replace(',  ', ', ') : ''}${choices ? `, ${choices} to choose` : ''}. ${open ? 'Close' : 'Open'}`}
+    <button ref={button} type="button" className={styles.pileCard} data-play-id={top?.id} data-linked={linked || undefined} data-lit={lit} data-current={top?.current}
+      aria-label={`${pile.label}, ${pile.count} ${pile.count === 1 ? 'card' : 'cards'}${top ? `, ${pile.revealed ? 'revealed' : ''} top card ${seenFaceDown(top) ? `${seenFaceDown(top)!.name}, face down` : top.face.name}`.replace(',  ', ', ') : ''}${links ? `, ${links}` : ''}${choices ? `, ${choices} to choose` : ''}. ${open ? 'Close' : 'Open'}`}
       disabled={!play.adapter.openPile}
       data-drag={pile.dragId ? '' : undefined}
       onPointerDown={(e) => { if (pile.dragId) play.beginDrag(e, [pile.dragId]); }}
@@ -365,6 +368,8 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
         const box = e.currentTarget.getBoundingClientRect();
         if (openMenu(e.currentTarget, box.left + box.width / 2, box.top + box.height / 2)) e.preventDefault();
       }}
+      onFocus={(e) => { if (top && e.currentTarget.matches(':focus-visible')) play.hover(top, e.currentTarget); }}
+      onBlur={() => { if (!pointer.current) play.hover(null, null); }}
       onPointerEnter={(e) => { if (e.pointerType !== 'touch') { pointer.current = {}; enter(e.currentTarget); } }}
       onPointerMove={(e) => { if (e.pointerType !== 'touch' && (pointer.current ??= {}).heard !== top?.id) enter(e.currentTarget); }}
       onPointerLeave={(e) => { pointer.current = null; if (top && !play.yields(e.currentTarget)) play.hover(null, null); }}>
