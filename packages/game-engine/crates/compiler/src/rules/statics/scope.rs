@@ -67,7 +67,19 @@ pub(super) fn qualify(
         _ => None,
     };
     if let Some((what, pred)) = local {
-        let host = crate::references::names_attached_host(what);
+        // A test of the host can govern a different set. Then it is
+        // global and must not be evaluated on each member of that set.
+        fn affected(ability: &mut StaticAbility) -> Option<&mut Scope> {
+            match &mut ability.effect {
+                StaticEffect::Continuous(change) => Some(&mut change.hold.scope),
+                StaticEffect::Rule { rule, .. } => rule.scope_mut(),
+                _ => None,
+            }
+        }
+        let host = crate::references::names_attached_host(what)
+            && abilities
+                .iter_mut()
+                .all(|a| affected(a).is_some_and(|s| s.attachment().is_some()));
         let member = subject
             .map(|set| modify::refers_to_member(what, set))
             .transpose()?
@@ -78,13 +90,7 @@ pub(super) fn qualify(
                 pred = Pred(vec![kir::Atom::Not { is: pred }]);
             }
             for ability in &mut abilities {
-                let affects = match &mut ability.effect {
-                    StaticEffect::Continuous(change) => &mut change.hold.scope,
-                    StaticEffect::Rule { rule, .. } => {
-                        rule.scope_mut().ok_or_else(|| gap("conditional:scope"))?
-                    }
-                    _ => return Err(gap("conditional:effect")),
-                };
+                let affects = affected(ability).ok_or_else(|| gap("conditional:scope"))?;
                 if host != affects.attachment().is_some() {
                     return Err(gap("conditional:subject"));
                 }
