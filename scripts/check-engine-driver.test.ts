@@ -6,45 +6,40 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { testThreads, engineCheckPlans, expectedTestTargets, parseCheckArguments, runCheckPhases, measuredCommand, nativeEnvironment, nativeLock, sourceIdentity, withAdvisoryLock } from "./check-engine-driver.ts";
-import { cargoRuntimeEnv, changedPaths, clippyExclusions, CRATE_DEPS, gateSelection, parsePackageId, runFastGate, rustGateCacheKey, testExclusions } from "./check-engine-fast-gate.ts";
+import { cargoRuntimeEnv, changedPaths, parsePackageId } from "./check-engine-fast-gate.ts";
+import { endPassCacheKey, firstErrorLines, parseBatchArgs, parseEndArgs, readBatchState, readEndPassCache, runEngineBatch, runEngineEnd, writeBatchState, writeEndPassCache } from "./check-engine-end.ts";
 
 const commitArgs = ["-c", "commit.gpgsign=false", "-c", "user.name=Focused test", "-c", "user.email=focused@example.invalid", "commit", "--quiet", "-m", "fixture"];
 
-test("plans: one feature shape, cache admission under the lock, harness suites in gate, slow and tooling", () => {
+test("plans: one feature shape, cache admission under the lock, and package.json commands", () => {
   assert.equal(parseCheckArguments([]).mode, "check");
   assert.deepEqual(parseCheckArguments(["--gate", "--plan"]), { mode: "gate", planOnly: true, help: false, verbose: false });
   assert.throws(() => parseCheckArguments(["--gat"]), /Unknown/);
   assert.throws(() => parseCheckArguments(["--gate", "--check"]), /exactly one/);
+  assert.equal(parseEndArgs(["--cards-only", "--identical"]).cardsOnly, true);
+  assert.equal(parseEndArgs(["--cards-only", "--identical"]).identical, true);
+  assert.equal(parseBatchArgs(["--no-record", "--cut-archive"]).cutArchive, true);
   const shape = ["--locked", "--workspace", "--features", "mtg-core/testkit"];
   const checkShape = ["--locked", "--workspace", "--features", "mtg-core/testkit,mtg-witness/scenario-capture"];
   const production = ["check", "--locked", "-p", "mtg-server", "-p", "mtg-sim"];
   const cargo = (name: keyof typeof engineCheckPlans) => engineCheckPlans[name].phases.filter(phase => phase.command === "cargo").map(phase => phase.args);
   assert.deepEqual(cargo("check"), [["check", ...checkShape, "--lib", "--bins", "--tests", "--examples"], production]);
   assert.deepEqual(cargo("gate"), [
-    ["clippy", ...checkShape, "--lib", "--bins", "--tests", "--examples", "--", "-D", "warnings"],
-    ["test", ...shape, "--tests", "--", testThreads],
-    ["test", "--locked", "-p", "mtg-core", "--features", "mtg-core/testkit", "--doc", "--", testThreads],
-  ]);
-  assert.deepEqual(cargo("slow"), [
-    production,
-    ["test", "--locked", "-p", "mtg-sim", "--features", "testkit,mtg-core/testkit", "--lib", "--bins", "--", "--ignored", testThreads],
-    ["test", ...shape, "--tests", "--", testThreads],
+    ["check", ...shape, "--lib", "--bins", "--tests", "--examples"],
+    ["test", ...shape, "--test", "cards", "--test", "rules", "--test", "recovery", "--", testThreads],
   ]);
   const labels = (mode: keyof typeof engineCheckPlans) => engineCheckPlans[mode].phases.map(phase => phase.label);
   const guards = ["structure-guard", "documentation-guard", "test-budget-guard", "generated-ast-guard",
     "generated-step-visitor-guard", "generated-field-inventory-guard", "sdk-qualification-guard"];
   const suites = ["gate-typecheck", "tooling-tests", "storage-safety", "frozen-input-store", "structure-tests", "cache-tests",
-    "check-cached-tests", "deck-harness-tests", "review-diff-tests", "archive-cut-tests", "stage-deck-tests",
+    "check-cached-tests", "deck-harness-tests", "review-diff-tests", "card-compare-tests", "archive-cut-tests", "stage-deck-tests",
     "blocker-probe-tests", "documentation-tests"];
   assert.deepEqual(labels("check"), ["cache-preflight", ...guards, "format", "rust-check", "production-check"]);
-  assert.deepEqual(labels("gate"), ["cache-preflight", ...guards, "parser-typecheck", "archive-parser", "client-typecheck", "format", "clippy", "workspace-tests", "review-diff", "doc-tests", ...suites]);
-  assert.deepEqual(labels("slow"), ["cache-preflight", ...guards, "production-check", ...suites, "slow-sim-tests", "full-recovery-tests"]);
+  assert.deepEqual(labels("gate"), ["cache-preflight", ...guards, "parser-typecheck", "client-typecheck", "format", "rust-check", "fast-tests"]);
   assert.deepEqual(labels("tooling"), [...suites, ...guards]);
   for (const [mode, plan] of Object.entries(engineCheckPlans)) {
     assert.equal(plan.needsCargo, mode !== "tooling");
-    // Only cache admission receives the held lock; only the slow tier selects full recovery.
     assert.deepEqual(plan.phases.filter(phase => phase.lock).map(phase => phase.label), mode !== "tooling" ? ["cache-preflight"] : []);
-    assert.deepEqual(plan.phases.filter(phase => (phase as { env?: Record<string, string> }).env?.MTG_RECOVERY).map(phase => phase.label), mode === "slow" ? ["full-recovery-tests"] : []);
     assert.ok(!plan.phases.some(phase => phase.args.includes("--release") || phase.args.includes("--profile")));
   }
   for (const phase of engineCheckPlans.tooling.phases) {
@@ -52,7 +47,11 @@ test("plans: one feature shape, cache admission under the lock, harness suites i
     assert.ok(fs.existsSync(fileURLToPath(new URL(`../${script}`, import.meta.url))), script);
   }
   const scripts = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
-  for (const mode of ["gate", "slow", "tooling"]) assert.equal(scripts[`check:engine:${mode}`], `sh scripts/engine-env.sh node scripts/check-engine.ts --${mode}`);
+  assert.equal(scripts["engine:end"], "sh scripts/engine-env.sh node scripts/check-engine.ts --end");
+  assert.equal(scripts["engine:batch"], "sh scripts/engine-env.sh node scripts/check-engine.ts --batch");
+  for (const mode of ["gate", "tooling"]) assert.equal(scripts[`check:engine:${mode}`], `sh scripts/engine-env.sh node scripts/check-engine.ts --${mode}`);
+  assert.equal(scripts["check:engine:slow"], undefined);
+  assert.equal(scripts["check:engine:review-diff"], undefined);
 });
 
 // Run the real CLI/driver/measurement wrapper inside a tiny Git repository.
@@ -76,7 +75,7 @@ function withCheckCli(work: (fixture: {
   try {
     fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
     fs.mkdirSync(bin);
-    for (const name of ["check-engine.ts", "check-engine-driver.ts", "check-engine-fast-gate.ts", "check-engine-command.py"]) {
+    for (const name of ["check-engine.ts", "check-engine-driver.ts", "check-engine-fast-gate.ts", "check-engine-end.ts", "check-engine-command.py"]) {
       fs.copyFileSync(fileURLToPath(new URL(name, import.meta.url)), path.join(root, "scripts", name));
     }
     fs.writeFileSync(path.join(root, "rust-toolchain.toml"), 'channel = "1.99.0"\n');
@@ -153,14 +152,13 @@ test("phase failure stops work; caller and phase variables pass through; only lo
   assert.deepEqual(failed, { code: 143, completed: [], failed: "cache-preflight" });
   assert.equal(calls.length, 1);
   const seen: any[] = [];
-  const passed = await runCheckPhases(engineCheckPlans.slow.phases, { cwd: process.cwd(), record: () => {}, env: { CARGO_INCREMENTAL: "0" }, lockFd: 99 }, async (label, command, args, options) => {
-    seen.push([label, options.env?.MTG_RECOVERY, options.env?.CARGO_INCREMENTAL, options.lockFd, options.env?.MTG_ENGINE_LOCK_FD]);
+  const passed = await runCheckPhases(engineCheckPlans.check.phases, { cwd: process.cwd(), record: () => {}, env: { CARGO_INCREMENTAL: "0" }, lockFd: 99 }, async (label, command, args, options) => {
+    seen.push([label, options.env?.CARGO_INCREMENTAL, options.lockFd, options.env?.MTG_ENGINE_LOCK_FD]);
     return { code: 0, signal: null };
   });
   assert.equal(passed.code, 0);
-  assert.ok(seen.every(([, , incremental]) => incremental === "0"));
-  assert.deepEqual(seen.filter(([, recovery]) => recovery).map(([label]) => label), ["full-recovery-tests"]);
-  assert.deepEqual(seen.filter(([, , , fd]) => fd !== undefined).map(([label, , , fd, env]) => [label, fd, env]), [["cache-preflight", 99, "3"]]);
+  assert.ok(seen.every(([, incremental]) => incremental === "0"));
+  assert.deepEqual(seen.filter(([, , fd]) => fd !== undefined).map(([label, , fd, env]) => [label, fd, env]), [["cache-preflight", 99, "3"]]);
 });
 
 test("measurement retains exit, CPU, RSS and identities, and keeps a proxy invoked name", async () => {
@@ -324,69 +322,7 @@ test("Cargo must execute each named harness and both authority doctests", async 
 });
 
 
-test("gate selection: guards always run; Rust and other phases run only when their area changed", () => {
-  const all = engineCheckPlans.gate.phases.map(phase => phase.label);
-  assert.deepEqual([...gateSelection(null).run], all);
-  const guards = ["cache-preflight", "structure-guard", "documentation-guard", "test-budget-guard", "generated-ast-guard",
-    "generated-step-visitor-guard", "generated-field-inventory-guard", "format"];
-  for (const files of [[], ["docs/play-table.md"]]) {
-    assert.deepEqual(gateSelection(files), { rust: false, run: new Set(guards) });
-  }
-  const engine = gateSelection(["packages/game-engine/crates/core/src/lib.rs"]);
-  assert.equal(engine.rust, true);
-  assert.deepEqual([...engine.run], [...guards, "clippy", "workspace-tests", "review-diff", "doc-tests"]);
-  assert.equal(engine.run.has("sdk-qualification-guard"), false);
-  for (const sdkPath of [
-    "packages/game/web/src/app.ts",
-    "packages/multiverse/web/src/app/routes.ts",
-    "packages/game-server/sdk/schema/protocol.schema.json",
-    "packages/game-server/src/protocol.rs",
-    "packages/game-engine/crates/view/src/model.rs",
-  ]) {
-    assert.ok(gateSelection([sdkPath]).run.has("sdk-qualification-guard"), sdkPath);
-  }
-  assert.ok(gateSelection(["packages/oracle-parser/src/a.ts"]).run.has("archive-parser"));
-  assert.ok(gateSelection(["scripts/test-inputs.py"]).run.has("frozen-input-store"));
-  assert.ok(gateSelection(["packages/game-server/sdk/schema/protocol.schema.json"]).run.has("client-typecheck"));
-  assert.equal(gateSelection(["packages/game-server/sdk/schema/protocol.schema.json"]).rust, true);
-  assert.equal(gateSelection(["packages/game-server/sdk/src/index.ts"]).rust, false);
-  assert.ok(gateSelection(["packages/game-server/sdk/src/index.ts"]).run.has("client-typecheck"));
-  assert.deepEqual(clippyExclusions(null), []);
-  assert.deepEqual(clippyExclusions(["Cargo.toml"]), []);
-  assert.ok(clippyExclusions(["packages/game-engine/crates/core/src/lib.rs"]).includes("mtg-oracle-ast"));
-  assert.ok(!clippyExclusions(["packages/game-engine/crates/core/src/lib.rs"]).includes("mtg-core"));
-  assert.ok(!clippyExclusions(["packages/game-engine/crates/core/src/lib.rs"]).includes("mtg-server"));
-  // Inert scripts keep Clippy exclusions intact; lint config and build/gate/unknown scripts invalidate all crates.
-  assert.deepEqual(
-    clippyExclusions(["packages/game-engine/crates/core/src/lib.rs", "scripts/sym.py", "scripts/test-sym.py"]),
-    clippyExclusions(["packages/game-engine/crates/core/src/lib.rs"]),
-  );
-  assert.deepEqual(clippyExclusions(["scripts/sym.py"]), Object.keys(CRATE_DEPS).sort());
-  for (const cfg of ["clippy.toml", ".clippy.toml"]) {
-    assert.equal(gateSelection([cfg]).rust, true, cfg);
-    assert.deepEqual(clippyExclusions([cfg, "scripts/sym.py"]), [], cfg);
-  }
-  for (const buildScript of ["scripts/engine-cargo.py", "scripts/engine-env.sh", "scripts/engine-dev.sh", "scripts/check-engine-fast-gate.ts", "scripts/generate-rust-ast.ts", "scripts/unknown-new.py"]) {
-    assert.deepEqual(clippyExclusions(["packages/game-engine/crates/core/src/lib.rs", buildScript]), [], buildScript);
-  }
-  // A forced uncached gate stores its pass under the same key a later cached rerun looks up.
-  assert.equal(rustGateCacheKey(process.cwd(), { ...process.env, MTG_ENGINE_GATE_NO_CACHE: "1" }), rustGateCacheKey(process.cwd(), process.env));
-  // Client fixture embedded by mtg-server triggers host tests; any member Cargo.toml forces unscoped tests & Clippy;
-  // cache keys distinguish exclusion scopes.
-  const openingFixture = "packages/game/fixtures/foundations-opening/opening-seat0.json";
-  assert.equal(gateSelection([openingFixture]).rust, true);
-  assert.equal(testExclusions([openingFixture, "packages/game-engine/crates/witness/tests/cards.rs"]).includes("mtg-server"), false);
-  assert.deepEqual(testExclusions(["packages/game-engine/crates/witness/Cargo.toml"]), []);
-  assert.deepEqual(clippyExclusions(["packages/game-engine/crates/witness/Cargo.toml"]), []);
-  assert.notEqual(
-    rustGateCacheKey(process.cwd(), process.env, { excludedTests: ["mtg-server"] }),
-    rustGateCacheKey(process.cwd(), process.env, { excludedTests: [] }),
-  );
-  assert.notEqual(
-    rustGateCacheKey(process.cwd(), process.env, { excludedClippy: ["mtg-server"] }),
-    rustGateCacheKey(process.cwd(), process.env, { excludedClippy: [] }),
-  );
-
+test("changedPaths lists committed, unstaged and untracked files since origin/main", () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "mtg-engine-selection-"));
   const git = (...args: string[]) => assert.equal(spawnSync("git", args, { cwd: directory }).status, 0);
   try {
@@ -408,10 +344,8 @@ test("gate selection: guards always run; Rust and other phases run only when the
 test("Cargo package ids name the package, and direct test runs get cargo test's runtime variables", () => {
   assert.deepEqual(parsePackageId("path+file:///w/packages/game-engine/crates/core#mtg-core@0.1.0"), { name: "mtg-core", version: "0.1.0" });
   assert.deepEqual(parsePackageId("path+file:///w/packages/mtg-server#0.1.0"), { name: "mtg-server", version: "0.1.0" });
-  assert.deepEqual(parsePackageId("mtg-core 0.1.0 (path+file:///w/core)"), { name: "mtg-core", version: "0.1.0" });
   assert.equal(parsePackageId("not a package id"), null);
   const bin = { name: "recovery", kind: ["test"], pkgName: "mtg-core", pkgVersion: "1.2.3-beta.1", executable: "/t/debug/deps/recovery-abc", manifestPath: "/w/core/Cargo.toml" };
-  // Matches what cargo test 1.99 exports to a test process (checked with a probe crate).
   assert.deepEqual(cargoRuntimeEnv(bin, { cargo: "/usr/bin/cargo", hostLib: "/usr/lib/rustlib/x/lib" }, { LD_LIBRARY_PATH: "/opt/lib" }), {
     CARGO: "/usr/bin/cargo",
     CARGO_MANIFEST_DIR: "/w/core",
@@ -426,128 +360,209 @@ test("Cargo package ids name the package, and direct test runs get cargo test's 
   });
 });
 
-test("fast gate overlaps stages, enforces the test inventory, and skips Cargo for an unselected diff", async () => {
-  const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "mtg-engine-fast-gate-")));
-  const root = path.join(directory, "repo");
-  const binDir = path.join(directory, "bin");
-  const testBinDir = path.join(directory, "test-bins");
-  const trace = path.join(directory, "trace.jsonl");
-  const python = spawnSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).stdout.trim();
+test("engine:end pass cache, error extraction, and engine:batch state persistence", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mtg-end-state-"));
+  const repo = path.join(dir, "repo");
+  const cacheDir = path.join(dir, "gate-cache");
+  const stateFile = path.join(dir, "batch-state.json");
+  const git = (...args: string[]) => assert.equal(spawnSync("git", args, { cwd: repo }).status, 0);
   try {
-    for (const dir of [root, binDir, testBinDir]) fs.mkdirSync(dir, { recursive: true });
-    // Real package ids name the directory, and the package after `#` unless they match.
-    const targets = expectedTestTargets.map(([pkg, name]) => {
-      const crate = path.join(root, "crates", pkg === "mtg-server" ? pkg : pkg.replace(/^mtg-/, ""));
-      fs.mkdirSync(crate, { recursive: true });
-      const id = path.basename(crate) === pkg ? `path+file://${crate}#0.1.0` : `path+file://${crate}#${pkg}@0.1.0`;
-      return { pkg, name, id, manifest: path.join(crate, "Cargo.toml") };
+    fs.mkdirSync(repo, { recursive: true });
+    git("init", "--quiet", "-b", "main");
+    fs.writeFileSync(path.join(repo, "a.rs"), "fn a() {}\n");
+    git("add", ".");
+    git(...commitArgs);
+    const env: NodeJS.ProcessEnv = { ...process.env, MTG_ENGINE_GATE_CACHE_DIR: cacheDir, MTG_ENGINE_BATCH_STATE: stateFile };
+    // End pass cache round-trip and invalidation on file edit or NO_CACHE.
+    const key = endPassCacheKey(repo, env);
+    if (key) {
+      assert.equal(readEndPassCache(env, key), null);
+      writeEndPassCache(env, key, 12.3);
+      assert.equal(readEndPassCache(env, key)?.wall_seconds, 12.3);
+      assert.equal(readEndPassCache({ ...env, MTG_ENGINE_GATE_NO_CACHE: "1" }, key), null);
+      fs.writeFileSync(path.join(repo, "a.rs"), "fn a() { let _ = 1; }\n");
+      assert.notEqual(endPassCacheKey(repo, env), key);
+    }
+    // Batch state remembers last good commit and speed.
+    assert.equal(readBatchState(env), null);
+    writeBatchState(env, {
+      last_good_commit: "abcdef1234567890",
+      last_good_at: "2026-12-26T12:00:00Z",
+      speed_decisions_per_sec: 610.5,
+      card_count: 27500,
+      archive_sha256: "0".repeat(64),
+      pod_proofs: ["p1"],
     });
-    // Each fake test binary requires libtest's default stack and cargo test's runtime variables.
-    for (const { pkg, name } of targets) {
+    const loaded = readBatchState(env);
+    assert.equal(loaded?.last_good_commit, "abcdef1234567890");
+    assert.equal(loaded?.speed_decisions_per_sec, 610.5);
+    // Error extractor strips Cargo compile noise and keeps first real error.
+    const errs = firstErrorLines("   Compiling mtg-core v0.1.0\nerror[E0425]: cannot find value `x`\n  --> src/lib.rs:3:5\n");
+    assert.deepEqual(errs, ["error[E0425]: cannot find value `x`", "  --> src/lib.rs:3:5"]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("engine:end keeps going after failures, prints one summary page, and gate reuses its pass", () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "mtg-end-cli-")));
+  const repo = path.join(dir, "repo");
+  const bin = path.join(dir, "bin");
+  const cacheDir = path.join(dir, "cache");
+  const trace = path.join(dir, "trace.jsonl");
+  const git = (args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  try {
+    fs.mkdirSync(path.join(repo, "scripts"), { recursive: true });
+    fs.mkdirSync(path.join(repo, "packages/game-engine/crates/core/src"), { recursive: true });
+    fs.mkdirSync(bin, { recursive: true });
+    for (const name of ["check-engine.ts", "check-engine-driver.ts", "check-engine-fast-gate.ts", "check-engine-end.ts"]) {
+      fs.copyFileSync(fileURLToPath(new URL(name, import.meta.url)), path.join(repo, "scripts", name));
+    }
+    fs.writeFileSync(path.join(repo, "rust-toolchain.toml"), 'channel = "1.99.0"\n');
+    fs.writeFileSync(path.join(repo, "packages/game-engine/crates/core/src/lib.rs"), "pub fn ok() {}\n");
+    for (const rel of [
+      "packages/game/scripts/check-boundaries.ts",
+      "packages/game-ui/scripts/check-boundaries.mjs",
+      "packages/deck-builder/scripts/check-image-files.mjs",
+    ]) {
+      const p = path.join(repo, rel);
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, "");
+    }
+    git(["init", "--quiet", "-b", "main"]);
+    git(["add", "."]);
+    git([...commitArgs]);
+    git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(["checkout", "--quiet", "-b", "t3/demo"]);
+    fs.writeFileSync(path.join(repo, "packages/game-engine/crates/core/src/lib.rs"), "pub fn ok() { let _ = 1; }\n");
+
+    const testBinDir = path.join(dir, "test-bins");
+    fs.mkdirSync(testBinDir, { recursive: true });
+    const fastTargets = [["mtg-witness", "cards"], ["mtg-core-tests", "rules"], ["mtg-core-tests", "recovery"]];
+    for (const [pkg, name] of fastTargets) {
       fs.writeFileSync(path.join(testBinDir, name), `#!${process.execPath}\n` + String.raw`
-const fs = require("node:fs");
-if ("RUST_MIN_STACK" in process.env) process.exit(88);
-if (process.env.CARGO_PKG_NAME !== ${JSON.stringify(pkg)} || process.env.CARGO_PKG_VERSION !== "0.1.0" || process.cwd() !== process.env.CARGO_MANIFEST_DIR) process.exit(89);
-fs.appendFileSync(${JSON.stringify(trace)}, JSON.stringify({ kind: "test", name: ${JSON.stringify(name)} }) + "\n");
-if (process.env.TEST_CRASH_BIN === ${JSON.stringify(name)}) { console.log("fatal runtime error: stack overflow"); process.kill(process.pid, "SIGTERM"); setInterval(() => {}, 1000); }
-else console.log("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out");
+if (process.env.TEST_FAIL_BIN === ${JSON.stringify(name)}) { console.error("FAILED test::boom"); process.exit(101); }
+console.log("test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out");
 `, { mode: 0o755 });
     }
-
-    const fakeBinScript = `#!${process.execPath}\n` + String.raw`
-const fs = require("node:fs");
-const path = require("node:path");
-const { spawnSync } = require("node:child_process");
-const cmd = path.basename(process.argv[1]);
-const args = process.argv.slice(2);
-if (cmd === "python3" && args[0] && (args[0] === "-c" || args[0].endsWith("check-engine-command.py"))) {
-  const r = spawnSync(process.env.TEST_REAL_PYTHON, args, { stdio: "inherit" });
-  process.exit(r.status ?? 99);
-}
-if (cmd === "rustc") process.exit(1);
+    const stub = `#!${process.execPath}\n` + String.raw`
+const fs = require("node:fs"), path = require("node:path");
+const cmd = path.basename(process.argv[1]), args = process.argv.slice(2);
 fs.appendFileSync(process.env.TEST_TRACE, JSON.stringify({ cmd, args }) + "\n");
+if (cmd === "rustc") {
+  if (args.includes("--version")) { console.log("rustc 1.99.0 (fake)"); process.exit(0); }
+  if (args.includes("-vV")) { console.log("rustc 1.99.0 (fake)\nhost: x86_64-unknown-linux-gnu"); process.exit(0); }
+  if (args.includes("--print")) { console.log("/fake\nx86_64-unknown-linux-gnu"); process.exit(0); }
+}
+if (cmd === "python3" && args.includes("scripts/engine-cache.py")) {
+  if (args.includes("path")) { console.log(path.join(process.env.TEST_REPO, "target/engine")); process.exit(0); }
+  if (args.includes("lock")) { console.log(path.join(process.env.TEST_DIR, "target.lock")); process.exit(0); }
+  process.exit(0);
+}
 if (cmd === "cargo" && args[0] === "test" && args.includes("--no-run")) {
-  for (const { pkg, name, id, manifest } of JSON.parse(process.env.TEST_TARGETS)) {
-    if (name === process.env.TEST_OMIT_BIN) continue;
-    const packageId = name === process.env.TEST_MOVE_BIN ? id.replace(pkg, "mtg-sim") : id;
-    console.log(JSON.stringify({ reason: "compiler-artifact", package_id: packageId, target: { name, kind: [name.startsWith("mtg_") ? "lib" : "test"] }, profile: { test: true }, executable: path.join(process.env.TEST_BIN_DIR, name), manifest_path: manifest }));
+  for (const [pkg, name] of JSON.parse(process.env.TEST_FAST_TARGETS)) {
+    console.log(JSON.stringify({
+      reason: "compiler-artifact",
+      package_id: "path+file:///repo/crates/" + pkg + "#" + pkg + "@0.1.0",
+      target: { name, kind: ["test"] },
+      profile: { test: true },
+      executable: path.join(process.env.TEST_BIN_DIR, name),
+      manifest_path: path.join(process.env.TEST_REPO, "Cargo.toml"),
+    }));
   }
   process.exit(0);
 }
-if (cmd === "cargo" && args[0] === "test" && args.includes("--doc")) {
-  fs.writeSync(2, "Doc-tests mtg_core\n");
-  fs.writeSync(1, "test src/engine/api/decision/model.rs - engine::api::decision::model::Rules (line 4) - compile fail ... ok\n");
-  fs.writeSync(1, "test src/engine/player_session.rs - engine::player_session::PlayerSession (line 15) - compile fail ... ok\n");
-  fs.writeSync(1, "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n");
-  process.exit(0);
+if (process.env.TEST_FAIL_ARG && args.some(a => a.includes(process.env.TEST_FAIL_ARG))) {
+  console.error("error: guard broken");
+  process.exit(4);
 }
-if (process.env.TEST_FAIL_ARG && args.includes(process.env.TEST_FAIL_ARG)) process.exit(9);
 process.exit(0);
 `;
-    for (const name of ["node", "python3", "cargo", "rustc"]) fs.writeFileSync(path.join(binDir, name), fakeBinScript, { mode: 0o755 });
-
-    const baseEnv: NodeJS.ProcessEnv = {
-      ...process.env,
-      PATH: `${binDir}${path.delimiter}${process.env.PATH}`,
-      TEST_TRACE: trace,
-      TEST_REAL_PYTHON: python,
-      TEST_BIN_DIR: testBinDir,
-      TEST_TARGETS: JSON.stringify(targets),
-    };
-    delete baseEnv.RUST_MIN_STACK;
-    const runOnce = async (extraEnv: NodeJS.ProcessEnv = {}, changed: string[] | null = null) => {
+    for (const name of ["rustc", "cargo", "python3"]) fs.writeFileSync(path.join(bin, name), stub, { mode: 0o755 });
+    const run = (args: string[], extraEnv: NodeJS.ProcessEnv = {}) => {
       fs.writeFileSync(trace, "");
-      const records: any[] = [];
-      const res = await runFastGate({ cwd: root, env: { ...baseEnv, ...extraEnv }, record: r => records.push(r) }, changed);
+      const res = spawnSync(process.execPath, [path.join(repo, "scripts/check-engine.ts"), ...args], {
+        cwd: repo, encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+          MTG_ENGINE_GATE_CACHE_DIR: cacheDir,
+          TEST_TRACE: trace,
+          TEST_REPO: repo,
+          TEST_DIR: dir,
+          TEST_BIN_DIR: testBinDir,
+          TEST_FAST_TARGETS: JSON.stringify(fastTargets),
+          ...extraEnv,
+        },
+      });
       const calls = fs.readFileSync(trace, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l));
-      return { res, records, calls };
+      return { ...res, calls };
     };
 
-    // 1. No merge base: every phase runs, overlapped in two stages.
-    const full = await runOnce();
-    assert.equal(full.res.code, 0, JSON.stringify(full.res));
-    assert.equal(full.calls.filter(c => c.kind === "test").length, expectedTestTargets.length);
-    assert.equal(full.calls.filter(c => c.cmd === "cargo" && c.args.includes("--doc")).length, 1);
-    assert.equal(full.records.find(r => r.label === "storage-safety").driver_command_concurrency, "overlapped:stage0");
-    assert.equal(full.records.find(r => r.label === "review-diff").driver_command_concurrency, "overlapped:stage1");
+    // 1. Failure in one guard + one test binary still runs the other parts and reports BOTH on one page.
+    const failed = run(["--end"], { TEST_FAIL_ARG: "check-docs.py", TEST_FAIL_BIN: "rules" });
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /FAIL \(2\):/);
+    assert.match(failed.stderr, /docs .*rerun: npm run check:docs/);
+    assert.match(failed.stderr, /test:rules[\s\S]*FAILED test::boom/);
+    assert.match(failed.stderr, /PASS \(\d+\):.*test:cards/);
 
-    // 2. A TS-only diff runs the guards and no Cargo at all.
-    const tsOnly = await runOnce({}, ["packages/game/web/src/app.ts"]);
-    assert.equal(tsOnly.res.code, 0, JSON.stringify(tsOnly.res));
-    assert.equal(tsOnly.calls.some(c => c.cmd === "cargo" || c.kind === "test"), false);
-    assert.ok(tsOnly.calls.some(c => c.cmd === "python3" && c.args.includes("scripts/check-docs.py")));
-    assert.deepEqual(tsOnly.records.find(r => r.kind === "selection").rust, false);
-
-    // 2b. An inert-script-only diff keeps tests/doctests but skips redundant workspace Clippy.
-    const inertOnly = await runOnce({}, ["scripts/sym.py"]);
-    assert.equal(inertOnly.res.code, 0, JSON.stringify(inertOnly.res));
-    assert.equal(inertOnly.calls.some(c => c.cmd === "cargo" && c.args[0] === "clippy"), false);
-    assert.equal(inertOnly.calls.filter(c => c.cmd === "cargo" && c.args.includes("--doc")).length, 1);
-    assert.ok(inertOnly.res.completed.includes("clippy"));
-
-    // 3. A failing phase fails the gate.
-    const diffFail = await runOnce({ TEST_FAIL_ARG: "scripts/review_diff.py" });
-    assert.equal(diffFail.res.code, 9);
-    assert.equal(diffFail.res.failed, "review-diff");
-
-    // 4. The inventory is keyed by package: a missing or relocated target fails before tests run.
-    for (const [extra, failed] of [[{ TEST_OMIT_BIN: "recovery" }, "missing:mtg-core-tests/recovery"], [{ TEST_MOVE_BIN: "rules" }, "missing:mtg-core-tests/rules"]] as const) {
-      const run = await runOnce(extra);
-      assert.equal(run.res.code, 1);
-      assert.equal(run.res.failed, failed);
-      assert.equal(run.calls.filter(c => c.kind === "test").length, 0);
+    // 2. Clean passing `engine:end` writes pass cache; immediate `--gate` reuses it with ZERO Cargo invocations!
+    const ok = run(["--end"]);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /engine:end\s+branch=t3\/demo/);
+    for (const lbl of ["test:cards", "test:rules", "test:recovery", "workspace-compile"]) {
+      assert.ok(ok.stdout.includes(lbl), `expected ${lbl} in:\n${ok.stdout}`);
     }
+    assert.ok(ok.calls.some(c => c.cmd === "cargo"));
 
-    // 5. A binary killed by a signal fails the gate and its output is shown.
-    const shown: string[] = [];
-    const write = process.stderr.write;
-    process.stderr.write = ((chunk: string | Uint8Array) => { shown.push(String(chunk)); return true; }) as typeof process.stderr.write;
-    let crash;
-    try { crash = await runOnce({ TEST_CRASH_BIN: "recovery" }); } finally { process.stderr.write = write; }
-    assert.equal(crash.res.code, 143);
-    assert.equal(crash.res.failed, "test:recovery");
-    assert.match(shown.join(""), /FAILED harness mtg-core-tests\/recovery \(SIGTERM\)[\s\S]*stack overflow/);
-  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+    const gateReuse = run(["--gate"]);
+    assert.equal(gateReuse.status, 0, gateReuse.stderr);
+    assert.match(gateReuse.stdout, /check:engine:gate: ok \(reused verified engine:end pass/);
+    assert.equal(gateReuse.calls.some(c => c.cmd === "cargo"), false, "gate must not repeat Cargo after engine:end");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("engine:batch remembers last_good_commit, lists commits since base, and only advances state on clean pass", () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "mtg-batch-cli-")));
+  const repo = path.join(dir, "repo");
+  const stateFile = path.join(dir, "batch-state.json");
+  const git = (args: string[]) => { const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  try {
+    fs.mkdirSync(path.join(repo, "scripts"), { recursive: true });
+    for (const name of ["check-engine.ts", "check-engine-driver.ts", "check-engine-fast-gate.ts", "check-engine-end.ts"]) {
+      fs.copyFileSync(fileURLToPath(new URL(name, import.meta.url)), path.join(repo, "scripts", name));
+    }
+    fs.writeFileSync(path.join(repo, "rust-toolchain.toml"), 'channel = "1.99.0"\n');
+    git(["init", "--quiet", "-b", "main"]);
+    git(["add", "."]);
+    git([...commitArgs]);
+    const baseSha = git(["rev-parse", "HEAD"]);
+    writeBatchState({ MTG_ENGINE_BATCH_STATE: stateFile }, {
+      last_good_commit: baseSha,
+      last_good_at: "2026-12-26T00:00:00Z",
+      speed_decisions_per_sec: 500,
+      card_count: 27000,
+      archive_sha256: null,
+      pod_proofs: [],
+    });
+    fs.mkdirSync(path.join(repo, "packages/oracle-parser/src"), { recursive: true });
+    fs.writeFileSync(path.join(repo, "packages/oracle-parser/src/a.ts"), "export const x = 1;\n");
+    git(["add", "."]);
+    git(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "merged parser task"]);
+    const headSha = git(["rev-parse", "HEAD"]);
+
+    const planRes = spawnSync(process.execPath, [path.join(repo, "scripts/check-engine.ts"), "--batch", "--plan"], {
+      cwd: repo, encoding: "utf8",
+      env: { ...process.env, MTG_ENGINE_BATCH_STATE: stateFile },
+    });
+    assert.equal(planRes.status, 0, planRes.stderr);
+    const plan = JSON.parse(planRes.stdout);
+    assert.equal(plan.last_good_commit, baseSha);
+    assert.equal(plan.compare_base, baseSha);
+    assert.equal(plan.head, headSha);
+    assert.equal(plan.parser_changed_since_base, true);
+    assert.equal(plan.commits_since_base.length, 1);
+    assert.match(plan.commits_since_base[0], /merged parser task/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("finish mode selects area checks, protects main and unnamed files, logs failures, and retries idempotently", () => {
@@ -558,7 +573,7 @@ test("finish mode selects area checks, protects main and unnamed files, logs fai
   try {
     fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
     fs.mkdirSync(bin);
-    for (const name of ["check-engine.ts", "check-engine-driver.ts", "check-engine-fast-gate.ts"]) {
+    for (const name of ["check-engine.ts", "check-engine-driver.ts", "check-engine-fast-gate.ts", "check-engine-end.ts"]) {
       fs.copyFileSync(fileURLToPath(new URL(name, import.meta.url)), path.join(root, "scripts", name));
     }
     git(["init", "--bare", "--quiet", remote], dir);

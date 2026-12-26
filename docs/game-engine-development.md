@@ -42,19 +42,22 @@ sh scripts/engine-env.sh npm run check:engine:tooling
 ## Choose focused checks
 
 - Docs only. Run `npm run check:docs` and `git diff --check`. List omissions.
-- Recovery, snapshot, sim-pod or harness changes require `npm run check:engine:slow`.
 - Set deadlines for live attempts. Escalate after three failed rounds. Never retry until green.
 
 ### Inner loop and one gate
 
-Iterate with `npm run check:engine` or `npm run engine:dev -- ACTION SELECTOR`. Use explicit Python filenames. One gate per PR and one review, or several at the end of a big task. At final HEAD reviewers inspect `npm run check:engine:review-diff` output and check five random archive cards per claimed concept.
+Iterate with `npm run check:engine` or `npm run engine:dev -- ACTION SELECTOR`. Use explicit Python filenames.
 
 ```sh
-sh scripts/engine-env.sh python3 -B scripts/review_diff.py --identical  # refactors
+npm run engine:end -- --cards-only     # cached-base card diff + gained.txt before reviews
+npm run engine:end                     # per-task end check (<3 min); add --identical for pure rewrites
 npm run finish -- -m MSG -b BODY_FILE --gate [-- FILES...]
+npm run engine:batch                   # main batch after several merges / daily (never holds merges or releases)
 ```
 
-`--gate` runs `check:engine:gate` against the `origin/main` merge base (all phases if missing). `MTG_ENGINE_GATE_NO_CACHE=1` bypasses caches. Finish commits named/staged files with `-m`, requires `-b` for new drafts and never force-pushes, pushes main, merges or polls CI.
+- `engine:end` runs one unified build, `test:cards`, `test:rules`, `test:recovery`, workspace compile, `format`, fast guards, and cached-base card comparison (regen and client typecheck only if wire or TS changed). It keeps going after failures and prints one short summary page.
+- `check:engine:gate` (and `finish -- --gate`) shares `engine:end` without mutating tracked files and reuses a verified `engine:end` pass on the same tree (`MTG_ENGINE_GATE_NO_CACHE=1` bypasses caches). Finish commits named/staged files with `-m`, requires `-b` for new drafts and never force-pushes, pushes main, merges or polls CI.
+- `engine:batch` remembers the last good batch commit and runs everything deferred on main: full workspace tests, Clippy, doc-tests, production check, slow-sim and full-recovery tests, `review-diff`, all client typechecks, harness self-tests, archive-cut check (`--cut-archive`), all-card comparison, seeded games (base + new-card pods) and speed.
 
 ## Client scenario frames
 
