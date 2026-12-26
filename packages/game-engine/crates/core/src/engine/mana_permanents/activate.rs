@@ -194,7 +194,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         source: ObjectId,
-    ) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::EffectKey>>, String> {
+    ) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::GrantEffect>>, String> {
         mixed_mana_choices(self, player, source)
     }
 
@@ -732,7 +732,7 @@ fn mixed_mana_choices(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::EffectKey>>, String> {
+) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::GrantEffect>>, String> {
     let mut choices: Vec<_> = txn
         .intrinsic_choice_colors(player, source)
         .unwrap_or_default()
@@ -896,7 +896,7 @@ fn begin_selected_mana(
     txn: &mut RulesTxn,
     input: &AcceptedInput,
     source: ObjectId,
-    identity: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+    identity: ManaAbilityIdentity<ObjectId, crate::GrantEffect>,
     named: Named,
     resume: Frame,
 ) -> Result<(), String> {
@@ -1320,21 +1320,14 @@ fn settle_mana_ability(
         ability_use: a
             .ability
             .limit
-            .and(a.printed_index())
-            .map(|_| rules_txn.next_mana_use(a.source, a.slot))
-            .transpose()?,
+            .map(|_| rules_txn.first_mana_use(a.source, a.slot))
+            .transpose()?
+            .map(|first| rules_txn.next_activation_use(first)),
         condition: a
             .ability
             .condition
             .as_ref()
-            .map(|c| {
-                rules_txn
-                    .activation_condition_check(a.player, a.source, c)
-                    .map(|check| ManaConditionEvidence {
-                        index: a.printed_index().unwrap_or_default(),
-                        check,
-                    })
-            })
+            .map(|c| rules_txn.activation_condition_check(a.player, a.source, c))
             .transpose()?,
         credits: vec![],
         pending_triggers: vec![],
@@ -1350,6 +1343,10 @@ fn settle_mana_ability(
         counter_removal: None,
         energy_payment: None,
         ability: a.slot.identity(),
+        quoted: match a.slot {
+            ManaSlot::Granted(grant) => Some(ability_layers::grant_origin(rules_txn, grant)?),
+            ManaSlot::Printed(_) => None,
+        },
         cost_events: vec![],
         replaced: false,
         kept: false,
@@ -1485,8 +1482,8 @@ fn settle_mana_ability(
     if receipt.sacrificed {
         receipt.sacrifice_destination()?;
     }
-    if let Some(k) = receipt.ability_use {
-        rules_txn.rules_mut().mana_ability_uses.insert(k);
+    if let Some(k) = receipt.ability_use.clone() {
+        rules_txn.rules_mut().activation_uses.insert(k);
     }
     a.paid = Some(Box::new(receipt));
     let question = rules_txn.activation_question(&a)?;

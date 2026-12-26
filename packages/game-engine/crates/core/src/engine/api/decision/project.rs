@@ -290,7 +290,8 @@ fn viewer_candidate(
                 }
                 ManaAbilityIdentity::Printed { index } => ManaAbilityIdentity::Printed { index },
                 ManaAbilityIdentity::Granted { grant } => ManaAbilityIdentity::Granted {
-                    grant: grant.try_map_handles(handle, |e| txn.effect_handle(viewer, &e))?,
+                    grant: grant
+                        .try_map_handles(handle, |e| txn.effect_handle(viewer, &e.into()))?,
                 },
             },
         },
@@ -357,7 +358,8 @@ fn viewer_candidate(
                 },
                 Action::ActivateAbility { object, ability } => Action::ActivateAbility {
                     object: handle(object)?,
-                    ability: ability.try_map_handles(handle, |e| txn.effect_handle(viewer, &e))?,
+                    ability: ability
+                        .try_map_handles(handle, |e| txn.effect_handle(viewer, &e.into()))?,
                 },
             },
         },

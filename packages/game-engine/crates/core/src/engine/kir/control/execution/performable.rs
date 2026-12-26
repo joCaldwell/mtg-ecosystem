@@ -321,8 +321,8 @@ fn act(txn: &RulesTxn, task: &Task, node: &Node, verb: &Verb) -> Result<bool, St
         }
         // The capture the effect itself makes, without installing it.
         Verb::Continuous(_) => txn.nested_continuous_kind(task, verb)?.is_some(),
-        Verb::SetCombatRules { affects, rules, .. } => !txn
-            .combat_rule_kinds(txn.kernel_root()?, Some(task), affects, rules)?
+        Verb::InstallRule { rule, until } => !txn
+            .installed_rule_kinds(txn.kernel_root()?, Some(task), rule, until)?
             .is_empty(),
         Verb::Attach { .. } => attach::possible(txn, task, node)?,
         // CR 709.5f-g: a half that is locked, or one that isn't.
@@ -368,8 +368,7 @@ fn act(txn: &RulesTxn, task: &Task, node: &Node, verb: &Verb) -> Result<bool, St
         | Verb::EndTurn {}
         | Verb::Venture { .. }
         | Verb::SetDayNight { .. }
-        | Verb::InstallReplacement { .. }
-        | Verb::InstallRule { .. } => true,
+        | Verb::InstallReplacement { .. } => true,
         Verb::Draw { .. }
         | Verb::GainLife { .. }
         | Verb::LoseLife { .. }
@@ -394,7 +393,6 @@ fn act(txn: &RulesTxn, task: &Task, node: &Node, verb: &Verb) -> Result<bool, St
         | Verb::Discard { .. }
         | Verb::Sacrifice { .. }
         | Verb::Counter { .. }
-        | Verb::AdditionalLandPlays { .. }
         | Verb::ChangeFace { .. }
         | Verb::PartitionLibraryTop { .. }
         | Verb::Shuffle { .. } => txn.evaluated_performable(task, verb)?,

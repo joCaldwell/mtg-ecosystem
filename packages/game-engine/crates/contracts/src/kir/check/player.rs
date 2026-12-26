@@ -71,11 +71,8 @@ impl VerbDesc for Player {
                 if triggered.is_empty() && statics.is_empty() {
                     return kind("emblem with no ability");
                 }
-                if !triggered
-                    .iter()
-                    .all(crate::kir::statics::emblem_triggered_supported)
-                {
-                    return kind("emblem triggered ability");
+                for ability in triggered {
+                    crate::kir::given::emblem_trigger(ability).map_err(KirError::Unaudited)?;
                 }
                 // CR 114.5: no card source or card program key exists
                 // for an emblem. Token origins require the latter.
@@ -94,38 +91,36 @@ impl VerbDesc for Player {
                     // command zone.
                     if ability.program.instructions.iter().any(
                         |Instruction::Kernel { node, .. }| {
-                            node.any_verb(&mut |verb| {
-                                !matches!(
-                                    verb,
-                                    Verb::Draw { .. }
-                                        | Verb::GainLife { .. }
-                                        | Verb::LoseLife { .. }
-                                        | Verb::SetLife { .. }
-                                        | Verb::GameResult { .. }
-                                        | Verb::Discard { .. }
-                                        | Verb::Sacrifice { .. }
-                                        | Verb::Move { .. }
-                                        | Verb::Shuffle { .. }
-                                        | Verb::Mark {
-                                            on: MarkHolder::Player(_),
-                                            ..
-                                        }
-                                        | Verb::AddPhases { .. }
-                                        | Verb::AddTurns { .. }
-                                        | Verb::LoseMana { .. }
-                                        | Verb::Skip { .. }
-                                ) || verb.exiles_for_source()
-                            })
+                            node.link().is_some()
+                                || node.any_verb(&mut |verb| {
+                                    !matches!(
+                                        verb,
+                                        Verb::Draw { .. }
+                                            | Verb::GainLife { .. }
+                                            | Verb::LoseLife { .. }
+                                            | Verb::SetLife { .. }
+                                            | Verb::GameResult { .. }
+                                            | Verb::Discard { .. }
+                                            | Verb::Sacrifice { .. }
+                                            | Verb::Move { .. }
+                                            | Verb::Shuffle { .. }
+                                            | Verb::Mark {
+                                                on: MarkHolder::Player(_),
+                                                ..
+                                            }
+                                            | Verb::AddPhases { .. }
+                                            | Verb::AddTurns { .. }
+                                            | Verb::LoseMana { .. }
+                                            | Verb::Skip { .. }
+                                    ) || verb.exiles_for_source()
+                                })
                         },
                     ) {
                         return kind("emblem trigger requires card instruction source");
                     }
                 }
-                if !statics
-                    .iter()
-                    .all(crate::kir::statics::emblem_static_supported)
-                {
-                    return kind("emblem static ability");
+                for ability in statics {
+                    crate::kir::given::emblem_static(ability).map_err(KirError::Unaudited)?;
                 }
                 Ok(())
             }

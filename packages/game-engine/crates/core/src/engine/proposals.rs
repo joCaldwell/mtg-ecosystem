@@ -811,7 +811,7 @@ fn spell_proposal_obstacle(
     // A spell names no battlefield source, so no target excludes one; only
     // a merge reads its own spell (CR 702.140a).
     let spell = (program.resolution == SpellResolution::Merge).then_some(spell);
-    let by = targets::Targeting::proposed(player, source, spell, None);
+    let by = targets::Targeting::proposed(player, true, source, spell, None);
     if !txn.has_required_targets(program, &by)? {
         return Ok(Some("no legal target for this proposal"));
     }

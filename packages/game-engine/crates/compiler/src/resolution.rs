@@ -253,7 +253,7 @@ impl Resolution {
                 _ => continue,
             };
             // CR 607.2a: a card "exiled with this" is never the source.
-            let linked = crate::compose::linked_exile::read_operands(abilities, index);
+            let linked = crate::compose::links::read_operands(abilities, index);
             if !source_exclusions::proved(kind, ability, block, &linked) {
                 return Err(unsupported(
                     "resolution",
@@ -280,7 +280,7 @@ impl Resolution {
                 .map(crate::rules::cast_keyword_operands)
                 .unwrap_or_default();
             closed.extend(typed.get(index).map(closed_subtrees).unwrap_or_default());
-            closed.extend(crate::compose::linked_exile::read_operands(typed, index));
+            closed.extend(crate::compose::links::read_operands(typed, index));
             if let Some(path) = operands.iter().find(|p| {
                 !resolved.contains(p.as_str()) && !closed.iter().any(|r| p.starts_with(r))
             }) {
@@ -455,7 +455,7 @@ impl Resolution {
         let blocks = self.blocks()?;
         let mut canonical = typed.to_vec();
         for (index, ability) in canonical.iter_mut().enumerate() {
-            let linked = crate::compose::linked_exile::read_operands(typed, index);
+            let linked = crate::compose::links::read_operands(typed, index);
             let block = blocks.get(index).ok_or_else(|| {
                 unsupported("resolution", "resolution does not cover the AST blocks")
             })?;

@@ -299,7 +299,11 @@ pub struct DeclareExactly {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeclareLimit {
-    /// None for every candidate. Only attacks name some.
+    /// CR 509.1c: one of these subjects must block the named attacker.
+    /// Empty for a rule over the whole declaration.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subjects: Vec<u32>,
+    /// None for every candidate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub candidates: Option<Vec<u32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

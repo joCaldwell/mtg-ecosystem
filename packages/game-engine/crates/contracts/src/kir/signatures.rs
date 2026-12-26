@@ -46,7 +46,6 @@ pub enum EvaluatedVerb {
     CopyCard,
     /// CR 400.3, 400.7: a zone change.
     Move,
-    AdditionalLandPlays,
     TapStatus,
     /// CR 702.26b, d, g, h.
     PhaseOut,

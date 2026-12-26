@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use mtg_contracts::KeywordAbility;
 use mtg_contracts::kir::{
     self, Amount, CounterPart, DamageHit, Distribution, Evaluated, EvaluatedVerb, OperandSlot,
-    Permit, PlayerExpr, QuantityDomain, Ref, Resolved, Until, Verb, VerbSignature,
+    Permit, PlayerExpr, QuantityDomain, Ref, Resolved, Verb, VerbSignature,
 };
 
 use super::super::super::{Stage, Task};
@@ -14,8 +14,7 @@ use super::battlefield_result;
 use crate::engine::kir::exec::{exchange_control, exchange_life};
 use crate::engine::{
     EventFacts, EventGroup, InstructionOutcome, Object, ObjectId, PlayerDrawAttempts, PlayerId,
-    ProposedEvent, Quantity, ResolvedEffectKind, RulesTxn, Zone, attachments, combat,
-    linked_returns, publish,
+    ProposedEvent, Quantity, RulesTxn, Zone, attachments, combat, linked_returns, publish,
 };
 
 impl RulesTxn {
@@ -172,6 +171,22 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
         }
         Evaluated::Tokens { .. } => perform::token_creations(txn, task, operands)?
             .is_some_and(|wave| !wave.events.is_empty()),
+        // CR 121.2b, 121.3: nobody can choose a draw that a rule forbids any
+        // part of to everyone who would draw.
+        Evaluated::PlayerAmount { player, .. } if signature.verb == EvaluatedVerb::Draw => {
+            let Resolved::Present(players) = txn.evaluated_players(task, player)? else {
+                return Ok(false);
+            };
+            for player in players {
+                if txn
+                    .draws_left(player)?
+                    .is_none_or(|left| amount.as_ref() <= Some(&left))
+                {
+                    return Ok(true);
+                }
+            }
+            false
+        }
         Evaluated::PlayerAmount { player, .. } => {
             matches!(txn.evaluated_players(task, player)?, Resolved::Present(players) if !players.is_empty())
         }
@@ -358,25 +373,6 @@ fn dispatch_player_amount(
         Distribution::EachSimultaneous if signature.verb == EvaluatedVerb::ExileLibraryTop => {
             txn.perform_library_exile(&task, players, &amount, block)
         }
-        Distribution::Single if signature.verb == EvaluatedVerb::AdditionalLandPlays => {
-            let frame = txn.kernel_root()?.clone();
-            if players.as_slice() != [txn.entry(frame.stack_id)?.controller] {
-                return Err("invalid additional land-play recipient".into());
-            }
-            let actual = txn.create_resolved_effect(
-                (&frame, &task.path),
-                ResolvedEffectKind::AdditionalLandPlays { count: amount },
-                &Until::EndOfTurn,
-                block,
-            )?;
-            txn.complete_evaluated(
-                &task,
-                None,
-                [InstructionOutcome::Effect {
-                    actual: Some(actual),
-                }],
-            )
-        }
         Distribution::EachSequential => {
             txn.begin_draw_sequence(task, players, amount, Vec::new(), result)
         }
@@ -521,6 +517,11 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         signature.verb,
         EvaluatedVerb::GainLife | EvaluatedVerb::LoseLife | EvaluatedVerb::SetLife
     ) {
+        if let [player] = players.as_slice()
+            && let Some(link @ 1) = txn.instruction_link()?
+        {
+            txn.keep_player(link, *player)?;
+        }
         let changes = life_changes(txn, signature.verb, players, &amount);
         if changes.is_empty() {
             return txn.complete_evaluated(&task, Some(result), [empty_outcome]);

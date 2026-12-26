@@ -14,6 +14,13 @@ use super::*;
 use crate::{AcceptedArchive, Capability, Definition, FunctioningZone, Instruction, SpellProgram};
 
 mod executes;
+
+impl crate::Definition {
+    /// CR 607.2a: whether any ability reads cards kept by this face.
+    pub fn reads_exiled_cards(&self) -> Result<bool, String> {
+        executes::triggers::count_linked_exile(self).map(|(_, reads)| reads != 0)
+    }
+}
 pub(crate) use executes::labels_fit;
 #[doc(hidden)]
 pub fn check_executes_program(
@@ -26,7 +33,9 @@ pub fn check_executes_program(
     executes::program(p, context, zone, event, announced_x)
 }
 pub(in crate::kir) use executes::{alternative_mana, given_cost_admitted, given_terms};
-pub(super) use executes::{modal_shape, validate_resolution_targets};
+pub(super) use executes::{
+    given_activation, given_trigger, modal_shape, validate_resolution_targets,
+};
 
 /// CR 113.3: the `Executes` tier of a definition: its card shell and every
 /// non-kernel surface has an executor ([`executes`]) and every kernel node
@@ -55,11 +64,9 @@ pub(crate) fn validate_body(
         Node::Do(verb) => matches!(
             verb,
             Verb::Continuous(_)
-                | Verb::SetCombatRules { .. }
                 | Verb::InstallReplacement { .. }
                 | Verb::InstallRule { .. }
                 | Verb::Permit { .. }
-                | Verb::AdditionalLandPlays { .. }
                 | Verb::Play { .. }
                 | Verb::CreateEmblem { .. }
                 | Verb::ExchangeLife { .. }
@@ -560,9 +567,9 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             )?;
         }
     }
-    for s in &d.static_abilities {
+    for s in d.every_static() {
         if let StaticEffect::Rule {
-            rule: StaticRule::Replacement { replacement },
+            rule: Rule::Replacement { replacement },
             ..
         } = &s.effect
             && let Some(body) = &replacement.then

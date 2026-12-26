@@ -406,7 +406,14 @@ impl Node {
         let Self::Seq(steps) = body.as_ref() else {
             return None;
         };
-        let [Self::Keep { id, node: choice }] = steps.as_slice() else {
+        let [
+            Self::Keep {
+                id: Some(id),
+                node: choice,
+                ..
+            },
+        ] = steps.as_slice()
+        else {
             return None;
         };
         match choice.as_ref() {

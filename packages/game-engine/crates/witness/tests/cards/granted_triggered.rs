@@ -16,14 +16,16 @@ const EXALTED_ANGEL: &str = record!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2");
 const ASHNODS_INTERVENTION: &str = record!("c1a7d108-8073-42a5-ade0-a0643d078268");
 const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
 
-fn granted(a: EffectiveTriggerAbility) -> Option<GrantedAbilityId<ObjectId, mtg_core::EffectKey>> {
+fn granted(
+    a: EffectiveTriggerAbility,
+) -> Option<GrantedAbilityId<ObjectId, mtg_core::GrantEffect>> {
     match a {
         EffectiveTriggerAbility::Granted { grant, .. } => Some(grant),
         _ => None,
     }
 }
 
-fn stacked(g: &Game) -> Vec<(GrantedAbilityId<ObjectId, mtg_core::EffectKey>, PlayerId)> {
+fn stacked(g: &Game) -> Vec<(GrantedAbilityId<ObjectId, mtg_core::GrantEffect>, PlayerId)> {
     g.state
         .rules
         .stack

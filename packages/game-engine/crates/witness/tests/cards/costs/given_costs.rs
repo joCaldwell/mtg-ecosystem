@@ -183,6 +183,20 @@ fn permissions_with_a_limit_a_price_or_a_consequence() {
             "zone 1=H0; zone 2=B; life 0=37",
         ),
         (
+            "CR 702.138a: granted escape costs this spell's mana cost plus three other cards",
+            &[record!(witness_only "27e0948b-9916-473b-8d8c-a51bdfbc7457")],
+            "any; 0G Grizzly Bears; 0B Underworld Breach; 0G Forest*3; 0B Forest*2; libs Forest*6",
+            "cast 0; pay 5,6; chk no_offer=0; restore; pickc 2,3,4; settle",
+            "zone 0=B; exile=3",
+        ),
+        (
+            "CR 702.41a: a spell given affinity counts the caster's artifacts",
+            &[record!(witness_only "c4175a34-70bb-47e5-8406-efdc4d2cd079")],
+            "any; 0H Grizzly Bears; 0B Sami, Wildcat Captain; 0B Sol Ring; 0B Forest; libs Island*6",
+            "play 0 pay=3",
+            "zone 0=B; tap 2=n",
+        ),
+        (
             "one graveyard cast a turn by sacrificing a creature, then exiled",
             &[ASCENDANCY, PIKER],
             "any; 0G Lightning Bolt*2; 0B Maestros Ascendancy; 0B Goblin Piker*2; 0B Mountain*2",

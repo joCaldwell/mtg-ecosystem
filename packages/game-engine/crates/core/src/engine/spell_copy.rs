@@ -373,6 +373,7 @@ impl Copies<'_> {
         let entry = self.ability();
         Targeting {
             controller: self.copier,
+            spell: entry.is_none(),
             characteristics: Some(std::borrow::Cow::Borrowed(self.characteristics())),
             source: entry.and_then(|entry| entry.source),
             // CR 707.10: whoever puts a copy of a spell on the stack owns it.

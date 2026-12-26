@@ -84,6 +84,9 @@ impl Walk<'_, '_> {
         replacement: &Replacement,
         until: &Until,
     ) -> Result<Tiers, KirError> {
+        if replacement.link.is_some() {
+            return unaudited("installed replacement has no linked ability");
+        }
         let Replacement {
             event,
             change,

@@ -46,6 +46,7 @@ fn end(candidate: u32, least: u32, wants: u32, exactly: &[(u32, u32)]) -> Declar
 }
 fn limit(candidates: Option<Vec<u32>>, most: Option<u32>, wants: u32) -> DeclareLimit {
     DeclareLimit {
+        subjects: vec![],
         candidates,
         most,
         wants,

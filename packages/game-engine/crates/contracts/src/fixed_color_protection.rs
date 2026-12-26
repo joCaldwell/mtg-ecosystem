@@ -18,7 +18,7 @@ impl KeywordAbility {
     }
 
     /// Protection from one colour: granted only as
-    /// [`crate::kir::Change::ColorProtection`] (CR 702.16a, 702.16g).
+    /// [`crate::kir::Change::Protection`] (CR 702.16a, 702.16g).
     pub fn is_color_protection(self) -> bool {
         self.fixed_protection_color().is_some()
     }

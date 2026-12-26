@@ -155,7 +155,8 @@ impl StaticAbility {
                 kind: kir::CounterKind::Time,
                 amount: kir::Amount::fixed(i64::from(count)),
                 condition: Some(was_paid(paid)),
-                otherwise: None,
+                keywords: vec![],
+                instead: false,
             },
             kir::StaticEffect::Continuous(kir::Lasting {
                 hold: kir::Open {
@@ -564,7 +565,7 @@ impl StaticAbility {
         Self {
             functioning_zone: FunctioningZone::Hand,
             effect: kir::StaticEffect::Rule {
-                rule: kir::StaticRule::Replacement {
+                rule: kir::Rule::Replacement {
                     replacement: kir::Replacement::each(
                         kir::ReplacedEvent::Move {
                             object: kir::Scope::Source,
@@ -598,7 +599,7 @@ impl StaticAbility {
         Self {
             functioning_zone: FunctioningZone::Battlefield,
             effect: kir::StaticEffect::Rule {
-                rule: kir::StaticRule::Replacement { replacement },
+                rule: kir::Rule::Replacement { replacement },
                 condition: None,
             },
         }
@@ -610,7 +611,7 @@ impl StaticAbility {
         Self {
             functioning_zone: FunctioningZone::Hand,
             effect: kir::StaticEffect::Rule {
-                rule: kir::StaticRule::RevealAsDrawn,
+                rule: kir::Rule::RevealAsDrawn,
                 condition: None,
             },
         }

@@ -1,4 +1,4 @@
-//! Resolving modifications: continuous effects, combat restrictions,
+//! Resolving modifications: continuous effects,
 //! installed replacements and rules, and attachments (CR 611.2c, 613,
 //! 614, 701.3).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
@@ -6,7 +6,7 @@
 //! - `continuous`: continuous characteristic, type, control, copy and keyword changes.
 //! - `pump`: P/T pumps, base-stat reads, and P/T switches.
 //! - `replacements`: installed replacement and damage-prevention effects.
-//! - `rules`: installed combat restrictions and game-rule effects.
+//! - `rules`: installed rules.
 use super::*;
 
 mod continuous;
@@ -34,72 +34,7 @@ impl VerbDesc for Modify {
                 walk.expect(to, &[RefKind::Object, RefKind::Pool], "attachment host")
                     .map(drop)
             }
-            Verb::InstallRule { rule, .. } => match rule {
-                InstallableRule::Player(PlayerRestriction { player, action }) => {
-                    if !action.admitted() {
-                        return unaudited(match action {
-                            PlayerAction::Activate { .. } => "player_restriction:activate:sources",
-                            _ => "player_restriction:cast:spell_filter",
-                        });
-                    }
-                    walk.player(player)
-                }
-                InstallableRule::PlayerKeywords { player, .. }
-                | InstallableRule::MaximumHandSize { player, .. } => walk.player(player),
-                InstallableRule::DamageCantBePrevented { .. } => Ok(()),
-                InstallableRule::CantBeReplaced { event } => walk.replaced_names(&event.named()),
-                InstallableRule::Activation(ActivationProhibition { affects, .. }) => walk
-                    .expect(affects, &[RefKind::Object], "activation-banned permanent")
-                    .map(drop),
-                InstallableRule::UntapSkip { affects, .. } => walk.set(affects),
-                InstallableRule::SpellRule(rule) => {
-                    walk.player(&rule.caster)?;
-                    match &rule.gives {
-                        SpellRuleGift::Cost(CostChange {
-                            for_each: Some(by), ..
-                        }) => walk.amount(by),
-                        _ => Ok(()),
-                    }
-                }
-            },
-            Verb::SetCombatRules { affects, rules, .. } => {
-                rules
-                    .iter()
-                    .flat_map(CombatRule::players)
-                    .try_for_each(|player| walk.player(player.all_but().0))?;
-                rules
-                    .iter()
-                    .filter_map(CombatRule::multiplier)
-                    .try_for_each(|by| walk.amount(by))?;
-                for object in rules.iter().filter_map(CombatRule::object) {
-                    walk.expect(object, &[RefKind::Object], "other creature")?;
-                }
-                match affects {
-                    CombatScope::Target {
-                        target: SetExpr::One { object },
-                    } => walk
-                        .expect(object, &[RefKind::Object], "restricted creature")
-                        .map(drop),
-                    CombatScope::Target {
-                        target:
-                            set @ (SetExpr::Targets { .. }
-                            | SetExpr::Pool { .. }
-                            | SetExpr::Past {
-                                of: Past::Step { .. },
-                                ..
-                            }),
-                    } => walk.set(set),
-                    CombatScope::Target { .. } => unaudited("restricted creature set"),
-                    // Its filter binds only "you" (`audit_combat_rules`).
-                    CombatScope::Matching { of, except, .. } => {
-                        of.iter().try_for_each(|player| walk.player(player))?;
-                        except.iter().try_for_each(|object| {
-                            walk.expect(object, &[RefKind::Object], "excepted creature")
-                                .map(drop)
-                        })
-                    }
-                }
-            }
+            Verb::InstallRule { rule, .. } => walk.rule_names(rule),
             Verb::Continuous(Lasting {
                 hold: Fixed { what, .. },
                 changes,
@@ -167,12 +102,7 @@ impl VerbDesc for Modify {
                 hold: Fixed { what, until },
                 changes,
             }) => return walk.audit_continuous(what, changes, until),
-            Verb::SetCombatRules {
-                affects,
-                rules,
-                until,
-            } => walk.audit_combat_rules(affects, rules, until),
-            Verb::InstallRule { rule, until } => walk.audit_installed_rule(rule, until),
+            Verb::InstallRule { rule, until } => walk.audit_rule(rule, until),
             Verb::InstallReplacement { replacement, until } => {
                 return walk.audit_installed_replacement(replacement, until);
             }
@@ -243,24 +173,12 @@ impl VerbDesc for Modify {
                 hold: Fixed { what, until },
                 changes,
             }) => continuous::capabilities(what, changes, until, out),
-            Verb::SetCombatRules { .. } => {
-                out.insert(Capability::TemporaryCombatProhibitionV1);
-            }
             // Each installed rule shares its static form's readers and
             // capability.
             Verb::InstallRule { rule, .. } => {
                 out.insert(match rule {
-                    InstallableRule::Player(_) => Capability::PlayerRestrictionV1,
-                    InstallableRule::PlayerKeywords { .. } => Capability::PlayerKeywordsV1,
-                    InstallableRule::MaximumHandSize { .. } => Capability::RuleStaticsV1,
-                    InstallableRule::DamageCantBePrevented { .. } => {
-                        Capability::UnpreventableDamageV1
-                    }
-                    InstallableRule::Activation(_) => Capability::ActivationProhibitionV1,
-                    InstallableRule::CantBeReplaced { .. } => Capability::RegenerationShieldV1,
-                    InstallableRule::SpellRule(_) | InstallableRule::UntapSkip { .. } => {
-                        Capability::RuleStaticsV1
-                    }
+                    Rule::Combat { .. } => Capability::TemporaryCombatProhibitionV1,
+                    rule => rule.capability(),
                 });
             }
             // CR 701.3a: attaching can use a target or a host chosen during

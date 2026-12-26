@@ -173,6 +173,24 @@ impl<'a> Counting<'a> {
         {
             return filter.is_empty();
         }
+        if matches!(
+            set,
+            SetExpr::One {
+                object: Ref::Source | Ref::AttachedTo
+            }
+        ) && matches!(fact, OfThings::Distinct(DistinctCharacteristic::Color))
+        {
+            return matches!(self.read, Read::Modify(_))
+                || matches!(
+                    (self.read, set),
+                    (
+                        Read::Define,
+                        SetExpr::One {
+                            object: Ref::Source
+                        }
+                    )
+                );
+        }
         let SetExpr::Matching { zone, .. } = set else {
             return false;
         };
@@ -185,7 +203,17 @@ impl<'a> Counting<'a> {
                 let needs = what.needs();
                 !needs.stats && self.site.moment.supplies(needs.settled)
             }
-            (Read::Define | Read::Modify(_), OfThings::Greatest(stat)) => stat == Stat::ManaValue,
+            (Read::Define | Read::Modify(_), OfThings::Greatest(stat)) => {
+                stat == Stat::ManaValue
+                    || !board
+                        && stat == Stat::Power
+                        && matches!(self.read, Read::Modify(_))
+                        && matches!(
+                            zone,
+                            ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. } | ZoneExpr::Exile
+                        )
+            }
+            (Read::Define | Read::Modify(_), OfThings::Total(Stat::ManaValue)) => true,
             (Read::Condition, OfThings::Alike(_)) => board,
             (Read::Cost | Read::Entry(_) | Read::Give, OfThings::Total(Stat::ManaValue)) => true,
             (Read::Cost | Read::Entry(_) | Read::Give, OfThings::Total(_)) => board,
@@ -204,22 +232,18 @@ impl<'a> Counting<'a> {
         };
         let member = matches!(object, Ref::BoundVar { id } if Some(*id) == member);
         match fact {
-            // CR 122.1: counters of one kind are public. A count of all kinds
-            // is rejected first by `counts_all_counter_kinds`.
-            OfThing::Counters(kind) => {
-                (member
-                    || *object == Ref::Source
-                        && !self.site.entering
-                        && matches!(
-                            self.read,
-                            Read::Condition | Read::Cost | Read::Give | Read::Modify(_)
-                        ))
-                    && kind.is_some()
-            }
+            // CR 122.1: every kind is public, independent of layer 7.
+            OfThing::Counters(_) => member || *object == Ref::Source && !self.site.entering,
             // CR 202.3b: settled before any effect in layer 7.
             OfThing::Stat(stat) => match self.read {
                 Read::Give => *object == Ref::Source,
-                _ => member && stat == Stat::ManaValue,
+                Read::Define | Read::Modify(_) => {
+                    (member
+                        || *object == Ref::Source
+                        || matches!(self.read, Read::Modify(_)) && *object == Ref::AttachedTo)
+                        && stat == Stat::ManaValue
+                }
+                _ => false,
             },
             OfThing::Blockers | OfThing::Merged | OfThing::Upkeeps(_) => false,
         }
@@ -233,7 +257,7 @@ impl<'a> Counting<'a> {
             OfPlayer::Life | OfPlayer::StartingLife => {
                 you && matches!(
                     self.read,
-                    Read::Condition | Read::Define | Read::Entry(_) | Read::Give
+                    Read::Condition | Read::Define | Read::Modify(_) | Read::Entry(_) | Read::Give
                 )
             }
             OfPlayer::Counters => {

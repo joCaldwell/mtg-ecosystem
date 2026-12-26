@@ -73,30 +73,28 @@ fn look_tops(
     txn: &RulesTxn,
     prior: Option<(PlayerId, ObjectId)>,
 ) -> Result<Vec<LibraryTop>, String> {
-    use mtg_contracts::kir::{StaticEffect, StaticRule};
+    use mtg_contracts::kir::{Rule, StaticEffect};
     fn grant(effect: &StaticEffect) -> Option<(&mtg_contracts::kir::PlayerExpr, LookAudience)> {
         match effect {
             StaticEffect::Rule {
-                rule: StaticRule::LookPermission { player, audience },
+                rule: Rule::LookPermission { player, audience },
                 condition: None,
             } => Some((player, *audience)),
             _ => None,
         }
     }
-    if !txn
-        .indexed_battlefield_statics(None)
-        .any(|(_, _, effect)| grant(effect).is_some())
-    {
+    let granting = txn.statics_where(None, |held| grant(held.effect()).is_some())?;
+    if granting.is_empty() {
         return Ok(vec![]);
     }
     let mut owners = BTreeMap::new();
     let players = txn.live_players();
-    for (source, effect) in txn.battlefield_statics(None)? {
-        let Some((player, audience)) = grant(effect) else {
+    for held in granting {
+        let Some((player, audience)) = grant(held.effect()) else {
             continue;
         };
         for &owner in &players {
-            if txn.static_player(player, txn.seats(source), owner) {
+            if txn.static_player(player, txn.seats(held.maker), owner) {
                 let visible = owners.entry(owner).or_insert(audience);
                 if audience == LookAudience::AllPlayers {
                     *visible = audience;

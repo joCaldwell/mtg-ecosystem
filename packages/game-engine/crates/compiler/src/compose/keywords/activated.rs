@@ -463,23 +463,25 @@ pub(super) fn unearth(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
 
 /// CR 702.141a, 611.2a: the attack obligation expires at cleanup. Haste has no duration.
 pub(super) fn encore(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
-    use kir::{Change, CombatAct, CombatOther, CombatRule, CombatScope, Domain, Node, Until};
+    use kir::{Change, CombatAct, CombatOther, CombatRule, Domain, Node, Rule, Subject, Until};
     let tokens = SetExpr::kept(0);
     let copies = Node::ForEach {
         var: 0,
         over: Domain::players(PlayerExpr::opponents(Context::Activated)),
         body: Box::new(Node::Seq(vec![
             source_copy(Context::Activated, Amount::fixed(1), false, None, vec![]).keep(0),
-            Node::Do(Verb::SetCombatRules {
-                affects: CombatScope::Target {
-                    target: tokens.clone(),
+            Node::Do(Verb::InstallRule {
+                rule: Rule::Combat {
+                    affects: Subject::Held {
+                        what: tokens.clone(),
+                    },
+                    rules: vec![CombatRule::must(
+                        CombatAct::Attack,
+                        CombatOther::player(PlayerExpr::Is {
+                            who: Ref::BoundVar { id: 0 },
+                        }),
+                    )],
                 },
-                rules: vec![CombatRule::must(
-                    CombatAct::Attack,
-                    CombatOther::player(PlayerExpr::Is {
-                        who: Ref::BoundVar { id: 0 },
-                    }),
-                )],
                 until: Until::EndOfTurn,
             }),
             Node::Do(Verb::continuous(

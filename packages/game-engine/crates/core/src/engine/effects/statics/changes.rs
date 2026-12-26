@@ -1,85 +1,77 @@
-//! Battlefield static enumeration, rule condition gating, and per-layer continuous changes.
-use mtg_contracts::FunctioningZone;
-use mtg_contracts::kir::{
-    Change, Cond, Lasting, Layer, Open, Scope, StaticEffect, StaticRule, ZoneExpr,
-};
+//! Rule condition gating and per-layer continuous changes.
+use mtg_contracts::kir::{Change, Cond, Lasting, Layer, Open, Scope};
 
-use crate::engine::effects::StaticChange;
-use crate::engine::{Binder, CardId, Object, ObjectId, RulesTxn, Zone, ability_layers};
+use crate::engine::ability_layers::{HeldStatic, Maker};
+use crate::engine::{Binder, CardId, ObjectId, RulesTxn, Zone};
 
 use super::{Holder, ReadAt};
 
+/// One change a static ability makes to an object.
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct StaticChange<'a> {
+    /// CR 613.7a, 613.3: the ability's time; zero for a
+    /// characteristic-defining one, which applies first.
+    pub time: u64,
+    pub held: HeldStatic<'a>,
+    /// Its place among the ability's changes.
+    pub index: u32,
+    pub change: &'a Change,
+}
+
+impl<'a> StaticChange<'a> {
+    /// Every change of `held` in `layer`.
+    pub(in crate::engine) fn all(held: HeldStatic<'a>, layer: Layer) -> impl Iterator<Item = Self> {
+        let lasting = held.lasting();
+        let time = if lasting.is_some_and(Lasting::defines) {
+            0
+        } else {
+            held.time
+        };
+        let changes = lasting.map_or(&[][..], |lasting| &lasting.changes);
+        (0u32..)
+            .zip(changes)
+            .filter(move |(_, change)| change.layer() == layer)
+            .map(move |(index, change)| Self {
+                time,
+                held,
+                index,
+                change,
+            })
+    }
+
+    /// The variable its static binds to the recipient while the change is
+    /// read (CR 611.3a, `Scope::member`).
+    pub(in crate::engine) fn member(&self) -> Option<u32> {
+        self.held.lasting()?.hold.scope.member()
+    }
+
+    /// CR 613.7m: its place among changes of one time.
+    pub(in crate::engine) fn stamp(&self) -> (u64, Option<u8>) {
+        (self.time, Some(self.held.maker.rank()))
+    }
+}
+
 impl RulesTxn {
-    /// CR 604.1, 611.3a: the battlefield static rules `wanted` takes whose
-    /// conditions hold, reusing a prebuilt static-source index when given.
-    #[inline]
-    pub(in crate::engine) fn static_declaration_rules_with_sources<'a>(
-        &'a self,
-        sources: Option<&'a [CardId]>,
-        wanted: fn(&StaticRule) -> bool,
-    ) -> Result<Vec<(&'a Object, &'a StaticRule)>, String> {
-        live_battlefield_rules(self, sources, wanted)
-    }
-
-    /// The battlefield statics that exist after ability removal (CR 305.7,
-    /// 613.6, 613.8a); a rule or a layer-7 effect needs its source's
-    /// abilities after layer 6.
-    #[inline]
-    pub(in crate::engine) fn battlefield_statics<'a>(
-        &'a self,
-        sources: Option<&'a [CardId]>,
-    ) -> Result<Vec<(&'a Object, &'a StaticEffect)>, String> {
-        battlefield_statics(self, sources)
-    }
-
-    /// [`Self::battlefield_statics`] naming each static ability.
-    #[inline]
-    pub(in crate::engine) fn battlefield_statics_keyed<'a>(
-        &'a self,
-        sources: Option<&'a [CardId]>,
-    ) -> Result<Vec<(&'a Object, ability_layers::StaticKey, &'a StaticEffect)>, String> {
-        battlefield_statics_keyed(self, sources)
-    }
-
-    #[inline]
-    pub(in crate::engine) fn static_abilities_in<'a>(
-        &'a self,
-        source: &'a Object,
-        zone: FunctioningZone,
-    ) -> Result<impl Iterator<Item = &'a StaticEffect> + 'a, String> {
-        static_abilities_in(self, source, zone)
-    }
-
-    #[inline]
-    pub(in crate::engine) fn unpack_static_rule<'a>(
-        &self,
-        source: &Object,
-        effect: &'a StaticEffect,
-        wanted: fn(&StaticRule) -> bool,
-    ) -> Result<Option<&'a StaticRule>, String> {
-        unpack_static_rule(self, source, effect, wanted)
-    }
-
     /// CR 604.1, 611.3a: a static rule with no condition, or whose
     /// condition holds on the current game as the rule applies.
     #[inline]
     pub(in crate::engine) fn rule_holds(
         &self,
-        source: &Object,
+        maker: Maker<'_>,
         condition: Option<&Cond>,
     ) -> Result<bool, String> {
-        rule_holds(self, source, condition)
+        rule_holds(self, maker, condition)
     }
 
     /// CR 604.1: a static with no condition, or whose condition holds at `at`.
     #[inline]
     pub(in crate::engine) fn condition_holds(
         &self,
-        source: &Object,
+        maker: Maker<'_>,
         condition: Option<&Cond>,
         at: ReadAt<'_>,
     ) -> Result<bool, String> {
-        condition_holds(self, source, condition, at)
+        condition.map_or(Ok(true), |c| self.static_condition(maker, c, at))
     }
 
     /// CR 613.6: whether a printed effect whose first layer is `first`, and
@@ -88,224 +80,81 @@ impl RulesTxn {
     pub(in crate::engine) fn scope_reaches(
         &self,
         scope: &Scope,
-        source: &Object,
-        target: &Object,
+        source: Maker<'_>,
+        target: &crate::engine::Object,
         first: Layer,
         sources: Option<&[CardId]>,
     ) -> Result<bool, String> {
         scope_reaches(self, scope, source, target, first, sources)
     }
 
-    /// The live rules of `statics`, keeping their order. Only a rule
-    /// `wanted` admits has its condition read.
-    #[inline]
-    pub(in crate::engine) fn live_static_rules<'a>(
-        &self,
-        statics: impl IntoIterator<Item = (&'a Object, &'a StaticEffect)>,
-        wanted: fn(&StaticRule) -> bool,
-    ) -> Result<Vec<(&'a Object, &'a StaticRule)>, String> {
-        live_static_rules(self, statics, wanted)
-    }
-
-    /// The layer's applicable static changes with the object whose static
-    /// ability generates each, in timestamp order (CR 613.7a).
-    #[inline]
-    pub(in crate::engine) fn static_changes_by_source<'a>(
+    /// The layer's changes to `target` of every static ability that applies,
+    /// in timestamp order (CR 613.7a). Layer 6 is read through
+    /// `ability_rows`.
+    pub(in crate::engine) fn static_changes<'a>(
         &'a self,
         target: ObjectId,
         layer: Layer,
         sources: Option<&'a [CardId]>,
-    ) -> Result<Vec<StaticChange<'a, ability_layers::StaticSource>>, String> {
-        static_changes_by_source(self, target, layer, sources)
+    ) -> Result<Vec<StaticChange<'a>>, String> {
+        // No given static starts before layer 7 but in layer 6
+        // (kir::given).
+        let given = (layer > Layer::Ability)
+            .then(|| self.given_statics())
+            .transpose()?;
+        let statics = self
+            .own_statics(sources, false)
+            .chain(given.into_iter().flatten());
+        changes_of(self, statics, target, layer, sources)
     }
 
-    /// [`Self::static_changes_by_source`] naming each generating ability
-    /// and the change's index among that ability's changes.
-    #[inline]
-    pub(in crate::engine) fn static_changes_keyed<'a>(
+    /// Those of [`Self::static_changes`] that `statics` make.
+    pub(in crate::engine) fn changes_of<'a>(
         &'a self,
+        statics: impl Iterator<Item = HeldStatic<'a>>,
         target: ObjectId,
         layer: Layer,
         sources: Option<&'a [CardId]>,
-    ) -> Result<Vec<(u64, ability_layers::StaticKey, u32, &'a Change)>, String> {
-        static_changes_keyed(self, target, layer, sources)
-    }
-
-    /// Each matching change with the variable its static binds to the
-    /// recipient while the change is read (CR 611.3a, `Scope::member`).
-    #[inline]
-    pub(in crate::engine::effects) fn static_changes_bound<'a>(
-        &'a self,
-        target: ObjectId,
-        layer: Layer,
-        sources: Option<&'a [CardId]>,
-    ) -> Result<Vec<StaticChange<'a, (ability_layers::StaticKey, u32)>>, String> {
-        static_changes_bound(self, target, layer, sources)
+    ) -> Result<Vec<StaticChange<'a>>, String> {
+        changes_of(self, statics, target, layer, sources)
     }
 }
 
-fn battlefield_statics<'a>(
-    txn: &'a RulesTxn,
-    sources: Option<&'a [CardId]>,
-) -> Result<Vec<(&'a Object, &'a StaticEffect)>, String> {
-    Ok(battlefield_statics_keyed(txn, sources)?
-        .into_iter()
-        .map(|(source, _, effect)| (source, effect))
-        .collect())
-}
-
-fn battlefield_statics_keyed<'a>(
-    txn: &'a RulesTxn,
-    sources: Option<&'a [CardId]>,
-) -> Result<Vec<(&'a Object, ability_layers::StaticKey, &'a StaticEffect)>, String> {
-    let setters = txn.land_type_setters(sources);
-    let alive = txn.alive_removals(sources)?;
-    let screen = setters || !alive.is_empty();
-    let mut statics = Vec::new();
-    for (source, key, effect) in txn.indexed_battlefield_statics(sources) {
-        if screen {
-            let first = match effect {
-                StaticEffect::Continuous(Lasting { changes, .. }) => {
-                    changes.iter().map(Change::layer).min()
-                }
-                _ => None,
-            };
-            if !txn.static_exists(source, key, first, &alive, setters)? {
-                continue;
-            }
-        }
-        statics.push((source, key, effect));
-    }
-    Ok(statics)
-}
-
-fn static_abilities_in<'a>(
-    txn: &'a RulesTxn,
-    source: &'a Object,
-    zone: FunctioningZone,
-) -> Result<impl Iterator<Item = &'a StaticEffect> + 'a, String> {
-    Ok(txn
-        .copiable_definition(source.id)?
-        .static_abilities
-        .iter()
-        .filter(move |ability| ability.functioning_zone == zone)
-        .map(|ability| &ability.effect))
-}
-
-fn unpack_static_rule<'a>(
-    txn: &RulesTxn,
-    source: &Object,
-    effect: &'a StaticEffect,
-    wanted: fn(&StaticRule) -> bool,
-) -> Result<Option<&'a StaticRule>, String> {
-    Ok(match effect {
-        StaticEffect::Rule { rule, condition }
-            if wanted(rule) && txn.rule_holds(source, condition.as_ref())? =>
-        {
-            Some(rule)
-        }
-        _ => None,
-    })
-}
-
-pub(in crate::engine) fn live_battlefield_rules<'a>(
-    txn: &'a RulesTxn,
-    sources: Option<&'a [CardId]>,
-    wanted: fn(&StaticRule) -> bool,
-) -> Result<Vec<(&'a Object, &'a StaticRule)>, String> {
-    if !txn
-        .indexed_battlefield_statics(sources)
-        .any(|(_, _, effect)| matches!(effect, StaticEffect::Rule { rule, .. } if wanted(rule)))
-    {
-        return Ok(Vec::new());
-    }
-    txn.live_static_rules(txn.battlefield_statics(sources)?, wanted)
-}
-
-fn rule_holds(txn: &RulesTxn, source: &Object, condition: Option<&Cond>) -> Result<bool, String> {
+fn rule_holds(txn: &RulesTxn, maker: Maker<'_>, condition: Option<&Cond>) -> Result<bool, String> {
     let Some(condition) = condition else {
         return Ok(true);
     };
+    let there = |zone: Zone| matches!(zone, Zone::Battlefield | Zone::Graveyard { .. });
+    let source = maker.object().filter(|object| there(object.zone));
     txn.evaluate_condition(
-        &Binder::sourced(
-            source.controller,
-            matches!(source.zone, Zone::Battlefield | Zone::Graveyard { .. }).then_some(source.id),
-        ),
+        &Binder::sourced(maker.you(), source.map(|o| o.id)),
         condition,
     )
-}
-
-fn condition_holds(
-    txn: &RulesTxn,
-    source: &Object,
-    condition: Option<&Cond>,
-    at: ReadAt<'_>,
-) -> Result<bool, String> {
-    condition.map_or(Ok(true), |c| txn.static_condition(source, c, at))
 }
 
 fn scope_reaches(
     txn: &RulesTxn,
     scope: &Scope,
-    source: &Object,
-    target: &Object,
+    source: Maker<'_>,
+    target: &crate::engine::Object,
     first: Layer,
     sources: Option<&[CardId]>,
 ) -> Result<bool, String> {
     let Scope::Matching { filter, .. } = scope else {
-        return Ok(source.id == target.id);
+        return Ok(source.is(target.id));
     };
     let at = ReadAt::Below(first);
     Ok(!super::enters_apart(txn, source, target)
         && txn.described_at(filter, Holder::of(txn, source), target, at, sources)?)
 }
 
-fn live_static_rules<'a>(
-    txn: &RulesTxn,
-    statics: impl IntoIterator<Item = (&'a Object, &'a StaticEffect)>,
-    wanted: fn(&StaticRule) -> bool,
-) -> Result<Vec<(&'a Object, &'a StaticRule)>, String> {
-    let mut rules = vec![];
-    for (source, effect) in statics {
-        if let Some(rule) = txn.unpack_static_rule(source, effect, wanted)? {
-            rules.push((source, rule));
-        }
-    }
-    Ok(rules)
-}
-
-fn static_changes_by_source<'a>(
+fn changes_of<'a>(
     txn: &'a RulesTxn,
+    statics: impl Iterator<Item = HeldStatic<'a>>,
     target: ObjectId,
     layer: Layer,
     sources: Option<&'a [CardId]>,
-) -> Result<Vec<StaticChange<'a, ability_layers::StaticSource>>, String> {
-    Ok(txn
-        .static_changes_bound(target, layer, sources)?
-        .into_iter()
-        .map(|(time, (key, _), change, member)| (time, key.source, change, member))
-        .collect())
-}
-
-fn static_changes_keyed<'a>(
-    txn: &'a RulesTxn,
-    target: ObjectId,
-    layer: Layer,
-    sources: Option<&'a [CardId]>,
-) -> Result<Vec<(u64, ability_layers::StaticKey, u32, &'a Change)>, String> {
-    Ok(txn
-        .static_changes_bound(target, layer, sources)?
-        .into_iter()
-        .map(|(time, (key, index), change, _)| (time, key, index, change))
-        .collect())
-}
-
-fn static_changes_bound<'a>(
-    txn: &'a RulesTxn,
-    target: ObjectId,
-    layer: Layer,
-    sources: Option<&'a [CardId]>,
-) -> Result<Vec<StaticChange<'a, (ability_layers::StaticKey, u32)>>, String> {
+) -> Result<Vec<StaticChange<'a>>, String> {
     debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
     let summary = txn.static_summary();
     if !summary.unresolved {
@@ -342,8 +191,8 @@ fn static_changes_bound<'a>(
     };
     let mut type_layer = None;
     let mut matching = Vec::new();
-    for (source, key, effect) in txn.indexed_statics(sources, layer == Layer::Ability) {
-        let StaticEffect::Continuous(lasting) = effect else {
+    for held in statics {
+        let Some(lasting) = held.lasting() else {
             continue;
         };
         let Lasting {
@@ -359,7 +208,7 @@ fn static_changes_bound<'a>(
                 .is_none_or(|zone| crate::engine::layers::types::zone_reaches(zone, target))
             || affects.zone().is_none()
                 && !target.present_on_battlefield()
-                && source.id != target.id
+                && !held.maker.is(target.id)
         {
             continue;
         }
@@ -380,89 +229,19 @@ fn static_changes_bound<'a>(
                 }
                 type_layer
                     .as_ref()
-                    .is_some_and(|t| t.applied.contains(&key))
+                    .is_some_and(|t| t.applied.contains(&held.key))
             }
             _ => {
-                txn.scope_reaches(affects, source, target, first, sources)?
-                    && txn.condition_holds(source, condition.as_ref(), ReadAt::Below(first))?
-                    && txn.static_exists(source, key, Some(first), &alive, setters)?
+                let at = ReadAt::Below(first);
+                txn.scope_reaches(affects, held.maker, target, first, sources)?
+                    && txn.condition_holds(held.maker, condition.as_ref(), at)?
+                    && txn.static_exists(&held, Some(first), &alive, setters)?
             }
         };
         if member {
-            // CR 613.3: a characteristic-defining ability applies first.
-            let timestamp = match lasting.defines() {
-                true => 0,
-                false => source
-                    .keyword_timestamp
-                    .ok_or("missing continuous source timestamp")?,
-            };
-            matching.extend(
-                (0u32..)
-                    .zip(changes)
-                    .filter(|(_, c)| c.layer() == layer)
-                    .map(|(index, change)| (timestamp, (key, index), change, affects.member())),
-            );
+            matching.extend(StaticChange::all(held, layer));
         }
     }
-    emblem_static_changes(txn, target, layer, sources, &mut matching)?;
-    matching.sort_by_key(|(timestamp, (key, _), _, _)| (*timestamp, txn.source_rank(key.source)));
+    matching.sort_by_key(StaticChange::stamp);
     Ok(matching)
-}
-
-fn emblem_static_changes<'a>(
-    txn: &'a RulesTxn,
-    target: &Object,
-    layer: Layer,
-    sources: Option<&'a [CardId]>,
-    matching: &mut Vec<StaticChange<'a, (ability_layers::StaticKey, u32)>>,
-) -> Result<(), String> {
-    // CR 114.4: an emblem's static applies to battlefield permanents with
-    // no condition, and nothing removes it (`kir::emblem_static_supported`).
-    for (emblem, key, effect) in txn.emblem_statics()? {
-        // Player rules are read by player_keywords, outside the layers.
-        if matches!(effect, StaticEffect::Rule { .. }) {
-            continue;
-        }
-        let StaticEffect::Continuous(Lasting {
-            hold:
-                Open {
-                    scope:
-                        affects @ Scope::Matching {
-                            filter,
-                            zone: ZoneExpr::Battlefield,
-                            ..
-                        },
-                    condition: None,
-                },
-            changes,
-        }) = effect
-        else {
-            return Err("emblem static outside its admitted form".into());
-        };
-        // The layer-4 application was settled with the other type changes.
-        if changes.iter().all(|c| c.layer() == Layer::Type) {
-            continue;
-        }
-        // Remaining membership is read on layers 1-5 (CR 613.6).
-        if changes.iter().any(|c| c.layer() < Layer::Ability) {
-            return Err("emblem static outside its admitted form".into());
-        }
-        if !target.present_on_battlefield() || !changes.iter().any(|c| c.layer() == layer) {
-            continue;
-        }
-        let first = changes.iter().map(Change::layer).min();
-        let at = ReadAt::Below(first.expect("checked static changes"));
-        let holder = Holder::resolved(emblem.owner);
-        if txn.described_at(filter, holder, target, at, sources)? {
-            matching.extend(
-                (0u32..)
-                    .zip(changes)
-                    .filter(|(_, c)| c.layer() == layer)
-                    .map(|(index, change)| {
-                        (emblem.timestamp, (key, index), change, affects.member())
-                    }),
-            );
-        }
-    }
-    Ok(())
 }

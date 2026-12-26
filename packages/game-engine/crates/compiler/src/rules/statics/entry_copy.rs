@@ -127,16 +127,15 @@ fn copied_ability(
     match gain {
         ast::GainedAbility::ThisAbility(_) => out.push(CopyChange::ThisAbility {}),
         ast::GainedAbility::Quoted(quote) => {
-            let ability = match crate::compose::resolving_quoted(&quote.ability)? {
-                QuotedAbility::Activated(a) => GrantedAbility::Activated(a),
-                QuotedAbility::Triggered(a) => GrantedAbility::Triggered(a),
-                QuotedAbility::Mana(_) => return Err(refuse("ability:mana")),
-                QuotedAbility::Static(_) => return Err(refuse("ability:static")),
-            };
-            out.push(written(
-                ability,
-                crate::compose::quote_text(&quote.ability),
-            )?);
+            for ability in crate::compose::resolving_quoted(&quote.ability)? {
+                match ability {
+                    GrantedAbility::Mana(_) => return Err(refuse("ability:mana")),
+                    GrantedAbility::Static(_) => return Err(refuse("ability:static")),
+                    _ => {}
+                }
+                let text = crate::compose::quote_text(&quote.ability);
+                out.push(written(ability, text)?);
+            }
         }
         gain => {
             let (keywords, abilities) = crate::rules::gained_keyword(gain, 0)

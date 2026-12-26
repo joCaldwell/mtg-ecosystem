@@ -7,6 +7,7 @@
 //! - `spell`: constructing, quoting, and locking spell casting costs from routes, options, and targets.
 //! - `validate`: hybrid symbol resolution and snapshot validation of locked spell and activation costs.
 use super::*;
+use ability_layers::Maker;
 use mtg_contracts::kir::{Amount, CostChange, ManaChange};
 
 mod spell;
@@ -35,16 +36,21 @@ pub struct CostLock {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct LockedChange {
-    pub source: ObjectId,
+    /// None for an emblem's change (CR 114.4).
+    pub source: Option<ObjectId>,
     pub handles: Seats<Option<publish::StoredObjectHandle>>,
     pub change: ManaChange,
 }
 
 impl LockedChange {
-    pub(super) fn capture(txn: &RulesTxn, source: ObjectId, change: ManaChange) -> Self {
+    pub(super) fn capture(txn: &RulesTxn, maker: Maker<'_>, change: ManaChange) -> Self {
+        let source = maker.id();
         Self {
             source,
-            handles: publish::visibility::disclosed_object_handles(txn, source),
+            handles: source.map_or_else(
+                || txn.seating().seats(|_| None),
+                |source| publish::visibility::disclosed_object_handles(txn, source),
+            ),
             change,
         }
     }
@@ -55,7 +61,7 @@ impl LockedChange {
     /// `open`.
     pub(super) fn made(
         txn: &RulesTxn,
-        maker: &Object,
+        maker: Maker<'_>,
         change: &CostChange,
         targets: u32,
         chosen: &[ObjectId],
@@ -74,9 +80,11 @@ impl LockedChange {
             return Ok(None);
         }
         if change.own_mana_cost {
-            let values = &txn.copiable_definition(maker.id)?.characteristics;
             // CR 202.1b, 118.6: an object can have no mana cost.
-            if values.front_face_mana_value.is_none() {
+            if let Some(object) = maker.id()
+                && let values = &txn.copiable_definition(object)?.characteristics
+                && values.front_face_mana_value.is_none()
+            {
                 *by.mana_mut() = values.mana_cost.clone();
             }
         }
@@ -92,22 +100,18 @@ impl LockedChange {
             let mana = by.mana_mut();
             *mana = mana.times(&times)?;
         }
-        Ok(Some(Self::capture(txn, maker.id, by)))
+        Ok(Some(Self::capture(txn, maker, by)))
     }
 
     /// CR 611.2f: a change a resolved rule makes, named by its source as the
     /// rule was installed.
-    pub(super) fn installed(
-        seating: Seating,
-        origin: &EffectOrigin,
-        change: ManaChange,
-    ) -> Option<Self> {
-        Some(Self {
-            source: origin.source?,
+    pub(super) fn installed(seating: Seating, origin: &EffectOrigin, change: ManaChange) -> Self {
+        Self {
+            source: origin.source,
             handles: seating
                 .seats(|seat| (origin.source_handles.get(usize::from(seat.0))).cloned()),
             change,
-        })
+        }
     }
 }
 
@@ -605,11 +609,16 @@ fn activation_cost_lock(
     let object = txn.current(source)?;
     let mut locked = Vec::new();
     for change in changes {
-        if !txn.condition_holds(object, change.when.as_ref(), effects::ReadAt::Now)? {
+        if !txn.condition_holds(object.into(), change.when.as_ref(), effects::ReadAt::Now)? {
             continue;
         }
         locked.extend(LockedChange::made(
-            txn, object, change, 0, targets, &mut open,
+            txn,
+            object.into(),
+            change,
+            0,
+            targets,
+            &mut open,
         )?);
     }
     locked.extend(statics);

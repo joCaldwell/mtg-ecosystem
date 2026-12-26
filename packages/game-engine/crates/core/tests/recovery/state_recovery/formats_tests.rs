@@ -425,9 +425,9 @@ fn qty_repl_cat() -> Catalog {
 
 fn suspended_declaration(block: bool) -> Game {
     let raw = if block {
-        r#"{"effect":{"rule":{"rule":{"affects":{"filter":[{"atom":"type","kind":"creature"}],"scope":"matching"},"rule":"combat","rules":[{"combat":"declare","act":"block","other":{"kind":"any"},"says":{"says":"price","mana":{"colored":[],"generic":"0"},"hybrid_mana":[{"colors":["W","pay_two_life"]}]}}]}}},"functioning_zone":"battlefield"}"#
+        r#"{"effect":{"rule":{"rule":{"affects":{"subject":"live","scope":{"filter":[{"atom":"type","kind":"creature"}],"scope":"matching"}},"rule":"combat","rules":[{"combat":"declare","act":"block","other":{"kind":"any"},"says":{"says":"price","mana":{"colored":[],"generic":"0"},"hybrid_mana":[{"colors":["W","pay_two_life"]}]}}]}}},"functioning_zone":"battlefield"}"#
     } else {
-        r#"{"effect":{"rule":{"rule":{"affects":{"filter":[{"atom":"type","kind":"creature"},{"atom":"tapped"}],"scope":"matching"},"rule":"combat","rules":[{"combat":"declare","act":"attack","other":{"kind":"defender","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}},"says":{"says":"price","mana":{"colored":[],"generic":"1"}}}]}}},"functioning_zone":"battlefield"}"#
+        r#"{"effect":{"rule":{"rule":{"affects":{"subject":"live","scope":{"filter":[{"atom":"type","kind":"creature"},{"atom":"tapped"}],"scope":"matching"}},"rule":"combat","rules":[{"combat":"declare","act":"attack","other":{"kind":"defender","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}},"says":{"says":"price","mana":{"colored":[],"generic":"1"}}}]}}},"functioning_zone":"battlefield"}"#
     };
     let cat = add_sa(W, "Darksteel Relic", raw);
     let bf = "0:Grizzly Bears;0:Plains;1:Darksteel Relic;1:Grizzly Bears";
@@ -875,6 +875,7 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
         grantor,
         static_ability: sa,
         change: 0,
+        inner: None,
     };
     let ability = ManaAbilityIdentity::Granted { grant };
     pick_cand(&mut g, &Candidate::ManaAbility { ability });
@@ -1537,7 +1538,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         add_sa(
             W,
             "Darksteel Relic",
-            r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"combat","affects":{"scope":"matching","filter":[{"atom":"type","kind":"creature"}]},"rules":[{"combat":"declare","act":"attack","other":{"kind":"any"},"says":{"says":"together","most":1}}]}}}}"#,
+            r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"combat","affects":{"subject":"live","scope":{"scope":"matching","filter":[{"atom":"type","kind":"creature"}]}},"rules":[{"combat":"declare","act":"attack","other":{"kind":"any"},"says":{"says":"together","most":1}}]}}}}"#,
         ),
         TurnStep::BeginningCombat,
         "0:Grizzly Bears;0:Darksteel Relic",
@@ -1623,7 +1624,8 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         let player = body["instructions"][0]["node"]["do"]["player"].clone();
         let trigger = json!({"functioning_zone":"command", "program":body,
             "condition":{"event":{"pattern":{"event":"draws","player":{"player":"each_player"}}}}});
-        let rule = mtg_contracts::kir::StaticRule::PlayerKeywords {
+        let rule = mtg_contracts::kir::Rule::PlayerKeywords {
+            protection: None,
             player: mtg_contracts::kir::PlayerExpr::static_controller(),
             keywords: vec![mtg_contracts::KeywordAbility::Hexproof],
         };
@@ -1806,7 +1808,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "prevented": true, "undestroyed": {"effect": {"source": obj}}}],
         [{"proposal": "draw_attempt", "player": 0, "inherited":[key]}, {}],
         [{"proposal": "counter_stack_object", "target": 0, "countering": 1}, {}],
-        [{"proposal": "destroy_permanent", "object": obj}, {"movement": {"previous": obj, "successor": next, "from": {"zone": "battlefield"}, "destination": {"zone": "exile"}, "redirect": {"proposed_destination": {"zone": "graveyard", "owner": 0}, "destination": {"zone": "exile"}, "applied": [{"by": "effect", "effect": {"effect": "static_ability", "source": obj, "ability": 0}}], "printed": {"key": {"card": obj.card}, "ability": 0}}}}]
+        [{"proposal": "destroy_permanent", "object": obj}, {"movement": {"previous": obj, "successor": next, "from": {"zone": "battlefield"}, "destination": {"zone": "exile"}, "redirect": {"proposed_destination": {"zone": "graveyard", "owner": 0}, "destination": {"zone": "exile"}, "applied": [{"by": "effect", "effect": {"effect": "static_ability", "ability": StaticKey::printed(obj, 0)}}], "printed": {"key": {"card": obj.card}, "at": {"from": "printed", "index": 0}}}}}]
     ]);
     sa["trace"]["records"] = json!([batch_val(mid, sa_pairs)]);
     let outs: Vec<InstructionOutcome> =
@@ -1820,7 +1822,9 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let pend_dmg: PendingInput = j(pd_s);
     let orig_rec = json!({"recipient": "player", "player": 1});
     let eff1 = json!({"effect": "resolved", "id": 1});
-    let st = json!({"effect": "static_ability", "source": obj, "ability": 0});
+    let st = json!(EffectKey::StaticAbility {
+        ability: StaticKey::printed(obj, 0)
+    });
     let app0 = json!({"damage": 0, "effect": eff1, "before": "4", "after": "3", "prevented": "1"});
     let perm_rec = json!({"recipient": "permanent", "object": obj});
     let app1 = json!({"damage": 0, "effect": st, "before": "3", "after": "3", "prevented": "0", "recipient_after": perm_rec});
@@ -1899,8 +1903,8 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let hist_s = r#"[{"id":{"actual":{"occurrence":{"batch":0,"path":[]},"member":0}},"turn":1,"combat":null,"player":0,"fact":{"fact":"life","gain":true,"amount":"2"}},{"id":{"actual":{"occurrence":{"batch":1,"path":[]},"member":0}},"turn":1,"combat":null,"player":0,"fact":{"fact":"created_token"}}]"#;
     ex["trace"]["records"] = json!([j::<TraceRecord>(rec_s)]);
     ex["state"]["history"]["records"] = j(hist_s);
-    let grant = json!({"static": {"source": obj, "key": {"card": obj.card}}});
-    let used = json!({"source": obj, "key": {"card": obj.card}, "ability": 0});
+    let grant = json!({"static": {"source": {"object": obj}, "of": {"key": {"card": obj.card}, "at": {"from": "printed", "index": 0}}}});
+    let used = json!({"source": {"object": obj}, "of": {"key": {"card": obj.card}, "at": {"from": "printed", "index": 0}}});
     ex["state"]["cast_uses"] = json!([[{"of": used, "count": 1}], [], [], []]);
     ex["state"]["stack"][0]["cast"]["permission"] = grant;
     ex["state"]["visibility"][0]["last_view"]["stack"][0]["permission_oracle_id"] =
@@ -1966,8 +1970,8 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         out.push(jstr(&s));
     }
     let mut lr = base;
-    let link = json!({"source": obj, "exiled": mid.obj(1), "movement": {"batch": 1, "path": []}});
-    lr["state"]["linked_exile"] = json!([link]);
+    let link = json!({"source": obj, "link": 0, "kept": {"Exiled": mid.obj(1)}, "movement": {"batch": 1, "path": []}});
+    lr["state"]["linked_exile"] = json!([link, {"source":obj,"link":1,"kept":{"Player":1}}]);
     out.push(jstr(&lr));
     lr["state"].as_object_mut().unwrap().remove("linked_exile");
     lr["state"]["linked_returns"] = json!([[link]]);
@@ -2023,7 +2027,7 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
     let units = (6 + g.state.rules.objects.len() + g.state.rules.stack.len()) as u64;
     samples.push(obs_work(&g, PlayerId(0), units));
 
-    let blk_sa = r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"combat","affects":{"scope":"source"},"rules":[{"combat":"declare","act":"be_blocked","other":{"kind":"any"},"says":{"says":"count","most":1}}]}}}}"#;
+    let blk_sa = r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"combat","affects":{"subject":"live","scope":{"scope":"source"}},"rules":[{"combat":"declare","act":"be_blocked","other":{"kind":"any"},"says":{"says":"count","most":1}}]}}}}"#;
     let bf = "0:Grizzly Bears;1:Grizzly Bears;1:Grizzly Bears";
     let cat = add_sa(W, "Grizzly Bears", blk_sa);
     let mut bg = Game::new(step_p(cat, TurnStep::BeginningCombat, bf, None));

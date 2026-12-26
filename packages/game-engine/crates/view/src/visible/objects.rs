@@ -517,6 +517,8 @@ pub enum LimitedAbilityId {
     Activated { index: u32 },
     /// The index of `ActivatedAbilityIdentity::Gained`.
     Gained { index: u32 },
+    /// CR 602.5c: the index in this viewer's list of granted abilities.
+    Granted { index: u32 },
     /// The index of `ManaAbilityIdentity::Printed`.
     Mana { index: u32 },
     /// CR 607.2d: a mode, from zero as printed, of the modal ability that

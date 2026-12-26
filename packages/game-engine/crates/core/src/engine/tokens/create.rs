@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use mtg_contracts::{
     CardFace, Definition, PredefinedToken, TokenRecipe,
-    kir::{CounterKind, EventChange, Replacement, StaticEffect, StaticRule},
+    kir::{CounterKind, EventChange, Replacement, Rule, StaticEffect},
 };
 
 use super::{
@@ -603,7 +603,7 @@ pub(super) fn replacement_made(
         .any(|ability| match &ability.effect {
             StaticEffect::Rule {
                 rule:
-                    StaticRule::Replacement {
+                    Rule::Replacement {
                         replacement:
                             Replacement {
                                 change: EventChange::Tokens { change },

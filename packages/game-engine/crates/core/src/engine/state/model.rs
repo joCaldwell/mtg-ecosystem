@@ -226,9 +226,10 @@ pub struct Object {
     pub marked_damage: Quantity,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deathtouch_damage: bool,
-    /// CR 702.109a, 608.3: haste granted to this incarnation by the resolving spell.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(in crate::engine) entry_haste: bool,
+    /// CR 608.3, 614.1c, 702.109a: the keywords this incarnation entered
+    /// with, or its resolving spell gave it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(in crate::engine) entered_with: BTreeSet<KeywordAbility>,
     pub attack_ready: bool,
     pub id: ObjectId,
     pub controller: PlayerId,
@@ -496,6 +497,9 @@ pub(in crate::engine) struct PaidPermanent {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::engine) struct StackPaymentReceipt {
+    /// CR 607.2q: the exile incarnations paid by this spell and their actual moves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exiles: Vec<(ObjectId, crate::engine::OccurrenceId)>,
     /// CR 702.126a: the artifacts tapped to improvise.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub improvised: Vec<PaidPermanent>,
@@ -510,7 +514,10 @@ pub(in crate::engine) struct StackPaymentReceipt {
 
 impl StackPaymentReceipt {
     pub(in crate::engine) fn is_empty(&self) -> bool {
-        self.improvised.is_empty() && self.waterbent.is_empty() && self.counters.is_empty()
+        self.exiles.is_empty()
+            && self.improvised.is_empty()
+            && self.waterbent.is_empty()
+            && self.counters.is_empty()
     }
 }
 

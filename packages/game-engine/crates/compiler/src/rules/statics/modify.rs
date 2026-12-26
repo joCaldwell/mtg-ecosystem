@@ -98,11 +98,7 @@ fn own_color_protection(
                         },
                         condition: condition.clone(),
                     },
-                    changes: vec![Change::ColorProtection {
-                        colors: kir::ColorsValue::Listed {
-                            colors: vec![color],
-                        },
-                    }],
+                    changes: vec![kir::ProtectionFrom::colors([color]).grant()],
                 }),
             ))
         })
@@ -267,8 +263,7 @@ fn abilities_modifier(
     plain!(m);
     // CR 113.10, 613.1f: one layer-6 effect may add keywords and
     // quoted abilities; each kind is its own change.
-    let mut qualities = vec![];
-    let (mut keywords, mut quoted, mut protection) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut keywords, mut quoted) = (Vec::new(), Vec::new());
     for grant in &m.abilities {
         if let Some(recipe) = (site.keyword)(grant, affects)? {
             let (names, abilities) = recipe.given()?;
@@ -278,36 +273,31 @@ fn abilities_modifier(
         }
         match grant {
             ast::GainedAbility::Quoted(ability) => {
-                quoted.push(match (site.quoted)(&ability.ability)? {
-                    QuotedAbility::Mana(ability) => GrantedAbility::Mana(ability),
-                    QuotedAbility::Activated(ability) => GrantedAbility::Activated(ability),
-                    QuotedAbility::Triggered(ability) => GrantedAbility::Triggered(ability),
-                    QuotedAbility::Static(statics) => {
-                        held_keywords(statics).ok_or_else(|| gap("modifier:grant:quoted:static"))?
-                    }
-                });
+                quoted.extend((site.quoted)(&ability.ability)?);
             }
-            // CR 113.10, 607.2a: every activated ability of the linked cards.
+            // CR 113.10, 607.2a, 613.1f: the set is read in layer 6.
             ast::GainedAbility::AbilitiesOf(grant)
-                if let Some(of) = crate::compose::linked_exile::borrowed(grant, what)? =>
+                if grant.kinds == [ast::GainedAbilityAbilitiesOfKindsItem::Activated]
+                    && grant.except.is_none() =>
             {
+                let of = match crate::compose::links::borrowed(grant, what)? {
+                    Some(linked) => linked,
+                    None if matches!(
+                        grant.of.as_ref(),
+                        ast::ObjectRef::All(_) | ast::ObjectRef::Each(_)
+                    ) =>
+                    {
+                        let filter = crate::operands::described(&grant.of)
+                            .ok_or_else(|| gap("modifier:abilities-of:set"))?;
+                        crate::operands::set(filter, &mut crate::operands::Printed::rule())?
+                    }
+                    _ => return Err(gap("modifier:abilities-of")),
+                };
                 changes.push(Change::AbilitiesOf { of });
             }
             other => {
                 if let Some(grants) = granted_protection(other, what)? {
-                    for grant in grants {
-                        match grant {
-                            Change::ColorProtection {
-                                colors: kir::ColorsValue::Listed { colors },
-                            } => protection.extend(colors),
-                            grant @ (Change::ColorProtection { .. }
-                            | Change::PlayerProtection { .. }) => changes.push(grant),
-                            Change::QualityProtection { qualities: granted } => {
-                                qualities.extend(granted)
-                            }
-                            _ => return Err(gap("modifier:grant")),
-                        }
-                    }
+                    changes.extend(grants);
                 } else {
                     *own_colors = true;
                 }
@@ -316,14 +306,6 @@ fn abilities_modifier(
     }
     if !keywords.is_empty() {
         changes.push(Change::AddKeywords { keywords });
-    }
-    if !protection.is_empty() {
-        changes.push(Change::ColorProtection {
-            colors: kir::ColorsValue::Listed { colors: protection },
-        });
-    }
-    if !qualities.is_empty() {
-        changes.push(Change::QualityProtection { qualities });
     }
     changes.extend(
         quoted
@@ -350,7 +332,7 @@ pub(super) fn modify(
         }
         Some(_) => return Err(gap("modifier:bindings")),
     };
-    if let Some(rule) = granted_graveyard_flashback(x)? {
+    if let Some(rule) = granted_graveyard_cost(x)? {
         return Ok(vec![rule]);
     }
     if let Some((filter, cast)) = cast_spells(&x.what) {
@@ -512,21 +494,21 @@ fn reaching(
             }
             M::Cant(m) => {
                 plain!(m);
-                rules.push(rule(
-                    FunctioningZone::Battlefield,
-                    StaticRule::Combat {
-                        affects: affects.clone(),
+                let said = match done_to(&m.action)? {
+                    Some(deed) => cant(affects.clone(), deed),
+                    None => Rule::Combat {
+                        affects: affects.clone().into(),
                         rules: prohibition(&m.action)?,
                     },
-                    condition.clone(),
-                ));
+                };
+                rules.push(rule(FunctioningZone::Battlefield, said, condition.clone()));
                 continue;
             }
             M::Goaded(m) => {
                 plain!(m);
                 rules.push(rule(
                     FunctioningZone::Battlefield,
-                    StaticRule::Mark {
+                    Rule::Mark {
                         affects: affects.clone(),
                         name: kir::MarkName::Goaded,
                     },

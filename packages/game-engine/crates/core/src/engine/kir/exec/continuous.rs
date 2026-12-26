@@ -120,22 +120,21 @@ fn fixed_resolved_change(
         Change::AddKeywords { keywords } => ResolvedChange::AddKeywords {
             keywords: keywords.clone(),
         },
-        // CR 702.16a: listed colours are fixed; a chosen one is read only
-        // by `nested_continuous_kind` (CR 608.2d).
-        Change::PlayerProtection { .. } | Change::KeywordsAmong { .. } => return Ok(None),
-        Change::QualityProtection { qualities } if qualities.iter().any(Pred::reads_answer) => {
-            return Ok(None);
-        }
-        Change::QualityProtection { qualities } => ResolvedChange::QualityProtection {
-            qualities: qualities.clone(),
-        },
-        Change::ColorProtection { colors } => match colors.listed() {
-            Some(_) => ResolvedChange::AddKeywords {
-                keywords: (change.possible_keywords().into_iter())
-                    .map(Keyword::from)
-                    .collect(),
+        Change::KeywordsAmong { .. } => return Ok(None),
+        Change::Protection { from, .. } => match from {
+            mtg_contracts::kir::ProtectionFrom::Qualities(qualities)
+                if !qualities.iter().any(Pred::reads_answer) =>
+            {
+                ResolvedChange::Protection {
+                    qualities: qualities.clone(),
+                }
+            }
+            mtg_contracts::kir::ProtectionFrom::Everything => ResolvedChange::AddKeywords {
+                keywords: vec![Keyword::from(
+                    mtg_contracts::KeywordAbility::ProtectionFromEverything,
+                )],
             },
-            None => return Ok(None),
+            _ => return Ok(None),
         },
         Change::RemoveKeywords { keywords } => ResolvedChange::RemoveKeywords {
             keywords: keywords.clone(),

@@ -242,7 +242,7 @@ pub(in super::super) fn public_cards(
 ) -> Result<Option<(SetExpr, ast::ObjectFilter, Option<PlayerExpr>)>, Failure> {
     use ast::ZoneRefOwner as Owner;
     // CR 607.2a: "a [filter] card exiled with this".
-    if let Some(cards) = crate::compose::linked_exile::matching(filter) {
+    if let Some(cards) = crate::compose::links::matching(filter) {
         let yours = cards.own == Some(ast::ObjectFilterOwn::You);
         let mut plain = cards.clone();
         plain.types = None;

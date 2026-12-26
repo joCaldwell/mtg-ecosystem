@@ -457,7 +457,6 @@ impl Verb {
                 player,
                 amount,
                 until,
-                linked: _,
             } => Row::by(
                 Players(player),
                 &EXILE_LIBRARY_TOP,
@@ -579,12 +578,6 @@ impl Verb {
                 },
             )
             .done(),
-            Self::AdditionalLandPlays { player, amount } => Row::by(
-                Players(player),
-                &LAND_PLAYS,
-                Evaluated::PlayerAmount { player, amount },
-            )
-            .lasting(),
             Self::Continuous(Lasting {
                 hold: Fixed { what, .. },
                 ..
@@ -592,13 +585,15 @@ impl Verb {
                 .named(EvaluatedVerb::Continuous)
                 .puts(what, Home::Stay)
                 .lasting(),
-            Self::SetCombatRules {
-                affects: CombatScope::Target { target },
+            Self::InstallRule {
+                rule:
+                    Rule::Combat {
+                        affects: Subject::Held { what },
+                        ..
+                    },
                 ..
-            } => Row::own(You).takes(target).lasting(),
-            Self::SetCombatRules { .. }
-            | Self::InstallReplacement { .. }
-            | Self::InstallRule { .. } => Row::own(You).lasting(),
+            } => Row::own(You).takes(what).lasting(),
+            Self::InstallReplacement { .. } | Self::InstallRule { .. } => Row::own(You).lasting(),
             Self::Attach { what, .. } => Row::own(You)
                 .named(EvaluatedVerb::Attach)
                 .takes(what)
@@ -941,9 +936,7 @@ fn holds_one(set: &SetExpr, singles: Singles<'_>) -> bool {
 /// CR 400.7j, 614.6: the public zone a plain move puts its objects in.
 pub fn move_result_zone(to: &Destination) -> Option<ZoneExpr> {
     match to {
-        Destination::Exile { .. }
-        | Destination::ExileUntilSourceLeaves
-        | Destination::ExileLinkedToSource { .. } => Some(ZoneExpr::Exile),
+        Destination::Exile { .. } | Destination::ExileUntilSourceLeaves => Some(ZoneExpr::Exile),
         Destination::Battlefield { .. } => Some(ZoneExpr::Battlefield),
         _ => None,
     }

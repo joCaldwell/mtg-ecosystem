@@ -2,7 +2,7 @@
 //! or phase ends and when an effect makes them lose it all.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::{ManaTest, kir::StaticRule};
+use mtg_contracts::{ManaTest, kir::Rule};
 
 /// What one player's unspent mana does now, whichever kinds they have.
 pub(super) struct Unspent {
@@ -40,24 +40,19 @@ impl Unspent {
             return Ok(Self { ending, rules });
         }
         let mut rules: Vec<_> = txn
-            .live_static_rules(txn.battlefield_statics(None)?, |rule| {
-                matches!(rule, StaticRule::UnspentMana { .. })
-            })?
+            .static_rules(None, |rule| matches!(rule, Rule::UnspentMana { .. }))?
             .into_iter()
-            .filter_map(|(source, rule)| {
-                let StaticRule::UnspentMana {
+            .filter_map(|held| {
+                let Rule::UnspentMana {
                     player: who,
                     mana,
                     becomes,
-                } = rule
+                } = held.rule
                 else {
                     return None;
                 };
-                txn.static_player(who, txn.seats(source), player)
-                    .then_some((
-                        (source.keyword_timestamp, source.keyword_rank),
-                        (*mana, *becomes),
-                    ))
+                txn.static_player(who, txn.seats(held.maker), player)
+                    .then_some(((held.time, held.maker.rank()), (*mana, *becomes)))
             })
             .collect();
         rules.sort_by_key(|(timestamp, _)| *timestamp);

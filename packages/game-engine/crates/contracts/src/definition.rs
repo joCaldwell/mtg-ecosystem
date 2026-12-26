@@ -52,14 +52,11 @@ pub struct Definition {
     /// CR 702.37a-b, 702.168a: the morph, megamorph or disguise ability of this card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face_down: Option<FaceDownCast>,
-    /// CR 702.88a: rebound's stack-functioning static ability. When this
-    /// spell, cast from its controller's hand, would go to the graveyard as
-    /// it resolves, it is exiled instead and creates this delayed trigger,
-    /// which takes the exiled card ([`kir::Node::rebound`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rebound: Option<kir::Node>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub delve: bool,
+    /// CR 607.2q: the permanent keeps the cards actually exiled to cast it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payment_link: Option<u32>,
     /// What mana may pay this spell, or its {X}.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend_only: Option<SpendOnly>,
@@ -265,7 +262,7 @@ impl Definition {
     fn permits(&self) -> impl Iterator<Item = &kir::Permit> {
         (self.static_abilities.iter()).filter_map(|ability| match &ability.effect {
             kir::StaticEffect::Rule {
-                rule: kir::StaticRule::Permit(permit),
+                rule: kir::Rule::Permit(permit),
                 ..
             } => Some(permit),
             _ => None,
@@ -422,6 +419,26 @@ impl Definition {
         self.walk_programs().0
     }
 
+    /// CR 702.88a: the same delayed ability whether printed on a spell
+    /// or given to it by continuous text.
+    pub fn rebound(&self) -> Option<&'static kir::Node> {
+        let has = |keywords: &[crate::Keyword]| {
+            keywords
+                .iter()
+                .any(|k| k.name == crate::KeywordAbility::Rebound)
+        };
+        let given = self.static_abilities.iter().any(|a| {
+            let kir::StaticEffect::Continuous(lasting) = &a.effect else {
+                return false;
+            };
+            lasting
+                .changes
+                .iter()
+                .any(|c| matches!(c,kir::Change::AddKeywords{keywords} if has(keywords)))
+        });
+        (has(&self.keywords) || given).then(kir::Node::rebound)
+    }
+
     /// Visits every node this face's text performs: its programs, those of
     /// the triggers they create, its opening-hand reveal, rebound and the
     /// replacement bodies.
@@ -432,7 +449,7 @@ impl Definition {
         }
         let steps = (programs.into_iter()).flat_map(|program| &program.instructions);
         let nodes = steps.map(|Instruction::Kernel { node, .. }| node);
-        for node in nodes.chain(&self.rebound).chain(self.replacement_bodies()) {
+        for node in nodes.chain(self.rebound()).chain(self.replacement_bodies()) {
             node.each_node(visit);
         }
     }
@@ -451,9 +468,9 @@ impl Definition {
                     }));
                 }
             });
-            for ability in face.static_abilities.iter().chain(face.emblem_statics()) {
+            for ability in face.every_static() {
                 if let crate::StaticEffect::Rule {
-                    rule: kir::StaticRule::Replacement { replacement },
+                    rule: kir::Rule::Replacement { replacement },
                     ..
                 } = &ability.effect
                     && let kir::EventChange::Tokens { change } = &replacement.change
@@ -469,12 +486,10 @@ impl Definition {
     /// effects, of its statics and then of its resolving instructions.
     pub fn replacement_bodies(&self) -> Vec<&kir::Node> {
         let mut bodies: Vec<_> = self
-            .static_abilities
-            .iter()
-            .chain(self.emblem_statics())
+            .every_static()
             .filter_map(|ability| match &ability.effect {
                 crate::StaticEffect::Rule {
-                    rule: kir::StaticRule::Replacement { replacement },
+                    rule: kir::Rule::Replacement { replacement },
                     ..
                 } => replacement.then.as_deref(),
                 _ => None,
@@ -552,21 +567,27 @@ impl Definition {
             })
     }
 
+    /// Every static ability this face says: its own, those of its emblems
+    /// and those it gives in quotes (CR 113.10a, 114.4).
+    pub fn every_static(&self) -> impl Iterator<Item = &StaticAbility> {
+        let given = self.granted().filter_map(|ability| match ability {
+            kir::GrantedAbility::Static(a) => Some(a),
+            _ => None,
+        });
+        (self.static_abilities.iter())
+            .chain(self.emblem_statics())
+            .chain(given)
+    }
+
     /// CR 113.10a: the quoted abilities this face's statics grant, in
     /// static and change order.
     fn static_granted(&self) -> impl Iterator<Item = &kir::GrantedAbility> {
         self.static_abilities.iter().flat_map(|s| {
-            let (changes, exceptions): (&[_], &[_]) = match &s.effect {
-                kir::StaticEffect::Continuous(kir::Lasting { changes, .. }) => (changes, &[]),
-                kir::StaticEffect::EnterAsCopy { exceptions, .. } => (&[], exceptions),
-                _ => (&[], &[]),
+            let exceptions: &[_] = match &s.effect {
+                kir::StaticEffect::EnterAsCopy { exceptions, .. } => exceptions,
+                _ => &[],
             };
-            changes
-                .iter()
-                .filter_map(|change| match change {
-                    kir::Change::GrantAbility { ability } => Some(ability),
-                    _ => None,
-                })
+            (s.quotes().into_iter())
                 .chain((exceptions.iter()).filter_map(|c| c.ability().map(|(a, _)| a)))
         })
     }
@@ -600,7 +621,7 @@ impl Definition {
     /// CR 113.10, 611.2a: the triggered abilities this face grants: in
     /// quotes or as a spell's cast keyword from its statics, in static and
     /// change order, then the spells' cast triggers its resolving
-    /// instructions install (`InstallableRule::SpellRule`).
+    /// instructions install (`Rule::SpellAbility`).
     pub fn granted_triggered(&self) -> impl Iterator<Item = &TriggeredAbility> {
         let mut granted: Vec<&TriggeredAbility> = self
             .static_granted()
@@ -626,7 +647,7 @@ impl Definition {
     }
 
     /// CR 702.85a: the cast keywords this face's statics give spells, in
-    /// static order (`StaticRule::SpellAbility`).
+    /// static order (`Rule::SpellAbility`).
     fn spell_granted(&self) -> impl Iterator<Item = &TriggeredAbility> {
         self.spell_gifts().filter_map(kir::SpellRuleGift::trigger)
     }
@@ -636,7 +657,7 @@ impl Definition {
             .iter()
             .filter_map(|s| match &s.effect {
                 kir::StaticEffect::Rule {
-                    rule: kir::StaticRule::SpellAbility(grant),
+                    rule: kir::Rule::SpellAbility(grant),
                     ..
                 } => Some(&grant.gives),
                 _ => None,

@@ -503,7 +503,6 @@ fn runestone() -> Vec<Node> {
             player: you(),
             amount: Amount::fixed(2),
             until: None,
-            linked: false,
         })
         .keep(0),
         Node::Do(Verb::Play {
@@ -591,11 +590,11 @@ static MAGE: LazyLock<Vec<Room>> = LazyLock::new(|| {
             "Target creature can't attack until your next turn.",
             &[4],
             creature(),
-            vec![Node::Do(Verb::SetCombatRules {
-                affects: CombatScope::Target {
-                    target: SetExpr::target(0),
+            vec![Node::Do(Verb::InstallRule {
+                rule: Rule::Combat {
+                    affects: Subject::held(Ref::target(0)),
+                    rules: vec![CombatRule::cant(CombatAct::Attack)],
                 },
-                rules: vec![CombatRule::cant(CombatAct::Attack)],
                 until: Until::ControllerNextTurn,
             })],
         ),

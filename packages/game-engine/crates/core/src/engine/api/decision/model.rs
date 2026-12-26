@@ -15,6 +15,7 @@ impl Space for Rules {
     type Trigger = TriggerId;
     type Damage = DamageId;
     type Effect = EffectKey;
+    type Granting = GrantEffect;
     type Entity = TargetEntity;
     type Commander = CardId;
     type PreviousCommanderChoice = (ObjectId, bool);

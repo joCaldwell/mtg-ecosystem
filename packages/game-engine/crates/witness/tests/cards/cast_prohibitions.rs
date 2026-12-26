@@ -1,7 +1,7 @@
 //! CR 101.2, 205.4e, 305.1, 500.1, 514.2, 601.3, 604.1, 611.2c, 708.4, 712.8c, 716.3b: cast prohibitions.
 use mtg_contracts::{
     CardKind, Color,
-    kir::{Atom, PlayerAction, Pred, Tiers},
+    kir::{Atom, Deed, Pred, Tiers},
 };
 use mtg_core::testkit::*;
 use mtg_witness::{exec, record, setup};
@@ -25,7 +25,7 @@ fn restricted_to(g: &Game, spells: Pred) -> Vec<bool> {
     (0..4)
         .map(|s| {
             g.player_restrictions(PlayerId(s))
-                == [PlayerAction::Cast {
+                == [Deed::Cast {
                     spells: spells.clone(),
                     from: None,
                     after: 0,

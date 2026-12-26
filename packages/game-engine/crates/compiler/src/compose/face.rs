@@ -28,7 +28,6 @@ struct BlockCtx<'a> {
     refs: &'a [crate::resolution::RefEntry],
     segments: &'a [(Vec<String>, usize, usize)],
     vars: &'a VarIds<'a>,
-    producer: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -249,6 +248,7 @@ pub(super) fn compose_face(
         }
     }
     cast_options::finish(&mut definition)?;
+    links::bind(&mut definition)?;
     if let (Some(CastOptionKey::Printed(key)), Some(paid)) = (paid_option, paid) {
         definition.cast_options[usize::from(key)].becomes = Some(CastForm::Program(Box::new(paid)));
     }
@@ -278,10 +278,6 @@ fn lower_block(
     anchor_choices: &mut BTreeMap<usize, usize>,
 ) -> Result<(), Failure> {
     let label = source_block(face.label_base + block)?;
-    // CR 607.2a: a block that reads the face's linked exile, and the
-    // one block whose exile it reads.
-    let _reading = linked_exile::reading(face.typed_blocks, block)?;
-    let producer = linked_exile::producer(face.typed_blocks, block);
     let line = &face.result.lines[block].text;
     face.resolution
         .spans(block, line, &face.typed_blocks[block])?;
@@ -324,7 +320,6 @@ fn lower_block(
         refs,
         segments: &segments,
         vars,
-        producer,
     };
     let finished_early = match &ability {
         ast::Ability::ClassLevelBar(bar) => {

@@ -143,13 +143,30 @@ fn zone(z: Zone) -> i32 {
 /// CR 113.10a: a granted ability's grantor (a static's), its kind (0 a
 /// static's grant, 1 a resolved effect's), and its static ability or grant
 /// step and change packed in fixed width. A borrowed one (kind 2) is its
-/// exiled card, linked to one grantor (CR 607.2a), and its position there.
+/// last member and its position there. Kinds 3 and 4 hold borrowed grants
+/// and use eight bits each for the outer and inner change.
 fn granted(grant: &GrantedAbilityId) -> (Option<&ObjectHandle>, i32, i32) {
     let (kind, slot, change) = match grant {
         GrantedAbilityId::Borrowed {
             member, position, ..
         } => {
             let (table, index) = match position {
+                BorrowedPosition::Given {
+                    place,
+                    change,
+                    inner,
+                } => {
+                    let (tag, slot) = match place {
+                        mtg_view::GivenPlace::Static(slot) => (3, *slot),
+                        mtg_view::GivenPlace::Effect(slot) => (4, *slot),
+                    };
+                    let nested = inner.map_or(0, |n| n.saturating_add(1).min(255));
+                    return (
+                        Some(member),
+                        tag,
+                        packed(slot, change.min(&255) << 8 | nested),
+                    );
+                }
                 BorrowedPosition::Activated { index } => (0, *index),
                 BorrowedPosition::Mana { index } => (1, *index),
                 BorrowedPosition::Intrinsic { color: c } => (2, color(*c) as u32),

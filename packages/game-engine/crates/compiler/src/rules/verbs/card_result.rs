@@ -129,7 +129,7 @@ impl Did {
                                 to: Destination::Exile {
                                     face_down: true,
                                     ..
-                                } | Destination::ExileLinkedToSource { .. },
+                                },
                                 ..
                             }
                         )

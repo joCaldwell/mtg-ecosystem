@@ -112,13 +112,16 @@ impl<O, E> ActivatedAbilityIdentity<O, E> {
 /// - `Static`: the granting object, the index of its printed static
 ///   ability and that static's change. Once the grantor leaves, its handle
 ///   no longer resolves.
-/// - `Effect`: a resolved continuous effect (CR 611.2c), the grant step
-///   of the face whose instruction created it, and that step's change.
+/// - `Effect`: a resolved continuous effect (CR 611.2c) or an emblem
+///   (CR 114.4), the grant step of the face whose instruction created it,
+///   and that step's change; an emblem's changes count through its statics.
 ///   Once the effect ends, its handle no longer resolves; an ability on the
 ///   stack still stands alone (CR 113.7a).
 /// - `Borrowed`: a static that gives the abilities of other cards
 ///   (CR 607.2a): its granting change, the incarnation of the card the
 ///   ability is printed on, and the ability's position on that card.
+///
+/// `inner` names a quote inside the static ability the rest names.
 #[mtg_de::via_value]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
@@ -131,17 +134,29 @@ pub enum GrantedAbilityId<O = ObjectHandle, E = EffectHandle> {
         grantor: O,
         static_ability: u32,
         change: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        inner: Option<InnerGrant<O>>,
     },
     Effect {
         effect: E,
         step: u32,
         change: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        inner: Option<InnerGrant<O>>,
     },
     Borrowed {
         grantor: O,
         static_ability: u32,
         change: u32,
+        /// CR 602.5c: the object that lent this instance, even when
+        /// another object or effect supplied the text.
+        via: O,
+        /// CR 113.2c: when borrowing a borrowed ability, which grant
+        /// on the lender supplied this instance in the current layer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<u32>,
         member: O,
+        effect: Option<E>,
         position: BorrowedPosition,
     },
 }
@@ -155,17 +170,103 @@ pub enum GrantedAbilityId<O = ObjectHandle, E = EffectHandle> {
 )]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BorrowedPosition {
-    Activated { index: u32 },
-    Mana { index: u32 },
-    Intrinsic { color: Color },
+    /// CR 113.10a: a grant is addressed on the last face that supplied
+    /// the words. A chain of borrowers never nests grant identities.
+    Given {
+        place: GivenPlace,
+        change: u32,
+        inner: Option<u32>,
+    },
+    Activated {
+        index: u32,
+    },
+    Mana {
+        index: u32,
+    },
+    Intrinsic {
+        color: Color,
+    },
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum GivenPlace {
+    Static(u32),
+    Effect(u32),
+}
+
+/// CR 113.10a: a quote inside a given static ability: the object that has
+/// that static ability, and the static's change.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+#[schemars(rename = "InnerGrant")]
+pub struct InnerGrant<O = ObjectHandle> {
+    pub holder: O,
+    pub change: u32,
 }
 
 impl<O, E> GrantedAbilityId<O, E> {
-    /// The granting object of a static's grant.
+    /// The object whose static ability grants it.
     pub fn grantor(&self) -> Option<&O> {
         match self {
+            Self::Static { inner, .. } | Self::Effect { inner, .. } if inner.is_some() => {
+                inner.as_ref().map(|inner| &inner.holder)
+            }
             Self::Static { grantor, .. } | Self::Borrowed { grantor, .. } => Some(grantor),
             Self::Effect { .. } => None,
+        }
+    }
+    pub fn as_ref(&self) -> GrantedAbilityId<&O, &E> {
+        fn within<O>(inner: &Option<InnerGrant<O>>) -> Option<InnerGrant<&O>> {
+            inner.as_ref().map(InnerGrant::as_ref)
+        }
+        match self {
+            Self::Static {
+                grantor,
+                static_ability,
+                change,
+                inner,
+            } => GrantedAbilityId::Static {
+                grantor,
+                static_ability: *static_ability,
+                change: *change,
+                inner: within(inner),
+            },
+            Self::Borrowed {
+                grantor,
+                static_ability,
+                change,
+                via,
+                parent,
+                member,
+                effect: from,
+                position,
+            } => GrantedAbilityId::Borrowed {
+                grantor,
+                static_ability: *static_ability,
+                change: *change,
+                via,
+                parent: *parent,
+                member,
+                effect: from.as_ref(),
+                position: *position,
+            },
+            Self::Effect {
+                effect,
+                step,
+                change,
+                inner,
+            } => GrantedAbilityId::Effect {
+                effect,
+                step: *step,
+                change: *change,
+                inner: within(inner),
+            },
         }
     }
     pub fn map_handles<T, F>(
@@ -173,78 +274,21 @@ impl<O, E> GrantedAbilityId<O, E> {
         mut convert: impl FnMut(O) -> T,
         effect: impl FnOnce(E) -> F,
     ) -> GrantedAbilityId<T, F> {
-        match self {
-            Self::Static {
-                grantor,
-                static_ability,
-                change,
-            } => GrantedAbilityId::Static {
-                grantor: convert(grantor),
-                static_ability,
-                change,
-            },
-            Self::Borrowed {
-                grantor,
-                static_ability,
-                change,
-                member,
-                position,
-            } => GrantedAbilityId::Borrowed {
-                grantor: convert(grantor),
-                static_ability,
-                change,
-                member: convert(member),
-                position,
-            },
-            Self::Effect {
-                effect: id,
-                step,
-                change,
-            } => GrantedAbilityId::Effect {
-                effect: effect(id),
-                step,
-                change,
-            },
+        let mapped = self.try_map_handles::<_, _, std::convert::Infallible>(
+            |object| Ok(convert(object)),
+            |id| Ok(effect(id)),
+        );
+        match mapped {
+            Ok(grant) => grant,
+            Err(never) => match never {},
         }
     }
     pub fn map_handles_ref<T, F>(
         &self,
-        mut convert: impl FnMut(&O) -> T,
+        convert: impl FnMut(&O) -> T,
         effect: impl FnOnce(&E) -> F,
     ) -> GrantedAbilityId<T, F> {
-        match self {
-            Self::Static {
-                grantor,
-                static_ability,
-                change,
-            } => GrantedAbilityId::Static {
-                grantor: convert(grantor),
-                static_ability: *static_ability,
-                change: *change,
-            },
-            Self::Borrowed {
-                grantor,
-                static_ability,
-                change,
-                member,
-                position,
-            } => GrantedAbilityId::Borrowed {
-                grantor: convert(grantor),
-                static_ability: *static_ability,
-                change: *change,
-                member: convert(member),
-                position: *position,
-            },
-            Self::Effect {
-                effect: id,
-                step,
-                change,
-            } => GrantedAbilityId::Effect {
-                effect: effect(id),
-                step: *step,
-                change: *change,
-            },
-        }
+        self.as_ref().map_handles(convert, effect)
     }
     pub fn try_map_handles<T, F, X>(
         self,
@@ -256,33 +300,61 @@ impl<O, E> GrantedAbilityId<O, E> {
                 grantor,
                 static_ability,
                 change,
+                inner,
             } => GrantedAbilityId::Static {
                 grantor: convert(grantor)?,
                 static_ability,
                 change,
+                inner: inner.map(|inner| inner.try_map(&mut convert)).transpose()?,
             },
             Self::Borrowed {
                 grantor,
                 static_ability,
                 change,
+                via,
+                parent,
                 member,
+                effect: from,
                 position,
             } => GrantedAbilityId::Borrowed {
                 grantor: convert(grantor)?,
                 static_ability,
                 change,
+                via: convert(via)?,
+                parent,
                 member: convert(member)?,
+                effect: from.map(effect).transpose()?,
                 position,
             },
             Self::Effect {
                 effect: id,
                 step,
                 change,
+                inner,
             } => GrantedAbilityId::Effect {
                 effect: effect(id)?,
                 step,
                 change,
+                inner: inner.map(|inner| inner.try_map(&mut convert)).transpose()?,
             },
+        })
+    }
+}
+
+impl<O> InnerGrant<O> {
+    fn as_ref(&self) -> InnerGrant<&O> {
+        InnerGrant {
+            holder: &self.holder,
+            change: self.change,
+        }
+    }
+    fn try_map<T, X>(
+        self,
+        convert: &mut impl FnMut(O) -> Result<T, X>,
+    ) -> Result<InnerGrant<T>, X> {
+        Ok(InnerGrant {
+            holder: convert(self.holder)?,
+            change: self.change,
         })
     }
 }

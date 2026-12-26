@@ -198,7 +198,9 @@ fn shared_requirements(
     });
     let limits = (0..).zip(&problem.limits).filter(|(_, limit)| {
         let named = |at: &Vec<u32>| at.iter().any(|c| row.allowed.contains(c));
-        limit.wants > 0 && limit.candidates.as_ref().is_none_or(named)
+        (limit.subjects.is_empty() || limit.subjects.contains(&row.subject))
+            && limit.wants > 0
+            && limit.candidates.as_ref().is_none_or(named)
     });
     ends.chain(limits.map(|(at, _)| Requirement::Limit(at)))
         .filter_map(|shared| shared_requirement(problem, shared, labels))
@@ -224,6 +226,15 @@ fn shared_requirement(
             )
         }
         Requirement::Limit(at) => {
+            let limit = problem.limits.get(at as usize)?;
+            if !limit.subjects.is_empty() {
+                let names: Option<Vec<_>> = limit.subjects.iter().map(name).collect();
+                let attacker = name(limit.candidates.as_ref()?.first()?)?;
+                return Some((
+                    attacker,
+                    format!(" must be blocked by {}", names?.join(" or ")),
+                ));
+            }
             let act = match problem.act {
                 Declaration::Attack => "At least one creature must attack",
                 Declaration::Block => "At least one creature must block",
@@ -258,7 +269,7 @@ fn attack_requirement(
     let on = txn.combat_rules_on(&live, object, None).ok()?;
     let said = on
         .into_iter()
-        .flat_map(|live| live.rules.iter().map(|rule| (live.source, rule)));
+        .flat_map(|live| live.rules.iter().map(|rule| (live.source(txn), rule)));
     for (source, rule) in said {
         let whom = match rule {
             CombatRule::Declare {
@@ -282,9 +293,8 @@ fn attack_requirement(
         // never the current object; a source with no identity shown to the
         // viewer gives no name.
         let named = match source {
-            RuleSource::Static(id) if id != object => txn
-                .handle_for(viewer, id)
-                .ok()
+            RuleSource::Static(maker) if !maker.is(object) => (maker.id())
+                .and_then(|id| txn.handle_for(viewer, id).ok())
                 .map(|h| object_candidate_text(txn, viewer, &h, false)),
             RuleSource::Effect(id, key) if txn.visible_ability_oracle_id(id).is_ok() => {
                 txn.face_definition(key).ok().map(|d| d.name.clone())

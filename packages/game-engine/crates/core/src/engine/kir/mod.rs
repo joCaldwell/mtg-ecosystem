@@ -209,12 +209,7 @@ fn execute_kernel(
     // and only when it reads nothing an earlier step did or the trigger took.
     let installs = matches!(
         node,
-        Node::Do(
-            Verb::Continuous(_)
-                | Verb::SetCombatRules { .. }
-                | Verb::InstallReplacement { .. }
-                | Verb::InstallRule { .. }
-        )
+        Node::Do(Verb::Continuous(_) | Verb::InstallReplacement { .. } | Verb::InstallRule { .. })
     );
     let earlier = frame.cursor > 0 || txn.entry(frame.stack_id)?.kind.is_followup();
     if !installs || earlier && mtg_contracts::kir::reads_past(&node) {
@@ -225,14 +220,6 @@ fn execute_kernel(
     }
     if let Node::Do(Verb::InstallRule { rule, until }) = &node {
         return txn.kernel_install_rule(frame, rule, until, source_block);
-    }
-    if let Node::Do(Verb::SetCombatRules {
-        affects,
-        rules,
-        until,
-    }) = &node
-    {
-        return txn.kernel_set_combat_rules(frame, affects, rules, until, source_block);
     }
     if let Node::Do(verb @ Verb::Continuous(_)) = &node {
         return txn.kernel_continuous(frame, verb, source_block);

@@ -1,5 +1,5 @@
 use super::*;
-use mtg_contracts::kir::PlayerAction;
+use mtg_contracts::kir::Deed;
 
 impl RulesTxn {
     #[inline]
@@ -708,7 +708,7 @@ fn apply_occurrence_leaf(
         ProposedEvent::Lose { player, reason } => {
             // CR 104.3: the wave left out every player who can't lose.
             if !_txn.is_live(*player)
-                || _txn.player_restricted(*player, PlayerAction::LoseGame)?
+                || _txn.player_restricted(*player, Deed::LoseGame)?
                 || match reason {
                     // The singleton instruction and target were checked at the
                     // batch boundary before any occurrence could change state.
@@ -811,6 +811,10 @@ fn apply_occurrence_leaf(
             }
             // CR 121.6a-b, 614.11: replace each attempt, even with an
             // empty library. The caller drains child draws before siblings.
+            // CR 121.3, 614.17c: a draw that can't happen isn't replaced.
+            if _txn.draws_left(*player)? == Some(Quantity::zero()) {
+                return Ok(EventFacts::default());
+            }
             let card = _txn.top_library_card(*player);
             let settled = replacement::replace_draw(_txn, *player, inherited);
             let settled = _txn.defer_replacement(settled)?;
@@ -1052,9 +1056,6 @@ fn apply_occurrence_leaf(
             for library in _txn.rules_mut().libraries.values_mut() {
                 library.retain(|c| *c != object.card);
             }
-            _txn.rules_mut()
-                .mana_ability_uses
-                .retain(|k| k.source != *object);
             _txn.rules_mut()
                 .activation_uses
                 .retain(|k| k.source != *object);

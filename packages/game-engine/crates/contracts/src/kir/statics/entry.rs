@@ -30,43 +30,9 @@ fn copy_choices(choices: &SetExpr) -> bool {
 
 /// What an entrant can have instead of counters: haste with no end is all
 /// that an object keeps of its entry.
-fn declined_entry(keywords: &[Keyword]) -> bool {
-    matches!(
-        keywords,
-        [] | [Keyword {
-            name: KeywordAbility::Haste,
-            ..
-        }]
-    )
-}
-
-/// CR 113.10a, 614.12: a static ability another object can give an entrant
-/// before it enters: counters of its own, read without its cast.
-pub(in crate::kir) fn granted_entry_supported(ability: &crate::StaticAbility) -> bool {
-    let StaticEffect::EntersWithCounters {
-        affects: Scope::Source,
-        kind,
-        amount,
-        condition,
-        otherwise,
-    } = &ability.effect
-    else {
-        return false;
-    };
-    let turn = |c: &Cond| {
-        c.entry_history_test()
-            .is_some_and(|(query, ..)| query.entry_damage())
-    };
-    let counted = match amount {
-        Amount::Fixed { value } => *value > Quantity::zero(),
-        Amount::History { query } => query.entry_damage() && condition.is_none(),
-        _ => false,
-    };
-    ability.functioning_zone == crate::FunctioningZone::Battlefield
-        && kind.valid()
-        && counted
-        && condition.as_ref().is_none_or(turn)
-        && otherwise.as_deref().is_none_or(declined_entry)
+pub(in crate::kir) fn entry_keywords(keywords: &[Keyword]) -> bool {
+    let plain = |k: &Keyword| k.amount.is_none() && k.quality.is_none();
+    keywords.is_empty() || lasting::given_keywords(keywords) && keywords.iter().all(plain)
 }
 
 /// CR 607.2d: whether each answer `pred` reads is one `definition` asks for.
@@ -270,7 +236,8 @@ pub(super) fn validate_entry(
             kind,
             amount,
             condition,
-            otherwise,
+            keywords,
+            instead,
         } => {
             let fixed = matches!(amount, Amount::Fixed { .. });
             let scope = match affects {
@@ -301,14 +268,15 @@ pub(super) fn validate_entry(
                     };
                     (fixed || of_cast || given.supplies(amount))
                         && (condition.as_ref()).is_none_or(|c| condition_supported(c, Moment::Now))
-                        && otherwise.is_none()
+                        && keywords.is_empty()
+                        && !instead
                         && entrant_read(filter, definition)
                 }
                 _ => false,
             };
             if on_battlefield
                 && scope
-                && otherwise.as_deref().is_none_or(declined_entry)
+                && entry_keywords(keywords)
                 && kind.valid()
                 && (*affects != Scope::Source
                     || (Counting {

@@ -6,21 +6,21 @@ use super::super::matching::*;
 use super::super::*;
 use super::pattern::pattern_holds;
 use super::{EventReads, EventSeen, Observer};
-use mtg_contracts::kir::StaticRule;
+use mtg_contracts::kir::Rule;
 
 /// The statics that change what events make trigger, as one game holds them:
 /// the game just after an event, or before one that looks back (CR 603.10).
 pub(in crate::engine::triggers) struct TriggerStatics<'a> {
     txn: &'a RulesTxn,
-    rules: Vec<(&'a Object, &'a StaticRule)>,
+    rules: Vec<HeldRule<'a>>,
 }
 
 impl<'a> TriggerStatics<'a> {
     pub(in crate::engine::triggers) fn read(txn: &'a RulesTxn) -> Result<Self, String> {
-        let rules = live_battlefield_rules(txn, None, |rule| {
+        let rules = txn.static_rules(None, |rule| {
             matches!(
                 rule,
-                StaticRule::AdditionalTriggers { .. } | StaticRule::NoTriggers { .. }
+                Rule::AdditionalTriggers { .. } | Rule::NoTriggers { .. }
             )
         })?;
         Ok(Self { txn, rules })
@@ -50,8 +50,8 @@ impl<'a> TriggerStatics<'a> {
             return Ok(0);
         }
         let mut extra = 0u32;
-        for &(source, rule) in &self.rules {
-            let StaticRule::AdditionalTriggers {
+        for &HeldRule { maker, rule, .. } in &self.rules {
+            let Rule::AdditionalTriggers {
                 affects,
                 cause,
                 count,
@@ -65,12 +65,12 @@ impl<'a> TriggerStatics<'a> {
                 (Some(cause), Some((seen, matched))) => {
                     let mut caused = false;
                     for witness in occurred(matched) {
-                        caused |= causes(seen, source, cause, witness)?;
+                        caused |= causes(seen, maker, cause, witness)?;
                     }
                     caused
                 }
             };
-            if caused && self.txn.declaration_scope(affects, source, object.id)? {
+            if caused && self.txn.declaration_scope(affects, maker, object.id)? {
                 extra = extra
                     .checked_add(*count)
                     .ok_or("additional trigger count outside stack capacity")?;
@@ -89,20 +89,20 @@ impl<'a> TriggerStatics<'a> {
         matched: &TriggerEventWitness,
     ) -> Result<bool, String> {
         let mut stopping = vec![];
-        for &(source, rule) in &self.rules {
-            let StaticRule::NoTriggers { cause, affects } = rule else {
+        for &HeldRule { maker, rule, .. } in &self.rules {
+            let Rule::NoTriggers { cause, affects } = rule else {
                 continue;
             };
             let reached = match (affects, object) {
                 (None, _) => true,
                 (Some(affects), Some(object)) => {
                     object.present_on_battlefield()
-                        && self.txn.declaration_scope(affects, source, object.id)?
+                        && self.txn.declaration_scope(affects, maker, object.id)?
                 }
                 (Some(_), None) => false,
             };
             if reached {
-                stopping.push((source, cause));
+                stopping.push((maker, cause));
             }
         }
         if stopping.is_empty() {
@@ -110,8 +110,8 @@ impl<'a> TriggerStatics<'a> {
         }
         for witness in occurred(matched) {
             let mut stopped = false;
-            for &(source, cause) in &stopping {
-                stopped |= causes(seen, source, cause, witness)?;
+            for &(maker, cause) in &stopping {
+                stopped |= causes(seen, maker, cause, witness)?;
             }
             if !stopped {
                 return Ok(false);
@@ -131,12 +131,12 @@ fn occurred(matched: &TriggerEventWitness) -> Vec<&TriggerEventWitness> {
     }
 }
 
-/// Whether `witness` is what `cause` of a static of `source` describes, read
+/// Whether `witness` is what `cause` of a static of `maker` describes, read
 /// by the one matcher with the static's controller as "you". A cause names no
 /// source (`kir::check_trigger_cause`).
 fn causes(
     seen: &EventSeen<'_>,
-    source: &Object,
+    maker: Maker<'_>,
     cause: &EventPattern,
     witness: &TriggerEventWitness,
 ) -> Result<bool, String> {
@@ -162,8 +162,8 @@ fn causes(
         dying,
     };
     let observer = Observer {
-        object: Some(source),
-        players: source.controller.into(),
+        object: maker.object(),
+        players: maker.you().into(),
         entered_role: false,
     };
     let mut reads = EventReads::default();

@@ -2,7 +2,7 @@
 //! payment offer tells them and as the rest of the payment must expect them.
 use crate::engine::condition::compare;
 use crate::engine::decision_context::verb_words;
-use mtg_contracts::kir::{Amount, Cond, CounterKind, DamageTo, InstallableRule, SetExpr};
+use mtg_contracts::kir::{Amount, Cond, CounterKind, DamageTo, Deed, Rule, SetExpr, Subject, Whom};
 use mtg_contracts::kir::{Node, Ref, Verb};
 use mtg_contracts::{CostTerm, Instruction, ManaAbility, On, Quantity};
 use mtg_view::{ManaEffect, ManaSteps};
@@ -211,7 +211,14 @@ fn step(
             Some(ManaEffect::Sacrifice { source: true }),
         ),
         Verb::InstallRule {
-            rule: InstallableRule::UntapSkip { affects, .. },
+            rule:
+                Rule::Cant {
+                    who:
+                        Whom::Things {
+                            things: Subject::Held { what: affects },
+                        },
+                    deed: Deed::UntapInStep { .. },
+                },
             ..
         } if names_source(affects) => (
             ManaSteps::Costly,

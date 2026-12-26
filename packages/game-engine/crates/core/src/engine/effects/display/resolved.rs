@@ -1,15 +1,15 @@
 //! Per-kind formatting arms for resolved effects.
-use crate::engine::combat::{DamageRecipient, LiveRule};
-use crate::engine::effects::{EffectKey, ResolvedChange, ResolvedEffect, SpellGift};
+use crate::engine::combat::DamageRecipient;
+use crate::engine::effects::{ResolvedChange, ResolvedEffect, RuleBound};
 use crate::engine::{
     CopiedValues, ObjectId, PlayerId, RulesTxn, TargetEntity, ability_layers, damage_rules,
     decision_context, replacement,
 };
 use mtg_contracts::kir::nouns::capital;
 use mtg_contracts::kir::{
-    CombatScope, DamageEvent, EventChange, HandSizeChange, HistoryZone, ManaChange, Permit,
-    PermitHolder, PlayAction, PlayerAction, Pred, ReplacedEvent, Replacement, Scope, SetExpr,
-    SpendAs, Until,
+    Allowance, DamageEvent, Deed, EventChange, GameRule, HandSizeChange, ManaChange, Permit,
+    PermitHolder, PlayAction, Pred, ReplacedEvent, Replacement, Rule, Scope, SetExpr, SpellCasts,
+    SpellRule, SpellRuleGift, SpendAs, Subject, Until, Whom,
 };
 use mtg_contracts::{ClauseAt, KeywordAbility, Quantity};
 use mtg_view::{
@@ -28,7 +28,7 @@ use super::phrases::{
 };
 use super::rules::{
     affected_players, changed_amount, counted_event, destination_text, move_event,
-    player_action_text, prevention_followup,
+    player_action_text, prevention_followup, thing_deed_text,
 };
 
 pub(super) struct ResolvedBody<O> {
@@ -322,13 +322,150 @@ pub(super) fn copy_effect<O>(
     Ok(())
 }
 
-pub(super) fn combat_effect<O>(
+/// CR 611.2: what an instruction's rule says, by the record a static ability
+/// uses.
+pub(super) fn rule_effect<O>(
     ctx: &ResolvedCtx<'_, O>,
     out: &mut ResolvedBody<O>,
-    scope: &CombatScope<ObjectId, PlayerId, ObjectId>,
-    rules: &[LiveRule],
+    rule: &Rule,
+    bound: &RuleBound,
+    target_view: &impl Fn(ObjectId) -> Result<(Option<ObjectId>, O), String>,
+    set_views: &impl Fn(&[ObjectId]) -> Result<Vec<(usize, Option<ObjectId>, O)>, String>,
+) -> Result<(), String> {
+    let players = &bound.players;
+    match rule {
+        Rule::Combat { affects, .. } => combat_effect(ctx, out, affects, bound, target_view)?,
+        Rule::Cant {
+            who: Whom::Players { .. },
+            deed,
+        } => player_restriction_effect(ctx, out, players, deed),
+        Rule::Cant { deed, .. } => {
+            if matches!(deed, Deed::UntapInStep { next: true, .. }) {
+                out.kind = VisibleEffectKind::UntapSkipNext;
+            }
+            out.mark = EffectMark::new(EffectMarkIcon::Lock, EffectMarkTone::Bad);
+            let class = bound.object.is_none();
+            let seen = (ctx.viewer, ctx.controller);
+            let says = thing_deed_text(deed, seen, players, class);
+            if let Some(object) = bound.object {
+                (out.cards, out.affects) = ctx.one_target(object, target_view)?;
+            } else {
+                out.table = true;
+                out.affects = {
+                    // Whose untap step it is, the text says.
+                    let whose = !matches!(deed, Deed::UntapInStep { .. });
+                    class_named(ctx, rule.subject(), whose.then_some(bound), "permanent")
+                };
+            }
+            out.text = match (says, &out.affects) {
+                (Some(says), _) if !class => capital(&says),
+                (Some(says), Some(noun)) => format!("{} {says}", capital(noun)),
+                _ => fallback("Rule", ctx.source_name),
+            };
+        }
+        Rule::Off {
+            what: GameRule::LegendRule { affects },
+        } => {
+            out.mark = EffectMark::new(EffectMarkIcon::Lock, EffectMarkTone::Good);
+            out.table = true;
+            out.affects = class_named(ctx, Some(affects), Some(bound), "permanent");
+            out.text = "The legend rule doesn\u{2019}t apply".into();
+        }
+        Rule::Off {
+            what: GameRule::Replacement { event },
+        } => {
+            out.mark = EffectMark::new(EffectMarkIcon::Lock, EffectMarkTone::Bad);
+            out.text = match event {
+                ReplacedEvent::Destroy {
+                    regeneration: true, ..
+                } => "Can\u{2019}t be regenerated".into(),
+                _ => fallback("Restriction", ctx.source_name),
+            };
+            let objects = bound.objects();
+            if let [object] = *objects {
+                out.affects = viewer_object_name(ctx.txn, ctx.viewer, object);
+            }
+            for (_, current, handle) in set_views(&objects)? {
+                out.cards.extend(current.map(|_| handle));
+            }
+        }
+        Rule::Off {
+            what: GameRule::Prevention { event },
+        } => {
+            out.mark = EffectMark::new(EffectMarkIcon::Bolt, EffectMarkTone::Bad);
+            out.text = capital(&format!(
+                "{}damage can\u{2019}t be prevented",
+                damage_kind_prefix(event.kind)
+            ));
+            out.affects = Some("everyone".into());
+            out.table = true;
+        }
+        Rule::AdditionalLandPlays {
+            allowance: Allowance::Additional { count },
+            ..
+        } => {
+            out.kind = VisibleEffectKind::AdditionalLandPlays;
+            out.additional_land_plays = Some(count.clone());
+            out.mark = EffectMark::new(EffectMarkIcon::Plus, EffectMarkTone::Good);
+            let what = if *count == Quantity::from(1) {
+                "an additional land".into()
+            } else {
+                format!("{count} additional lands")
+            };
+            out.text = players_text(ctx.viewer, players, &format!("may play {what}"));
+            out.players = players.clone();
+        }
+        Rule::PlayerKeywords {
+            keywords,
+            protection,
+            ..
+        } => {
+            let mut names = keywords.clone();
+            if let Some(from) = protection {
+                names.extend(from.clone().grant().possible_keywords());
+            }
+            player_keywords_effect(ctx, out, players, &names);
+        }
+        Rule::MaximumHandSize { change, .. } => max_hand_size_effect(ctx, out, players, change),
+        Rule::SpellAbility(rule) => spell_rule_effect(ctx, out, rule, bound),
+        // `Rule::admits` lets no instruction say the rest.
+        _ => out.text = fallback("Rule", ctx.source_name),
+    }
+    Ok(())
+}
+
+/// The words for the class a rule speaks of, with whose they are when `bound`
+/// says it.
+fn class_named<O>(
+    ctx: &ResolvedCtx<'_, O>,
+    affects: Option<&Subject>,
+    bound: Option<&RuleBound>,
+    base: &'static str,
+) -> Option<String> {
+    let filter = (affects.and_then(Subject::scope))
+        .and_then(Scope::filter)
+        .unwrap_or_default();
+    let noun = listed(&filter, base, ctx.viewer, ctx.controller)?;
+    let other = match bound.and_then(|bound| bound.except) {
+        Some(_) => "other ",
+        None => "",
+    };
+    let theirs = match bound.and_then(|bound| bound.players.first()) {
+        Some(player) if *player == ctx.viewer => " you control".into(),
+        Some(player) => format!(" {} controls", player_name(ctx.viewer, *player)),
+        None => String::new(),
+    };
+    Some(format!("{other}{noun}{theirs}"))
+}
+
+fn combat_effect<O>(
+    ctx: &ResolvedCtx<'_, O>,
+    out: &mut ResolvedBody<O>,
+    affects: &Subject,
+    bound: &RuleBound,
     target_view: &impl Fn(ObjectId) -> Result<(Option<ObjectId>, O), String>,
 ) -> Result<(), String> {
+    let rules = &bound.combat;
     out.mark = combat_mark(rules);
     let unnamed = || fallback("Combat restriction", ctx.source_name);
     let said = |plural| {
@@ -340,24 +477,14 @@ pub(super) fn combat_effect<O>(
             ctx.once_duration,
         )
     };
-    match scope {
-        CombatScope::Target { target } => {
+    match (bound.object, affects.scope()) {
+        (Some(object), _) => {
             out.text = said(false).map_or_else(unnamed, |said| capital(&said));
-            (out.cards, out.affects) = ctx.one_target(*target, target_view)?;
+            (out.cards, out.affects) = ctx.one_target(object, target_view)?;
         }
-        CombatScope::Matching { filter, of, except } => {
+        (None, _) => {
             out.table = true;
-            out.affects = listed(filter, "creature", ctx.viewer, ctx.controller).map(|noun| {
-                let other = if except.is_some() { "other " } else { "" };
-                let theirs = match of {
-                    Some(player) if *player == ctx.viewer => " you control".into(),
-                    Some(player) => {
-                        format!(" {} controls", player_name(ctx.viewer, *player))
-                    }
-                    None => String::new(),
-                };
-                format!("{other}{noun}{theirs}")
-            });
+            out.affects = class_named(ctx, Some(affects), Some(bound), "creature");
             out.text = match (&out.affects, said(true)) {
                 (Some(noun), Some(said)) => format!("{} {said}", capital(noun)),
                 _ => unnamed(),
@@ -518,22 +645,18 @@ pub(super) fn player_restriction_effect<O>(
     ctx: &ResolvedCtx<'_, O>,
     out: &mut ResolvedBody<O>,
     ps: &[PlayerId],
-    action: &PlayerAction,
+    action: &Deed,
 ) {
     out.kind = VisibleEffectKind::PlayerRule;
     out.mark = match action {
-        PlayerAction::Cast { .. }
-        | PlayerAction::PlayLand { .. }
-        | PlayerAction::Activate { .. } => {
+        Deed::Cast { .. } | Deed::PlayLand { .. } | Deed::Activate { .. } => {
             EffectMark::new(EffectMarkIcon::Ban, EffectMarkTone::Bad)
         }
-        PlayerAction::GainLife => EffectMark::new(EffectMarkIcon::Nolife, EffectMarkTone::Bad),
-        PlayerAction::WinGame => EffectMark::new(EffectMarkIcon::Close, EffectMarkTone::Bad),
-        PlayerAction::LoseLife | PlayerAction::LoseGame => {
-            EffectMark::new(EffectMarkIcon::Shield, EffectMarkTone::Good)
-        }
+        Deed::GainLife => EffectMark::new(EffectMarkIcon::Nolife, EffectMarkTone::Bad),
+        Deed::WinGame => EffectMark::new(EffectMarkIcon::Close, EffectMarkTone::Bad),
+        _ => EffectMark::new(EffectMarkIcon::Shield, EffectMarkTone::Good),
     };
-    if let PlayerAction::Activate {
+    if let Deed::Activate {
         sources: Some(filter),
         ..
     } = action
@@ -569,28 +692,37 @@ pub(super) fn player_restriction_effect<O>(
 pub(super) fn spell_rule_effect<O>(
     ctx: &ResolvedCtx<'_, O>,
     out: &mut ResolvedBody<O>,
-    caster: PlayerId,
-    spells: &Pred,
-    from: Option<HistoryZone>,
-    next: bool,
-    gives: &SpellGift,
+    rule: &SpellRule,
+    bound: &RuleBound,
 ) {
+    let SpellRule {
+        spells,
+        from,
+        casts,
+        gives,
+        ..
+    } = rule;
+    let next = *casts == SpellCasts::Next;
     out.mark = EffectMark::new(EffectMarkIcon::Plus, EffectMarkTone::Good);
-    out.players = vec![caster];
-    out.affects = Some(player_name(ctx.viewer, caster));
-    let casts = if caster == ctx.viewer {
-        "you cast".into()
-    } else {
-        format!("{} casts", player_name(ctx.viewer, caster))
+    out.players = bound.players.clone();
+    let who = player_list(ctx.viewer, &bound.players);
+    out.affects = Some(who.clone());
+    let yours = bound.players == [ctx.viewer];
+    let casts = match bound.players.len() {
+        _ if yours => "you cast".into(),
+        1 => format!("{who} casts"),
+        _ => format!("{who} cast"),
     };
-    let zone = cast_zone(from, caster, ctx.viewer);
+    let caster = bound.players.first().copied().unwrap_or(ctx.controller);
+    let zone = cast_zone(*from, caster, ctx.viewer);
     // The printed line that gives the ability, as the effect's own.
     let line = match gives {
-        &SpellGift::Trigger { step } => ctx.txn.granted_line(
+        SpellRuleGift::Trigger { .. } if let Some(step) = bound.step => ctx.txn.granted_line(
             ability_layers::GrantKey::Effect {
-                effect: EffectKey::Resolved { id: ctx.effect.id },
+                effect: ability_layers::GrantEffect::Resolved { id: ctx.effect.id },
                 step,
                 change: 0,
+                inner: None,
             },
             ctx.effect.origin.face_key(),
             true,
@@ -599,10 +731,10 @@ pub(super) fn spell_rule_effect<O>(
     };
     if let Some(line) = line {
         // CR 109.5: the line's "you" is its caster.
-        out.text = if caster == ctx.viewer {
+        out.text = if yours {
             line
         } else {
-            format!("{}: {line}", player_name(ctx.viewer, caster))
+            format!("{who}: {line}")
         };
     } else {
         let noun = noun_seen(spells, "spell", ctx.viewer, ctx.controller);
@@ -611,16 +743,16 @@ pub(super) fn spell_rule_effect<O>(
             Some(noun) => {
                 let one = |single: &str, many: &str| if next { single } else { many }.to_owned();
                 let gift = match gives {
-                    SpellGift::CantBeCountered => "can't be countered".into(),
-                    SpellGift::TapPayment { keyword } => format!(
+                    SpellRuleGift::CantBeCountered => "can't be countered".into(),
+                    SpellRuleGift::TapPayment { keyword } => format!(
                         "{} {}",
                         one("has", "have"),
                         mtg_view::TapPayKind::from(*keyword).as_str()
                     ),
-                    SpellGift::Option { .. } => {
+                    SpellRuleGift::Option(_) => {
                         format!("can be cast for another cost with {}", ctx.source_name)
                     }
-                    SpellGift::Follows { does } => match does.counters() {
+                    SpellRuleGift::Follows { does } => match does.counters() {
                         [one] => format!(
                             "enters with {} additional {} counters",
                             one.amount
@@ -630,19 +762,19 @@ pub(super) fn spell_rule_effect<O>(
                         ),
                         _ => format!("is changed by {}", ctx.source_name),
                     },
-                    SpellGift::Trigger { .. } => {
+                    SpellRuleGift::Trigger { .. } => {
                         format!(
                             "{} an ability from {}",
                             one("gains", "gain"),
                             ctx.source_name
                         )
                     }
-                    SpellGift::AsThoughFlash => {
+                    SpellRuleGift::AsThoughFlash => {
                         format!("can be cast as though {} flash", one("it had", "they had"))
                     }
-                    SpellGift::Cost { change, times } => {
-                        let mana = change.mana();
-                        let mana = match times {
+                    SpellRuleGift::Cost(change) => {
+                        let mana = change.by.mana();
+                        let mana = match &bound.times {
                             Some(times) => mana.times(times).ok(),
                             None => Some(mana.clone()),
                         };
@@ -651,7 +783,7 @@ pub(super) fn spell_rule_effect<O>(
                             one("costs", "cost"),
                             mana.map(|mana| decision_context::mana_symbols(&mana))
                                 .unwrap_or_default(),
-                            match change {
+                            match change.by {
                                 ManaChange::Reduce { .. } => "less",
                                 ManaChange::Increase { .. } => "more",
                             }

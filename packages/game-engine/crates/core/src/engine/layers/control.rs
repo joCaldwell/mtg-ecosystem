@@ -86,17 +86,17 @@ fn derived_controllers(txn: &RulesTxn) -> Result<BTreeMap<ObjectId, PlayerId>, S
             });
         }
     }
-    for (source, _, effect) in txn.indexed_battlefield_statics(None) {
-        let StaticEffect::Continuous(Lasting {
+    for held in txn.own_statics(None, false) {
+        let (Some(source), Some(lasting)) = (held.maker.object(), held.lasting()) else {
+            continue;
+        };
+        let Lasting {
             hold: Open {
                 scope: affects,
                 condition,
             },
             changes,
-        }) = effect
-        else {
-            continue;
-        };
+        } = lasting;
         if first_layer(changes) != Some(Layer::Control) || !txn.control_battlefield(source.id) {
             continue;
         }

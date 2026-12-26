@@ -8,6 +8,7 @@ use mtg_contracts::kir::{
 };
 use mtg_contracts::{Characteristics, KeywordAbility, KeywordList, Quantity};
 
+use crate::engine::ability_layers::Maker;
 use crate::engine::events::{BaseStats, ObjectBefore};
 use crate::engine::layers::types::Layer4;
 use crate::engine::object_facts::{self, unsupplied};
@@ -104,6 +105,14 @@ impl<'a> Facts<'a> {
     /// The same values under another controller.
     pub(in crate::engine) fn under(self, controller: PlayerId) -> Self {
         Self { controller, ..self }
+    }
+
+    /// The same values with these keywords.
+    pub(in crate::engine) fn having(self, keywords: Vec<KeywordAbility>) -> Self {
+        Self {
+            keywords: Some(Cow::Owned(keywords)),
+            ..self
+        }
     }
 
     pub(in crate::engine) fn into_characteristics(self) -> Cow<'a, Characteristics> {
@@ -217,7 +226,7 @@ impl RulesTxn {
     pub(in crate::engine) fn declaration_matches(
         &self,
         filter: &Pred,
-        source: &Object,
+        source: Maker<'_>,
         target: ObjectId,
     ) -> Result<bool, String> {
         declaration_matches(self, filter, source, target)
@@ -241,7 +250,7 @@ impl RulesTxn {
     pub(in crate::engine) fn action_scope_matches(
         &self,
         scope: &Scope,
-        source: &Object,
+        source: Maker<'_>,
         facts: &Facts,
         spell_x: Option<&Quantity>,
     ) -> Result<bool, String> {
@@ -253,7 +262,7 @@ impl RulesTxn {
     pub(in crate::engine) fn declaration_scope(
         &self,
         scope: &Scope,
-        source: &Object,
+        source: Maker<'_>,
         target: ObjectId,
     ) -> Result<bool, String> {
         declaration_scope(self, scope, source, target)
@@ -263,7 +272,7 @@ impl RulesTxn {
     pub(in crate::engine) fn static_matches(
         &self,
         scope: &Scope,
-        source: &Object,
+        source: Maker<'_>,
         facts: &Facts,
     ) -> Result<bool, String> {
         static_matches(self, scope, source, facts)
@@ -277,7 +286,7 @@ impl RulesTxn {
     pub(in crate::engine) fn attachment_matches(
         &self,
         rest: &[Atom],
-        source: &Object,
+        source: Maker<'_>,
         facts: &Facts,
     ) -> Result<bool, String> {
         attachment_matches(self, rest, source, facts)
@@ -288,7 +297,7 @@ impl RulesTxn {
     pub(in crate::engine) fn chosen_target_in(
         &self,
         scope: &Scope,
-        source: &Object,
+        source: Maker<'_>,
         chosen: &[ObjectId],
     ) -> Result<bool, String> {
         chosen_target_in(self, scope, source, chosen)
@@ -298,7 +307,7 @@ impl RulesTxn {
 fn attachment_matches(
     txn: &RulesTxn,
     rest: &[Atom],
-    source: &Object,
+    source: Maker<'_>,
     facts: &Facts,
 ) -> Result<bool, String> {
     let qualities = rest.iter().filter(|a| !matches!(a, Atom::Type { .. }));
@@ -326,26 +335,25 @@ pub(crate) struct Holder<'a> {
 }
 
 impl<'a> Holder<'a> {
-    pub(in crate::engine) fn of(txn: &RulesTxn, source: &'a Object) -> Self {
+    pub(in crate::engine) fn of(txn: &RulesTxn, maker: Maker<'a>) -> Self {
+        let Some(source) = maker.object() else {
+            return Self::resolved(maker.you());
+        };
         Self {
             enchanted_player: source.attached_to.and_then(AttachmentHost::player),
             attached_to: source.attached_to.and_then(AttachmentHost::object),
-            // CR 108.4a, 109.5: a graveyard card has no controller.
-            ..Self::permission(
-                match source.zone {
-                    Zone::Graveyard { owner } => owner,
-                    _ => source.controller,
-                },
-                source.id,
-                txn.kept(source),
-            )
+            ..Self::permission(maker.you(), Some(source.id), txn.kept(maker))
         }
     }
 
-    pub(in crate::engine) fn permission(you: PlayerId, source: ObjectId, kept: Kept<'a>) -> Self {
+    pub(in crate::engine) fn permission(
+        you: PlayerId,
+        source: Option<ObjectId>,
+        kept: Kept<'a>,
+    ) -> Self {
         Self {
             you,
-            source: Some(source),
+            source,
             kept,
             enchanted_player: None,
             attached_to: None,
@@ -369,10 +377,6 @@ impl<'a> Holder<'a> {
     /// CR 202.3e: a spell's mana value counts its announced X.
     pub(in crate::engine) fn with_spell_x(self, spell_x: Option<&'a Quantity>) -> Self {
         Self { spell_x, ..self }
-    }
-
-    pub(in crate::engine) fn you(&self) -> PlayerId {
-        self.you
     }
 
     pub(in crate::engine) fn affecting(self, recipient: ObjectId) -> Self {
@@ -644,7 +648,7 @@ fn static_predicate(
 fn declaration_matches(
     txn: &RulesTxn,
     filter: &Pred,
-    source: &Object,
+    source: Maker<'_>,
     target: ObjectId,
 ) -> Result<bool, String> {
     holder_matches(txn, filter, Holder::of(txn, source), target)
@@ -668,12 +672,12 @@ fn holder_matches(
 fn action_scope_matches(
     txn: &RulesTxn,
     scope: &Scope,
-    source: &Object,
+    source: Maker<'_>,
     facts: &Facts,
     spell_x: Option<&Quantity>,
 ) -> Result<bool, String> {
     match scope {
-        Scope::Source => Ok(source.id == facts.object.id),
+        Scope::Source => Ok(source.is(facts.object.id)),
         Scope::Matching { filter, .. } => {
             txn.static_predicate(filter, Holder::of(txn, source).with_spell_x(spell_x), facts)
         }
@@ -683,11 +687,11 @@ fn action_scope_matches(
 fn declaration_scope(
     txn: &RulesTxn,
     scope: &Scope,
-    source: &Object,
+    source: Maker<'_>,
     target: ObjectId,
 ) -> Result<bool, String> {
     match scope {
-        Scope::Source => Ok(source.id == target && txn.current(target).is_ok()),
+        Scope::Source => Ok(source.is(target) && txn.current(target).is_ok()),
         Scope::Matching { filter, .. } => {
             txn.holder_matches(filter, Holder::of(txn, source), target)
         }
@@ -699,7 +703,7 @@ fn declaration_scope(
 fn chosen_target_in(
     txn: &RulesTxn,
     scope: &Scope,
-    source: &Object,
+    source: Maker<'_>,
     chosen: &[ObjectId],
 ) -> Result<bool, String> {
     for id in chosen {
@@ -735,7 +739,7 @@ fn chosen_target_in(
 fn static_matches(
     txn: &RulesTxn,
     scope: &Scope,
-    source: &Object,
+    source: Maker<'_>,
     facts: &Facts,
 ) -> Result<bool, String> {
     Ok(!enters_apart(txn, source, &facts.object)

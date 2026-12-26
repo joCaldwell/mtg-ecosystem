@@ -215,25 +215,6 @@ impl Cond {
         }
     }
 
-    /// CR 602.2, 605.3: whether tapping or sacrificing the source, or paying
-    /// life, to activate an ability this gates cannot change the answer.
-    pub(super) fn holds_while_paid(&self) -> bool {
-        match self {
-            Self::CompletedDungeon { .. } | Self::Marked { .. } => true,
-            Self::Compare { left, right, .. } => {
-                matches!(
-                    left,
-                    Amount::CountersOn {
-                        object: Ref::Source,
-                        ..
-                    }
-                ) && right.as_fixed().is_some()
-            }
-            Self::All { conditions } => conditions.iter().all(Self::holds_while_paid),
-            _ => false,
-        }
-    }
-
     /// CR 608.2h: whether this never holds while `target` is absent, and
     /// asks nothing else of a target.
     pub(crate) fn fails_without(&self, target: super::TargetUse) -> bool {

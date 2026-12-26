@@ -252,6 +252,11 @@ impl Walk<'_, '_> {
     /// permanent became in a public zone (CR 400.7e).
     fn event_entry(&self, role: EventObjectRole) -> Result<Home, KirError> {
         let granted = self.env.granted
+            && !(self.env.source_zone == FunctioningZone::Battlefield
+                && self
+                    .env
+                    .event
+                    .is_some_and(|event| event.supplies_battlefield_object(role)))
             && !(self.env.source_zone == FunctioningZone::Command
                 && role == EventObjectRole::CombatCounterpart);
         let home = (self.env.event)
@@ -266,7 +271,7 @@ impl Walk<'_, '_> {
             });
         match home {
             Some(home) => Ok(home),
-            None => unaudited("delayed trigger needs an intrinsic trigger's battlefield object"),
+            None => unaudited("delayed trigger needs the creating trigger's battlefield object"),
         }
     }
 

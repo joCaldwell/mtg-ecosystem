@@ -137,15 +137,29 @@ pub(crate) fn declared<'a>(
                 },
             ),
         },
-        C::BlockedRequirement(x) if x.blockers.is_none() => {
+        C::BlockedRequirement(x) => {
             let wanted = match x.count.as_deref() {
                 None => CombatWanted::One,
                 Some(count) if count.op == ast::ComparisonOp::Eq => CombatWanted::Exactly {
                     creatures: number(named, &count.value, "blocked-requirement:count")?,
                 },
+                Some(count) if count.op == ast::ComparisonOp::Ge => CombatWanted::AtLeast {
+                    creatures: number(named, &count.value, "blocked-requirement:count")?,
+                },
                 Some(_) => return Err(named.gap("blocked-requirement:count")),
             };
-            CombatRule::any(CombatAct::BeBlocked, CombatSays::Must { wanted })
+            let other = match x.blockers.as_deref() {
+                Some(blockers) => CombatOther::Creatures {
+                    filter: declared_creatures(named, blockers)?,
+                    except: false,
+                },
+                None => CombatOther::Any,
+            };
+            CombatRule::Declare {
+                act: CombatAct::BeBlocked,
+                other,
+                says: CombatSays::Must { wanted },
+            }
         }
         C::AloneRestriction(x) if x.mode == Mode::Exclude => {
             CombatRule::any(declaring(x.action), CombatSays::Company { others: 1 })
@@ -195,6 +209,60 @@ pub(crate) fn declared<'a>(
                 other: match x.defenders.as_deref() {
                     None => CombatOther::Any,
                     Some(defenders) => attack_defenders(named, defenders)?,
+                },
+                says: CombatSays::Despite { obstacle },
+            }
+        }
+        C::AsThough(x) if x.defenders.is_none() => {
+            use ast::CombatPretenseKeywordOf::{AffectedCreature, BlockedCreature};
+            use ast::CombatPretenseKeywordPretend::{HasKeyword, LacksKeyword};
+            use ast::CombatRuleAsThoughAction as Action;
+            use mtg_contracts::KeywordAbility as K;
+            let obstacle = match (x.action, &*x.pretense) {
+                (Action::Block, ast::CombatPretense::Untapped(_)) if x.attackers.is_none() => {
+                    CombatObstacle::Tapped
+                }
+                (Action::Block, ast::CombatPretense::Keyword(p)) => match (p.pretend, p.of) {
+                    (HasKeyword, AffectedCreature) if bare_keyword(&p.keyword, "reach") => {
+                        CombatObstacle::Reach
+                    }
+                    (HasKeyword, AffectedCreature) | (LacksKeyword, BlockedCreature)
+                        if bare_keyword(&p.keyword, "shadow") =>
+                    {
+                        CombatObstacle::Shadow
+                    }
+                    _ => return Err(named.gap("block:as-though")),
+                },
+                (Action::BeBlocked, ast::CombatPretense::Keyword(p))
+                    if x.attackers.is_none()
+                        && p.pretend == LacksKeyword
+                        && p.of == AffectedCreature
+                        && p.keyword.keyword == "landwalk" =>
+                {
+                    let keyword = match crate::compose::keywords::parameters(&p.keyword).as_slice()
+                    {
+                        [] => K::Landwalk,
+                        ["filter"] => crate::compose::keywords::named(&p.keyword)
+                            .filter(|k| k.basic_landwalk_type().is_some())
+                            .ok_or_else(|| named.gap("block:landwalk"))?,
+                        _ => return Err(named.gap("block:landwalk")),
+                    };
+                    CombatObstacle::Landwalk { keyword }
+                }
+                _ => return Err(named.gap("as-though")),
+            };
+            CombatRule::Declare {
+                act: if x.action == Action::Block {
+                    CombatAct::Block
+                } else {
+                    CombatAct::BeBlocked
+                },
+                other: match x.attackers.as_deref() {
+                    None => CombatOther::Any,
+                    Some(what) => CombatOther::Creatures {
+                        filter: declared_creatures(named, what)?,
+                        except: false,
+                    },
                 },
                 says: CombatSays::Despite { obstacle },
             }

@@ -10,8 +10,8 @@ use crate::engine::{
 
 use super::changes::{change_characteristics, change_definition, change_keywords, changed_name};
 use super::{
-    AbilityKey, AbilityList, CopiableValues, CopiableView, CopiedValues, MergedDefinition,
-    ValuesKey, definition, face_definition, merged,
+    AbilityKey, CopiableValues, CopiableView, CopiedValues, MergedDefinition, ValuesKey,
+    definition, face_definition, merged,
 };
 
 impl<'d> CopiableValues<'d, '_> {
@@ -172,17 +172,6 @@ impl RulesTxn {
         key: Option<ValuesKey>,
     ) -> Result<bool, String> {
         fact_has_values(self, fact, key)
-    }
-
-    /// CR 113.7a, 702.140e: the values that print static ability `index` of
-    /// the live `object`, and its index among them.
-    #[inline]
-    pub(crate) fn static_origin(
-        &self,
-        object: ObjectId,
-        index: u32,
-    ) -> Result<(ValuesKey, u32), String> {
-        static_origin(self, object, index)
     }
 
     /// CR 613.2a, 613.7b: the copy effect `object` has now: its latest
@@ -450,11 +439,6 @@ fn fact_has_values(
         Some(key) => values.has_values(key),
         None => values.key.is_none(),
     })
-}
-
-fn static_origin(txn: &RulesTxn, object: ObjectId, index: u32) -> Result<(ValuesKey, u32), String> {
-    txn.copiable_values(CopiableView::Live(object))?
-        .origin(AbilityList::Statics, index)
 }
 
 #[inline]

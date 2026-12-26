@@ -40,7 +40,7 @@ pub fn replacement_from(decision: &Decision<Rules>, source: ObjectId) -> Option<
             choice:
                     ReplacementOption::Effect { source: Some(from), .. }
                     | ReplacementOption::Damage {
-                        effect: EffectKey::StaticAbility { source: from, .. },
+                        effect: EffectKey::StaticAbility { ability: StaticKey { source: StaticSource::Object(from), .. } },
                         ..
                     },
         } if *from == source)

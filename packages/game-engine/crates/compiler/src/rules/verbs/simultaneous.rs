@@ -137,7 +137,10 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
     // to each of the objects named, none of which it chooses again.
     let named = |what: &SetExpr| !matches!(what, SetExpr::Matching { .. } | SetExpr::Union { .. });
     let changed = |node: &kir::Node| match node {
-        kir::Node::Do(Verb::SetCombatRules { .. }) => true,
+        kir::Node::Do(Verb::InstallRule {
+            rule: kir::Rule::Combat { .. },
+            ..
+        }) => true,
         kir::Node::Do(Verb::Continuous(lasting)) => named(&lasting.hold.what),
         _ => false,
     };

@@ -353,7 +353,12 @@ fn push_wrap(
     // What shows cards has its readers here, or alone is read after.
     crate::compose::inspection::fold_members(&mut body)?;
     let (body, name) = match (body.pop(), body.is_empty()) {
-        (Some(Node::Keep { id, node }), true) => (*node, Some(id)),
+        (
+            Some(Node::Keep {
+                id: Some(id), node, ..
+            }),
+            true,
+        ) => (*node, Some(id)),
         (Some(node), true) => (node, None),
         (last, _) => {
             body.extend(last);

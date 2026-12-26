@@ -74,6 +74,13 @@ fn apply_move(
     let mut attacking = None;
     // CR 616.1c: entering as a copy is applied before any other replacement
     // of the entry.
+    // CR 614.17c: read before anything could replace the entry.
+    if proposed == Zone::Battlefield {
+        let prior = movement.prior.unwrap_or(txn);
+        if prior.entry_forbidden(o.zone, &entering)? {
+            return Ok(None);
+        }
+    }
     let given = (proposed == Zone::Battlefield)
         .then(|| entry_gift::take(txn, *object))
         .flatten();
@@ -335,9 +342,6 @@ fn leave_merged(
 
 /// CR 400.7: nothing remembers how often the object that left was used.
 fn forget_uses(txn: &mut RulesTxn, object: ObjectId) {
-    txn.rules_mut()
-        .mana_ability_uses
-        .retain(|k| k.source != object);
     txn.rules_mut()
         .activation_uses
         .retain(|k| k.source != object);

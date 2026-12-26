@@ -36,7 +36,9 @@ pub(super) fn check(problem: &Declare, picks: &[Vec<u32>]) -> Result<(), String>
     if broken(problem, picks).is_some() {
         return Err("declaration breaks a restriction".into());
     }
-    if board.best_above(board.score(&board.picks)).is_some() {
+    let floor = board.score(&board.picks);
+    let mut board = board;
+    if board.credit(0, &mut |case| case.best_above(floor).is_some()) {
         return Err("declaration could obey more requirements".into());
     }
     Ok(())
@@ -89,6 +91,10 @@ pub fn required(problem: &Declare) -> Vec<bool> {
             (&one.allowed, one.most, one.wants, one.others)
                 == (&two.allowed, two.most, two.wants, two.others)
                 && said(at).eq(said(other))
+                && problem
+                    .limits
+                    .iter()
+                    .all(|l| l.subjects.contains(&one.subject) == l.subjects.contains(&two.subject))
         };
         if let Some((_, known)) = alike.iter().find(|(other, _)| same(*other)) {
             return *known;
@@ -147,22 +153,81 @@ pub fn priced(problem: &Declare, row: usize, candidate: u32) -> bool {
         .any(|p| p.charge > 0 && p.row as usize == row && p.candidate == candidate)
 }
 
+impl Board<'_> {
+    /// CR 509.1c: one blocker of the kind suffices. Try giving the
+    /// requirement's credit to each eligible pair in turn. A declaration
+    /// with several such blockers still receives that credit only once.
+    fn credit(&mut self, start: usize, visit: &mut impl FnMut(&Self) -> bool) -> bool {
+        let limits = &self.problem.limits;
+        let Some((at, limit)) = limits
+            .iter()
+            .enumerate()
+            .skip(start)
+            .find(|(_, l)| !l.subjects.is_empty())
+        else {
+            return visit(self);
+        };
+        let Some(&c) = limit
+            .candidates
+            .as_ref()
+            .and_then(|cs| cs.first())
+            .and_then(|c| self.places.get(c))
+        else {
+            return self.credit(at + 1, visit);
+        };
+        let eligible = (0..self.problem.rows.len()).filter(|&r| {
+            limit.subjects.contains(&self.problem.rows[r].subject) && self.worth[r][c].is_some()
+        });
+        // Equal blockers are interchangeable, including in later requirements.
+        let kinds = flow::kinds(eligible, |r| {
+            let row = &self.problem.rows[r];
+            let later: Vec<_> = limits[at + 1..]
+                .iter()
+                .map(|l| l.subjects.contains(&row.subject))
+                .collect();
+            (self.most[r], row.wants, row.others, &self.worth[r], later)
+        });
+        if kinds.is_empty() {
+            return self.credit(at + 1, visit);
+        }
+        for kind in kinds {
+            let r = kind
+                .into_iter()
+                .max_by_key(|r| self.picks[*r].contains(&c))
+                .unwrap();
+            let worth = self.worth[r][c];
+            self.worth[r][c] = worth.map(|n| n + i64::from(limit.wants));
+            let done = self.credit(at + 1, visit);
+            self.worth[r][c] = worth;
+            if done {
+                return true;
+            }
+        }
+        false
+    }
+}
+
 /// The draft itself when it is legal, else a legal declaration that keeps
 /// what it can of the draft. It never elects a payment the draft did not.
 pub fn repair(problem: &Declare, draft: &[Vec<u32>]) -> Vec<Vec<u32>> {
     if check(problem, draft).is_ok() {
         return draft.to_vec();
     }
-    let board = Board::new(problem, draft);
-    // Keep the draft's own cases when they reach the best score.
-    let kept = board.realize(&board.drafted());
-    let floor = kept.as_ref().map_or(-1, |(score, _)| *score);
-    let picks = match board.best_above(floor) {
-        Some(plan) => board.realize(&board.planned(&plan)),
-        None => kept,
-    }
-    .expect("the solver's own case holds a declaration")
-    .1;
+    let mut board = Board::new(problem, draft);
+    let mut best = None;
+    board.credit(0, &mut |case| {
+        // Keep the draft's own cases when they reach the best score.
+        let kept = case.realize(&case.drafted());
+        let score = |result: &Option<(i64, Vec<Vec<usize>>)>| result.as_ref().map_or(-1, |r| r.0);
+        if score(&kept) > score(&best) {
+            best = kept;
+        }
+        if let Some(plan) = case.best_above(score(&best)) {
+            best = case.realize(&case.planned(&plan));
+        }
+        false
+    });
+    let picks = best.expect("the solver's own case holds a declaration").1;
     picks
         .into_iter()
         .map(|row| row.into_iter().map(|c| board.candidates[c]).collect())

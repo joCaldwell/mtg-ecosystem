@@ -26,7 +26,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         source: ObjectId,
-    ) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::EffectKey>>, String> {
+    ) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::GrantEffect>>, String> {
         mana_option_identities(self, player, source)
     }
 
@@ -36,7 +36,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         source: ObjectId,
-    ) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::EffectKey>>, String> {
+    ) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::GrantEffect>>, String> {
         ordered_mana_choices(self, player, source)
     }
 
@@ -58,7 +58,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         source: ObjectId,
-        identity: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+        identity: ManaAbilityIdentity<ObjectId, crate::GrantEffect>,
         paying: Option<(&ManaUse, SourceMarks)>,
     ) -> Result<ManaOption, String> {
         mana_option(self, player, source, identity, paying)
@@ -70,7 +70,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         source: ObjectId,
-        identity: &ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+        identity: &ManaAbilityIdentity<ObjectId, crate::GrantEffect>,
     ) -> Result<bool, String> {
         adds_no_mana(self, player, source, identity)
     }
@@ -92,7 +92,7 @@ fn mana_option_identities(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::EffectKey>>, String> {
+) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::GrantEffect>>, String> {
     if !txn.is_permanent_mana(source)? {
         return Ok(txn
             .intrinsic_choice_colors(player, source)?
@@ -110,7 +110,7 @@ fn ordered_mana_choices(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::EffectKey>>, String> {
+) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::GrantEffect>>, String> {
     let mut choices = txn.mixed_mana_choices(player, source)?;
     ability_layers::order_grant_offers(txn, &mut choices, |ability| match ability {
         ManaAbilityIdentity::Granted { grant } => {
@@ -143,7 +143,7 @@ fn mana_option(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    identity: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+    identity: ManaAbilityIdentity<ObjectId, crate::GrantEffect>,
     paying: Option<(&ManaUse, SourceMarks)>,
 ) -> Result<ManaOption, String> {
     let (use_on, asked) = paying.map_or((None, SourceMarks::NONE), |(use_on, asked)| {
@@ -315,7 +315,7 @@ fn adds_no_mana(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    identity: &ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+    identity: &ManaAbilityIdentity<ObjectId, crate::GrantEffect>,
 ) -> Result<bool, String> {
     let slot = match *identity {
         ManaAbilityIdentity::Intrinsic { .. } => return Ok(false),
@@ -420,14 +420,14 @@ fn dealt_amount(
             hit.amount = amount;
             let mut settled = true;
             for key in keys.iter().filter(|key| !applied.contains(*key)) {
-                let EffectKey::StaticAbility { source, ability } = *key else {
+                let EffectKey::StaticAbility { ability } = *key else {
                     continue;
                 };
                 if hit.amount <= Quantity::zero() {
                     break;
                 }
                 let Some((after, prevented, moved)) =
-                    txn.static_damage_application(kind, &hit, source, ability)?
+                    txn.static_damage_application(kind, &hit, ability)?
                 else {
                     continue;
                 };

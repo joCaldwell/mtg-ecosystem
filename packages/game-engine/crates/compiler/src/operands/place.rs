@@ -91,12 +91,12 @@ pub(crate) trait Place {
     }
     /// CR 201.2a, 105.2c, 205.3m: what a described thing shares a value with.
     fn shared(&mut self, with: &ast::CharacteristicOperand) -> Result<SetExpr, Failure> {
-        use crate::compose::linked_exile;
+        use crate::compose::links;
         use ast::CharacteristicOperandObjectWhat::{AffectedObject, ObjectRef};
         let refused = || operand("describe", "compared");
         match with {
             ast::CharacteristicOperand::Object(object) => match object.what.as_ref() {
-                ObjectRef(what) if linked_exile::read(what) => Ok(SetExpr::linked(Pred::default())),
+                ObjectRef(what) if links::read(what) => Ok(SetExpr::linked(Pred::default())),
                 // CR 903.3, 702.124e: either one, with two.
                 ObjectRef(what)
                     if let ast::ObjectRef::Commander(yours) = &**what
@@ -118,7 +118,7 @@ pub(crate) trait Place {
             ast::CharacteristicOperand::MatchingSet(set)
                 if set.quantifier == ast::CharacteristicOperandMatchingSetQuantifier::Any =>
             {
-                match linked_exile::counted(&set.filter)? {
+                match links::counted(&set.filter)? {
                     Some(linked) => Ok(linked),
                     None => counted(self.count(&set.filter)?),
                 }

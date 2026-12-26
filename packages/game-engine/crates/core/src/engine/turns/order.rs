@@ -199,7 +199,7 @@ impl TurnOrder {
             Some(part(None))
         } else {
             let source = txn.static_skip(player, what)?;
-            source.map(|id| part(Some(id)))
+            source.map(part)
         })
     }
     /// The next turn. The normal order goes seat by seat, players who left
@@ -224,7 +224,7 @@ impl TurnOrder {
             Some(part(None))
         } else if extra.is_some() {
             let source = txn.static_skip(player, TurnPart::ExtraTurn)?;
-            source.map(|id| part(Some(id)))
+            source.map(part)
         } else {
             None
         };

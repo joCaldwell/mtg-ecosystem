@@ -105,23 +105,21 @@ fn has_other_core_static(txn: &RulesTxn, object: &Object) -> bool {
                         && !matches!(affects, mtg_contracts::kir::Scope::Source)
                 }
                 mtg_contracts::kir::StaticEffect::Rule { rule, .. } => match rule {
-                    mtg_contracts::kir::StaticRule::Combat { affects, rules } => {
-                        !matches!(affects, mtg_contracts::kir::Scope::Source)
+                    mtg_contracts::kir::Rule::Combat { affects, rules } => {
+                        affects.scope() != Some(&mtg_contracts::kir::Scope::Source)
                             && rules.iter().any(|rule| rule.banned().is_some())
                     }
-                    mtg_contracts::kir::StaticRule::Mark { affects, .. } => {
+                    mtg_contracts::kir::Rule::Mark { affects, .. } => {
                         !matches!(affects, mtg_contracts::kir::Scope::Source)
                     }
-                    mtg_contracts::kir::StaticRule::ActivationProhibition(ban) => {
-                        !matches!(ban.affects, mtg_contracts::kir::Scope::Source)
-                    }
-                    mtg_contracts::kir::StaticRule::SpellAbility(_) => true,
+                    mtg_contracts::kir::Rule::SpellAbility(_) => true,
                     // CR 602.5: shown on each permanent it covers.
-                    mtg_contracts::kir::StaticRule::PlayerRestriction(ban) => {
-                        matches!(
-                            ban.action,
-                            mtg_contracts::kir::PlayerAction::Activate { .. }
-                        )
+                    mtg_contracts::kir::Rule::Cant {
+                        deed: mtg_contracts::kir::Deed::Activate { .. },
+                        ..
+                    } => {
+                        rule.subject().and_then(|things| things.scope())
+                            != Some(&mtg_contracts::kir::Scope::Source)
                     }
                     _ => false,
                 },
@@ -159,7 +157,7 @@ pub(super) fn static_source_unchanged_for_others(old: &Object, now: &Object) -> 
         merged: old_merged,
         bestowed: old_bestowed,
         reconfigured: old_reconfigured,
-        entry_haste: old_entry_haste,
+        entered_with: old_entered_with,
         marks: old_marks,
         suspected_at: old_suspected_at,
         // Purely self-local state that cannot alter static effects on other
@@ -198,7 +196,7 @@ pub(super) fn static_source_unchanged_for_others(old: &Object, now: &Object) -> 
         && *old_merged == now.merged
         && *old_bestowed == now.bestowed
         && *old_reconfigured == now.reconfigured
-        && *old_entry_haste == now.entry_haste
+        && *old_entered_with == now.entered_with
         && *old_marks == now.marks
         && *old_suspected_at == now.suspected_at
 }

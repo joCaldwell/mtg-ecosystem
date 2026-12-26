@@ -147,7 +147,15 @@ fn refresh_effect_handles(txn: &mut RulesTxn) -> Result<Vec<EffectKey>, String> 
     let keys = txn.published_effect_keys();
     // A printed keyword is already on the public creature. Only a pending
     // damage occurrence needs a command handle for the affected controller.
-    let mut intrinsic = txn.seating().seats(|_| Vec::<EffectKey>::new());
+    // CR 114.4: an emblem that gives abilities names them, to everyone.
+    let gives = |emblem: &&emblems::Emblem| {
+        let abilities = txn.emblem_abilities(emblem);
+        abilities.is_ok_and(|(_, statics)| statics.iter().any(|a| !a.quotes().is_empty()))
+    };
+    let giving: Vec<_> = (txn.state.rules.emblems.iter().filter(gives))
+        .map(|emblem| EffectKey::from(emblem.grant()))
+        .collect();
+    let mut intrinsic = txn.seating().seats(|_| giving.clone());
     if let Ok(tx) = txn.pending_damage() {
         let statics = txn.static_damage_keys()?;
         for d in &tx.entries {
@@ -312,7 +320,13 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
         | EffectKey::IntrinsicProtectionFromQuality { source }
         | EffectKey::IntrinsicProtectionFromPlayer { source, .. }
         | EffectKey::ShieldCounter { object: source }
-        | EffectKey::StaticAbility { source, .. } => (
+        | EffectKey::StaticAbility {
+            ability:
+                StaticKey {
+                    source: StaticSource::Object(source),
+                    ..
+                },
+        } => (
             *source,
             txn.current(*source)?.controller,
             txn.object_handle_id(viewer, *source).map(O::from)?,
@@ -364,6 +378,25 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
                     _ => Default::default(),
                 },
             )
+        }
+        // CR 114.5: an emblem is no card; the one that made it names it.
+        EffectKey::Emblem { timestamp }
+        | EffectKey::StaticAbility {
+            ability:
+                StaticKey {
+                    source: StaticSource::Emblem(timestamp),
+                    ..
+                },
+        } => {
+            let emblem = txn.emblem(*timestamp)?;
+            let (key, _) = (emblem.source.granted()).ok_or("a rules emblem has no effect")?;
+            return Ok(VisibleEffectSource {
+                source: None,
+                oracle_id: (txn.key_oracle_id(key)?).ok_or("an emblem without a card")?,
+                source_oracle_id: None,
+                source_name: None,
+                controller: emblem.owner,
+            });
         }
         EffectKey::Delayed { .. } => return Err("a delayed trigger has no effect origin".into()),
     };
@@ -597,17 +630,17 @@ fn visible_damage_effect_candidate(
             DamageEffectKind::ProtectionFromQuality
         }
         EffectKey::ShieldCounter { .. } => DamageEffectKind::ShieldCounter,
-        EffectKey::Delayed { .. } => return Err("non-damage effect in choice".into()),
-        EffectKey::StaticAbility { source, ability } => match txn
-            .live_damage_rule(source, ability)?
-            .ok_or("missing static damage rule")?
-            .1
-            .change
-        {
-            EventChange::Amount { .. } => DamageEffectKind::ModifyDamage,
-            EventChange::Redirect { .. } => DamageEffectKind::RedirectDamage,
-            _ => DamageEffectKind::PreventDamage,
-        },
+        EffectKey::Delayed { .. } | EffectKey::Emblem { .. } => {
+            return Err("non-damage effect in choice".into());
+        }
+        EffectKey::StaticAbility { ability } => {
+            match txn.live_damage_rule(ability)?.map(|(_, r)| &r.change) {
+                Some(EventChange::Amount { .. }) => DamageEffectKind::ModifyDamage,
+                Some(EventChange::Redirect { .. }) => DamageEffectKind::RedirectDamage,
+                Some(_) => DamageEffectKind::PreventDamage,
+                None => DamageEffectKind::ProtectionFromQuality,
+            }
+        }
         EffectKey::Resolved { id } => match &txn
             .state
             .rules
@@ -629,7 +662,7 @@ fn visible_damage_effect_candidate(
                 }
             }
 
-            ResolvedEffectKind::PlayerKeywords { .. } => DamageEffectKind::ProtectionFromEverything,
+            ResolvedEffectKind::Rule { .. } => DamageEffectKind::ProtectionFromEverything,
             _ => return Err("non-damage effect in choice".into()),
         },
     };

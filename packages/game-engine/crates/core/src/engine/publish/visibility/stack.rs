@@ -186,23 +186,16 @@ fn visible_trigger_ability<
         | EffectiveTriggerAbility::Intrinsic { index } => {
             VisibleTriggerAbility::Intrinsic { index }
         }
-        // CR 113.7a: the grantor as announced when it triggered; it may
-        // have left since.
         // CR 113.7a: an effect's grant also names the installer each seat
         // was given as the effect began.
         EffectiveTriggerAbility::Granted { grant, .. } => VisibleTriggerAbility::Granted {
             grant: announced_grant(grant, grantor, viewer)?,
-            installer: match (grant, grantor) {
-                (ability_layers::GrantKey::Static { .. }, _) => None,
-                (
-                    ability_layers::GrantKey::Effect { .. },
-                    Some(actions::GrantorFacts::Effect { installers, .. }),
-                ) => Some(O::from(
-                    installers
-                        .get(viewer.0 as usize)
-                        .ok_or("missing announced installer")?,
-                )),
-                _ => return Err("missing announced installer".into()),
+            installer: match grantor {
+                // None for an emblem's (CR 114.5).
+                Some(actions::GrantorFacts::Effect { installers, .. }) => {
+                    installers.get(viewer.0 as usize).map(O::from)
+                }
+                _ => None,
             },
         },
         EffectiveTriggerAbility::Followup { creator, cursor } => {
@@ -629,7 +622,7 @@ fn project_stack_entry<
                 .iter()
                 .map(|row| VisibleCostChange {
                     source: row.handles[viewer.0 as usize].as_ref().map(O::from),
-                    gone: txn.current(row.source).is_err(),
+                    gone: (row.source).is_some_and(|source| txn.current(source).is_err()),
                     label: mtg_view::spell_cost_change_label(&row.change),
                 })
                 .collect();

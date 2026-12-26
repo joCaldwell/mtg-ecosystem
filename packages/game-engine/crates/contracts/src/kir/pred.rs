@@ -512,7 +512,7 @@ impl Pred {
         !qualities.is_empty()
             && qualities.iter().enumerate().all(|(i, q)| {
                 q.fixed_quality()
-                    && !matches!(q.0.as_slice(), [Atom::Color { .. }])
+                    && !matches!(q.0.as_slice(), [Atom::Color { color: Color::C }])
                     && !qualities[..i].contains(q)
             })
     }

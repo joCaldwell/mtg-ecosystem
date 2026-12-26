@@ -369,6 +369,37 @@ fn champion_backup_recover_and_earthbend() {
     const GROUND: &str = record!(witness_only "8609ed1a-f202-483e-9299-408ef6e84ad6");
     run_cases(&[
         (
+            "CR 607.2q: only the instant delved for this spell can return",
+            &[
+                record!(witness_only "a3f3a5b5-b931-4961-828c-501a33e5a0a0"),
+                MURDER,
+            ],
+            "any; 0H Ethereal Forager; 0B Island*2; 0G Murder; 0G Forest*3; libs Island*8",
+            "cast 0; reserve 3,4,5,6; mana 1; mana 2; finish; restore; settle; to_turn 1; to_main 0; atk 0->1; to_choice; pickc 3; settle",
+            "zone 3=H0; exile=3",
+        ),
+        (
+            "CR 607.2b: the creature exiled instead of dying returns with decayed",
+            &[
+                record!(witness_only "f1354b1b-896c-4492-b0c0-3dd07c6d3917"),
+                BEARS,
+                MURDER,
+            ],
+            "any; 0B Gisa, Glorious Resurrector; 1B Grizzly Bears; 0H Murder; 0B Swamp*3; libs Island*8",
+            "play 2 t=1 pay=3..=5; chk zone 1=E; restore; to_turn 1; to_main 0; chk ctrl 1=0; to_turn 1; to_main 0; atk 1->1; blk -; to Main2",
+            "zone 1=G1",
+        ),
+        (
+            "CR 607.1: the player affected on entry gains the life on departure",
+            &[
+                record!(witness_only "693ddb18-00d2-4784-90a0-701a64195034"),
+                MURDER,
+            ],
+            "any; 0H Laquatus's Champion; 0H Murder; 0B Swamp*9; libs Island*8",
+            "play 0 pay=2..=7 prio; to_choice; t p1; settle; chk life 1=34; restore; play 1 t=0 pay=8..=10; settle",
+            "life 1=40; life 0=40",
+        ),
+        (
             "CR 701.66a: the artifact stays a land when the original effect ends",
             &[
                 record!(witness_only "fbfef028-b10c-4ade-9503-d9af5b0c211b"),

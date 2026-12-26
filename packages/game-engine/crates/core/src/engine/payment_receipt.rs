@@ -189,6 +189,20 @@ pub(super) fn validate(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Stri
     {
         return Err("unexpected stack payment receipt".into());
     }
+    if !costs.exiles.is_empty() {
+        let mut seen = std::collections::BTreeSet::new();
+        if !entry.kind.is_spell()
+            || txn.stack_definition(entry)?.payment_link.is_none()
+            || costs.exiles.iter().any(|(id, moved)| {
+                id.incarnation == 0
+                    || !seen.insert(*id)
+                    || !txn.state.rules.cards.contains_key(&id.card)
+                    || moved.batch >= txn.state.rules.next_batch_id
+            })
+        {
+            return Err("invalid linked payment".into());
+        }
+    }
     // CR 702.126a: only a spell improvises, never with a convoking creature.
     if !costs.improvised.is_empty()
         && (!entry.kind.is_spell()

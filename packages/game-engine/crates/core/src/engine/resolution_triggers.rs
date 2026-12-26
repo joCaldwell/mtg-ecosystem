@@ -868,9 +868,10 @@ fn resolution_trigger_root<'a>(
         .ok_or_else(|| "missing completion delayed trigger".into());
     }
     if row.creator_program == CreatorProgram::SpellStatic {
-        return creator_definition(txn, row)?
-            .rebound
-            .as_ref()
+        let facts = row.facts().ok_or("missing resolving spell")?;
+        return txn
+            .has_keyword(facts, KeywordAbility::Rebound)?
+            .then(Node::rebound)
             .ok_or_else(|| "missing rebound delayed trigger".into());
     }
     let program = creator_program(txn, row)?;
