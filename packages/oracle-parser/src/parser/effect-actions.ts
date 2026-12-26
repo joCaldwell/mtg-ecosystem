@@ -298,9 +298,7 @@ function parseDamageTarget(c: Cursor): DamageTarget | null {
     if (refs.length > 1) return { to: "each", refs };
     if ("player" in first) return { to: "player", ref: first };
     if (first.ref === "them") return { to: "player", ref: { player: "they" } };
-    return first.ref === "any-target" && !first.count && !first.other && !first.chosenBy && !first.excluding
-      ? { to: "any-target", ...(first.selectionId ? { selectionId: first.selectionId } : {}) }
-      : { to: "object", ref: first };
+    return { to: "object", ref: first };
   });
 }
 

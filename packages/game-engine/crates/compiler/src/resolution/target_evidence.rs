@@ -308,15 +308,12 @@ impl<'a> Paths<'a> {
     }
 
     pub(crate) fn selection_id(&self, path: &str) -> Option<&'a str> {
-        use ast::{AbilityNode, DamageTarget, ObjectRef, PlayerRef};
+        use ast::{AbilityNode, ObjectRef, PlayerRef};
         match self.0.get(path)? {
             AbilityNode::Object(ObjectRef::Target(target)) => target.selection_id.as_deref(),
             AbilityNode::Object(ObjectRef::AnyTarget(target)) => target.selection_id.as_deref(),
             AbilityNode::Player(PlayerRef::TargetPlayer(target)) => target.selection_id.as_deref(),
             AbilityNode::Player(PlayerRef::TargetOpponent(target)) => {
-                target.selection_id.as_deref()
-            }
-            AbilityNode::DamageTarget(DamageTarget::AnyTarget(target)) => {
                 target.selection_id.as_deref()
             }
             _ => None,

@@ -594,15 +594,12 @@ fn typed_node<'a>(node: &ast::AbilityNode<'a>) -> Option<Node<'a>> {
 
 /// The selection id a target mention announces.
 pub(crate) fn selection<'a>(node: &ast::AbilityNode<'a>) -> Option<&'a str> {
-    use ast::{AbilityNode, DamageTarget, ObjectRef, PlayerRef};
+    use ast::{AbilityNode, ObjectRef, PlayerRef};
     match *node {
         AbilityNode::Object(ObjectRef::Target(target)) => target.selection_id.as_deref(),
         AbilityNode::Object(ObjectRef::AnyTarget(target)) => target.selection_id.as_deref(),
         AbilityNode::Player(PlayerRef::TargetPlayer(target)) => target.selection_id.as_deref(),
         AbilityNode::Player(PlayerRef::TargetOpponent(target)) => target.selection_id.as_deref(),
-        AbilityNode::DamageTarget(DamageTarget::AnyTarget(target)) => {
-            target.selection_id.as_deref()
-        }
         _ => None,
     }
 }

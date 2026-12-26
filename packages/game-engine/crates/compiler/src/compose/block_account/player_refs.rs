@@ -8,9 +8,10 @@ impl Walker<'_> {
             RefEntry::Ref(row) => match row.r#ref.as_ref() {
                 ResolvedRef::Target(target)
                     if matches!(
-                        entry_path(entry).strip_suffix("/to").and_then(|at| self.paths.effect(at)),
+                        entry_path(entry).strip_suffix("/to/ref").and_then(|at| self.paths.effect(at)),
                         Some(ast::Effect::Damage(damage))
-                            if matches!(*damage.to, ast::DamageTarget::AnyTarget(_))
+                            if matches!(damage.to.as_ref(), ast::DamageTarget::Object(to)
+                                if matches!(to.r#ref.as_ref(), ast::ObjectRef::AnyTarget(t) if t.count.is_none()))
                     ) =>
                 {
                     Some(target.slot)

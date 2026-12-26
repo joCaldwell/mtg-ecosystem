@@ -239,19 +239,6 @@ fn recipients(
     relative: Option<&PlayerExpr>,
 ) -> Result<Vec<kir::DamageTo>, Failure> {
     Ok(match to {
-        ast::DamageTarget::AnyTarget(target) if target.random.is_none() => {
-            vec![kir::DamageTo::Ref {
-                who: Ref::Target {
-                    slot: bind_target(
-                        cx.program,
-                        cx.slots,
-                        target.selection_id.as_deref().unwrap_or(""),
-                        kir::TargetKind::any_target(),
-                    )?,
-                    member: None,
-                },
-            }]
-        }
         ast::DamageTarget::Attacked(to) => {
             use ast::DamageTargetAttackedKindsItem::*;
             if to.kinds.contains(&Battle) {

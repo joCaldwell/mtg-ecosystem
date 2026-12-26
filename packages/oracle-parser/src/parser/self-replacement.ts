@@ -25,8 +25,7 @@ function containsExplicitTargets(value: unknown): boolean {
       (delayed.triggerTargets === "enclosing-ability" && containsExplicitTargets(delayed.trigger));
   }
   if (("ref" in value && ["target", "any-target"].includes(String(value.ref))) ||
-      ("player" in value && ["target-player", "target-opponent"].includes(String(value.player))) ||
-      ("to" in value && value.to === "any-target")) return true;
+      ("player" in value && ["target-player", "target-opponent"].includes(String(value.player)))) return true;
   return Object.values(value).some(containsExplicitTargets);
 }
 
@@ -86,7 +85,9 @@ function parseAbbreviatedEffect(c: Cursor, original: Effect): Effect | null {
     const amount = parseAmount(c);
     if (!amount || c.word("damage") === null) return null;
     // An explicitly repeated recipient must be the original announced one.
-    if (!c.done() && !(original.to.to === "any-target" && c.words("to", "that", "permanent", "or", "player") && c.done())) return null;
+    if (!c.done() && !(original.to.to === "object" && original.to.ref.ref === "any-target"
+        && !original.to.ref.count && !original.to.ref.other && !original.to.ref.excluding
+        && !original.to.ref.chosenBy && !original.to.ref.random && c.words("to", "that", "permanent", "or", "player") && c.done())) return null;
     return { effect: "damage", source, amount, to: structuredClone(original.to) };
   }
   // "Prevent the next 6 damage this way instead" (Pollen Remedy): the same
