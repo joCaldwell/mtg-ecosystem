@@ -3,6 +3,7 @@ import { PlayCardView } from './PlayCard.tsx';
 import { PlayFaceView } from './PlayCardFace.tsx';
 import { FloatSelect } from './FloatSelect.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
+import { PlayLinksPanel } from './PlayLinks.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { PlayContext, usePlay } from './play-context.ts';
 import { useDrop } from './play-drag.tsx';
@@ -21,6 +22,7 @@ const typesOf = (card: PlayCard) => {
   const line = (faceOf(card).typeLine ?? '').split('—')[0]!;
   return TYPES.filter((type) => line.includes(type));
 };
+const NO_LINKS: NonNullable<PlayCard['links']> = [];
 type Sort = 'order' | 'name' | 'type';
 const SORTS = [{ value: 'order', label: 'Zone order' }, { value: 'name', label: 'A–Z' }, { value: 'type', label: 'Type' }] as const;
 
@@ -169,8 +171,11 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
     play.inspect(card, el);
   };
   // In the list the hovered or focused card shows in the preview, not over it,
-  // and ends the look a click on the last one opened.
-  const listPlay = useMemo(() => ({ ...play, hover: (card: PlayCard | null) => { if (card) { setCurrent(card.id); play.hover(null, null); } } }), [play]);
+  // and ends the look a click on the last one opened. Its links light nothing on the table under it.
+  const listPlay = useMemo(() => ({ ...play, setLinked: undefined, hover: (card: PlayCard | null) => { if (card) { setCurrent(card.id); play.hover(null, null); } } }), [play]);
+
+  // Any card's links give the panel its two parts for every card, so none moves the face.
+  const linked = list_ && cards.some((card) => card.links?.length);
 
   const clear = () => { setQuery(''); setType(''); setOnly(false); };
   const over = (card: PlayCard) => <>{off(card.id) && <span data-gallery-off="" hidden />}
@@ -244,10 +249,13 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
     </div>
     <div className={styles.body}>
       {list_ ? <PlayContext.Provider value={listPlay}>{body}</PlayContext.Provider> : body}
-      {list_ && previewed && <aside className={styles.preview} aria-label="Preview">
-        <button type="button" data-play-id={previewed.id} aria-label={`Inspect ${faceOf(previewed).name}`} onClick={(e) => play.inspect(previewed, e.currentTarget)}>
-          <PlayFaceView face={faceOf(previewed)} textOnly={!faceOf(previewed).image} />
-        </button>
+      {list_ && previewed && <aside className={styles.preview} aria-label="Preview" data-linked-pile={linked || undefined}>
+        <div>
+          <button type="button" data-play-id={previewed.id} aria-label={`Inspect ${faceOf(previewed).name}`} onClick={(e) => play.inspect(previewed, e.currentTarget)}>
+            <PlayFaceView face={faceOf(previewed)} textOnly={!faceOf(previewed).image} />
+          </button>
+          {linked && <PlayContext.Provider value={listPlay}><PlayLinksPanel links={previewed.links ?? NO_LINKS} className={styles.links} /></PlayContext.Provider>}
+        </div>
       </aside>}
     </div>
   </div>;
