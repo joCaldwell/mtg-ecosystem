@@ -609,6 +609,11 @@ fn departs_next(txn: &RulesTxn) -> Result<Option<PlayerId>, String> {
     Ok(leaves.then_some(player))
 }
 fn apply_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {
+    // CR 104.2a, 104.3a: process game-ending concessions together before
+    // any one of them can detach the announcement another would inspect.
+    if txn.finish_if_ended()? {
+        return Ok(());
+    }
     // CR 104.3a: outside a loss wave, a player leaves only by conceding.
     let last = txn.capture_player_departure(player, PlayerLossReason::Conceded)?;
     txn.begin_departure(player, last)?;

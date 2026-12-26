@@ -310,7 +310,7 @@ fn another_players_cards_are_shown_or_looked_at() {
             "portent's caster orders another library, and its owner knows nothing of it",
             &[record!("e744dbb6-2d56-462a-8d49-d79c73944048")],
             "empty; 0H Portent; 0B Island; 1L Forest; 1L Grizzly Bears; 1L Sol Ring; 1L Plains",
-            "play 0 t=p1 pay=1 prio; choice; chk reason=0:OrderLibraryTop; chk private 0=3; recover; orderc 4,2,3; choice; chk known 0=0/1:1,1:2,1:3; chk known 1=0/; opt n; settle; chk known 1=0/",
+            "play 0 t=p1 pay=1 prio; choice; chk reason=0:OrderLibraryTop; chk private 0=3; leaves; recover; orderc 4,2,3; choice; chk known 0=0/1:1,1:2,1:3; chk known 1=0/; opt n; settle; chk known 1=0/",
             "lib_order 1=4,2,3,5; known 0=0/1:1,1:2,1:3; shuffles 1=0",
         ),
         (

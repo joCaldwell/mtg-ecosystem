@@ -11,7 +11,7 @@ use super::super::{
     evaluated, finding, queries,
 };
 use super::performable::whole_hand;
-use super::step_kernel_task;
+use super::{StepProgress, step_kernel_task};
 use crate::engine::{ObjectId, PlayerId, Quantity, RulesTxn, Zone, chosen_cost, publish};
 
 impl RulesTxn {
@@ -35,13 +35,48 @@ fn refresh_action_choice(txn: &mut RulesTxn) -> Result<(), String> {
     let Frame::Kernel { task } = &txn.state.rules.frame else {
         return Ok(());
     };
-    if !matches!(task.stage, Stage::Ask(AskKind::Pick { .. })) || !choosing_for_action(txn, task)? {
-        return Ok(());
+    // CR 608.2d, 800.4a: rebuild an unanswered choice whose legal pairs,
+    // search limit or ordering player changed. Preserve picks already made.
+    let restart = match &task.stage {
+        Stage::Ask(AskKind::Pick { .. }) if choosing_for_action(txn, task)? => {
+            let mut task = task.as_ref().clone();
+            txn.rules_mut().pending = None;
+            task.stage = Stage::Run;
+            return step_kernel_task(txn, task);
+        }
+        Stage::Ask(AskKind::Pick {
+            remaining,
+            minimum,
+            maximum,
+            ..
+        }) => {
+            let node = txn.node_at(task)?.0;
+            if task.finds(node)
+                && node.found_together().is_none()
+                && remaining.iter().all(|card| txn.current(*card).is_ok())
+                && let Node::Choose { domain, .. } = node
+            {
+                finding::pick_bounds(txn, task, domain, remaining)? != (*minimum, *maximum)
+            } else {
+                !txn.still_offered(task)?
+            }
+        }
+        Stage::Ask(AskKind::Optional { chooser }) => {
+            !txn.is_live(*chooser) || !txn.still_offered(task)?
+        }
+        Stage::Step(StepProgress::Moves {
+            controller: None,
+            orders,
+            ..
+        }) if orders.is_empty() => task.library_order_ended(txn)?,
+        _ => return Ok(()),
+    };
+    if restart {
+        let task = task.as_ref().clone();
+        txn.rules_mut().pending = None;
+        return choose_again(txn, task);
     }
-    let mut task = task.as_ref().clone();
-    txn.rules_mut().pending = None;
-    task.stage = Stage::Run;
-    step_kernel_task(txn, task)
+    Ok(())
 }
 
 /// CR 608.2d: rederive the exact public pick, including order and

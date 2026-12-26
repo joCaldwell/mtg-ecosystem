@@ -113,7 +113,7 @@ fn attach_on_resolution_skullclamp_and_protection() {
                 record!("3a105959-dfce-4202-b37f-ae635dfcb30b"),
             ],
             "any; 0H Shielded by Faith; 0B Grizzly Bears; 0H Empyrial Archangel; 0B Plains*9; 0B Forest; 0B Island",
-            "play 0 t=1 pay=3..=5; play 2 pay=6..=13 prio; choice; opt y; settle_stack",
+            "play 0 t=1 pay=3..=5; play 2 pay=6..=13 prio; choice; leaves; opt y; settle_stack",
             "attach 0=2; has_kw 2=indestructible",
         ),
         (
@@ -135,7 +135,7 @@ fn attach_on_resolution_skullclamp_and_protection() {
                 record!("b80d2841-03b0-42d3-ac9b-51e793b1dc24"),
             ],
             "any; 0H Barbed Batterfist; 0B Doubling Season; 0B Mountain*2; 1H Word of Seizing; 1B Mountain*5",
-            "play 0 pay=2,3 prio; pass 5; play 4 t=0 pay=5..=9 prio; choice; chk reason=1:ResolveObjectChoice; chk offer_count=2; recover; pickc T0; settle_stack",
+            "play 0 pay=2,3 prio; pass 5; play 4 t=0 pay=5..=9 prio; choice; chk reason=1:ResolveObjectChoice; chk offer_count=2; leaves; recover; pickc T0; settle_stack",
             "tok 0=2; ctrl 0=1; attach 0=T0; pt T0=3/1",
         ),
         (

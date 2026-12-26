@@ -238,7 +238,7 @@ fn a_player_picks_what_happens() {
             "the opponent chosen for tribute pays it",
             &[FANATIC_OF_XENAGOS],
             "any; 0H Fanatic of Xenagos; 0B Mountain; 0B Forest*2; libs Island*8",
-            "cast 0; pay 1..=3; choice; pickp 2; choice; chk asks=2; inst 0; settle",
+            "cast 0; pay 1..=3; choice; pickp 2; choice; chk asks=2; leaves; inst 0; settle",
             "ctr 0:+1=1; no_kw 0=haste",
         ),
         (

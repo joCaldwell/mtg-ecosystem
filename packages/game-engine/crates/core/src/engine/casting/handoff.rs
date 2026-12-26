@@ -135,7 +135,7 @@ pub(super) fn reverse_cast(
         // CR 734.1: the card returns as it was. A hand, library or command
         // zone row holds only its identity: face up and unrevealed.
         if let Some(before) = cast.before {
-            before.restore(txn);
+            before.restore(txn)?;
         } else {
             let o = txn
                 .rules_mut()

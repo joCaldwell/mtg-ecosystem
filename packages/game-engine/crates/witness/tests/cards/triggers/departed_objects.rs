@@ -208,7 +208,7 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
             "a dead merged God's cards go there together in their owner's order (CR 401.4, 731.3c)",
             &[GOD_ETERNAL_OKETRA, DREAMTAIL_HERON],
             "any; 0H Dreamtail Heron; 0H Murder; 0B God-Eternal Oketra; 0B Island*4; 0B Swamp*3; libs Island*4",
-            "cast 0; add_cost mutate; t 2; pay 3..=6; choice; inst 0; settle_order; cast 1; t 2; pay 7..=9; choice; order 0,1; choice; opt y; choice; chk reason=0:OrderLibraryTop; chk depth 0=3; orderc 2,0; settle",
+            "cast 0; add_cost mutate; t 2; pay 3..=6; choice; inst 0; settle_order; cast 1; t 2; pay 7..=9; choice; order 0,1; choice; opt y; choice; chk reason=0:OrderLibraryTop; chk depth 0=3; leaves; orderc 2,0; settle",
             "lib_order 0=11,12,2,0,13",
         ),
         (

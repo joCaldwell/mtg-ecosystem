@@ -247,6 +247,11 @@ fn player_life_win_and_loss_restrictions() {
     let lost = [0, 1, 2, 3].map(|seat| players[seat]["lost"].as_str());
     let conceded = Some("conceded");
     assert_eq!(lost, [None, Some("effect"), conceded, conceded]);
+
+    let mut g = setup(&[], "players=3; 0H Grizzly Bears; 0B Forest*2");
+    exec(&mut g, "cast 0; req; concede 0; concede 1");
+    let winner = PlayerId(2);
+    assert_eq!(Driver::settle(&mut g, 1), Advance::Finished { winner });
 }
 
 /// CR 119.7, 119.8, 701.12a: a life total that can't change can't be set, and

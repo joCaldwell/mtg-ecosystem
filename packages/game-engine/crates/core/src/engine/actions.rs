@@ -814,6 +814,7 @@ fn revalidate_actions_departure(txn: &mut RulesTxn) -> Result<(), String> {
     {
         txn.rules_mut().pending = None;
     }
+    spell_copy::revalidate_departure(txn)?;
     txn.revalidate_transfer_departure()?;
     Ok(())
 }

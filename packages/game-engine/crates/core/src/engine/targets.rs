@@ -766,9 +766,10 @@ fn together_rule(
             Candidate::Player { player } => Keys::of([player.0.to_string()]),
             Candidate::Object { object } if members.contains(&index) => {
                 let mut keys = compared_keys(txn, *object, *by)?;
-                // CR 201.2b: things without a name don't have different ones.
+                // CR 201.2b: a nameless object conflicts with every other
+                // member, including another nameless object.
                 if !same && *by == Compared::Name && keys.named.is_empty() {
-                    keys.named.push(String::new());
+                    keys.every = true;
                 }
                 keys
             }
@@ -780,7 +781,7 @@ fn together_rule(
         .map(|keys| {
             let of = |key| keys.every || keys.named.contains(key);
             let own = (0..).zip(&named).filter(|(_, key)| of(key));
-            // Two of every creature type share one that nothing else names.
+            // Two universal sets intersect even when no one names a key.
             let any = keys.every.then_some(named.len() as u32);
             own.map(|(at, _)| at).chain(any).collect()
         })

@@ -176,27 +176,7 @@ fn validate_copy_choice(
     if frame.procedure.is_some() {
         txn.validate_procedure_owner(frame)?;
     }
-    let Some(copy) = txn.copy_plan(frame)? else {
-        // CR 800.4a: a concession can remove the chooser or the stack
-        // operand while the choice is suspended.
-        let (node, _) = txn.resolving_node(frame)?;
-        let Some(Verb::CopyStackObject {
-            what,
-            copier,
-            may_retarget: true,
-            ..
-        }) = node.verb()
-        else {
-            return Err("missing spell copy instruction".into());
-        };
-        return if txn.spell_copier(frame, copier)? == Some(progress.copier)
-            && (!txn.is_live(progress.copier) || !txn.copy_operand_present(frame, *what)?)
-        {
-            Ok(())
-        } else {
-            Err("missing spell copy plan".into())
-        };
-    };
+    let copy = txn.copy_plan(frame)?.ok_or("missing spell copy plan")?;
     let program = copy.program()?;
     let original: Vec<_> = (copy.announcement.targets.iter())
         .map(|pick| pick.target.clone())

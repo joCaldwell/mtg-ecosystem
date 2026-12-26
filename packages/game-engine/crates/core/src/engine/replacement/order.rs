@@ -549,7 +549,12 @@ pub(super) fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(),
                         None => *optional && !offered.is_empty(),
                     }
                 }
-                (ReplacementChoice::Entry { .. }, ReplacementAnswer::Entry { .. }) => true,
+                // CR 800.4g: choose a live player before asking that player
+                // to make a further choice as the object enters.
+                (ReplacementChoice::Entry { .. }, ReplacementAnswer::Entry { picked }) => {
+                    !matches!(picked, kir::Picked::Players(players)
+                        if players.iter().any(|&player| !txn.is_live(player)))
+                }
                 // CR 707.5: an original that left is asked about again.
                 (
                     ReplacementChoice::EntryCopy { .. },

@@ -366,7 +366,9 @@ fn validate_picker(
                 cell("target", "picker:player")
             }
         }
-        // One draw answers it.
+        // CR 115.3, 601.2c: independent draws cannot enforce a relation
+        // between groups. Even a legal first draw could leave none for a later one.
+        Picker::Chance if !target.distinct_from.is_empty() => cell("target", "chance:linked"),
         Picker::Chance if target.number.is_one() && target.together.is_none() => Ok(()),
         Picker::Chance => cell("target", "chance:number"),
     }

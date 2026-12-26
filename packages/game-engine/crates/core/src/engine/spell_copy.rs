@@ -133,6 +133,23 @@ fn stack_entry_complete(txn: &RulesTxn, entry: &StackInstance) -> bool {
     entry.payment.paid.as_ref() == Some(&entry.payment.total) || txn.is_spell_copy(entry)
 }
 
+/// CR 608.2m, 707.10c, 800.4a–d: the copy is not on the stack yet.
+/// If its would-be owner or the spell it needs has gone, finish the
+/// instruction without a copy and continue the resolving effect.
+pub(super) fn revalidate_departure(txn: &mut RulesTxn) -> Result<(), String> {
+    if let Frame::ResolutionChoice {
+        frame,
+        choice: ResolutionChoice::CopyTargets { .. },
+    } = &txn.state.rules.frame
+        && txn.copy_plan(frame)?.is_none()
+    {
+        let frame = frame.clone();
+        txn.rules_mut().pending = None;
+        txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })?;
+    }
+    Ok(())
+}
+
 fn begin_spell_copies(txn: &mut RulesTxn, frame: Resolving) -> Result<(), String> {
     let Some(copy) = txn.copy_plan(&frame)? else {
         return txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
