@@ -28,31 +28,22 @@ import {
 } from "./check-engine-fast-gate.ts";
 
 export const COMPILER_AREA = [
-  "Cargo.toml", "Cargo.lock", "packages/game-engine/crates/de", "packages/game-engine/crates/contracts",
+  "Cargo.toml", "Cargo.lock", "package-lock.json", "packages/game-engine/crates/de", "packages/game-engine/crates/contracts",
   "packages/game-engine/crates/oracle-ast", "packages/game-engine/crates/compiler",
   "packages/game-engine/crates/catalog", "packages/game-engine/crates/build-id",
-  "packages/oracle-parser", "inputs.lock.json", "packages/game-engine/tests/fixtures/accepted-archives.json",
+  "packages/oracle-parser", "inputs.lock.json",
 ] as const;
 export const REGEN_AREA = [
   "packages/game-engine/crates",
   "packages/game-server",
 ] as const;
 const KNOWN_REGEN_FILES = new Set([
-  "packages/game-engine/crates/oracle-ast/src/generated.rs",
-  "packages/game-engine/crates/oracle-ast/src/printed.rs",
-  "packages/game-engine/crates/oracle-ast/src/vocab.rs",
-  "packages/game-engine/crates/oracle-ast/src/steps.rs",
-  "packages/game-engine/crates/oracle-ast/src/field_inventory.rs",
   "packages/game-server/sdk/schema/protocol.schema.json",
   "packages/game-server/sdk/schema/bootstrap.schema.json",
-  "packages/game-engine/crates/core/formats/work.shape",
-  "packages/game-engine/crates/core/formats/capture.shape",
-  "packages/game-engine/crates/core/formats/snapshot.shape",
 ]);
-export const AST_GEN_AREA = [
-  "packages/oracle-parser/src", "scripts/generate-rust-ast.ts", "scripts/generate-rust-step-visitor.ts",
-  "scripts/generate-rust-field-inventory.ts", "packages/game-engine/crates/oracle-ast/src",
-] as const;
+const isKnownRegenFile = (file: string) =>
+  KNOWN_REGEN_FILES.has(file) ||
+  /^packages\/game-engine\/tests\/fixtures\/(?:witness-only\/)?cards\/[^/]+\.json$/.test(file);
 export const CLIENT_AREA = ["packages/game-server/sdk", "packages/game", "packages/game-ui", "packages/multiverse", "packages/deck-builder", "packages/oracle-parser"] as const;
 export const PARSER_ARCHIVE_AREA = [
   "packages/oracle-parser", "scripts/archive-parser.ts", "scripts/archive-r7.ts", "scripts/lib",
@@ -162,11 +153,11 @@ function dirtyFileHashes(root: string): Map<string, string> {
   return map;
 }
 
-function diffFileMaps(before: Map<string, string>, after: Map<string, string>, ignore?: ReadonlySet<string>): string[] {
+function diffFileMaps(before: Map<string, string>, after: Map<string, string>, ignore?: (file: string) => boolean): string[] {
   const keys = new Set([...before.keys(), ...after.keys()]);
   const changed: string[] = [];
   for (const k of [...keys].sort()) {
-    if (ignore?.has(k)) continue;
+    if (ignore?.(k)) continue;
     if (before.get(k) !== after.get(k)) changed.push(k);
   }
   return changed;
@@ -496,7 +487,7 @@ export async function runEngineEnd(argv: string[], root: string, extra: { fromGa
   const changed = changedPaths(root, baseCommit);
   const touches = (area: readonly string[]) => changed === null || changed.some(f => within(f, area));
   const rustChanged = touches(RUST_AREA), compilerChanged = touches(COMPILER_AREA), regenChanged = touches(REGEN_AREA);
-  const astChanged = touches(AST_GEN_AREA), clientChanged = touches(CLIENT_AREA);
+  const clientChanged = touches(CLIENT_AREA);
   const parserChanged = touches(["packages/oracle-parser"]);
   const scriptsChanged = touches(["scripts", "tsconfig.base.json", "package.json", "package-lock.json"]);
 
@@ -504,7 +495,7 @@ export async function runEngineEnd(argv: string[], root: string, extra: { fromGa
     console.log(JSON.stringify({
       mode: opts.cardsOnly ? "cards-only" : (extra.fromGate ? "gate" : "end"),
       branch, base: baseCommit, changed_count: changed?.length ?? null,
-      rustChanged, compilerChanged, regenChanged, astChanged, clientChanged, parserChanged, scriptsChanged,
+      rustChanged, compilerChanged, regenChanged, clientChanged, parserChanged, scriptsChanged,
       noRegen,
       fast_tests: rustChanged && !opts.cardsOnly ? END_FAST_TESTS.map(([p, t]) => `${p}/${t}`) : [],
     }, null, 2));
@@ -555,11 +546,15 @@ export async function runEngineEnd(argv: string[], root: string, extra: { fromGa
       return;
     }
 
-    if (astChanged) {
-      for (const [label, script] of [["generated-ast", "scripts/generate-rust-ast.ts"], ["generated-step-visitor", "scripts/generate-rust-step-visitor.ts"], ["generated-field-inventory", "scripts/generate-rust-field-inventory.ts"]] as const) {
-        const chk = await runStep(label, "node", [script, "--check"], `node ${script}`, { cwd: root, env, logDir });
-        steps.push(chk.status === "fail" && !noRegen ? await runStep(`${label}-regen`, "node", [script], `node ${script}`, { cwd: root, env, logDir }) : chk);
-      }
+    if (parserChanged) {
+      const args = noRegen ? ["scripts/refresh-card-fixtures.ts", "--check"] : ["scripts/refresh-card-fixtures.ts"];
+      steps.push(await runStep(
+        noRegen ? "card-fixtures-check" : "refresh-card-fixtures",
+        "node",
+        args,
+        "sh scripts/engine-env.sh node scripts/refresh-card-fixtures.ts",
+        { cwd: root, env, logDir },
+      ));
     }
 
     const guards = [
@@ -580,8 +575,8 @@ export async function runEngineEnd(argv: string[], root: string, extra: { fromGa
         steps.push(tb.step);
         builtTests = tb.binaries;
         buildOk = tb.step.status === "pass";
-        if (buildOk && (needSim || needServer)) {
-          const binArgs = ["build", ...SHAPE, ...(needSim ? ["--bin", "mtg-sim"] : []), ...(needServer ? ["--bin", "mtg-server"] : [])];
+        if (buildOk) {
+          const binArgs = ["build", ...SHAPE, "--bin", "mtg-catalog", ...(needSim ? ["--bin", "mtg-sim"] : []), ...(needServer ? ["--bin", "mtg-server"] : [])];
           const bb = await runStep("build-bins", "cargo", binArgs, `sh scripts/engine-env.sh cargo ${binArgs.join(" ")}`, { cwd: root, env: { ...env, MTG_ENGINE_RAW_CARGO: "1" }, logDir });
           steps.push(bb);
           if (bb.status === "fail") buildOk = false;
@@ -590,7 +585,7 @@ export async function runEngineEnd(argv: string[], root: string, extra: { fromGa
       runPool(guards, 6, g => runStep(g.label, g.command, g.args, g.rerun, { cwd: root, env, logDir })).then(r => { steps.push(...r); }),
     ]);
 
-    // Any core/view/server edit checks/refreshes exported schema and shape fingerprints without a hand-made wire path list.
+    // Any core/view/server edit checks/refreshes exported schema without a hand-made wire path list.
     let schemaChanged = false;
     if (regenChanged && buildOk && fs.existsSync(serverBin)) {
       const schemaFiles = ["packages/game-server/sdk/schema/protocol.schema.json", "packages/game-server/sdk/schema/bootstrap.schema.json"];
@@ -609,17 +604,6 @@ export async function runEngineEnd(argv: string[], root: string, extra: { fromGa
           if (r.stdout !== tracked) { mismatch = `${file} differs from mtg-server ${op}; run npm run engine:end`; schemaChanged = true; break; }
         }
         steps.push({ label: "schema-sync", status: mismatch ? "fail" : "pass", code: mismatch ? 1 : 0, secs: 0.1, rerun: "npm run engine:end", logFile: null, firstErrors: mismatch ? [mismatch] : [] });
-      }
-      if (!noRegen) {
-        const rec = builtTests.find(b => b.pkgName === "mtg-core-tests" && b.name === "recovery");
-        if (rec) {
-          const rt = probeRustRuntime(env);
-          const sf = await runStep("regen-shapes", rec.executable, ["shape_fingerprint"], "UPDATE_FORMATS=1 sh scripts/engine-env.sh npm run engine:dev -- test -p mtg-core-tests --test recovery shape_fingerprint", { cwd: path.dirname(rec.manifestPath), env: { ...env, ...cargoRuntimeEnv(rec, rt, env), UPDATE_FORMATS: "1" }, logDir });
-          if (sf.status === "pass" && parsePassedCount(sf.stdout ?? "") <= 0) {
-            sf.status = "fail"; sf.code = 1; sf.firstErrors = ["shape_fingerprint filter matched 0 tests"];
-          }
-          steps.push(sf);
-        }
       }
     }
 
@@ -662,7 +646,7 @@ export async function runEngineEnd(argv: string[], root: string, extra: { fromGa
     // Fail explicitly if source files changed during execution (ignoring known regen outputs when regen ran).
     const postHead = gitOut(root, "rev-parse", "HEAD");
     const postFiles = dirtyFileHashes(root);
-    const unexpected = diffFileMaps(preFiles, postFiles, noRegen ? undefined : KNOWN_REGEN_FILES);
+    const unexpected = diffFileMaps(preFiles, postFiles, noRegen ? undefined : isKnownRegenFile);
     const postKey = endPassCacheKey(root, env, baseCommit);
     const headMoved = postHead !== preHead;
     if (headMoved || unexpected.length > 0 || (noRegen && preKey && postKey !== preKey)) {
@@ -732,12 +716,18 @@ export async function runEngineBatch(argv: string[], root: string): Promise<numb
     return 2;
   }
   const commits = baseCommit !== head ? (gitOut(root, "log", "--oneline", `${baseCommit}..HEAD`) ?? "").split("\n").filter(Boolean) : [];
-  // Detect parser changes since the last registered archive cut, not just since the last batch.
-  const lastCutCommit = gitOut(root, "log", "-1", "--format=%H", "--", "packages/game-engine/tests/fixtures/accepted-archives.json");
-  const parserDiffFiles = lastCutCommit && lastCutCommit !== head
-    ? (gitOut(root, "diff", "--name-only", "--no-renames", lastCutCommit, "HEAD") ?? "").split("\n").filter(Boolean)
-    : [];
-  const parserChangedSinceCut = parserDiffFiles.some(f => within(f, PARSER_ARCHIVE_AREA));
+  // Detect whether the locked archive in inputs.lock.json predates HEAD's parser/generator/sources.
+  const lastCutCommit = gitOut(root, "log", "-1", "--format=%H", "--", "inputs.lock.json");
+  let parserChangedSinceCut = false;
+  if (fs.existsSync(path.join(root, "scripts/archive-cut.py")) && fs.existsSync(path.join(root, "inputs.lock.json"))) {
+    const chk = spawnSync("python3", ["-B", "scripts/archive-cut.py", "refresh", "--check"], { cwd: root, encoding: "utf8" });
+    parserChangedSinceCut = chk.status !== 0;
+  } else {
+    const parserDiffFiles = lastCutCommit && lastCutCommit !== head
+      ? (gitOut(root, "diff", "--name-only", "--no-renames", lastCutCommit, "HEAD") ?? "").split("\n").filter(Boolean)
+      : [];
+    parserChangedSinceCut = parserDiffFiles.some(f => within(f, PARSER_ARCHIVE_AREA));
+  }
 
   if (opts.planOnly) {
     console.log(JSON.stringify({ mode: "batch", branch, head, last_good_commit: prevState?.last_good_commit ?? null, compare_base: baseCommit, commits_since_base: commits, last_archive_cut_commit: lastCutCommit, parser_changed_since_cut: parserChangedSinceCut, state_file: batchStatePath(process.env), will_record: !opts.noRecord }, null, 2));
@@ -747,6 +737,25 @@ export async function runEngineBatch(argv: string[], root: string): Promise<numb
   if (dirtyStart) {
     console.error("engine:batch: working tree is dirty; commit or stash edits before running a batch");
     return 2;
+  }
+
+  // Run the batch archive cut BEFORE builds/tests so refreshing inputs.lock.json
+  // never trips the clean-tree check at the end of the batch: commit the updated
+  // inputs.lock.json first, then re-run `npm run engine:batch`. Under `--no-record`
+  // (e.g. a branch dry-run), skip mutating inputs.lock.json and let card-compare
+  // use `inputs.py ensure-archive`.
+  if (parserChangedSinceCut && !opts.noRecord) {
+    console.log("engine:batch: parser or generator changed since inputs.lock.json's archive; refreshing archive cut first...");
+    const cutRes = spawnSync("python3", ["-B", "scripts/archive-cut.py", "refresh"], { cwd: root, stdio: "inherit" });
+    if (cutRes.status !== 0) {
+      console.error("engine:batch: archive-cut refresh failed");
+      return cutRes.status ?? 1;
+    }
+    const afterCut = gitOut(root, "status", "--porcelain=v1", "--untracked-files=all");
+    if (afterCut) {
+      console.error("engine:batch: archive-cut refreshed inputs.lock.json. Commit inputs.lock.json, then re-run `npm run engine:batch`.");
+      return 1;
+    }
   }
 
   const env = nativeEnvironment(root);
@@ -769,12 +778,9 @@ export async function runEngineBatch(argv: string[], root: string): Promise<numb
     let builtTests: BuiltArtifact[] = [];
     let buildOk = false;
     const simBin = path.join(targetDir, "debug/mtg-sim");
-    const guardLabels = new Set(["structure-guard", "documentation-guard", "test-budget-guard", "generated-ast-guard", "generated-step-visitor-guard", "generated-field-inventory-guard", "sdk-qualification-guard"]);
+    const guardLabels = new Set(["structure-guard", "documentation-guard", "test-budget-guard", "sdk-qualification-guard"]);
     const nonCargo = [
       ...fastGuards(),
-      { label: "generated-ast", command: "python3", args: ["-B", "scripts/check-cached.py", "generated-ast"], rerun: "node scripts/generate-rust-ast.ts --check" },
-      { label: "generated-step-visitor", command: "node", args: ["scripts/generate-rust-step-visitor.ts", "--check"], rerun: "node scripts/generate-rust-step-visitor.ts --check" },
-      { label: "generated-field-inventory", command: "node", args: ["scripts/generate-rust-field-inventory.ts", "--check"], rerun: "node scripts/generate-rust-field-inventory.ts --check" },
       { label: "parser-typecheck", command: "python3", args: ["-B", "scripts/check-cached.py", "parser-typecheck"], rerun: "sh scripts/engine-env.sh python3 -B scripts/check-cached.py parser-typecheck" },
       { label: "archive-parser", command: "node", args: ["--test", "packages/oracle-parser/test/engine-archive-agreement.test.ts"], rerun: "node --test packages/oracle-parser/test/engine-archive-agreement.test.ts" },
       ...engineCheckPlans.tooling.phases.filter(p => !guardLabels.has(p.label)).map(p => ({ label: p.label, command: p.command, args: p.args, rerun: `${p.command} ${p.args.join(" ")}` })),
@@ -787,7 +793,7 @@ export async function runEngineBatch(argv: string[], root: string): Promise<numb
         builtTests = tb.binaries;
         buildOk = tb.step.status === "pass";
         if (buildOk) {
-          const bb = await runStep("build-bins", "cargo", ["build", ...SHAPE, "--bin", "mtg-sim"], "sh scripts/engine-env.sh cargo build --locked --workspace --features mtg-core/testkit --bin mtg-sim", { cwd: root, env: { ...env, MTG_ENGINE_RAW_CARGO: "1" }, logDir });
+          const bb = await runStep("build-bins", "cargo", ["build", ...SHAPE, "--bin", "mtg-catalog", "--bin", "mtg-sim"], "sh scripts/engine-env.sh cargo build --locked --workspace --features mtg-core/testkit --bin mtg-catalog --bin mtg-sim", { cwd: root, env: { ...env, MTG_ENGINE_RAW_CARGO: "1" }, logDir });
           steps.push(bb);
           if (bb.status === "fail") buildOk = false;
         }
@@ -795,18 +801,8 @@ export async function runEngineBatch(argv: string[], root: string): Promise<numb
       runPool(nonCargo, 6, s => runStep(s.label, s.command, s.args, s.rerun, { cwd: root, env, logDir })).then(r => { steps.push(...r); }),
     ]);
 
-    // Run the archive cut whenever parser sources changed since the last cut (uses `archive-cut.py refresh` from #2283 when available).
-    if (parserChangedSinceCut) {
-      const cutScript = path.join(root, "scripts/archive-cut.py");
-      const hasRefresh = fs.existsSync(cutScript) && /\brefresh\b/.test(fs.readFileSync(cutScript, "utf8"));
-      if (hasRefresh) {
-        steps.push(await runStep("archive-cut", "python3", ["-B", "scripts/archive-cut.py", "refresh"], "python3 -B scripts/archive-cut.py refresh", { cwd: root, env, logDir }));
-      } else if (opts.cutArchive) {
-        const cut = `batch-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}`;
-        steps.push(await runStep("archive-cut", "python3", ["-B", "scripts/archive-cut.py", "build", cut], `python3 -B scripts/archive-cut.py build ${cut}`, { cwd: root, env, logDir }));
-      } else {
-        steps.push({ label: "archive-cut", status: "skip", code: 0, secs: 0, rerun: "npm run engine:batch -- --cut-archive", logFile: null, firstErrors: [], reason: "parser changed since last cut; pass --cut-archive (or merge #2283 refresh) before advancing last_good_commit" });
-      }
+    if (parserChangedSinceCut && opts.noRecord) {
+      steps.push({ label: "archive-cut", status: "skip", code: 0, secs: 0, rerun: "python3 -B scripts/archive-cut.py refresh", logFile: null, firstErrors: [], reason: "--no-record: using ensure-archive without modifying inputs.lock.json" });
     }
 
     const runtime = probeRustRuntime(env);

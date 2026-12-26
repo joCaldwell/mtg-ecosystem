@@ -17,22 +17,13 @@ impl FixtureCatalog {
         Prepared::admit(self.get().clone(), config).unwrap()
     }
 
-    /// Borrow the lazily parsed frozen catalog.
+    /// Borrow the lazily loaded fixture catalog.
     pub fn get(self) -> &'static Catalog {
-        macro_rules! catalog {
-            ($file:literal) => {{
-                static CATALOG: OnceLock<Catalog> = OnceLock::new();
-                CATALOG.get_or_init(|| {
-                    Catalog::read(include_str!(concat!("../../../../tests/fixtures/", $file)))
-                        .unwrap()
-                })
-            }};
-        }
         match self {
-            Self::Base => catalog!("expected-ir.json"),
-            Self::Action => catalog!("expected-action-ir.json"),
-            Self::Match => catalog!("expected-match-ir.json"),
-            Self::Witness => catalog!("expected-witness-ir.json"),
+            Self::Base => crate::fixture_catalog("base"),
+            Self::Action => crate::fixture_catalog("action"),
+            Self::Match => crate::fixture_catalog("match"),
+            Self::Witness => crate::fixture_catalog("witness"),
         }
     }
 }

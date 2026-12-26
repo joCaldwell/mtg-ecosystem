@@ -167,6 +167,7 @@ fn choose(catalog: &Catalog, case: &RootCase, observation: &Observation) -> Resu
 }
 
 pub(super) fn prepare(catalog: &Catalog, index: usize) -> Result<RootFixture, String> {
+    mtg_core::install_build_identity(*crate::BUILD)?;
     let case = RootCase::named(index)?;
     let prepared = Prepared::admit_pod(catalog.clone(), case.config.clone())
         .map_err(|e| format!("root admission: {e:?}"))?;

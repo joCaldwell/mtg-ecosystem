@@ -1,12 +1,12 @@
 //! Test-only staged pods (`bulk_artifact`, `witness_catalog`, `fixture_cards`).
 use super::*;
 use mtg_contracts::{
-    CURRENT_IR_VERSION, JsonByteProof, RULES_EDITION, RULES_SHA256, accepted_archives,
+    CURRENT_IR_VERSION, JsonByteProof, RULES_EDITION, RULES_SHA256,
     bulk_catalog::{
         BULK_FORMAT_VERSION, BulkArtifact, BulkCardFacts, BulkIndex, BulkIndexRow, BulkManifest,
         BulkProvenance, BulkStatus,
     },
-    canonical,
+    canonical, fixture_archive,
 };
 use mtg_core::{DeckRole, DynamicDeckEntry};
 use std::collections::BTreeMap;
@@ -43,17 +43,14 @@ pub(crate) fn bulk_artifact(
             })
             .collect(),
     };
-    let archive = accepted_archives()
-        .unwrap()
-        .iter()
-        .find(|archive| {
-            archive.manifest_sha256 == catalog.definitions[0].provenance.archive_manifest_sha256
-        })
-        .unwrap();
+    let archive = fixture_archive();
+    let prov = &catalog.definitions[0].provenance;
     let proof = |bytes: String| JsonByteProof {
         bytes: bytes.len() as u64,
         sha256: sha256(bytes.as_bytes()),
     };
+    let manifest_sha = prov.archive_manifest_sha256.clone();
+    let parser_sha = prov.parser_sha256.clone();
     let provenance = proof(canonical(&BulkProvenance::detach(&mut catalog)).unwrap());
     let catalog_proof = proof(canonical(&catalog).unwrap());
     let index_proof = proof(canonical(&index).unwrap());
@@ -64,9 +61,9 @@ pub(crate) fn bulk_artifact(
         rules_sha256: RULES_SHA256.into(),
         producer_build_id: crate::BUILD.id.into(),
         archive_sha256: archive.file_sha256.clone(),
-        archive_manifest_sha256: archive.manifest_sha256.clone(),
+        archive_manifest_sha256: manifest_sha,
         parser_revision: archive.parser_revision.clone(),
-        parser_source_sha256: archive.parser_source_sha256.clone(),
+        parser_source_sha256: parser_sha,
         catalog: catalog_proof.clone(),
         index: index_proof.clone(),
         provenance,
@@ -116,15 +113,12 @@ pub(super) use fixture_cards;
 pub(crate) fn witness_catalog(raws: &[&str]) -> Catalog {
     let mut definitions: Vec<_> = raws
         .iter()
-        .map(|raw| {
-            match mtg_compiler::catalog::compile_frozen_witness(
-                mtg_compiler::fixtures::CURRENT_HEADER,
-                raw,
-            ) {
+        .map(
+            |raw| match mtg_compiler::catalog::compile_frozen_witness(raw) {
                 mtg_compiler::CompileResult::Lowered { definition } => *definition,
                 other => panic!("pinned witness card failed to lower: {other:?}"),
-            }
-        })
+            },
+        )
         .collect();
     definitions.sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Catalog {

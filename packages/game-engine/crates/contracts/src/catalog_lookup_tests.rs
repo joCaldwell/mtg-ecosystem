@@ -3,8 +3,8 @@ use mtg_contracts::*;
 #[test]
 fn catalog_lookup_matches_linear_reference_without_mutating_catalog() {
     for raw in [
-        include_str!("../../../tests/fixtures/expected-ir.json"),
-        include_str!("../../../tests/fixtures/expected-match-ir.json"),
+        mtg_core::fixture_catalog_json("base"),
+        mtg_core::fixture_catalog_json("match"),
     ] {
         let catalog = Catalog::read(raw).unwrap();
         let before = canonical(&catalog).unwrap();

@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { availableParallelism, tmpdir } from 'node:os';
+import { availableParallelism, homedir, tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import type { CardNameSource } from '../src/card-names.ts';
-import type { ReparseJob } from './support/archive-reparse-worker.ts';
+import type { CardRecordSource, ReparseJob, ReparseResult } from './support/archive-reparse-worker.ts';
 
-// The engine retains exact archived records as Card IR sources. Their archive
-// headers, record hashes and parsed abilities must agree with this parser.
+// The one honest check that fixture cards under packages/game-engine/tests/fixtures/
+// agree with the current parser: every fixture row's status, hashes, faces, and
+// printed evidence (when the locked Scryfall corpus is present) must match this
+// parser. When a parser edit changes any fixture card, run:
+//   node scripts/refresh-card-fixtures.ts
+const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const fixtures = new URL('../../game-engine/tests/fixtures/', import.meta.url);
 const texts = new Map<string, string>();
 const read = (name: string) => {
@@ -21,12 +25,6 @@ const read = (name: string) => {
 const fresh = (name: string) => readFileSync(new URL(name, fixtures), 'utf8');
 const sha = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 
-// A pass is a pure function of the files hashed here: this test and its worker,
-// the parser (src imports only node: builtins and reads no files), Node and
-// every fixture the test reads. An identical key reuses the recorded pass;
-// delete the deletable generated/ cache to force a full run. The key is taken
-// again after the run, with fixtures read fresh (the memo pins the bytes the
-// assertions see), and a pass is recorded only if both keys agree.
 const worker = new URL('./support/archive-reparse-worker.ts', import.meta.url);
 const parserSources = fileURLToPath(new URL('../src/', import.meta.url));
 const passes = new URL('../../../generated/check-cache/engine-archive-agreement.json', import.meta.url);
@@ -38,8 +36,44 @@ function fixtureFiles() {
 }
 const retained = fixtureFiles();
 
+function lockedOraclePath(): string | null {
+  try {
+    const lock = JSON.parse(readFileSync(join(repoRoot, 'inputs.lock.json'), 'utf8')) as {
+      inputs?: Record<string, { sha256?: string }>;
+    };
+    const entry = Object.entries(lock.inputs ?? {}).find(([k]) => k.startsWith('oracle-source-') && k.endsWith('.json'));
+    const digest = entry?.[1]?.sha256;
+    if (!digest) return null;
+    const store = process.env.MTG_INPUT_STORE || join(homedir(), '.local/share/mtg-ecosystem/inputs');
+    const path = join(store, 'sha256', digest);
+    return existsSync(path) ? path : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadCorpusNames(fallback: CardNameSource[]): { names: CardNameSource[]; fullCorpus: boolean } {
+  const oraclePath = lockedOraclePath();
+  if (!oraclePath) return { names: fallback, fullCorpus: false };
+  const raw = JSON.parse(readFileSync(oraclePath, 'utf8')) as Array<{
+    name: string;
+    layout: string;
+    oracle_id?: string;
+    card_faces?: Array<{ name: string; oracle_id?: string }>;
+  }>;
+  return {
+    fullCorpus: true,
+    names: raw.map(source => ({
+      name: source.name,
+      layout: source.layout,
+      ...(source.oracle_id ? { oracle_id: source.oracle_id } : {}),
+      ...(source.card_faces ? { card_faces: source.card_faces.map(f => ({ name: f.name, ...(f.oracle_id ? { oracle_id: f.oracle_id } : {}) })) } : {}),
+    })),
+  };
+}
+
 function inputKey(fixture: (name: string) => string, sets: typeof retained) {
-  const hash = createHash('sha256').update(`node ${process.version}\0`);
+  const hash = createHash('sha256').update(`node ${process.version}\0corpus:${lockedOraclePath() ? '1' : '0'}\0`);
   const add = (name: string, bytes: string | Buffer) => hash.update(`${name}\0${sha(bytes)}\0`);
   add('test', readFileSync(new URL(import.meta.url)));
   add('worker', readFileSync(worker));
@@ -49,20 +83,13 @@ function inputKey(fixture: (name: string) => string, sets: typeof retained) {
     .sort();
   for (const name of parser) add(`src/${name}`, readFileSync(join(parserSources, name)));
   for (const { base, cards } of sets) {
-    const archives = JSON.parse(fixture(base + 'accepted-archives.json'));
-    for (const name of ['provenance.json', 'accepted-archives.json',
-      ...archives.map((archive: { manifest_file: string }) => archive.manifest_file),
-      ...cards.map(name => 'cards/' + name)]) {
+    for (const name of cards.map(name => 'cards/' + name)) {
       add(base + name, fixture(base + name));
     }
   }
   return hash.digest('hex');
 }
 
-// Runs `check` unless `record` holds `key`; records a pass only when `rehash`
-// still yields `key`, so an edit made during the run (and later reverted)
-// cannot stamp a state the check never saw. The final pre-merge gate sets
-// MTG_ENGINE_GATE_NO_CACHE=1: then it always checks and reads and writes no record.
 const NO_CACHE = 'MTG_ENGINE_GATE_NO_CACHE';
 async function passOnce(t: TestContext, record: URL, key: string, rehash: () => string, check: () => Promise<void>) {
   if (process.env[NO_CACHE] === '1') return check();
@@ -83,11 +110,10 @@ async function passOnce(t: TestContext, record: URL, key: string, rehash: () => 
   renameSync(temporary, record);
 }
 
-// Reparse in interleaved shards; parsing ~1,400 faces is ~6 s on one thread.
-async function reparse(jobs: ReparseJob[], names: CardNameSource[]) {
+async function reparse(jobs: ReparseJob[], names: CardNameSource[]): Promise<ReparseResult[]> {
   const shards = Math.max(1, Math.min(8, Math.floor(availableParallelism() / 2), jobs.length));
   const results = await Promise.all(Array.from({ length: shards }, (_, shard) =>
-    new Promise<(string | null)[]>((resolve, reject) => {
+    new Promise<ReparseResult[]>((resolve, reject) => {
       const thread = new Worker(worker, {
         workerData: { jobs: jobs.filter((_, index) => index % shards === shard), names },
       });
@@ -98,7 +124,6 @@ async function reparse(jobs: ReparseJob[], names: CardNameSource[]) {
   return jobs.map((_, index) => results[index % shards][Math.floor(index / shards)]);
 }
 
-// Sets the switch for one test, whatever the gate running these tests set.
 function cacheSwitch(t: TestContext, value: string | undefined) {
   const saved = process.env[NO_CACHE];
   const set = (to: string | undefined) => to === undefined ? delete process.env[NO_CACHE] : (process.env[NO_CACHE] = to);
@@ -115,7 +140,6 @@ test('a pass is recorded only for inputs unchanged across the run', async t => {
   const inputHash = () => sha(readFileSync(input));
   let checks = 0;
   writeFileSync(input, 'failing state');
-  // A fix lands while the check runs on the failing state, then is reverted.
   await passOnce(t, record, inputHash(), inputHash, async () => { checks++; writeFileSync(input, 'fixed state'); });
   writeFileSync(input, 'failing state');
   await passOnce(t, record, inputHash(), inputHash, async () => { checks++; });
@@ -140,93 +164,63 @@ test('MTG_ENGINE_GATE_NO_CACHE=1 always checks and reads and writes no record', 
   assert.ok(!existsSync(record), 'a pass is not recorded');
 });
 
-test('retained archive hashes agree with JavaScript and source parser', t =>
+test('retained fixture cards agree with the current parser', t =>
   passOnce(t, passes, inputKey(read, retained), () => inputKey(fresh, fixtureFiles()), agreement));
 
 async function agreement() {
-  const provenance = JSON.parse(read('provenance.json'));
-  const archives = JSON.parse(read('accepted-archives.json'));
-  assert.equal(archives.length, 1);
-  const [archive] = archives;
-  const raw = read(archive.manifest_file);
-  const header = JSON.parse(raw);
-  assert.equal(archive.cut, 'r7');
-  assert.equal(sha(raw.trimEnd()), archive.manifest_sha256);
-  assert.match(archive.parser_revision, /^[0-9a-f]{40}$/);
-  assert.equal(header.schemaVersion, 5);
-  assert.equal(header.cut, archive.cut);
-  assert.deepEqual(Object.keys(header.parser), ['sourceSha256']);
-  assert.equal(header.rules.sha256, provenance.rules_sha256);
-  assert.equal(header.printed.schemaVersion, 1);
-  assert.equal(header.printed.schemaSha256, archive.r6.printed_schema_sha256);
-  assert.equal(header.printed.vocabularySha256, archive.r6.printed_vocabulary_sha256);
-  assert.equal(header.printed.generatorSha256, archive.r6.printed_generator_sha256);
-  assert.equal(header.printed.recordsSha256, archive.r6.printed_records_sha256);
-  assert.equal(header.nameCatalog.sha256, archive.r6.name_catalog_sha256);
-  assert.equal(header.nameCatalog.names, archive.r6.name_catalog_names);
-  assert.equal(header.inputRecords, archive.r6.input_records);
-  assert.equal(header.corpus.canonicalRecordsSha256, archive.r6.canonical_records_sha256);
-  assert.deepEqual(Object.keys(header), ['recordType', 'artifactKind', 'schemaVersion', 'executable', 'corpus',
-    'paperEvidence', 'parser', 'rules', 'scope', 'inputRecords', 'excluded', 'cardsChecked', 'cardsOk',
-    'linesChecked', 'linesOk', 'cut', 'printed', 'nameCatalog', 'printedSummary', 'baseline']);
-  assert.deepEqual(Object.keys(header.rules), ['edition', 'url', 'sha256']);
-  assert.deepEqual(Object.keys(header.baseline), ['cut', 'manifestSha256', 'fileSha256']);
-  assert.deepEqual(header.baseline, archive.baseline);
-  assert.equal(header.parser.sourceSha256, archive.parser_source_sha256);
-  assert.equal(header.corpus.sha256, archive.corpus_sha256);
   const records = retained.flatMap(({ base, cards }) => {
-    assert.deepEqual(JSON.parse(read(base + 'provenance.json')), provenance);
-    assert.deepEqual(JSON.parse(read(base + 'accepted-archives.json')), archives);
-    assert.equal(read(base + archive.manifest_file), raw);
     assert.ok(cards.length > 0);
-    return cards.map(name => ({ name, raw: read(base + 'cards/' + name) }));
+    return cards.map(name => ({ file: `${base}cards/${name}`, name, raw: read(base + 'cards/' + name) }));
   });
-  const migrated = new Set([
-    '26e4b49e-77e7-41d9-94c5-924669a82591',
-    '2da5aa33-3794-4f83-936c-9d8640833d86',
-    '867379cb-a084-4c84-97ee-557fb60814cd',
-    'abf4dcd8-5176-4f4a-b7c1-5ce24ff181bf',
-    'e4ab5ee4-4683-4219-9e15-31975e69efbb',
-  ]);
   const jobs: ReparseJob[] = [];
-  const archived: unknown[] = [];
-  const names: CardNameSource[] = [];
-  for (const { name, raw } of records) {
-    const record = JSON.parse(raw);
-    names.push(record.source);
+  const expected: Array<{ file: string; record: Record<string, unknown> }> = [];
+  const fallbackNames: CardNameSource[] = [];
+  for (const { file, name, raw } of records) {
+    const record = JSON.parse(raw) as Record<string, unknown> & {
+      oracleIdentity: string;
+      status: string;
+      source: CardRecordSource & CardNameSource;
+      sourceSha256: string;
+      faces?: Array<{ sourceFaceIndex: number; status: string; result?: { abilities?: unknown } }>;
+      astSha256?: string;
+      printed?: { faces: unknown[] };
+      printedSha256?: string;
+    };
+    fallbackNames.push(record.source);
     assert.equal(record.oracleIdentity + '.json', name);
-    if (record.status !== 'excluded') {
-      assert.equal(sha(JSON.stringify(record.printed)), record.printedSha256);
-      assert.equal(record.printed.faces.length, record.faces.length);
-    } else {
-      assert.equal(Object.hasOwn(record, 'printed'), false);
-      assert.equal(Object.hasOwn(record, 'printedSha256'), false);
-    }
     assert.equal(sha(JSON.stringify(record.source)), record.sourceSha256);
     for (const key of ['binding', 'bindingSha256', 'resolution', 'resolutionSha256'])
       assert.equal(Object.hasOwn(record, key), false, key);
-    if (record.astSha256 != null) {
-      assert.equal(sha(JSON.stringify(record.faces.map((face: any) => face.result.abilities))), record.astSha256);
+    if (record.status === 'excluded') {
+      assert.equal(Object.hasOwn(record, 'printed'), false);
+      assert.equal(Object.hasOwn(record, 'printedSha256'), false);
+      assert.equal(Object.hasOwn(record, 'astSha256'), false);
+      continue;
     }
-    // Extraction also preserves unparsed records for rejection witnesses.
-    if (record.status !== 'parsed') continue;
-    assert.ok(record.astSha256, name);
-    migrated.delete(record.oracleIdentity);
-    const faces = record.source.card_faces ?? [record.source];
-    assert.equal(record.faces.length, faces.length, record.source.name);
-    for (const [index, face] of faces.entries()) {
-      assert.equal(record.faces[index].sourceFaceIndex, index, face.name);
-      jobs.push({ name: face.name, text: face.oracle_text, layout: record.source.layout,
-        typeLine: face.type_line ?? record.source.type_line });
-      archived.push(record.faces[index].result.abilities);
+    assert.equal(sha(JSON.stringify(record.printed)), record.printedSha256);
+    assert.equal(record.printed!.faces.length, record.faces!.length);
+    if (record.status === 'parsed') {
+      assert.ok(record.astSha256, file);
+      assert.equal(sha(JSON.stringify(record.faces!.map(face => face.result!.abilities))), record.astSha256);
+    } else {
+      assert.equal(record.status, 'unsupported', file);
+      assert.equal(Object.hasOwn(record, 'astSha256'), false, file);
     }
+    jobs.push({ file, source: record.source });
+    expected.push({ file, record });
   }
-  assert.deepEqual([...migrated], [], 'reparse every witness retained from the former cut tree');
+  const { names, fullCorpus } = loadCorpusNames(fallbackNames);
   const parsed = await reparse(jobs, names);
-  for (const [index, job] of jobs.entries()) {
-    const abilities = parsed[index];
-    assert.ok(abilities !== null, job.name);
-    // Archive interchange omits optional undefined properties.
-    assert.deepEqual(JSON.parse(abilities), archived[index], job.name);
+  for (let i = 0; i < jobs.length; i++) {
+    const actual = parsed[i];
+    const { file, record } = expected[i];
+    const hint = 'run: sh scripts/engine-env.sh node scripts/refresh-card-fixtures.ts';
+    assert.equal(actual.status, record.status, `${file}: status differs (${hint})`);
+    assert.equal(actual.astSha256 ?? null, (record.astSha256 as string | undefined) ?? null, `${file}: astSha256 differs (${hint})`);
+    assert.deepEqual(JSON.parse(actual.facesJson), record.faces, `${file}: parsed faces differ (${hint})`);
+    if (fullCorpus) {
+      assert.equal(actual.printedSha256, record.printedSha256, `${file}: printedSha256 differs (${hint})`);
+      assert.deepEqual(JSON.parse(actual.printedJson), record.printed, `${file}: printed evidence differs (${hint})`);
+    }
   }
 }

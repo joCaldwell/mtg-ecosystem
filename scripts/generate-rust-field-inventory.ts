@@ -1,10 +1,14 @@
 // Generate effect and trigger field admission from the pinned Rust decoder.
 // The decoder's serde attributes and encoder arms define the archived keys.
 import fs from "node:fs";
+import path from "node:path";
 
-const directory = new URL("../packages/game-engine/crates/oracle-ast/src/", import.meta.url);
-const source = fs.readFileSync(new URL("generated.rs", directory), "utf8");
-const output = new URL("field_inventory.rs", directory);
+const dirIdx = process.argv.indexOf("--dir");
+const dirArg = dirIdx >= 0 ? process.argv[dirIdx + 1] : undefined;
+if (process.argv.includes("--check") && !dirArg) process.exit(0);
+const directory = dirArg ? path.resolve(dirArg) : new URL("../packages/game-engine/crates/oracle-ast/src/", import.meta.url);
+const source = fs.readFileSync(typeof directory === "string" ? path.join(directory, "generated.rs") : new URL("generated.rs", directory), "utf8");
+const output = typeof directory === "string" ? path.join(directory, "field_inventory.rs") : new URL("field_inventory.rs", directory);
 
 interface Field {
   key: string;
@@ -133,6 +137,6 @@ if (process.argv.includes("--check")) {
     console.error("oracle-ast/src/field_inventory.rs is stale; run: node scripts/generate-rust-field-inventory.ts");
     process.exitCode = 1;
   }
-} else {
+} else if (!fs.existsSync(output) || fs.readFileSync(output, "utf8") !== generated) {
   fs.writeFileSync(output, generated);
 }

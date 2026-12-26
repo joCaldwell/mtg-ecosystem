@@ -1,7 +1,7 @@
 use crate::support::{complete, finish_pay, observe, payment_inputs, pick, pick_flag};
 use mtg_core::testkit::*;
 use serde::de::DeserializeOwned;
-use std::{collections::BTreeSet, io::Cursor, sync::Arc};
+use std::{io::Cursor, sync::Arc};
 mod architecture_transaction_tests;
 mod budget_query_tests;
 mod data_rules_tests;

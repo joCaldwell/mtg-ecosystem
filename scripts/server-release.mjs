@@ -30,6 +30,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { schemaSha256 } from '../packages/game-server/sdk/scripts/protocol-schema.mjs';
+import { PARSER_SOURCE_FILES } from './validate-parser.ts';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const REPOSITORY = 'joCaldwell/mtg-ecosystem';
@@ -55,9 +56,18 @@ const DOCKER_PATHS = [
   'packages/game-server/sdk', 'packages/game-server/tools', 'packages/game-engine/crates/contracts/formats.json',
   'packages/game-engine/rl/data/poolb-decks.json', 'packages/game-engine/rl/data/NOTICE*',
 ];
+const AST_GENERATOR_PATHS = [
+  'package-lock.json',
+  'packages/oracle-parser/src/ast.ts', 'packages/oracle-parser/src/lexer.ts',
+  'packages/oracle-parser/src/printed/schema.ts', 'packages/oracle-parser/src/printed/vocabulary.ts',
+  'scripts/generate-rust-ast.ts', 'scripts/generate-rust-step-visitor.ts', 'scripts/generate-rust-field-inventory.ts',
+];
 const CATALOG_INPUT_PATHS = [
-  'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml',
+  'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'inputs.lock.json',
   'packages/game-engine/crates', 'packages/game-engine/tests/fixtures',
+  'packages/oracle-parser/src', 'scripts/archive-r7.ts', 'scripts/inputs.py',
+  ...PARSER_SOURCE_FILES,
+  ...AST_GENERATOR_PATHS,
 ];
 const ENGINE_INPUT_PATHS = [
   ...CATALOG_INPUT_PATHS,
@@ -91,6 +101,7 @@ export const filterCaptureTree = listing => listing.split('\n').filter(line => {
   const file = line.split('\t')[1];
   if (!file) return false;
   if (file === 'Cargo.toml' || file === 'Cargo.lock' || file === 'rust-toolchain.toml') return true;
+  if (AST_GENERATOR_PATHS.includes(file)) return true;
   if (file.startsWith('packages/game-engine/tests/fixtures/')) return true;
   if (file.startsWith('packages/game-engine/crates/')) {
     const crate = file.slice('packages/game-engine/crates/'.length).split('/', 1)[0];
@@ -217,7 +228,7 @@ async function ensureNodeModules(root, pkg, logFile) {
   const lockHash = sha256(readFileSync(join(pkgDir, 'package-lock.json'))).slice(0, 16);
   const dest = join(pkgDir, 'node_modules'), stamp = join(dest, '.release-lock-sha');
   if (existsSync(stamp) && readFileSync(stamp, 'utf8') === lockHash) return 'current';
-  const slug = pkg.replaceAll('/', '_'), key = `${slug}-${lockHash}`;
+  const slug = pkg === '.' ? 'root' : pkg.replaceAll('/', '_'), key = `${slug}-${lockHash}`;
   const cacheDir = join(CACHE_ROOT, 'node-modules', key), ready = join(cacheDir, '.ready');
   if (!existsSync(ready)) {
     let pending = inFlightModules.get(key);
@@ -328,6 +339,7 @@ async function syncBuildSource(commit) {
     await runAsync('git', ['-C', source, 'checkout', '--quiet', '--force', '--detach', commit]);
     // Clean untracked and stale ignored files, preserving cached node_modules and SDK outputs.
     await runAsync('git', ['-C', source, 'clean', '-fdxq',
+      '-e', 'node_modules',
       '-e', 'packages/game-server/sdk/node_modules',
       '-e', 'packages/game-server/sdk/generated',
       '-e', 'packages/game-server/sdk/dist',
@@ -401,13 +413,13 @@ function install(dir, compiler, target, bins) {
   renameSync(tmp, join(dir, 'binaries.json'));
 }
 
-async function buildBinaries(commit, source, { fill = false, logFile } = {}) {
+async function buildBinaries(commit, source, { fill = false, logFile, archiveId = '' } = {}) {
   const [compiler, catalogTree, tree] = await Promise.all([
     textAsync('sh', ['scripts/engine-env.sh', 'rustc', '--version'], { cwd: source }),
     textAsync('git', ['-C', repo, 'ls-tree', '-r', commit, '--', ...CATALOG_INPUT_PATHS]),
     engineTree(commit),
   ]);
-  const catalogKey = releaseKey(compiler, catalogTree);
+  const catalogKey = releaseKey(compiler, `${catalogTree}\n${archiveId}`);
   const { engineKey, captureKey, dir, capture } = binaryPaths(compiler, tree);
   const target = join(BUILD_ROOT, 'target');
   const env = {
@@ -427,6 +439,7 @@ async function buildBinaries(commit, source, { fill = false, logFile } = {}) {
     const hit = receipt?.compiler === compiler
       && bins.every(bin => verified(directory, bin, receipt.hashes?.[bin]));
     if (!hit) {
+      await ensureNodeModules(source, '.', logFile);
       const args = bins.flatMap(bin => bin === CAPTURE
         ? ['-p', 'mtg-witness', '--all-features', '--bin', bin]
         : ['-p', bin, '--bin', bin]);
@@ -540,8 +553,16 @@ async function buildIn(commit, out, { unpackTo, logFile } = {}) {
 
   const source = await timed('build_sync_source', () => syncBuildSource(commit));
 
+  // Ensure pinned root TypeScript and the current parser archive up front so
+  // Rust codegen and catalog caching always see the exact archive for this commit.
+  await timed('build_root_deps', () => ensureNodeModules(source, '.', logFile));
+  const archivePath = await timed('build_ensure_archive',
+    () => textAsync('python3', ['-B', 'scripts/inputs.py', 'ensure-archive'], { cwd: source }));
+  const archiveHeader = readFileSync(archivePath, 'utf8').split('\n', 1)[0];
+  const archiveId = `${sha256(archiveHeader)}:${statSync(archivePath).size}`;
+
   const { engineKey, catalogKey, engineCacheHit } = await timed('build_engine',
-    () => buildBinaries(commit, source, { logFile }));
+    () => buildBinaries(commit, source, { logFile, archiveId }));
   cpSync(join(BIN_CACHE, engineKey, 'mtg-server'), join(root, 'bin/mtg-server'));
   chmodSync(join(root, 'bin/mtg-server'), 0o755);
   // The site speaks the commit's tracked snapshot; the shipped server must emit it.
@@ -551,18 +572,16 @@ async function buildIn(commit, out, { unpackTo, logFile } = {}) {
   }
 
   // The bulk catalog beside the engine (`catalog/`, where mtg-server looks),
-  // compiled once per engine input (excluding packages/game-server/) from the
-  // commit's registered archive.
+  // compiled once per engine + archive input from `archivePath`.
   await timed('build_catalog', async () => {
     const cacheDir = join(BUILD_ROOT, 'catalog-cache', catalogKey);
     if (!existsSync(join(cacheDir, 'manifest.json'))) {
-      const archive = await textAsync('python3', ['-B', 'scripts/inputs.py', 'current-archive'], { cwd: source });
       // Staging lives outside the cache, so a failed compile leaves nothing there.
       const staging = join(BUILD_ROOT, 'catalog-staging');
       rmSync(staging, { recursive: true, force: true });
       mkdirSync(staging, { recursive: true });
       try {
-        await loggedRun(logFile, join(BUILD_ROOT, 'bin-cache', engineKey, 'mtg-sim'), ['catalog', 'build-ir', archive, '--out', join(staging, 'catalog')]);
+        await loggedRun(logFile, join(BUILD_ROOT, 'bin-cache', engineKey, 'mtg-sim'), ['catalog', 'build-ir', archivePath, '--out', join(staging, 'catalog')]);
         mkdirSync(dirname(cacheDir), { recursive: true });
         renameSync(join(staging, 'catalog'), cacheDir);
       } finally { rmSync(staging, { recursive: true, force: true }); }

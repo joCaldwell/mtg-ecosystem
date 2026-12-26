@@ -1,7 +1,15 @@
-//! Accepted source identities are reviewed data, shared by lowering and IR validation.
+//! Archive header validation and fixture provenance identities.
 use crate::{sha256, strict_read};
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
+
+pub const FIXTURE_ARCHIVE_SHA256: &str =
+    "1111111111111111111111111111111111111111111111111111111111111111";
+pub const FIXTURE_MANIFEST_SHA256: &str =
+    "2222222222222222222222222222222222222222222222222222222222222222";
+pub const FIXTURE_PARSER_SHA256: &str =
+    "3333333333333333333333333333333333333333333333333333333333333333";
+pub const FIXTURE_PARSER_REVISION: &str = "0000000000000000000000000000000000000000";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -48,97 +56,42 @@ pub struct AcceptedArchive {
     pub pins: ArchivePins,
     pub baseline: ArchiveBaseline,
 }
-static ARCHIVES: LazyLock<Result<Vec<AcceptedArchive>, String>> = LazyLock::new(|| {
-    parse_archive_registry(include_str!(
-        "../../../tests/fixtures/accepted-archives.json"
-    ))
+
+static FIXTURE_ARCHIVE: LazyLock<AcceptedArchive> = LazyLock::new(|| AcceptedArchive {
+    cut: ArchiveCut::R7,
+    manifest_file: "fixture-cards.json".into(),
+    manifest_sha256: FIXTURE_MANIFEST_SHA256.into(),
+    file_sha256: FIXTURE_ARCHIVE_SHA256.into(),
+    parser_revision: FIXTURE_PARSER_REVISION.into(),
+    parser_source_sha256: FIXTURE_PARSER_SHA256.into(),
+    corpus_sha256: FIXTURE_ARCHIVE_SHA256.into(),
+    pins: ArchivePins {
+        file_bytes: 0,
+        max_line_bytes: 0,
+        input_records: 0,
+        canonical_records_sha256: FIXTURE_ARCHIVE_SHA256.into(),
+        printed_schema_sha256: String::new(),
+        printed_vocabulary_sha256: String::new(),
+        printed_generator_sha256: String::new(),
+        printed_records_sha256: FIXTURE_ARCHIVE_SHA256.into(),
+        name_catalog_sha256: FIXTURE_ARCHIVE_SHA256.into(),
+        name_catalog_names: 0,
+    },
+    baseline: ArchiveBaseline {
+        cut: "r7".into(),
+        manifest_sha256: "0".repeat(64),
+        file_sha256: "0".repeat(64),
+    },
 });
 
-pub fn parse_archive_registry(raw: &str) -> Result<Vec<AcceptedArchive>, String> {
-    validate_registry(strict_read(raw)?)
+/// Constant archive identity used when lowering embedded fixture card records,
+/// so archive cuts on `main` never churn compiled fixture IR.
+pub fn fixture_archive() -> &'static AcceptedArchive {
+    &FIXTURE_ARCHIVE
 }
 
-fn validate_registry(archives: Vec<AcceptedArchive>) -> Result<Vec<AcceptedArchive>, String> {
-    if archives.len() != 1 {
-        return Err("archive registry must contain one current registration".into());
-    }
-    for a in &archives {
-        if !a.manifest_file.ends_with(".json")
-            || !a
-                .manifest_file
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-            || a.baseline.cut.is_empty()
-        {
-            return Err("invalid archive manifest name or baseline cut".into());
-        }
-        let pins = &a.pins;
-        // Bulk v2 carries the registered producer commit, never the compiling checkout's revision.
-        if a.parser_revision.len() != 40
-            || !a
-                .parser_revision
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-            || !(1..=crate::bulk_catalog::ARCHIVE_MAX_BYTES).contains(&pins.file_bytes)
-            || !(1..=crate::bulk_catalog::ARCHIVE_MAX_LINE_BYTES).contains(&pins.max_line_bytes)
-            || !(1..=crate::bulk_catalog::ARCHIVE_MAX_RECORDS)
-                .contains(&(pins.input_records as usize))
-            || pins.name_catalog_names == 0
-            || ![
-                &pins.canonical_records_sha256,
-                &pins.printed_schema_sha256,
-                &pins.printed_vocabulary_sha256,
-                &pins.printed_generator_sha256,
-                &pins.printed_records_sha256,
-                &pins.name_catalog_sha256,
-            ]
-            .into_iter()
-            .all(|hash| crate::bulk_catalog::is_sha256(hash))
-        {
-            return Err("invalid archive cut registration".into());
-        }
-        for h in [
-            &a.manifest_sha256,
-            &a.parser_source_sha256,
-            &a.corpus_sha256,
-            &a.file_sha256,
-            &a.baseline.manifest_sha256,
-            &a.baseline.file_sha256,
-        ] {
-            if h.len() != 64
-                || !h
-                    .bytes()
-                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-            {
-                return Err("invalid accepted archive SHA-256".into());
-            }
-        }
-    }
-    Ok(archives)
-}
-pub fn accepted_archives() -> Result<&'static [AcceptedArchive], String> {
-    ARCHIVES.as_ref().map(Vec::as_slice).map_err(Clone::clone)
-}
-pub fn accepted_manifest(manifest: &str) -> Result<&'static AcceptedArchive, String> {
-    registered_manifest(manifest, accepted_archives()?)
-}
-
-pub fn registered_manifest<'a>(
-    manifest: &str,
-    registry: &'a [AcceptedArchive],
-) -> Result<&'a AcceptedArchive, String> {
-    let m: serde_json::Value = strict_read(manifest)?;
-    let hash = sha256(manifest.strip_suffix('\n').unwrap_or(manifest).as_bytes());
-    let a = registry
-        .iter()
-        .find(|a| a.manifest_sha256 == hash)
-        .ok_or("unsupported archive version, source identity, or rules edition")?;
-    validate_header(&m, a)?;
-    Ok(a)
-}
-
-#[doc(hidden)]
-pub fn validate_header(m: &serde_json::Value, a: &AcceptedArchive) -> Result<(), String> {
+/// Validate a schema-5 R7 archive header line directly from its own JSON fields.
+pub fn accepted_manifest(manifest: &str) -> Result<AcceptedArchive, String> {
     const R7_FIELDS: &[&str] = &[
         "artifactKind",
         "baseline",
@@ -161,48 +114,98 @@ pub fn validate_header(m: &serde_json::Value, a: &AcceptedArchive) -> Result<(),
         "schemaVersion",
         "scope",
     ];
-    if m["recordType"] != "manifest"
+    let trimmed = manifest.strip_suffix('\n').unwrap_or(manifest);
+    if trimmed.ends_with('\n') || trimmed.ends_with('\r') {
+        return Err("archive header has extra line terminator".into());
+    }
+    let m: serde_json::Value = strict_read(trimmed)?;
+    let obj = m
+        .as_object()
+        .ok_or("archive header must be a JSON object")?;
+    if !obj.keys().all(|key| R7_FIELDS.contains(&key.as_str()))
+        || m["recordType"] != "manifest"
         || m["artifactKind"] != "oracle-ast-archive"
         || m["executable"] != false
-        || m["parser"]["sourceSha256"] != a.parser_source_sha256
-        || m["corpus"]["sha256"] != a.corpus_sha256
+        || m["schemaVersion"] != 5
+        || m["cut"] != "r7"
         || m["rules"]["edition"] != crate::RULES_EDITION
-    {
-        return Err("accepted archive metadata mismatch".into());
-    }
-    // The immutable header carries D0 provenance. Its predecessor need not
-    // exist in the reader's input store.
-    let pins = &a.pins;
-    if serde_json::from_value::<ArchiveBaseline>(m["baseline"].clone())
-        .is_ok_and(|baseline| baseline == a.baseline)
-        && m.as_object()
-            .is_some_and(|header| header.keys().all(|key| R7_FIELDS.contains(&key.as_str())))
-        && m["schemaVersion"] == 5
-        && m["cut"] == "r7"
-        && m["parser"]
+        || m["rules"]["sha256"] != crate::RULES_SHA256
+        || m["printed"]["schemaVersion"] != 1
+        || !m["printedSummary"].is_object()
+        || !m["parser"]
             .as_object()
             .is_some_and(|parser| parser.len() == 1)
-        && m["rules"]["sha256"] == crate::RULES_SHA256
-        && m["printed"]["schemaVersion"] == 1
-        && m["printed"]["schemaSha256"] == pins.printed_schema_sha256
-        && m["printed"]["vocabularySha256"] == pins.printed_vocabulary_sha256
-        && m["printed"]["generatorSha256"] == pins.printed_generator_sha256
-        && m["printed"]["recordsSha256"] == pins.printed_records_sha256
-        && m["nameCatalog"]["sha256"] == pins.name_catalog_sha256
-        && m["nameCatalog"]["names"].as_u64() == Some(pins.name_catalog_names as u64)
-        && m["inputRecords"] == pins.input_records
-        && m["corpus"]["canonicalRecordsSha256"] == pins.canonical_records_sha256
-        && m["printedSummary"].is_object()
     {
-        Ok(())
-    } else {
-        Err("accepted r7 archive metadata mismatch".into())
+        return Err("unsupported archive version, source identity, or rules edition".into());
     }
-}
-pub fn accepted_provenance(manifest_sha256: &str, parser_sha256: &str) -> bool {
-    accepted_archives().is_ok_and(|archives| {
-        archives.iter().any(|a| {
-            a.manifest_sha256 == manifest_sha256 && a.parser_source_sha256 == parser_sha256
-        })
+    let baseline = match obj.get("baseline") {
+        Some(value) => {
+            let b: ArchiveBaseline = serde_json::from_value(value.clone())
+                .map_err(|_| "invalid archive baseline".to_owned())?;
+            if b.cut != "r7"
+                || !crate::bulk_catalog::is_sha256(&b.manifest_sha256)
+                || !crate::bulk_catalog::is_sha256(&b.file_sha256)
+            {
+                return Err("invalid archive baseline".into());
+            }
+            b
+        }
+        None => ArchiveBaseline {
+            cut: "r7".into(),
+            manifest_sha256: "0".repeat(64),
+            file_sha256: "0".repeat(64),
+        },
+    };
+    let hash_field = |val: &serde_json::Value| -> Result<String, String> {
+        let s = val.as_str().ok_or("missing archive SHA-256 field")?;
+        if !crate::bulk_catalog::is_sha256(s) {
+            return Err("invalid archive SHA-256 field".into());
+        }
+        Ok(s.to_owned())
+    };
+    let parser_source_sha256 = hash_field(&m["parser"]["sourceSha256"])?;
+    let corpus_sha256 = hash_field(&m["corpus"]["sha256"])?;
+    let canonical_records_sha256 = hash_field(&m["corpus"]["canonicalRecordsSha256"])?;
+    let printed_schema_sha256 = hash_field(&m["printed"]["schemaSha256"])?;
+    let printed_vocabulary_sha256 = hash_field(&m["printed"]["vocabularySha256"])?;
+    let printed_generator_sha256 = hash_field(&m["printed"]["generatorSha256"])?;
+    let printed_records_sha256 = hash_field(&m["printed"]["recordsSha256"])?;
+    let name_catalog_sha256 = hash_field(&m["nameCatalog"]["sha256"])?;
+    let input_records = m["inputRecords"]
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|&n| (1..=crate::bulk_catalog::ARCHIVE_MAX_RECORDS).contains(&(n as usize)))
+        .ok_or("invalid archive inputRecords")?;
+    let name_catalog_names = m["nameCatalog"]["names"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .filter(|&n| n > 0)
+        .ok_or("invalid archive nameCatalog.names")?;
+    let manifest_sha256 = sha256(trimmed.as_bytes());
+    Ok(AcceptedArchive {
+        cut: ArchiveCut::R7,
+        manifest_file: format!("archive-manifest-r7-candidate-{manifest_sha256}.json"),
+        manifest_sha256,
+        file_sha256: String::new(),
+        parser_revision: FIXTURE_PARSER_REVISION.into(),
+        parser_source_sha256,
+        corpus_sha256,
+        pins: ArchivePins {
+            file_bytes: 0,
+            max_line_bytes: 0,
+            input_records,
+            canonical_records_sha256,
+            printed_schema_sha256,
+            printed_vocabulary_sha256,
+            printed_generator_sha256,
+            printed_records_sha256,
+            name_catalog_sha256,
+            name_catalog_names,
+        },
+        baseline,
     })
+}
+
+pub fn accepted_provenance(manifest_sha256: &str, parser_sha256: &str) -> bool {
+    crate::bulk_catalog::is_sha256(manifest_sha256) && crate::bulk_catalog::is_sha256(parser_sha256)
 }

@@ -31,10 +31,8 @@ impl Drop for Directory {
     }
 }
 fn catalog() -> Catalog {
-    Catalog::read(include_str!(
-        "../../../game-engine/tests/fixtures/expected-match-ir.json"
-    ))
-    .unwrap()
+    mtg_sim::install_catalog_provider();
+    mtg_core::fixture_catalog("match").clone()
 }
 fn expected(catalog: &Catalog, config: &MatchConfig) -> WorkerIdentity {
     WorkerIdentity {

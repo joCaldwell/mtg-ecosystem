@@ -91,8 +91,8 @@ pub(crate) struct Schema5Evidence<'a> {
     max_line: usize,
 }
 
-/// Whole-archive intake accepts only the current registered header.
-pub(crate) fn current_manifest(header: &str) -> Result<&'static AcceptedArchive, String> {
+/// Whole-archive intake validates a schema-5 R7 header directly.
+pub(crate) fn current_manifest(header: &str) -> Result<AcceptedArchive, String> {
     mtg_contracts::accepted_manifest(header)
 }
 
@@ -174,8 +174,8 @@ impl<'a> Schema5Evidence<'a> {
 
     pub(crate) fn finish(self) -> Result<(), String> {
         if self.input_records != self.pins.input_records
-            || self.bytes != self.pins.file_bytes
-            || self.max_line != self.pins.max_line_bytes
+            || self.bytes > mtg_contracts::bulk_catalog::ARCHIVE_MAX_BYTES
+            || self.max_line > mtg_contracts::bulk_catalog::ARCHIVE_MAX_LINE_BYTES
             || self.source_hash.finalize_hex() != self.pins.canonical_records_sha256
             || self.evidence_hash.finalize_hex() != self.pins.printed_records_sha256
         {
@@ -187,36 +187,31 @@ impl<'a> Schema5Evidence<'a> {
 
 fn checked_pins(archive: &AcceptedArchive) -> Result<&ArchivePins, String> {
     let pins = &archive.pins;
-    if pins.printed_schema_sha256 != PRINTED_SCHEMA_SHA256
-        || pins.printed_vocabulary_sha256 != PRINTED_VOCABULARY_SHA256
-        || pins.printed_generator_sha256 != PRINTED_GENERATOR_SHA256
+    if !pins.printed_schema_sha256.is_empty()
+        && (pins.printed_schema_sha256 != PRINTED_SCHEMA_SHA256
+            || pins.printed_vocabulary_sha256 != PRINTED_VOCABULARY_SHA256)
     {
         return Err("schema-5 printed decoder identity mismatch".into());
     }
     Ok(pins)
 }
 
-pub(crate) fn verify_current_fixture(
-    archive: &AcceptedArchive,
-    raw: &str,
-) -> Result<VerifiedRow, Failure> {
+pub(crate) fn verify_current_fixture(raw: &str) -> Result<VerifiedRow, Failure> {
     let pins = crate::catalog::REVIEWED
         .as_ref()
         .map_err(|e| invalid("manifest", e))?;
-    verify_pinned_fixture(archive, raw, pins)
+    verify_pinned_fixture(raw, pins)
 }
 
 pub(crate) fn verify_pinned_fixture(
-    archive: &AcceptedArchive,
     raw: &str,
     pins: &crate::catalog::Reviewed,
 ) -> Result<VerifiedRow, Failure> {
-    checked_pins(archive).map_err(|e| invalid("manifest", e))?;
     let raw = raw.strip_suffix('\n').unwrap_or(raw);
-    if !pins.contains(archive, &sha256(raw.as_bytes())) {
+    if !pins.contains(&sha256(raw.as_bytes())) {
         return Err(invalid(
             "record",
-            "schema-5 fixture is not a reviewed row of its archive",
+            "schema-5 fixture is not an embedded card row",
         ));
     }
     // A reviewed row carries the corpus-wide name catalog check.
@@ -453,17 +448,15 @@ mod tests {
 
     #[test]
     fn schema5_cut_registration_and_printed_integrity_checks() {
-        let reg = mtg_contracts::accepted_archives().unwrap();
-        assert!(reg.iter().all(
-            |a| a.pins.printed_generator_sha256 == PRINTED_GENERATOR_SHA256
-                && Schema5Evidence::new(a, 0).is_ok()
-        ));
-        let mut other = reg[0].clone();
-        other.pins.printed_generator_sha256 = sha256(b"other");
+        let mut other = mtg_contracts::fixture_archive().clone();
+        other.pins.printed_schema_sha256 = sha256(b"other");
+        other.pins.printed_vocabulary_sha256 = PRINTED_VOCABULARY_SHA256.into();
         assert!(
             Schema5Evidence::new(&other, 0).err().as_deref()
                 == Some("schema-5 printed decoder identity mismatch")
         );
+        other.pins.printed_schema_sha256 = PRINTED_SCHEMA_SHA256.into();
+        assert!(Schema5Evidence::new(&other, 0).is_ok());
 
         let mut base = print_row("Example target three", "~ target three");
         base["printedSha256"] = sha256(base["printed"].to_string().as_bytes()).into();

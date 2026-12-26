@@ -81,6 +81,7 @@ impl LiveJournal {
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let build = *crate::SIM_BUILD;
+    crate::install_catalog_provider();
     mtg_core::install_build_identity(build)?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {

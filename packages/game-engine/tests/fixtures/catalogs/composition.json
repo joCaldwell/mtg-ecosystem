@@ -1,6 +1,5 @@
 {
   "schema_version": 1,
-  "provenance": "../provenance.json",
   "records": [
     "../cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json",
     "../cards/f14dbb39-c9f9-4f64-b22a-38dba28f5b1e.json",
@@ -14,7 +13,5 @@
     "../cards/236f318e-9bd1-4eb0-8b19-af015b3a74ea.json",
     "../cards/f3e8dc56-2810-474e-a6a7-9c3555f94ae9.json"
   ],
-  "expected_ir": "../expected-composition-ir.json",
-  "expected_digest": "composition.sha256",
   "output_order": "canonical"
 }

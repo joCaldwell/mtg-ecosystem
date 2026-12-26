@@ -14,24 +14,29 @@
 /// files with their own hashes; matches/snapshots separately bind the exact
 /// catalog digest.
 pub fn engine_build_input(path: &str) -> bool {
-    matches!(path, "Cargo.toml" | "Cargo.lock" | "rust-toolchain.toml")
-        || (path.starts_with("packages/game-engine/crates/")
-            && !path.starts_with("packages/game-engine/crates/witness/")
-            && !path.starts_with("packages/game-engine/crates/core-tests/")
-            && !path.split('/').any(|p| {
-                matches!(
-                    p,
-                    "generated"
-                        | "target"
-                        | "node_modules"
-                        | ".git"
-                        | "tests"
-                        | "examples"
-                        | "benches"
-                )
-            })
-            && (path.ends_with("/Cargo.toml")
-                || (path.ends_with(".rs") && !test_only_source(path))))
+    matches!(
+        path,
+        "Cargo.toml"
+            | "Cargo.lock"
+            | "rust-toolchain.toml"
+            | "package-lock.json"
+            | "packages/oracle-parser/src/ast.ts"
+            | "packages/oracle-parser/src/lexer.ts"
+            | "packages/oracle-parser/src/printed/schema.ts"
+            | "packages/oracle-parser/src/printed/vocabulary.ts"
+            | "scripts/generate-rust-ast.ts"
+            | "scripts/generate-rust-step-visitor.ts"
+            | "scripts/generate-rust-field-inventory.ts"
+    ) || (path.starts_with("packages/game-engine/crates/")
+        && !path.starts_with("packages/game-engine/crates/witness/")
+        && !path.starts_with("packages/game-engine/crates/core-tests/")
+        && !path.split('/').any(|p| {
+            matches!(
+                p,
+                "generated" | "target" | "node_modules" | ".git" | "tests" | "examples" | "benches"
+            )
+        })
+        && (path.ends_with("/Cargo.toml") || (path.ends_with(".rs") && !test_only_source(path))))
 }
 
 /// Test-only module naming: a `tests`/`*_tests`/`testkit` file or directory

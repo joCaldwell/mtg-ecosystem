@@ -7,18 +7,8 @@ pub mod search;
 mod stack_operand;
 pub mod targets;
 pub(crate) use mtg_contracts::kir::TargetUse;
-pub use targets::{AnnouncedTarget, Pick, Picks};
-// Missing/malformed generated outputs remain runtime admission failures rather
-// than making the catalog diagnostic CLI impossible to compile.
-macro_rules! definition_digest {
-    ($name:literal) => {
-        match option_env!($name) {
-            Some(value) => value,
-            None => "",
-        }
-    };
-}
 pub use search::*;
+pub use targets::{AnnouncedTarget, Pick, Picks};
 pub mod dynamic_admission;
 pub use dynamic_admission::*;
 pub mod match_admission;
@@ -89,50 +79,26 @@ pub const FOREST: &str = "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6";
 pub const SPELL: &str = "837182db-1bf3-4a2c-bd01-1af9d9873561";
 pub const BEARS: &str = "14c8f55d-d177-4c25-a931-ebeb9e6062a0";
 pub const PLAINS: &str = "bc71ebf6-2056-41f7-be35-b2e5c34afa99";
-pub const PLAINS_DIGEST: &str =
-    definition_digest!("MTG_DEFINITION_action_bc71ebf6-2056-41f7-be35-b2e5c34afa99");
 pub const TIME_EBB: &str = "30cc8f7b-3c28-40f5-8f8f-157e8212280b";
-pub const TIME_EBB_DIGEST: &str =
-    definition_digest!("MTG_DEFINITION_action_30cc8f7b-3c28-40f5-8f8f-157e8212280b");
 pub const YARGLE: &str = "980e1721-3717-4425-95a4-938dbf2ac661";
-pub const YARGLE_DIGEST: &str =
-    definition_digest!("MTG_DEFINITION_action_980e1721-3717-4425-95a4-938dbf2ac661");
 pub const EDICT: &str = "10c585c4-bf5b-4d8f-94a9-e9a5036a688f";
 pub const SWAMP: &str = "56719f6a-1a6c-4c0a-8d21-18f7d7350b68";
-pub const ACTION_EXTRA: [(&str, &str); 2] = [
-    (
-        EDICT,
-        definition_digest!("MTG_DEFINITION_action_10c585c4-bf5b-4d8f-94a9-e9a5036a688f"),
-    ),
-    (
-        SWAMP,
-        definition_digest!("MTG_DEFINITION_action_56719f6a-1a6c-4c0a-8d21-18f7d7350b68"),
-    ),
-];
-
 pub const ISAMARU: &str = "cfb756dd-6fe1-430a-8f04-8b10cac62a86";
-pub const ALLOWED: [(&str, &str); 5] = [
-    (
-        ISAMARU,
-        definition_digest!("MTG_DEFINITION_base_cfb756dd-6fe1-430a-8f04-8b10cac62a86"),
-    ),
-    (
-        ISLAND,
-        definition_digest!("MTG_DEFINITION_base_b2c6aa39-2d2a-459c-a555-fb48ba993373"),
-    ),
-    (
-        FOREST,
-        definition_digest!("MTG_DEFINITION_base_b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6"),
-    ),
-    (
-        SPELL,
-        definition_digest!("MTG_DEFINITION_base_837182db-1bf3-4a2c-bd01-1af9d9873561"),
-    ),
-    (
-        BEARS,
-        definition_digest!("MTG_DEFINITION_base_14c8f55d-d177-4c25-a931-ebeb9e6062a0"),
-    ),
-];
+
+pub(crate) fn scenario_allowed(
+    catalog_name: &str,
+    ids: &[&'static str],
+) -> Vec<(&'static str, String)> {
+    let catalog = crate::fixture_catalog(catalog_name);
+    ids.iter()
+        .map(|&id| {
+            let def = catalog
+                .definition_by_oracle_id(id)
+                .unwrap_or_else(|| panic!("missing scenario fixture {id} in {catalog_name}"));
+            (id, mtg_contracts::digest(def).expect("definition digest"))
+        })
+        .collect()
+}
 
 mod cast_uses;
 pub mod choices;

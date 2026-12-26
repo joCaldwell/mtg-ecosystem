@@ -3,7 +3,6 @@
 use super::*;
 use mtg_contracts::format::FormatId;
 use std::fmt;
-include!(concat!(env!("OUT_DIR"), "/catalog_sizes.rs"));
 
 pub use crate::profile_data::*;
 include!(concat!(env!("OUT_DIR"), "/match_profiles.rs"));
@@ -304,8 +303,7 @@ impl PodRules {
                     return Err(format!(
                         "catalog differs from reviewed {} pool: expected {} definitions, received {}",
                         profile.name,
-                        reviewed_catalog_size(&profile.catalog_sha256)
-                            .ok_or("missing reviewed catalog metadata")?,
+                        profile.catalog().definitions.len(),
                         catalog.definitions.len(),
                     ));
                 }

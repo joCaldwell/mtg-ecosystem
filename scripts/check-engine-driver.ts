@@ -265,11 +265,6 @@ const liveGuards: CheckPhase[] = [
   { label: "structure-guard", command: "python3", args: ["-B", "scripts/engine-structure-check.py"] },
   { label: "documentation-guard", command: "python3", args: ["-B", "scripts/check-docs.py"] },
   { label: "test-budget-guard", command: "python3", args: ["-B", "scripts/check-test-budget.py"] },
-  // The compiler's typed archive AST is generated from the parser's TypeScript;
-  // check-cached.py reruns `node scripts/generate-rust-ast.ts --check` only when its inputs change.
-  { label: "generated-ast-guard", command: "python3", args: ["-B", "scripts/check-cached.py", "generated-ast"] },
-  { label: "generated-step-visitor-guard", command: "node", args: ["scripts/generate-rust-step-visitor.ts", "--check"] },
-  { label: "generated-field-inventory-guard", command: "node", args: ["scripts/generate-rust-field-inventory.ts", "--check"] },
   // Builds the SDK from the tracked schema export when stale (always when uncached) and
   // checks it against the client's qualification pins (packages/game-server/sdk/AGENTS.md).
   { label: "sdk-qualification-guard", command: "node", args: ["packages/game/scripts/check-sdk-qualification.mjs"] },

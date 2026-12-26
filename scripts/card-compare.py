@@ -32,19 +32,24 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from inputs import current_archive, store as input_store  # noqa: E402
+from inputs import current_archive, ensure_archive, store as input_store  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPILER_KEY_PATHS = (
     'Cargo.toml',
     'Cargo.lock',
+    'package-lock.json',
+    'inputs.lock.json',
     'packages/game-engine/crates/de',
     'packages/game-engine/crates/contracts',
     'packages/game-engine/crates/oracle-ast',
     'packages/game-engine/crates/compiler',
     'packages/game-engine/crates/catalog',
     'packages/game-engine/crates/build-id',
-    'packages/game-engine/tests/fixtures/accepted-archives.json',
+    'packages/oracle-parser/src',
+    'scripts/generate-rust-ast.ts',
+    'scripts/generate-rust-step-visitor.ts',
+    'scripts/generate-rust-field-inventory.ts',
 )
 BASIC_BY_COLOR = {'W': 'Plains', 'U': 'Island', 'B': 'Swamp', 'R': 'Mountain', 'G': 'Forest'}
 
@@ -62,30 +67,23 @@ def git(*args, cwd=ROOT, check=True):
 
 
 def archive_for_commit(commit, cwd=ROOT):
-    """Resolve the pinned archive for `commit` from its accepted-archives + compile-inputs."""
-    fixtures = 'packages/game-engine/tests/fixtures'
-    reg_raw = git('show', f'{commit}:{fixtures}/accepted-archives.json', cwd=cwd, check=False)
-    if not reg_raw:
+    """Resolve the pinned archive for `commit` directly from its inputs.lock.json."""
+    lock_raw = git('show', f'{commit}:inputs.lock.json', cwd=cwd, check=False)
+    if not lock_raw:
         return current_archive()
-    reg = json.loads(reg_raw)
-    if len(reg) != 1 or reg[0].get('cut') != 'r7':
+    lock = json.loads(lock_raw)
+    matches = [
+        (name, entry)
+        for name, entry in (lock.get('inputs') or {}).items()
+        if name.startswith('oracle-ast-') and name.endswith('.jsonl') and entry.get('sha256')
+    ]
+    if len(matches) != 1:
         return current_archive()
-    newest = reg[0]['manifest_sha256']
-    listing = git('ls-tree', '--name-only', commit, f'{fixtures}/', cwd=cwd, check=False) or ''
-    for rel in sorted(listing.splitlines()):
-        if not Path(rel).name.startswith('compile-inputs-') or not rel.endswith('.json'):
-            continue
-        raw = git('show', f'{commit}:{rel}', cwd=cwd, check=False)
-        if not raw:
-            continue
-        data = json.loads(raw)
-        arch = data.get('archive', {})
-        if arch.get('headerSha256') == newest and arch.get('sha256'):
-            candidate = input_store() / arch['sha256']
-            if candidate.is_file():
-                return candidate
-            raise CompareError(f'archive {arch.get("file", arch["sha256"])} for {commit[:12]} missing from {input_store()}')
-    return current_archive()
+    name, entry = matches[0]
+    candidate = input_store() / entry['sha256']
+    if candidate.is_file():
+        return candidate
+    raise CompareError(f'archive {name} ({entry["sha256"]}) for {commit[:12]} missing from {input_store()}')
 
 
 def main_checkout(cwd=ROOT):
@@ -329,7 +327,7 @@ def compare_head(base_ref, sim_bin, out_dir, archive=None, force=False, keep_bul
     out_dir.mkdir(parents=True, exist_ok=True)
     base_commit = git('rev-parse', '--verify', f'{base_ref}^{{commit}}', cwd=cwd)
     head_commit = git('rev-parse', 'HEAD', cwd=cwd)
-    head_archive = Path(archive).resolve() if archive else current_archive()
+    head_archive = Path(archive).resolve() if archive else ensure_archive()
     head_archive_sha = file_sha256(head_archive)
     base_archive = Path(archive).resolve() if archive else archive_for_commit(base_commit, cwd=cwd)
     base_archive_sha = file_sha256(base_archive)

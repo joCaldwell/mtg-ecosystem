@@ -736,6 +736,7 @@ pub fn run(
     source: PodSource<'_>,
     options: &Options,
 ) -> Result<(serde_json::Value, bool), String> {
+    crate::install_catalog_provider();
     let seating = source.seating();
     let options = &options.seated(seating)?;
     let analytics = options.analytics_out.is_some();

@@ -2,6 +2,7 @@
 """Import and resolve the frozen inputs named in inputs.lock.json."""
 import argparse
 import errno
+import fcntl
 from functools import cache
 import hashlib
 import json
@@ -10,6 +11,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 from typing import NamedTuple
@@ -64,6 +66,11 @@ def store():
     return base / 'sha256'
 
 
+def archive_cache_dir():
+    base = os.environ.get('MTG_ARCHIVE_CACHE') or Path.home() / '.local/share/mtg-ecosystem/archive-cache'
+    return Path(base).expanduser().resolve()
+
+
 def regular_file(path, pin):
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_size != pin.size:
@@ -89,30 +96,105 @@ def input_path(name):
     return path
 
 
-def current_compile_inputs(fixtures=FIXTURES):
-    """The compile manifest named by the single registered cut."""
-    registry = json.loads((fixtures / 'accepted-archives.json').read_bytes())
-    if len(registry) != 1 or registry[0]['cut'] != 'r7':
-        raise ValueError('expected one current R7 registration')
-    newest = registry[0]['manifest_sha256']
-    matches = [path for path in sorted(fixtures.glob('compile-inputs-*.json'))
-               if json.loads(path.read_bytes()).get('archive', {}).get('headerSha256') == newest]
+def locked_by_prefix(prefix, suffix):
+    matches = [name for name in locked_inputs() if name.startswith(prefix) and name.endswith(suffix)]
     if len(matches) != 1:
-        raise ValueError(f'newest registered header {newest} has no unique compile inputs')
+        raise ValueError(f'expected one locked input matching {prefix}*{suffix}, found {len(matches)}')
     return matches[0]
 
 
-def current_archive(fixtures=FIXTURES):
-    # The compile manifest pins its own archive, so an older tree's cut resolves
-    # from the store after a newer snapshot replaced it in the lock.
-    archive = json.loads(current_compile_inputs(fixtures).read_bytes())['archive']
-    pin = Pin(archive['sha256'], archive['bytes'], None)
-    path = store() / pin.sha256
+def current_archive_name():
+    return locked_by_prefix('oracle-ast-', '.jsonl')
+
+
+def current_archive():
+    """Return the store path for the locked batch parser archive in inputs.lock.json."""
+    return input_path(current_archive_name())
+
+
+def parser_identity():
+    """Return (parser_source_sha256, printed_generator_sha256) matching scripts/archive-r7.ts."""
+    done = subprocess.run(
+        ['sh', 'scripts/engine-env.sh', 'node', '-e',
+         'import { sourceDigest } from "./scripts/validate-parser.ts"; '
+         'import { printedIdentity } from "./scripts/generate-rust-ast.ts"; '
+         'console.log(JSON.stringify({parser: sourceDigest(["scripts/archive-r7.ts"]), '
+         'generator: printedIdentity().generatorSha256}));'],
+        cwd=ROOT, capture_output=True, text=True, check=True,
+    )
+    data = json.loads(done.stdout)
+    return data['parser'], data['generator']
+
+
+def header_matches(archive_path, parser_sha, generator_sha, oracle_sha, paper_sha, rules_sha):
     try:
-        regular_file(path, pin)
-    except FileNotFoundError:
-        raise ValueError(f'{archive["file"]}: missing from {path.parent}; run scripts/inputs.py import for this pin') from None
-    return path
+        with archive_path.open('rb') as handle:
+            line = handle.readline(1024 * 1024 + 1)
+        if not line.endswith(b'\n'):
+            return False
+        header = json.loads(line)
+        return (
+            header.get('schemaVersion') == 5
+            and header.get('cut') == 'r7'
+            and header.get('parser', {}).get('sourceSha256') == parser_sha
+            and header.get('printed', {}).get('generatorSha256') == generator_sha
+            and header.get('corpus', {}).get('sha256') == oracle_sha
+            and header.get('paperEvidence', {}).get('sha256') == paper_sha
+            and header.get('rules', {}).get('sha256') == rules_sha
+        )
+    except (OSError, ValueError, KeyError):
+        return False
+
+
+def ensure_archive():
+    """Return an archive built with this checkout's parser, generator and locked sources.
+
+    Returns the locked batch archive from inputs.lock.json when its parser,
+    printed-generator and source hashes match. Otherwise builds and caches a
+    fresh standalone archive from the locked Scryfall, paper-evidence and rules
+    inputs so a release between a parser merge and the next batch cut never
+    ships stale or missing cards.
+    """
+    pins = locked_inputs()
+    oracle_name = locked_by_prefix('oracle-source-', '.json')
+    paper_name = locked_by_prefix('paper-printing-evidence-', '.json')
+    rules_name = locked_by_prefix('ComprehensiveRules-', '.txt')
+    oracle_sha = pins[oracle_name].sha256
+    paper_sha = pins[paper_name].sha256
+    rules_sha = pins[rules_name].sha256
+    parser_sha, generator_sha = parser_identity()
+
+    try:
+        locked = current_archive()
+        if header_matches(locked, parser_sha, generator_sha, oracle_sha, paper_sha, rules_sha):
+            return locked
+    except ValueError:
+        pass
+
+    cache_key = hashlib.sha256(
+        f'{parser_sha}\0{generator_sha}\0{oracle_sha}\0{paper_sha}\0{rules_sha}'.encode()
+    ).hexdigest()
+    cache = archive_cache_dir()
+    cache.mkdir(parents=True, exist_ok=True)
+    cached = cache / f'oracle-ast-{cache_key[:16]}.jsonl'
+    if cached.is_file() and header_matches(cached, parser_sha, generator_sha, oracle_sha, paper_sha, rules_sha):
+        return cached
+
+    with (cache / f'.{cache_key[:16]}.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if cached.is_file() and header_matches(cached, parser_sha, generator_sha, oracle_sha, paper_sha, rules_sha):
+            return cached
+        with tempfile.TemporaryDirectory(dir=cache, prefix='.build-') as tmp:
+            built = Path(tmp) / 'oracle-ast.jsonl'
+            done = subprocess.run(
+                ['sh', 'scripts/engine-env.sh', 'node', '--max-old-space-size=8192',
+                 'scripts/archive-parser.ts', '--output', str(built)],
+                cwd=ROOT, capture_output=True, text=True, check=False,
+            )
+            if done.returncode != 0:
+                raise ValueError(f'on-demand archive build failed: {done.stderr.strip()}')
+            os.replace(built, cached)
+    return cached
 
 
 def select_names(names, pins):
@@ -147,8 +229,6 @@ def publish(source, destination, pin, *, hardlink_only=False, copy=False):
             verify_file(destination, pin)
         return
 
-    # Cross-filesystem cache views and normal imports stage a complete file on
-    # the destination filesystem before publishing under its final name.
     with tempfile.NamedTemporaryFile(dir=destination.parent) as staged:
         temporary = Path(staged.name)
         shutil.copyfile(source, temporary)
@@ -165,17 +245,6 @@ def import_pin(name, source, *, link=False):
     destination = store() / pin.sha256
     publish(source, destination, pin, hardlink_only=link, copy=not link)
     print(f'{name} -> {destination}')
-
-
-def compile_names(manifest, *, include_archive=True):
-    """Select the locked files named by a registered Rust manifest."""
-    data = json.loads(manifest.read_bytes())
-    return [
-        *([data['archive']['file']] if include_archive else []),
-        Path(data['oracle']['path']).name,
-        Path(data['paperEvidence']['path']).name,
-        Path(data['r6']['rulesPath']).name,
-    ]
 
 
 def materialize(names, output):
@@ -205,13 +274,11 @@ def main():
     checked.add_argument('names', nargs='*')
     located = commands.add_parser('path', help='print the store path for a named pin')
     located.add_argument('name')
-    commands.add_parser('current-compile-inputs', help='print the compile manifest for the registered archive')
-    commands.add_parser('current-archive', help='print the store path of the registered archive, by its pinned SHA-256')
+    commands.add_parser('current-archive', help='print the store path of the locked batch archive')
+    commands.add_parser('ensure-archive', help='print a current archive matching this parser, building on demand if stale')
     cached = commands.add_parser('materialize', help='create a named cache view for path-based readers')
     cached.add_argument('names', nargs='*')
     cached.add_argument('--out', type=Path, default=MATERIALIZED)
-    cached.add_argument('--compile', type=Path, help='select the files named by a compile manifest')
-    cached.add_argument('--sources-only', action='store_true', help='omit the output archive named by --compile')
     args = parser.parse_args()
     try:
         pins = locked_inputs()
@@ -235,17 +302,12 @@ def main():
             print(f'Verified {len(names)} input files')
         elif args.command == 'path':
             print(input_path(args.name))
-        elif args.command == 'current-compile-inputs':
-            print(current_compile_inputs())
         elif args.command == 'current-archive':
             print(current_archive())
+        elif args.command == 'ensure-archive':
+            print(ensure_archive())
         else:
-            if args.compile and args.names:
-                cached.error('provide names or --compile MANIFEST')
-            if args.sources_only and not args.compile:
-                cached.error('--sources-only requires --compile MANIFEST')
-            names = compile_names(args.compile, include_archive=not args.sources_only) if args.compile else args.names
-            print(materialize(names, args.out.absolute()))
+            print(materialize(args.names, args.out.absolute()))
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f'inputs: {error}\n')
 

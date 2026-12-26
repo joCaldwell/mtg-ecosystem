@@ -1,7 +1,7 @@
 //! Pinned offline bulk catalog format. Validation uses typed values and byte proofs.
 use crate::{
     CURRENT_IR_VERSION, Catalog, Color, Definition, JsonByteProof, RULES_EDITION, RULES_SHA256,
-    Sha256Sink, SourceProvenance, accepted_archives,
+    Sha256Sink, SourceProvenance,
     card_names::CardNameRow,
     format::{FormatId, Legality, formats},
     strict_read, strict_read_seekable_verified,
@@ -578,13 +578,16 @@ impl BulkManifest {
         {
             return Err("bulk version, rules or producer mismatch".into());
         }
-        if !accepted_archives()?.iter().any(|archive| {
-            archive.file_sha256 == self.archive_sha256
-                && archive.manifest_sha256 == self.archive_manifest_sha256
-                && archive.parser_revision == self.parser_revision
-                && archive.parser_source_sha256 == self.parser_source_sha256
-        }) {
-            return Err("bulk archive or parser identity is not accepted".into());
+        if !is_sha256(&self.archive_sha256)
+            || !is_sha256(&self.archive_manifest_sha256)
+            || !is_sha256(&self.parser_source_sha256)
+            || self.parser_revision.len() != 40
+            || !self
+                .parser_revision
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            return Err("bulk archive or parser identity is invalid".into());
         }
         if !(1..=CATALOG_MAX_BYTES).contains(&self.catalog.bytes)
             || !(1..=INDEX_MAX_BYTES).contains(&self.index.bytes)

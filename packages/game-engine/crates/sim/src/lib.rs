@@ -32,6 +32,13 @@ mod pod_cli;
 pub mod pods;
 pub mod policy;
 
+/// Install the in-memory compiler-backed fixture catalog provider into `mtg-core`.
+pub fn install_catalog_provider() {
+    mtg_core::install_catalog_provider(|name| {
+        mtg_compiler::embedded_catalog(name).map_err(|e| e.to_string())
+    });
+}
+
 /// Build identity for native consumers using this simulation library.
 pub static SIM_BUILD: std::sync::LazyLock<mtg_core::BuildIdentity> =
     std::sync::LazyLock::new(|| {

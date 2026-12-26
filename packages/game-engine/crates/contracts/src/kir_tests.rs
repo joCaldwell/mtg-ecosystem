@@ -348,7 +348,7 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","hold":{"what":$
             && !Tiers::SEARCH_HOSTING.admits(T::HeadlessQualified)
     );
     assert_eq!(Tiers::HOSTING.meet(Tiers::SEARCH_HOSTING), Tiers::HOSTING);
-    let raw = include_str!("../../../tests/fixtures/expected-ir.json");
+    let raw = mtg_core::fixture_catalog_json("base");
     let mut b = mtg_contracts::Catalog::read(raw)
         .unwrap()
         .definitions

@@ -8,8 +8,8 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { CONSUMER_LIMITS, parseBootstrap, runFoundationsConsumer } from '../src/examples/foundations-consumer.ts';
 
-const catalog = JSON.parse(fs.readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
-const oracle = name => catalog.definitions.find(card => card.name === name).oracle_id;
+const ORACLES: Record<string, string> = { Plains: 'bc71ebf6-2056-41f7-be35-b2e5c34afa99' };
+const oracle = (name: string) => { const id = ORACLES[name]; assert(id); return id; };
 const resume = (viewer = 0) => ({protocol_version:2,match_id:'abc',viewer,engine_build_id:'b'.repeat(64),server_build_id:'c'.repeat(64),profile:'commander-foundations-v1',next:'0',state:{status:'pending'},lifecycle:null,outcome:null});
 const bootstrap = viewer => ({ baseURL: 'http://127.0.0.1:3000', matchId: 'abc', capability: 'c'.repeat(64), viewer });
 const observation = (viewer, decision) => ({ observation_version: 57, decision, view: { viewer, active: 0, turn_owner: 0, turn: { number: 1, round: 1, step: 'precombat_main', lands_played: 0, schedule: { begun: [{ phase: 'beginning', added: false }, { phase: 'precombat_main', added: false }], to_come: [] } }, live_turn_order: [0, 1, 2, 3], commanders: [], priority: 0, players: [], objects: [], stack: [], combat: [] } });

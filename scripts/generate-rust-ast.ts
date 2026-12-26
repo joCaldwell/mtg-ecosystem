@@ -15,10 +15,31 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import type tsTypes from "typescript";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
+function loadTypeScript(): typeof tsTypes {
+  const req = createRequire(import.meta.url);
+  const lock = JSON.parse(fs.readFileSync(path.join(ROOT, "package-lock.json"), "utf8"));
+  const expected = lock.packages?.["node_modules/typescript"]?.version as string | undefined;
+  const local = path.join(ROOT, "node_modules/typescript");
+  const pkgPath = path.join(local, "package.json");
+  if (!expected || !fs.existsSync(pkgPath)) {
+    throw new Error(
+      "pinned root typescript is not installed; run: sh scripts/engine-env.sh npm ci --workspaces=false --ignore-scripts",
+    );
+  }
+  const actual = JSON.parse(fs.readFileSync(pkgPath, "utf8")).version as string | undefined;
+  if (actual !== expected) {
+    throw new Error(
+      `root typescript version mismatch: installed ${actual ?? "unknown"}, package-lock.json pins ${expected}; run: sh scripts/engine-env.sh npm ci --workspaces=false --ignore-scripts`,
+    );
+  }
+  return req(local) as typeof tsTypes;
+}
+const ts = loadTypeScript();
 const SOURCES = ["packages/oracle-parser/src/ast.ts"];
 const OUTPUT = "packages/game-engine/crates/oracle-ast/src/generated.rs";
 const ROOTS: [string, string][] = [["packages/oracle-parser/src/ast.ts", "ParseCardResult"]];
@@ -38,14 +59,14 @@ const snake = (text: string) => {
 };
 
 type Literal = string | number | boolean;
-interface Member { type: ts.Type; name: string }
+interface Member { type: tsTypes.Type; name: string }
 
 export function generate(): string {
   const files = SOURCES.map(file => path.join(ROOT, file));
   const program = ts.createProgram(files, { strict: true, noEmit: true, allowImportingTsExtensions: true, target: ts.ScriptTarget.ES2022,
     module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext });
   const checker = program.getTypeChecker();
-  const names = new Map<ts.Type, string>();
+  const names = new Map<tsTypes.Type, string>();
   const used = new Set<string>();
   const defs: string[] = [];
   const literalEnums = new Map<string, string>();
@@ -57,9 +78,9 @@ export function generate(): string {
     used.add(name);
     return name;
   };
-  const isUndefined = (t: ts.Type) => (t.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Void)) !== 0;
-  const isNull = (t: ts.Type) => (t.flags & ts.TypeFlags.Null) !== 0;
-  const literalOf = (t: ts.Type): Literal | undefined => {
+  const isUndefined = (t: tsTypes.Type) => (t.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Void)) !== 0;
+  const isNull = (t: tsTypes.Type) => (t.flags & ts.TypeFlags.Null) !== 0;
+  const literalOf = (t: tsTypes.Type): Literal | undefined => {
     if (t.isStringLiteral()) return t.value;
     if (t.isNumberLiteral()) return t.value;
     if (t.flags & ts.TypeFlags.BooleanLiteral) return checker.typeToString(t) === "true";
@@ -67,25 +88,25 @@ export function generate(): string {
   };
   // A union written as `A | B` where A is itself a named union keeps A as one
   // member (TypeScript flattens it but records the written origin).
-  const parts = (t: ts.Type): ts.Type[] => {
-    const origin = t.isUnion() ? (t as ts.UnionType & { origin?: ts.Type }).origin : undefined;
+  const parts = (t: tsTypes.Type): tsTypes.Type[] => {
+    const origin = t.isUnion() ? (t as tsTypes.UnionType & { origin?: tsTypes.Type }).origin : undefined;
     const written = origin?.isUnion() ? origin.types : t.isUnion() ? t.types : [t];
     // Intersections that reduce to never (an Exclude of an origin member) are no member.
     return written.filter(x => !isUndefined(x) && !(x.flags & ts.TypeFlags.Never) && checker.typeToString(x) !== "never");
   };
-  const isUnionObject = (t: ts.Type) => t.isUnion() && t.types.filter(x => !isUndefined(x)).every(x => isObject(x));
-  const isObject = (t: ts.Type): boolean => (t.flags & ts.TypeFlags.Object) !== 0 && !checker.isArrayType(t) && !checker.isTupleType(t) || t.isIntersection();
-  const declaredName = (t: ts.Type): string | undefined => {
+  const isUnionObject = (t: tsTypes.Type) => t.isUnion() && t.types.filter(x => !isUndefined(x)).every(x => isObject(x));
+  const isObject = (t: tsTypes.Type): boolean => (t.flags & ts.TypeFlags.Object) !== 0 && !checker.isArrayType(t) && !checker.isTupleType(t) || t.isIntersection();
+  const declaredName = (t: tsTypes.Type): string | undefined => {
     if (t.aliasSymbol && !t.aliasTypeArguments?.length) return t.aliasSymbol.name;
-    return t.flags & ts.TypeFlags.Object && (t as ts.ObjectType).objectFlags & ts.ObjectFlags.Interface ? t.getSymbol()?.name : undefined;
+    return t.flags & ts.TypeFlags.Object && (t as tsTypes.ObjectType).objectFlags & ts.ObjectFlags.Interface ? t.getSymbol()?.name : undefined;
   };
   // A property typed `?: never` (or `?: undefined`) must be absent: it is not a field.
-  const props = (t: ts.Type) => checker.getPropertiesOfType(t).map(symbol => {
+  const props = (t: tsTypes.Type) => checker.getPropertiesOfType(t).map(symbol => {
     const declaration = symbol.valueDeclaration ?? symbol.declarations?.[0];
     const type = declaration ? checker.getTypeOfSymbolAtLocation(symbol, declaration) : checker.getTypeOfSymbol(symbol);
     return { name: symbol.name, type, optional: (symbol.flags & ts.SymbolFlags.Optional) !== 0 };
   }).filter(p => parts(p.type).some(x => !(x.flags & ts.TypeFlags.Never)));
-  const literalSet = (t: ts.Type): Literal[] | undefined => {
+  const literalSet = (t: tsTypes.Type): Literal[] | undefined => {
     const values = parts(t).map(literalOf);
     return values.every(v => v !== undefined) ? values as Literal[] : undefined;
   };
@@ -105,7 +126,7 @@ export function generate(): string {
     return name;
   };
 
-  const rust = (t: ts.Type, hint: string, boxed = true): string => {
+  const rust = (t: tsTypes.Type, hint: string, boxed = true): string => {
     const members = parts(t);
     if (members.length !== (t.isUnion() ? t.types.length : 1) && members.length === 1) return rust(members[0], hint, boxed);
     if (members.some(isNull)) {
@@ -124,13 +145,13 @@ export function generate(): string {
     if (typeof literal === "number") { helpers.add("Int"); return `Int<${literal}>`; }
     if (typeof literal === "boolean") { helpers.add(literal ? "True" : "False"); return literal ? "True" : "False"; }
     // A tuple with a rest element ([A, A, ...A[]]) is a list of its element.
-    const tupleTarget = checker.isTupleType(one) ? (one as ts.TypeReference).target as ts.TupleType : undefined;
-    if (tupleTarget?.hasRestElement) return `Vec<${rust(checker.getTypeArguments(one as ts.TypeReference)[0], `${hint}Item`, false)}>`;
+    const tupleTarget = checker.isTupleType(one) ? (one as tsTypes.TypeReference).target as tsTypes.TupleType : undefined;
+    if (tupleTarget?.hasRestElement) return `Vec<${rust(checker.getTypeArguments(one as tsTypes.TypeReference)[0], `${hint}Item`, false)}>`;
     if (checker.isTupleType(one)) {
-      const items = checker.getTypeArguments(one as ts.TypeReference).map((item, index) => rust(item, `${hint}${index}`, false));
+      const items = checker.getTypeArguments(one as tsTypes.TypeReference).map((item, index) => rust(item, `${hint}${index}`, false));
       return `(${items.join(", ")}${items.length === 1 ? "," : ""})`;
     }
-    if (checker.isArrayType(one)) return `Vec<${rust(checker.getTypeArguments(one as ts.TypeReference)[0], `${hint}Item`, false)}>`;
+    if (checker.isArrayType(one)) return `Vec<${rust(checker.getTypeArguments(one as tsTypes.TypeReference)[0], `${hint}Item`, false)}>`;
     if (isObject(one)) {
       const index = checker.getIndexInfosOfType(one);
       if (index.length && !checker.getPropertiesOfType(one).length) return `std::collections::BTreeMap<String, ${rust(index[0].type, `${hint}Value`, false)}>`;
@@ -139,12 +160,12 @@ export function generate(): string {
     throw new Error(`${hint}: unsupported type ${checker.typeToString(one)}`);
   };
 
-  const named = (t: ts.Type, hint: string, members: ts.Type[], boxed: boolean): string => {
+  const named = (t: tsTypes.Type, hint: string, members: tsTypes.Type[], boxed: boolean): string => {
     const existing = names.get(t);
     const wrap = (name: string) => boxed ? `Box<${name}>` : name;
     if (existing) return wrap(existing);
     const flat = t.isUnion() ? t.types.filter(x => !isUndefined(x) && !isNull(x)) : [];
-    if (flat.length > 1 && flat.every(m => m.isStringLiteral())) return stringEnum(flat.map(m => (m as ts.StringLiteralType).value), declaredName(t) ?? hint);
+    if (flat.length > 1 && flat.every(m => m.isStringLiteral())) return stringEnum(flat.map(m => (m as tsTypes.StringLiteralType).value), declaredName(t) ?? hint);
     const name = unique(declaredName(t) ?? hint);
     names.set(t, name);
     if (members.length === 1) defs.push(struct(members[0], name, new Set()));
@@ -152,7 +173,7 @@ export function generate(): string {
     return wrap(name);
   };
 
-  const struct = (t: ts.Type, name: string, omit: Set<string>, optional = new Set<string>()): string => {
+  const struct = (t: tsTypes.Type, name: string, omit: Set<string>, optional = new Set<string>()): string => {
     const fields = props(t).filter(p => !omit.has(p.name)).map(p => {
       const type = rust(p.type, `${name}${pascal(p.name)}`);
       const isOptional = p.optional || optional.has(p.name);
@@ -166,7 +187,7 @@ export function generate(): string {
   };
 
   /** The JSON shape each member accepts at the top level. */
-  const kindOf = (t: ts.Type): "string" | "number" | "boolean" | "array" | "object" => {
+  const kindOf = (t: tsTypes.Type): "string" | "number" | "boolean" | "array" | "object" => {
     if (t.flags & (ts.TypeFlags.String | ts.TypeFlags.StringLiteral)) return "string";
     if (t.flags & (ts.TypeFlags.Number | ts.TypeFlags.NumberLiteral)) return "number";
     if (t.flags & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral)) return "boolean";
@@ -177,19 +198,19 @@ export function generate(): string {
   };
 
   type Tree = { leaf: number } | { tag: string; cases: { values: Literal[]; tree: Tree }[] } | { has: string; yes: Tree; no: Tree };
-  const union = (written: ts.Type[], name: string): string => {
+  const union = (written: tsTypes.Type[], name: string): string => {
     // "At least one of": members with the same fields and field types that
     // differ only in which fields are optional ({ power; toughness? } |
     // { power?; toughness }) are one struct whose decoder requires one of them.
-    const signature = (m: ts.Type) => isObject(m) ? props(m).map(p => `${p.name}:${checker.typeToString(checker.getNonNullableType(p.type))}`).sort().join(";") : undefined;
-    const members: ts.Type[] = [];
+    const signature = (m: tsTypes.Type) => isObject(m) ? props(m).map(p => `${p.name}:${checker.typeToString(checker.getNonNullableType(p.type))}`).sort().join(";") : undefined;
+    const members: tsTypes.Type[] = [];
     const atLeastOne = new Map<number, string[]>();
     const bySignature = new Map<string, number>();
     for (const m of written) {
       const key = signature(m);
       const rep = key === undefined ? undefined : bySignature.get(key);
       if (rep === undefined) { if (key !== undefined) bySignature.set(key, members.length); members.push(m); continue; }
-      const required = (t: ts.Type) => props(t).filter(p => !p.optional).map(p => p.name);
+      const required = (t: tsTypes.Type) => props(t).filter(p => !p.optional).map(p => p.name);
       const keys = new Set([...(atLeastOne.get(rep) ?? required(members[rep])), ...required(m)]);
       atLeastOne.set(rep, [...keys].sort());
     }
@@ -201,11 +222,11 @@ export function generate(): string {
     const memberInfo = members.map(m => kindOf(m) === "object" && !m.isUnion() ? props(m) : []);
     // Tags removed from a member struct because the dispatch already proved them.
     const omitted = members.map(() => new Set<string>());
-    const declares = (m: ts.Type, key: string): boolean => m.isUnion()
+    const declares = (m: tsTypes.Type, key: string): boolean => m.isUnion()
       ? m.types.some(x => !isUndefined(x) && declares(x, key)) : isObject(m) && props(m).some(p => p.name === key);
     // Dispatch works on units: each object member, or each object constituent
     // of a member that is itself a named union (whose own decoder re-dispatches).
-    const flatten = (t: ts.Type): ts.Type[] => t.isUnion() ? t.types.filter(x => !isUndefined(x)).flatMap(flatten) : [t];
+    const flatten = (t: tsTypes.Type): tsTypes.Type[] => t.isUnion() ? t.types.filter(x => !isUndefined(x)).flatMap(flatten) : [t];
     const units = members.flatMap((m, i) => kindOf(m) === "object" ? flatten(m).map(type => ({ member: i, type })) : []);
     const unitInfo = units.map(u => props(u.type));
     const decide = (group: number[], tried: Set<string>): Tree => {
@@ -290,7 +311,7 @@ export function generate(): string {
     const stringLits = members.flatMap((m, i) => typeof literalOf(m) === "string" ? [[literalOf(m) as string, variants[i].name]] : []);
     // A named set of string literals stays one member holding its own enum.
     const literalUnions = members.flatMap((m, i) => m.isUnion() && kindOf(m) === "string"
-      ? [[(m.types.filter(x => x.isStringLiteral()) as ts.StringLiteralType[]).map(x => x.value), variants[i].name] as const] : []);
+      ? [[(m.types.filter(x => x.isStringLiteral()) as tsTypes.StringLiteralType[]).map(x => x.value), variants[i].name] as const] : []);
     const stringAny = members.findIndex(m => (m.flags & ts.TypeFlags.String) !== 0);
     const arms: string[] = [];
     if (stringLits.length || stringAny >= 0 || literalUnions.length) {
@@ -301,7 +322,7 @@ export function generate(): string {
     }
     // Tuples of different printed lengths are told apart by their length.
     const tuples = members.flatMap((m, i) => checker.isTupleType(m) ? [i] : []);
-    const lengths = tuples.map(i => checker.getTypeArguments(members[i] as ts.TypeReference).length);
+    const lengths = tuples.map(i => checker.getTypeArguments(members[i] as tsTypes.TypeReference).length);
     if (tuples.length > 1 && new Set(lengths).size === tuples.length && tuples.length === members.filter(m => kindOf(m) === "array").length) {
       for (const [n, i] of tuples.entries())
         arms.push(`        Value::Array(items) if items.len() == ${lengths[n]} => strict(Value::Array(items)).map(${name}::${variants[i].name}).map_err(|e| format!("${name}: {e}")),`);
@@ -342,7 +363,7 @@ export function generate(): string {
   for (const [file, root] of ROOTS) {
     const source = program.getSourceFile(path.join(ROOT, file));
     if (!source) throw new Error(`missing ${file}`);
-    const symbol = checker.getSymbolAtLocation(source)?.exports?.get(root as ts.__String);
+    const symbol = checker.getSymbolAtLocation(source)?.exports?.get(root as tsTypes.__String);
     if (!symbol) throw new Error(`missing export ${root}`);
     rust(checker.getDeclaredTypeOfSymbol(symbol), root, false);
   }
@@ -350,7 +371,7 @@ export function generate(): string {
   for (const file of SOURCES) hash.update(file).update("\0").update(fs.readFileSync(path.join(ROOT, file)));
   hash.update(fs.readFileSync(fileURLToPath(import.meta.url)));
   const header = `// @generated by scripts/generate-rust-ast.ts; do not edit.\n// Sources: ${SOURCES.join(", ")}\n// Source SHA-256: ${hash.digest("hex")}\n` +
-    `// Check: node scripts/generate-rust-ast.ts --check\n#![allow(clippy::all, dead_code, non_camel_case_types)]\nuse super::{strict, tag, tagged_value, Deserialize, Deserializer, Serialize, Serializer, Value${[...helpers].sort().map(h => `, ${h}`).join("")}};\nuse serde::de::Error as _;\n`;
+    `use super::{strict, tag, tagged_value, Deserialize, Deserializer, Serialize, Serializer, Value${[...helpers].sort().map(h => `, ${h}`).join("")}};\nuse serde::de::Error as _;\n`;
   return `${header}\n${defs.join("\n\n")}\n`;
 }
 
@@ -383,16 +404,16 @@ interface PrintedField {
 // Read the closed subset used by printed/schema.ts. Unsupported forms fail
 // generation, including an object union with no disjoint literal discriminator.
 export function printedSchema(source = sourceFile(PRINTED_SOURCE)) {
-  const unwrap = (node: ts.TypeNode): ts.TypeNode => ts.isParenthesizedTypeNode(node) ? unwrap(node.type) : node;
-  const fail = (node: ts.Node, why: string): never => {
+  const unwrap = (node: tsTypes.TypeNode): tsTypes.TypeNode => ts.isParenthesizedTypeNode(node) ? unwrap(node.type) : node;
+  const fail = (node: tsTypes.Node, why: string): never => {
     const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
     throw new Error(`${source.fileName}:${line + 1}: ${why}`);
   };
-  const members = (node: ts.TypeNode): ts.TypeNode[] => {
+  const members = (node: tsTypes.TypeNode): tsTypes.TypeNode[] => {
     const type = unwrap(node);
     return ts.isUnionTypeNode(type) ? type.types.flatMap(members) : [type];
   };
-  const fields = (nodes: ts.NodeArray<ts.TypeElement>): PrintedField[] =>
+  const fields = (nodes: tsTypes.NodeArray<tsTypes.TypeElement>): PrintedField[] =>
     nodes.map(node => {
       if (!ts.isPropertySignature(node) || !node.type ||
           !(ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)))
@@ -409,7 +430,7 @@ export function printedSchema(source = sourceFile(PRINTED_SOURCE)) {
 
   // Distribute intersections of object fields across a union's branches.
   // This handles the common wire fields on Edit, PrintedToken, PrintedFact, etc.
-  const branches = (node: ts.TypeNode): PrintedField[][] => {
+  const branches = (node: tsTypes.TypeNode): PrintedField[][] => {
     const type = unwrap(node);
     if (ts.isTypeLiteralNode(type)) return [fields(type.members)];
     if (ts.isUnionTypeNode(type)) return type.types.flatMap(branches);
@@ -419,7 +440,7 @@ export function printedSchema(source = sourceFile(PRINTED_SOURCE)) {
     return fail(type, "expected a closed object branch");
   };
 
-  const objectShape = (cases: PrintedField[][], node: ts.Node): PrintedShape => {
+  const objectShape = (cases: PrintedField[][], node: tsTypes.Node): PrintedShape => {
     for (const fields of cases) {
       fields.sort((a, b) => lexicalOrder(a.name, b.name));
       if (new Set(fields.map(field => field.name)).size !== fields.length)
@@ -440,7 +461,7 @@ export function printedSchema(source = sourceFile(PRINTED_SOURCE)) {
     return fail(node, "no disjoint required string discriminator");
   };
 
-  function readTypes(types: ts.TypeNode[], at: ts.TypeNode): PrintedShape {
+  function readTypes(types: tsTypes.TypeNode[], at: tsTypes.TypeNode): PrintedShape {
     if (!types.length) return fail(at, "a nullable field must have a non-null type");
     const strings = types.flatMap(type =>
       ts.isLiteralTypeNode(type) && ts.isStringLiteral(type.literal) ? [type.literal.text] : []);
@@ -493,7 +514,7 @@ export function printedSchema(source = sourceFile(PRINTED_SOURCE)) {
 }
 
 function printedVocabulary(): [string, string[]][] {
-  const tables = (source: ts.SourceFile, select: (node: ts.VariableDeclaration) => boolean) =>
+  const tables = (source: tsTypes.SourceFile, select: (node: tsTypes.VariableDeclaration) => boolean) =>
     source.statements.flatMap(node => ts.isVariableStatement(node)
       ? node.declarationList.declarations.filter(select).map((declaration): [string, string[]] => {
         const name = declaration.name.getText(source);
@@ -663,23 +684,30 @@ function renderVocabulary({ identity, vocabulary }: PrintedContract): string {
 
 
 function main(): void {
+  const outIdx = process.argv.indexOf("--out-dir");
+  const outDir = outIdx >= 0 ? process.argv[outIdx + 1] : undefined;
   const check = process.argv.includes("--check");
+  if (check && !outDir) {
+    // Generated on demand into OUT_DIR by packages/game-engine/crates/oracle-ast/build.rs.
+    return;
+  }
+  const targetDir = outDir ? path.resolve(outDir) : path.join(ROOT, path.dirname(OUTPUT));
+  fs.mkdirSync(targetDir, { recursive: true });
   const contract = printedContract();
-  const directory = path.dirname(OUTPUT);
-  for (const [file, text] of [
-    [OUTPUT, generate()],
-    [path.join(directory, "printed.rs"), renderPrinted(contract)],
-    [path.join(directory, "vocab.rs"), renderVocabulary(contract)],
+  for (const [name, text] of [
+    ["generated.rs", generate()],
+    ["printed.rs", renderPrinted(contract)],
+    ["vocab.rs", renderVocabulary(contract)],
   ]) {
-    const output = path.join(ROOT, file);
+    const output = path.join(targetDir, name);
     if (check) {
       if (!fs.existsSync(output) || fs.readFileSync(output, "utf8") !== text) {
-        console.error(`${file} is stale; run: node scripts/generate-rust-ast.ts`);
+        console.error(`${output} is stale`);
         process.exitCode = 1;
       }
-    } else {
+    } else if (!fs.existsSync(output) || fs.readFileSync(output, "utf8") !== text) {
       fs.writeFileSync(output, text);
-      console.log(`wrote ${file} (${text.split("\n").length} lines)`);
+      if (!outDir) console.log(`wrote ${name} (${text.split("\n").length} lines)`);
     }
   }
 }

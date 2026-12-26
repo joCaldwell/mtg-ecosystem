@@ -6,8 +6,7 @@ fn schema_accepts_only_v1_and_rejects_malformed_fields() {
     let val = jsonschema::draft202012::options()
         .build(&catalog_schema())
         .unwrap();
-    let cat: Value =
-        serde_json::from_str(include_str!("../../../tests/fixtures/expected-ir.json")).unwrap();
+    let cat: Value = serde_json::from_str(mtg_core::fixture_catalog_json("base")).unwrap();
     assert!(cat["schema_version"] == CURRENT_IR_VERSION && val.is_valid(&cat));
     let defs = cat["definitions"].as_array().unwrap();
     let sp = defs.iter().position(|d| !d["spell"].is_null()).unwrap();

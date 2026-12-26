@@ -28,8 +28,7 @@ test("plans: one feature shape, cache admission under the lock, and package.json
     ["test", ...shape, "--test", "cards", "--test", "rules", "--test", "recovery", "--", testThreads],
   ]);
   const labels = (mode: keyof typeof engineCheckPlans) => engineCheckPlans[mode].phases.map(phase => phase.label);
-  const guards = ["structure-guard", "documentation-guard", "test-budget-guard", "generated-ast-guard",
-    "generated-step-visitor-guard", "generated-field-inventory-guard", "sdk-qualification-guard"];
+  const guards = ["structure-guard", "documentation-guard", "test-budget-guard", "sdk-qualification-guard"];
   const suites = ["gate-typecheck", "tooling-tests", "storage-safety", "frozen-input-store", "structure-tests", "cache-tests",
     "check-cached-tests", "deck-harness-tests", "review-diff-tests", "card-compare-tests", "archive-cut-tests", "stage-deck-tests",
     "blocker-probe-tests", "documentation-tests"];
@@ -548,8 +547,7 @@ test("engine:batch remembers last_good_commit, lists commits since base, and onl
       fs.copyFileSync(fileURLToPath(new URL(name, import.meta.url)), path.join(repo, "scripts", name));
     }
     fs.writeFileSync(path.join(repo, ".gitignore"), "generated/\n");
-    fs.mkdirSync(path.join(repo, "packages/game-engine/tests/fixtures"), { recursive: true });
-    fs.writeFileSync(path.join(repo, "packages/game-engine/tests/fixtures/accepted-archives.json"), "[]\n");
+    fs.writeFileSync(path.join(repo, "inputs.lock.json"), '{"inputs":{}}\n');
     fs.writeFileSync(path.join(repo, "rust-toolchain.toml"), 'channel = "1.99.0"\n');
     git(["init", "--quiet", "-b", "main"]);
     git(["add", "."]);

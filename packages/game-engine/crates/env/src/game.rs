@@ -22,6 +22,7 @@ enum DeckSource {
 }
 impl Source {
     pub fn load(name: &str, pods: &[String], pin: Option<&str>) -> Result<Self, String> {
+        mtg_sim::install_catalog_provider();
         if let Some(p) = match_profile(name) {
             let decks: Vec<Seats<Decklist>> = pods
                 .iter()

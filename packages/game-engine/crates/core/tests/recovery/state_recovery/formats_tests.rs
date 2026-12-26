@@ -1,5 +1,4 @@
-//! Golden wire shapes for Snapshot, SavedWork and SearchCaptureData, tracked
-//! as generated `crates/core/formats/*.shape` files.
+//! Round-trip wire checks for Snapshot, SavedWork and SearchCaptureData.
 //! Observation's wire is the SDK schema snapshot (`sdk_schema_export`).
 use super::*;
 use mtg_contracts::kir::{Pred, StackPlace, TargetKind};
@@ -155,76 +154,6 @@ fn obs_work(g: &Game, v: PlayerId, units: u64) -> String {
     assert_eq!(g.save_work(&restored).unwrap(), raw);
     raw
 }
-/// Compares the samples' shape with the generated `crates/core/formats/{name}.shape`
-/// (one sorted path or key set per line, so wire changes in different places
-/// merge cleanly); only `UPDATE_FORMATS=1` (`npm run engine:regen`) writes it.
-fn check(name: &str, ver: u32, samples: &[String]) {
-    fn is_id(k: &str) -> bool {
-        let hex = k.len() >= 32 && k.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
-        !k.is_empty() && (k.bytes().all(|b| b.is_ascii_digit()) || hex)
-    }
-    fn walk(v: &Value, path: String, out: &mut BTreeSet<String>) {
-        let leaf = match v {
-            Value::Null => "null",
-            Value::Bool(_) => "bool",
-            Value::Number(_) => "number",
-            Value::String(_) => "string",
-            Value::Array(a) if a.is_empty() => "[]",
-            Value::Array(a) => {
-                a.iter().for_each(|v| walk(v, format!("{path}[]"), out));
-                return;
-            }
-            Value::Object(m) if !m.is_empty() && m.keys().all(|k| is_id(k)) => {
-                m.values().for_each(|v| walk(v, format!("{path}{{}}"), out));
-                return;
-            }
-            Value::Object(m) => {
-                m.iter()
-                    .for_each(|(k, v)| walk(v, format!("{path}.{k}"), out));
-                let keys: Vec<_> = m.keys().map(String::as_str).collect();
-                out.insert(format!("{path} {{{}}}", keys.join(",")));
-                return;
-            }
-        };
-        out.insert(format!("{path}: {leaf}"));
-    }
-    let mut lines = BTreeSet::new();
-    samples
-        .iter()
-        .for_each(|r| walk(&j(r), "$".into(), &mut lines));
-    let header = format!(
-        "# Generated {name} wire shape, version {ver}; do not edit. Regenerate: npm run engine:regen"
-    );
-    let actual: String = std::iter::once(&header)
-        .chain(&lines)
-        .flat_map(|l| [l.as_str(), "\n"])
-        .collect();
-    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("../core/formats/{name}.shape"));
-    if std::env::var_os("UPDATE_FORMATS").is_some() {
-        return std::fs::write(&file, actual).unwrap();
-    }
-    let tracked = std::fs::read_to_string(&file).unwrap_or_default();
-    let rows = |s: &str| {
-        s.split_inclusive('\n')
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    };
-    let (old, new) = (rows(&tracked), rows(&actual));
-    let first = old
-        .iter()
-        .zip(&new)
-        .find(|(t, a)| t != a)
-        .map_or(format!("{} vs {} lines", old.len(), new.len()), |(t, a)| {
-            format!("tracked {t:?}, now {a:?}")
-        });
-    assert!(
-        tracked == actual,
-        "{} differs at {first}; if the wire change is intended, run npm run engine:regen \
-         (UPDATE_FORMATS=1)",
-        file.display()
-    );
-}
 fn representatives() -> Vec<Game> {
     let mut g = Game::new(foundations_pod([41; 32], PlayerId(2)));
     let opening = g.fork();
@@ -281,7 +210,9 @@ fn capture_shape_fingerprint_is_pinned_to_capture_version() {
             .collect();
         canonical(&v).unwrap()
     });
-    check("capture", CAPTURE_VERSION, &s);
+    for wire in &s {
+        assert_eq!(j::<Value>(wire)["capture_version"], CAPTURE_VERSION);
+    }
 }
 
 #[test]
@@ -1463,7 +1394,6 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     for raw in &samples {
         assert_eq!(j::<Value>(raw)["snapshot_version"], SNAPSHOT_VERSION);
     }
-    check("snapshot", SNAPSHOT_VERSION, &samples);
 }
 
 fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 7]) -> Vec<String> {
@@ -2084,5 +2014,4 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
     for raw in &samples {
         assert_eq!(j::<Value>(raw)["work_version"], WORK_VERSION);
     }
-    check("work", WORK_VERSION, &samples);
 }

@@ -23,7 +23,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from inputs import TARGET_DECKS, current_archive, current_compile_inputs, input_path
+from inputs import TARGET_DECKS, current_archive
 
 
 def read(path):
@@ -95,35 +95,6 @@ def new_output(path):
     return output
 
 
-def frozen_inputs(scratch, archive):
-    current = current_compile_inputs()
-    pins = read(current)
-    archive_name = pins["archive"]["file"]
-    if not archive.is_file() or archive.stat().st_size != pins["archive"]["bytes"]:
-        raise ValueError(f"{archive} is not the registered R7 archive size")
-    cache = archive.parent
-    if archive.name != archive_name:
-        cache = scratch / "cache"
-        cache.mkdir()
-        try:
-            os.link(archive, cache / archive_name)
-        except OSError as error:
-            if error.errno != errno.EXDEV:
-                raise
-            shutil.copyfile(archive, cache / archive_name)
-
-    # Relocate only the files read by the native cached compile. The manifest's
-    # logical pins remain identical. No archive records enter Python.
-    for role in ("oracle", "paperEvidence"):
-        source = input_path(Path(pins[role]["path"]).name)
-        pins[role]["path"] = os.path.relpath(source, scratch)
-    header = current.parent / pins["r6"]["archiveManifest"]
-    pins["r6"]["archiveManifest"] = os.path.relpath(header.resolve(), scratch)
-    inputs = scratch / current.name
-    write(inputs, pins)
-    return inputs, cache
-
-
 def native(binary, *args, capture_stderr=False):
     result = subprocess.run([binary, *args], check=True, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE if capture_stderr else None)
@@ -188,12 +159,11 @@ def stage(binary, output, deck, archive):
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         scratch = Path(temp)
-        inputs, cache = frozen_inputs(scratch, archive)
         out = scratch / "stage"
         out.mkdir()
         bundle = out / "bulk"
-        report = native(binary, "catalog", "compile", "--inputs", inputs, "--cache", cache, "--out", bundle)
-        pin = report["compile_manifest"]["files"]["manifest.json"]["sha256"]
+        report = native(binary, "catalog", "build-ir", archive, "--out", bundle)
+        pin = report["manifest_sha256"]
         decks = out / "pod-decks.json"
         write(decks, {"decks": [roster] * 4})
         try:
@@ -218,7 +188,7 @@ def stage(binary, output, deck, archive):
         if hashlib.sha256(binary.read_bytes()).hexdigest() != producer:
             raise ValueError("simulator producer changed during staging")
         write(out / "producer.json", {"binary_sha256": producer, "deck": deck["name"], "seed_domain": seed_domain,
-                                      "compile_manifest_sha256": report["compile_manifest_sha256"],
+                                      "bulk_manifest_sha256": pin,
                                       "admission": admission})
         publish(out, output)
     return seed_domain

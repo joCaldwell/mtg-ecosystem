@@ -795,7 +795,8 @@ mod worker_autopilot {
                 })
                 .collect();
             let board = board_start(&seats, &lands);
-            let ir = include_str!("../../../game-engine/tests/fixtures/expected-witness-ir.json");
+            mtg_sim::install_catalog_provider();
+            let ir = mtg_core::fixture_catalog_json("witness");
             let extra = [ISLAND, MOUNTAIN, SIGNET, SPHERE, CROW, ADEPT, CRUISE, ALTAR];
             let cards = board_cards(ir, &extra, &board);
             let start = MatchStart::Board {

@@ -12,7 +12,7 @@ import type { ParseCardResult } from "../packages/oracle-parser/src/ast.ts";
 import { readCards, type ScryfallCard } from "./lib/scryfall.ts";
 import { SCOPE, identity, sha256, sourceIdentity } from "./validate-parser.ts";
 import { loadPaperEvidence, paperExclusion, type PaperEvidence } from "./lib/paper-evidence.ts";
-import { currentInputs, currentPredecessor, frozenSource, inputPath, lockedSha256 } from "./lib/inputs.ts";
+import { frozenSource, inputPath, lockedSourcePins } from "./lib/inputs.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const CANDIDATE_OUTPUT = path.join(ROOT, "generated/archive-cuts/oracle-ast-candidate.jsonl");
@@ -230,7 +230,7 @@ export function verifyRecordHashes(record: ArchiveRecord): string {
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const options = new Map<string, string>();
-  const flags = ["--input", "--output", "--paper-evidence", "--rules", "--verify-candidate",
+  const flags = ["--input", "--output", "--paper-evidence", "--rules",
     "--expect-source", "--expect-generator", "--reproduce-baseline"];
   const literal = new Set(["--expect-source", "--expect-generator", "--reproduce-baseline"]);
   for (let i = 0; i < args.length; i += 2) {
@@ -239,23 +239,15 @@ async function main(): Promise<void> {
       throw new Error(`Usage: node scripts/archive-parser.ts [${flags.join(" VALUE] [")} VALUE]`);
     options.set(flag, literal.has(flag) ? value : path.resolve(value));
   }
-  const verify = options.get("--verify-candidate");
-  const { checkR7Candidate, writeR7Candidate } = await import("./archive-r7.ts");
-  // A cut carries this checkout's locked rules; a predecessor on older rules is
-  // a listed header change.
-  const pins = { ...currentInputs(), rules: { edition: RULES.edition, sha256: lockedSha256(RULES_FILE) } };
-  if (verify) {
-    if (options.size !== 1) throw new Error("--verify-candidate takes just the candidate path");
-    console.log(JSON.stringify(await checkR7Candidate(verify, currentPredecessor(), pins), null, 2));
-    return;
-  }
+  const { writeR7Candidate } = await import("./archive-r7.ts");
+  const pins = lockedSourcePins(RULES.edition, RULES_FILE);
   const sourceSha256 = options.get("--expect-source"), generatorSha256 = options.get("--expect-generator");
   const reproduce = options.get("--reproduce-baseline");
   if ((sourceSha256 || generatorSha256 || reproduce) && !(sourceSha256 && generatorSha256 && reproduce))
     throw new Error("--expect-source, --expect-generator and --reproduce-baseline go together");
   const mode = reproduce && sourceSha256 && generatorSha256
     ? { baseline: JSON.parse(reproduce) as unknown, expect: { sourceSha256, generatorSha256 } }
-    : { predecessor: currentPredecessor() };
+    : { standalone: true as const };
   const cacheFile = options.get("--input") ?? inputPath(path.basename(pins.oracle.path));
   const outputFile = options.get("--output") ?? CANDIDATE_OUTPUT;
   const evidenceFile = options.get("--paper-evidence") ?? inputPath(path.basename(pins.paperEvidence.path));
