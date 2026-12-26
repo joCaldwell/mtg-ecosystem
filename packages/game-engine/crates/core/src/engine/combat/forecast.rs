@@ -262,7 +262,8 @@ fn deal(
     let checking = txn
         .state
         .rules
-        .all_frames()
+        .levels()
+        .flat_map(|(_, parents)| parents)
         .any(|f| matches!(f, Frame::Stabilize { .. }));
     let copy = &mut outcome.after;
     let mut left = STEP_LIMIT;
@@ -383,7 +384,11 @@ fn run(copy: &mut RulesTxn, left: &mut u32) -> Result<Stop, String> {
         }
         *left = left.checked_sub(1).ok_or("the forecast takes too long")?;
         copy.step_first_batch = Some(copy.state.rules.next_batch_id);
-        copy.step()?;
+        match copy.step() {
+            Ok(()) => {}
+            Err(RuleError::ReplacementOrder(_)) => return Ok(Stop::Choice),
+            Err(error) => return Err(error.into()),
+        }
     }
 }
 
@@ -412,7 +417,7 @@ fn settle_state_based_actions(
             cleanup: false,
             changed: true,
         });
-        copy.settle_event_batch(
+        let batch = copy.settle_event_batch(
             BatchCause::StateBased,
             found.occurrences,
             BatchCompletion::StateBased {
@@ -420,8 +425,14 @@ fn settle_state_based_actions(
                 checked: found.checked_deathtouch,
                 kept: vec![],
             },
-        )?;
-        if matches!(run(copy, left)?, Stop::Choice) {
+        );
+        // Some batch operations defer a replacement request to the transaction
+        // boundary. The forecast steps directly, so observe it here too.
+        let stop = match batch.and_then(|()| run(copy, left)) {
+            Err(_) if copy.replacement_request.is_some() => Stop::Choice,
+            result => result?,
+        };
+        if matches!(stop, Stop::Choice) {
             // A replacement or other question can interrupt the batch. No
             // part of that wave counts, nor may we use a reveal it made.
             let Some(before) = before.filter(|old| !learned_something(old, copy)) else {

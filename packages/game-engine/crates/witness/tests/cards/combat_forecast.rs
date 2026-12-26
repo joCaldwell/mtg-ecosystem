@@ -203,4 +203,12 @@ fn a_forecast_says_what_the_attack_then_does() {
     );
     assert_eq!(told(&g.combat_forecasts()[0]), "1: 2 38 0");
     exec(&mut g, "pickc -; to Main2; chk life 1=38");
+    // CR 616.1: neither armor has been chosen to save the first striker yet.
+    let g = mtg_witness::run(
+        &[record!("354affb3-1be7-4a9e-91da-2989eb54f62d")],
+        "any; 0B Llanowar Elves; 0H Hyena Umbra*2; 0H Lightning Bolt; 0B Plains*2; 0B Mountain; libs Forest*4",
+        "play 1 t=0 pay=4; play 2 t=0 pay=5; atk 0->1; play 3 t=0 pay=6 prio; to_choice",
+        "reason=0:Replacement",
+    );
+    assert_eq!(told(&g.combat_forecasts()[1]), "1: 3 37 0");
 }

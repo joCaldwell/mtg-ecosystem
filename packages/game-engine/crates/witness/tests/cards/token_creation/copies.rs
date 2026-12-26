@@ -174,10 +174,8 @@ fn copies_for_each_opponent() {
     );
     exec(&mut g, "pickp 2,3; choice");
     assert!(matches!(g.req().reason, Reason::LegendRule { .. }));
-    assert_eq!(
-        crate::combat_forecast::told(&g.combat_forecasts()[2]),
-        "2: 2 38 0; 3: 2 38 0"
-    );
+    let rows = &g.combat_forecasts()[2];
+    assert_eq!(crate::combat_forecast::told(rows), "2: 2 38 0; 3: 2 38 0");
     run(
         &[ANGEL, record!("01546b7d-a233-4176-8843-d732074dc5b6")],
         "0G Angel of Indemnity; 0B Plains*8; 0B Doubling Season",
