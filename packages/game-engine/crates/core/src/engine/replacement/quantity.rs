@@ -10,8 +10,7 @@ use crate::engine::{
 };
 use mtg_contracts::QuantityModification;
 use mtg_contracts::kir::{
-    Deed, EventChange, EventPlayerRole, ReplacedEvent, ReplacedKind, ReplacementOrigin,
-    ReplacementUses,
+    Deed, EventAct, EventChange, EventPlayerRole, ReplacedEvent, ReplacementOrigin, ReplacementUses,
 };
 use std::collections::BTreeSet;
 
@@ -93,18 +92,18 @@ pub(super) fn live_quantity_rules(txn: &RulesTxn) -> Result<Vec<ActiveReplacemen
     active_replacements(
         txn,
         &[
-            ReplacedKind::GainLife,
-            ReplacedKind::LoseLife,
-            ReplacedKind::Mill,
-            ReplacedKind::DrawCard,
-            ReplacedKind::ProduceMana,
-            ReplacedKind::PutCounters,
+            EventAct::GainsLife,
+            EventAct::LosesLife,
+            EventAct::Mills,
+            EventAct::Draws,
+            EventAct::ProducesMana,
+            EventAct::CountersPut,
         ],
     )
 }
 
 pub(super) fn has_counter_rules(txn: &RulesTxn) -> Result<bool, String> {
-    Ok(!active_replacements(txn, &[ReplacedKind::PutCounters])?.is_empty())
+    Ok(!active_replacements(txn, &[EventAct::CountersPut])?.is_empty())
 }
 pub(super) fn replace_quantity(
     txn: &RulesTxn,
@@ -419,12 +418,11 @@ fn settle_quantity(
                 body = body::of_effect(txn, &rule.key, body::descent(txn, &before), |_| {
                     let (player, amount) = match member {
                         QuantityMember::DrawCard { player, .. } => {
-                            ((EventPlayerRole::DrawingPlayer, player), None)
+                            ((EventPlayerRole::Actor, player), None)
                         }
-                        QuantityMember::GainLife { player, .. } => (
-                            (EventPlayerRole::ActingPlayer, player),
-                            Some(amount.clone()),
-                        ),
+                        QuantityMember::GainLife { player, .. } => {
+                            ((EventPlayerRole::Actor, player), Some(amount.clone()))
+                        }
                         _ => return Err("this event has no instructions instead".into()),
                     };
                     Ok(triggers::EventBinding::replaced(Some(player), [], amount))

@@ -184,7 +184,6 @@ fn event_trigger(
             || *pattern
                 != kir::EventPattern::own_counters_reach(kir::CounterKind::Lore, chapter, false)
             || a.condition.once_each_turn()
-            || a.condition.turn().is_some()
             || a.condition.intervening_if().is_some())
     {
         return cell("trigger", "saga_chapter:source_or_restriction");
@@ -206,11 +205,7 @@ fn event_trigger(
             return cell("trigger", "match_if:intervening_if");
         }
     }
-    if a.condition.once_each_turn()
-        && pattern
-            .alternatives()
-            .any(|event| matches!(event, kir::EventPattern::BecomesTarget { .. }))
-    {
+    if a.condition.once_each_turn() && pattern.any(|one| one.act == kir::EventAct::BecomesTarget) {
         return cell("trigger", "target_announcement:once_each_turn");
     }
     if a.condition.action_once_each_turn() {
@@ -234,9 +229,9 @@ fn event_trigger(
         {
             return cell("trigger", "undeclared_x_condition");
         }
-        if *pattern == kir::EventPattern::self_enters()
+        if pattern.enters_itself()
             || pattern.casts_source()
-            || matches!(pattern, kir::EventPattern::StepBegins { .. })
+            || pattern.is(kir::EventAct::StepBegins)
         {
             let mut paid = Vec::new();
             paid_cost_reads(condition, &mut paid);
@@ -248,14 +243,12 @@ fn event_trigger(
     // CR 113.6m: the event names the zone, unless the effect moves the
     // card out of its graveyard.
     // CR 702.62a: an exile ability observes a game event from exile.
-    let linked = match pattern {
-        kir::EventPattern::LinkedStaticApplied { ability } => {
-            match linked_static_zone(d, *ability) {
-                Some(zone) => Some(zone),
-                None => return cell("trigger", format!("{key}:linked_static")),
-            }
-        }
-        _ => None,
+    let linked = match pattern.applied_static() {
+        Some(ability) => match linked_static_zone(d, ability) {
+            Some(zone) => Some(zone),
+            None => return cell("trigger", format!("{key}:linked_static")),
+        },
+        None => None,
     };
     let zone = if let Some(zone) = linked {
         zone
@@ -427,17 +420,16 @@ pub(in crate::kir) fn count_linked_exile(d: &Definition) -> Result<(usize, usize
         })
         .count();
     for ability in &d.triggered {
-        if let Some(kir::EventPattern::BecomesTapped { object, .. }) = ability.condition.event()
-            && object.0.iter().any(kir::Atom::shares_linked_name)
+        if let Some(event) = (ability.condition.event()).filter(|event| event.taps_for_mana())
+            && (event.object().into_iter())
+                .any(|object| object.0.iter().any(kir::Atom::shares_linked_name))
         {
             linked_reads += 1;
         }
-        if ability
-            .condition
-            .event()
-            .is_some_and(kir::EventPattern::casts_source)
-            && (ability.condition.once_each_turn() || ability.condition.turn().is_some())
-        {
+        if ability.condition.event().is_some_and(|event| {
+            event.casts_source()
+                && (ability.condition.once_each_turn() || event.any(|one| one.when.is_some()))
+        }) {
             return cell("trigger", "self-cast-announcement");
         }
     }

@@ -59,6 +59,7 @@ use abilities::{
     activation, activation_header, finish_printed_trigger, spend_trigger_rider, trigger,
     trigger_limit, trigger_zones,
 };
+pub(crate) use events::leaves_to;
 use face::compose_face;
 use quoted::{
     QuotedSite, ResolvingQuotes, granted_keyword, quoted_abilities, quoted_ability, quoted_path,

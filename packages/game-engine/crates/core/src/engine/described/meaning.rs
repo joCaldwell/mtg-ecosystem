@@ -463,7 +463,7 @@ impl<'a> Binder<'a> {
                 who: Ref::EventPlayer { role },
             } => {
                 let named = match self.trigger {
-                    Some(read) => read.witness.comparison_player(*role),
+                    Some(read) => read.deed.player(*role),
                     None => self.event().and_then(|event| event.role_player(*role)),
                 };
                 match named {

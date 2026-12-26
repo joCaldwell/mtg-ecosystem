@@ -72,8 +72,7 @@ function passEntry(pass: PilotPass, index: number, names: PassNames): PassEntry 
   if (why.kind === 'rule') return { ...base, name: names.name(why.key, source), sub: `Always pass, ${WHOSE_WORDS[why.whose]}`, rule: { of: why, drop: 'Remove' } };
   if (why.kind === 'answer') return { ...base, name: names.name(why.question.key, source), sub: answerLabel({ ...why.question, accept: why.accept }), rule: { of: why.question, drop: 'Ask me again' } };
   if (why.kind === 'declare') return { ...base, image: null, name: why.attack ? 'No attacks' : 'No blocks',
-    sub: why.why === 'none' ? (why.attack ? 'Nothing can attack' : 'Nothing can block') : DECLARE_LABELS[why.why],
-    ...(why.why === 'stops' ? { stop: { side: 'own', step: 'declare_attackers' } as const } : {}) };
+    sub: why.why === 'none' ? (why.attack ? 'Nothing can attack' : 'Nothing can block') : DECLARE_LABELS[why.why] };
   const name = pass.object ? source ?? 'Stack object' : `${names.owner}, ${stepName(pass.step)}`;
   if (why.kind === 'yield') {
     const until = why.until;

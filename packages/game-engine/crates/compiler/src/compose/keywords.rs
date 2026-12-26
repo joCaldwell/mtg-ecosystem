@@ -155,10 +155,7 @@ fn delayed_created(block: u32, step: BeginningStep, of: u32, verb: Verb) -> Inst
     kernel(
         kir::Node::Delayed {
             ability: Box::new(TriggeredAbility::created(
-                kir::EventPattern::StepBegins {
-                    step,
-                    active: PlayerExpr::EachPlayer,
-                },
+                kir::EventPattern::step(step, PlayerExpr::EachPlayer),
                 SpellProgram::instructions(SpellTiming::Instant)
                     .with_instructions([Instruction::act(verb, block)]),
             )),

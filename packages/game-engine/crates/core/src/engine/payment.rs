@@ -9,7 +9,7 @@
 //! - `stack`: assembling, stepping, ordering, and completing stack activation and spell payments.
 use super::*;
 use activation_life::{ActivationLife, LifeNumber, LifeQuote};
-use mtg_contracts::kir::{CounterKind, KeywordAction, Ref};
+use mtg_contracts::kir::{CounterKind, EventAct, Ref};
 use seat_sample::SeatSampleProgress;
 use std::borrow::Cow;
 
@@ -355,9 +355,9 @@ pub(in crate::engine) fn object_cost_event(
             object,
             target: None,
         },
-        Act::Exert => paid_action(txn, object, KeywordAction::Exert)?,
+        Act::Exert => paid_action(txn, object, EventAct::Exerts)?,
         Act::Behold if txn.is_battlefield_object(object) => {
-            paid_action(txn, object, KeywordAction::Behold)?
+            paid_action(txn, object, EventAct::Beholds)?
         }
         // CR 701.20a: shown to every player.
         Act::Reveal | Act::Behold => ProposedEvent::RevealFromHand {
@@ -371,7 +371,7 @@ pub(in crate::engine) fn object_cost_event(
 fn paid_action(
     txn: &RulesTxn,
     object: ObjectId,
-    action: KeywordAction,
+    action: EventAct,
 ) -> Result<ProposedEvent, String> {
     Ok(ProposedEvent::CompleteAction {
         completion: Box::new(CompletedAction::Paid {

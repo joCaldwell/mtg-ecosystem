@@ -71,7 +71,7 @@ export class Lines {
     this.#began = events.flatMap((e, at) => (e.kind === 'turn_began' ? [{ at, number: e.number, player: e.player }] : []));
     this.#view = view; this.#before = before ?? view;
     const causes = this.causes = causesOf(events, open);
-    const parts = (a: VisibleTableEvent) => a.kind === 'departed' || a.kind === 'resolving' || a.kind === 'keyword_action' || a.kind === 'turn_began';
+    const parts = (a: VisibleTableEvent) => a.kind === 'departed' || a.kind === 'resolving' || a.kind === 'did' || a.kind === 'turn_began';
     let stretch = 0, cause: Under | null = null;
     this.#stretch = events.map((e, i) => {
       if (e.kind === 'batch') return stretch;

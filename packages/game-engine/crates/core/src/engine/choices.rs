@@ -49,7 +49,7 @@ pub(super) struct TriggerInstance<'a> {
     pub key: Option<copiable_identity::ValuesKey>,
     pub controller: PlayerId,
     pub source_facts: Option<&'a ObjectBefore>,
-    pub witness: &'a TriggerEventWitness,
+    pub deed: &'a Deed,
     pub binding: &'a triggers::EventBinding,
 }
 
@@ -184,7 +184,7 @@ fn trigger_ctx<'a>(
         last_known: instance
             .source_facts
             .ok_or("missing trigger source facts")?,
-        witness: instance.witness,
+        deed: instance.deed,
         binding: instance.binding,
         stage,
     }))

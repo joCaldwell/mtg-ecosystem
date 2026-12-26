@@ -2,7 +2,7 @@
 //! once, after the declaration taps, and paid with the rest of the total
 //! cost just before the creatures attack (508.1j-k).
 use super::*;
-use mtg_contracts::kir::KeywordAction;
+use mtg_contracts::kir::EventAct;
 
 /// A chosen attacker its controller may exert, and its static ability that
 /// offers it.
@@ -105,7 +105,7 @@ impl Declaration {
             Ok(ProposedEvent::CompleteAction {
                 completion: Box::new(CompletedAction::Paid {
                     object: txn.object_before(offer.object)?,
-                    action: KeywordAction::Exert,
+                    action: EventAct::Exerts,
                     ability: Some(offer.ability),
                 }),
             })
@@ -137,7 +137,7 @@ fn apply_paid_action(
 ) -> Result<EventFacts, String> {
     let CompletedAction::Paid {
         object: paid,
-        action: action @ (KeywordAction::Exert | KeywordAction::Behold),
+        action: action @ (EventAct::Exerts | EventAct::Beholds),
         ability,
     } = completion
     else {
@@ -160,7 +160,7 @@ fn apply_paid_action(
     if paid.zone != Zone::Battlefield || txn.object_before(object)? != *paid {
         return Err("unbound paid action".into());
     }
-    if *action == KeywordAction::Exert {
+    if *action == EventAct::Exerts {
         let exerted = Mark::by(MarkName::Exerted, player);
         marks::give(txn, AttachmentHost::Object(object), exerted)?;
     }

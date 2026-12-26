@@ -5,10 +5,9 @@ use crate::engine::effects::Holder;
 use crate::engine::history_query;
 use crate::engine::kir::control;
 use crate::engine::{
-    Binder, CastOptionKey, Object, ObjectBefore, Quantity, RulesTxn, TargetUse,
-    TriggerEventWitness, Zone,
+    Binder, CastOptionKey, Object, ObjectBefore, Quantity, RulesTxn, TargetUse, Zone,
 };
-use mtg_contracts::kir::{Atom, Cond, Past, Pred, Ref, SetExpr};
+use mtg_contracts::kir::{Atom, Cond, EventAct, Past, Pred, Ref, SetExpr};
 use std::borrow::Cow;
 
 impl Binder<'_> {
@@ -201,7 +200,7 @@ impl Binder<'_> {
                 let event = self
                     .event()
                     .ok_or("an event's object outside its trigger")?;
-                match event.departure_facts(*role) {
+                match (self.trigger).and_then(|read| event.departure_facts(read.deed, *role)) {
                     Some(facts) => last(Some(facts.clone())),
                     None => last(event.measured_object(txn, *role)?),
                 }
@@ -278,8 +277,11 @@ pub(in crate::engine) fn entry_paid_cost(
 ) -> Result<Quantity, String> {
     // CR 603.10a: a dying permanent's ability looks back at it. Another
     // object's move says nothing of the source; a step's beginning does.
-    if matches!(read.witness, TriggerEventWitness::ZoneChange { change, .. }
-        if ![change.successor, change.previous].contains(&read.source))
+    let plays = |act| matches!(act, EventAct::Discards | EventAct::PlaysLand);
+    if let Some(change) = read.deed.change()
+        && !read.deed.enters()
+        && !read.deed.act.is_some_and(plays)
+        && ![change.successor, change.previous].contains(&read.source)
     {
         return Ok(Quantity::zero());
     }

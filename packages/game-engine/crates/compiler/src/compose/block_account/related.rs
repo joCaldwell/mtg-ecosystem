@@ -94,17 +94,10 @@ impl Walker<'_> {
                     ([step], None)
                         if event == ast::ObjectRelationEventResultEvent::Sacrifice
                             && self.mentions.iter().any(|(name, at)| {
-                                at == *step
-                                    && matches!(
-                                        name,
-                                        Named::TriggerRole {
-                                            role: EventObjectRole::Sacrificed,
-                                            ..
-                                        }
-                                    )
+                                at == *step && *name == Named::Paid(paid_event())
                             }) =>
                     {
-                        event_object(EventObjectRole::Sacrificed)
+                        paid_event()
                     }
                     ([step], None) => {
                         if !step.starts_with("/costs/")

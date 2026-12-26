@@ -607,10 +607,7 @@ pub(super) fn history_matches(
                         None => false,
                     })
         }
-        (
-            HistoryEvent::KeywordAction { action },
-            HistoryFact::KeywordAction { action: actual, .. },
-        ) => action == actual,
+        (HistoryEvent::Acted { act }, HistoryFact::Did { action, .. }) => act == action,
         // CR 122.1, 608.2i: the holder as it was just after the placement;
         // a player holding counters is no permanent.
         (

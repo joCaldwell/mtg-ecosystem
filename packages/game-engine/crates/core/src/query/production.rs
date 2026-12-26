@@ -4,7 +4,7 @@
 use mtg_contracts::CostTerm;
 use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{
-    Amount, Ask, Atom, Change, ChangeOp, Cmp, Cond, Deed, EventChange, EventPattern,
+    Amount, Ask, Atom, Change, ChangeOp, Cmp, Cond, Deed, EventAct, EventChange, EventPattern,
     GrantedAbility, HistoryEvent, Lasting, ManaChange, OfThings, Open, PlayerExpr, Pred, Priced,
     Ref, ReplacedEvent, Rule, Scope, SetExpr, SpellRule, SpellRuleGift, SubtypeFamily, Whom,
     ZoneExpr,
@@ -923,57 +923,14 @@ pub(crate) fn triggers_on_mana_tap(
     ability: &TriggeredAbility,
     mut charge: impl FnMut(usize) -> Option<()>,
 ) -> Option<bool> {
-    match ability.condition.event() {
-        Some(event) => mana_tap(event, &mut charge),
-        None => Some(false),
-    }
-}
-
-fn mana_tap(event: &EventPattern, charge: &mut impl FnMut(usize) -> Option<()>) -> Option<bool> {
-    charge(1)?;
-    Some(match event {
-        EventPattern::BecomesTapped { activator, .. } => activator.is_some(),
-        EventPattern::AnyOf { first, second } => {
-            mana_tap(first, charge)? || mana_tap(second, charge)?
+    let Some(event) = ability.condition.event() else {
+        return Some(false);
+    };
+    for one in event.happenings() {
+        charge(1)?;
+        if one.act == EventAct::TapsForMana {
+            return Some(true);
         }
-        EventPattern::Grouped { pattern, .. } => mana_tap(pattern, charge)?,
-        EventPattern::CountersChanged { .. }
-        | EventPattern::Enters { .. }
-        | EventPattern::Dies { .. }
-        | EventPattern::BecomesStatus { .. }
-        | EventPattern::Attacks { .. }
-        | EventPattern::AttackDeclaration { .. }
-        | EventPattern::AttacksAlone { .. }
-        | EventPattern::AttacksWithGreaterPower { .. }
-        | EventPattern::AttacksUnblocked { .. }
-        | EventPattern::Copy { .. }
-        | EventPattern::Activates { .. }
-        | EventPattern::Cast { .. }
-        | EventPattern::ManaSpent { .. }
-        | EventPattern::BecomesTarget { .. }
-        | EventPattern::Draws { .. }
-        | EventPattern::GainsLife { .. }
-        | EventPattern::LosesLife { .. }
-        | EventPattern::Expends { .. }
-        | EventPattern::AttachmentChanges { .. }
-        | EventPattern::Sacrifices { .. }
-        | EventPattern::Discards { .. }
-        | EventPattern::Mills { .. }
-        | EventPattern::CoinFlip { .. }
-        | EventPattern::LinkedStaticApplied { .. }
-        | EventPattern::KeywordAction { .. }
-        | EventPattern::MarkGained { .. }
-        | EventPattern::LandPlayed { .. }
-        | EventPattern::Moves { .. }
-        | EventPattern::LeavesBattlefield { .. }
-        | EventPattern::Blocks { .. }
-        | EventPattern::BecomesBlocked { .. }
-        | EventPattern::BlockingPair { .. }
-        | EventPattern::IsDealtDamage { .. }
-        | EventPattern::DamagePrevented { .. }
-        | EventPattern::Spared { .. }
-        | EventPattern::StepBegins { .. }
-        | EventPattern::DayNightChanged { .. }
-        | EventPattern::DealsDamage { .. } => false,
-    })
+    }
+    Some(false)
 }

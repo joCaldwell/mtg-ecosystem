@@ -132,7 +132,7 @@ pub(in crate::engine) enum Beat {
     /// CR 701.23a.
     Searched(PlayerId, Vec<Zone>),
     /// CR 701.1: who completed the action, and the objects it names.
-    KeywordAction(
+    Did(
         PlayerId,
         TableKeywordAction,
         Vec<ObjectId>,
@@ -649,14 +649,9 @@ impl TableEvents {
                                 .map(|m| m.successor)
                                 .collect();
                             let count = *count as u32;
-                            Beat::KeywordAction(
-                                *player,
-                                TableKeywordAction::Mill { count },
-                                milled,
-                                None,
-                            )
+                            Beat::Did(*player, TableKeywordAction::Mill { count }, milled, None)
                         }
-                        Facet::KeywordAction {
+                        Facet::Did {
                             player,
                             action,
                             completion,
@@ -685,12 +680,7 @@ impl TableEvents {
                                 Some(CompletedAction::Player { chosen, .. }) => (*chosen, None),
                                 None => (None, None),
                             };
-                            Beat::KeywordAction(
-                                *player,
-                                action,
-                                named.into_iter().collect(),
-                                receipt,
-                            )
+                            Beat::Did(*player, action, named.into_iter().collect(), receipt)
                         }
                         _ => continue,
                     };
@@ -786,9 +776,7 @@ impl TableEvents {
                     });
                     // CR 701.17a, 701.24a: keyword actions and shuffles go last,
                     // after every move. The sort is stable.
-                    rows.sort_by_key(|row| {
-                        matches!(row.beat, Beat::KeywordAction(..) | Beat::Shuffled(_))
-                    });
+                    rows.sort_by_key(|row| matches!(row.beat, Beat::Did(..) | Beat::Shuffled(_)));
                     for row in rows {
                         row.publish(before, after, viewer, events, marked);
                     }
@@ -1327,7 +1315,7 @@ impl Beat {
                 zones: zones.clone(),
             },
             // CR 701.17a: in this seat's handle order, never the library's.
-            Self::KeywordAction(player, action, ref ids, ref receipt) => {
+            Self::Did(player, action, ref ids, ref receipt) => {
                 let mut objects: Vec<_> = ids
                     .iter()
                     .filter_map(|&id| {
@@ -1338,7 +1326,7 @@ impl Beat {
                     })
                     .collect();
                 objects.sort();
-                Event::KeywordAction {
+                Event::Did {
                     player,
                     action,
                     objects: objects.into_iter().map(ObjectHandle::from).collect(),

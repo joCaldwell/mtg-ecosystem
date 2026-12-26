@@ -30,8 +30,8 @@ fn tapped_for(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
             .iter()
             .map(|row| row.object)
             .collect()),
-        StackKind::Triggered { witness, .. } => {
-            super::super::entry_convoked(txn, entry.source_id()?, witness)
+        StackKind::Triggered { deed, .. } => {
+            super::super::entry_convoked(txn, entry.source_id()?, deed)
         }
         StackKind::Activated { .. } | StackKind::Body { .. } => {
             Err("only a spell is convoked".into())

@@ -8,7 +8,7 @@ use crate::compose::block_account::{
     Past, Proof, RefEntry, ResolvedRef, Walker, acts_on, after, antecedents, bound_var, entry_path,
     in_scope, mode_split, no, operand, printed_number, source, steps, target_ref,
 };
-use crate::resolution;
+use crate::resolution::{self, printed_events};
 
 impl Walker<'_> {
     /// Recency within a noun class: of `Acted` candidates printed in
@@ -167,7 +167,7 @@ impl Walker<'_> {
         // CR 400.7, 608.2c: what left the battlefield can't be put a counter
         // on, so the words name something still there.
         let gone = |c: &Referent| {
-            departed(c)
+            self.departed(c)
                 || matches!(&c.named, Ok(named) if named.past().is_some_and(Past::own))
                     && mode_step(&c.at).is_some_and(|step| self.left_play(step))
         };
@@ -720,10 +720,14 @@ impl Walker<'_> {
             None => true,
         }
     }
-}
 
-/// CR 603.10a: an event's object that is no longer on the battlefield.
-fn departed(candidate: &Referent) -> bool {
-    matches!(&candidate.named, Ok(ResolvedRef::EventObject(event))
-        if resolution::object_role(&event.role).is_some_and(|role| role.departed()))
+    /// CR 603.10a: an event's object that is no longer on the battlefield. A
+    /// payment that is a created trigger's event is a sacrifice.
+    fn departed(&self, candidate: &Referent) -> bool {
+        matches!(&candidate.named, Ok(ResolvedRef::EventObject(event))
+        if event.role == resolution::PAID
+            || resolution::object_role(&event.role).is_some_and(|role| {
+                self.paths.happened_to(&candidate.at, role, printed_events::departs)
+            }))
+    }
 }

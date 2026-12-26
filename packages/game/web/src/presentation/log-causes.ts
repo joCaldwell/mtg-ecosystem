@@ -63,7 +63,7 @@ export function latest(events: readonly VisibleTableEvent[], causes: readonly (U
 }
 
 type Moved = Extract<VisibleTableEvent, { kind: 'moved' }>;
-type Action = Extract<VisibleTableEvent, { kind: 'keyword_action' }>;
+type Action = Extract<VisibleTableEvent, { kind: 'did' }>;
 /** The results a keyword action is made of (CR 701.25, 701.44, 701.50, 701.62). */
 const MADE: Partial<Record<Action['action']['keyword'], (by: number, e: Moved) => boolean>> = {
   surveil: (by, { from, to }) => from.zone === 'library' && from.owner === by && to.zone === 'graveyard',

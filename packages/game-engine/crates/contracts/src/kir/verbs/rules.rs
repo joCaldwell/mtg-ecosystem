@@ -151,34 +151,20 @@ pub enum ReplacedEvent {
     },
 }
 
-/// Which kind of event a [`ReplacedEvent`] watches.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReplacedKind {
-    Move,
-    Destroy,
-    Damage,
-    DrawCard,
-    GainLife,
-    LoseLife,
-    Mill,
-    PutCounters,
-    ProduceMana,
-    CreateTokens,
-}
-
 impl ReplacedEvent {
-    pub fn kind(&self) -> ReplacedKind {
+    /// CR 614.1: the act that would happen.
+    pub fn act(&self) -> EventAct {
         match self {
-            Self::Move { .. } => ReplacedKind::Move,
-            Self::Destroy { .. } => ReplacedKind::Destroy,
-            Self::Damage(_) => ReplacedKind::Damage,
-            Self::DrawCard { .. } => ReplacedKind::DrawCard,
-            Self::GainLife { .. } => ReplacedKind::GainLife,
-            Self::LoseLife { .. } => ReplacedKind::LoseLife,
-            Self::Mill { .. } => ReplacedKind::Mill,
-            Self::PutCounters { .. } => ReplacedKind::PutCounters,
-            Self::ProduceMana => ReplacedKind::ProduceMana,
-            Self::CreateTokens { .. } => ReplacedKind::CreateTokens,
+            Self::Move { .. } => EventAct::Moves,
+            Self::Destroy { .. } => EventAct::IsDestroyed,
+            Self::Damage(_) => EventAct::DealsDamage,
+            Self::DrawCard { .. } => EventAct::Draws,
+            Self::GainLife { .. } => EventAct::GainsLife,
+            Self::LoseLife { .. } => EventAct::LosesLife,
+            Self::Mill { .. } => EventAct::Mills,
+            Self::PutCounters { .. } => EventAct::CountersPut,
+            Self::ProduceMana => EventAct::ProducesMana,
+            Self::CreateTokens { .. } => EventAct::IsCreated,
         }
     }
 
@@ -360,7 +346,7 @@ impl Replacement {
     fn spared() -> SetExpr {
         SetExpr::One {
             object: Ref::EventObject {
-                role: EventObjectRole::Spared,
+                role: EventObjectRole::Subject,
             },
         }
     }
@@ -417,12 +403,9 @@ impl Replacement {
             _ => object.filter().map(std::borrow::Cow::into_owned),
         };
         match (&self.event, &self.change) {
-            (ReplacedEvent::GainLife { player }, _) => Some(EventPattern::GainsLife {
-                player: player.clone(),
-            }),
-            (ReplacedEvent::DrawCard { player, .. }, _) => Some(EventPattern::Draws {
-                player: player.clone(),
-            }),
+            (ReplacedEvent::GainLife { player } | ReplacedEvent::DrawCard { player, .. }, _) => {
+                Some(self.event.act().by(player.clone()).into())
+            }
             (ReplacedEvent::Damage(event), EventChange::Prevent { .. } | EventChange::Nothing) => {
                 Some(event.prevented())
             }
@@ -433,15 +416,15 @@ impl Replacement {
                     ..
                 },
                 EventChange::Destination { to, .. },
-            ) => Some(EventPattern::LeavesBattlefield {
-                object: watched(object)?,
-                without_dying: false,
-                to: matches!(to, Destination::Exile { .. }).then_some(HistoryZone::Exile),
-            }),
-            (ReplacedEvent::Destroy { object, .. }, EventChange::Nothing) => {
-                Some(EventPattern::Spared {
-                    object: watched(object)?,
+            ) => {
+                let leaves = EventAct::Leaves.of(watched(object)?);
+                Some(match to {
+                    Destination::Exile { .. } => leaves.to(HistoryZone::Exile).into(),
+                    _ => leaves.into(),
                 })
+            }
+            (ReplacedEvent::Destroy { object, .. }, EventChange::Nothing) => {
+                Some(EventAct::Spared.of(watched(object)?).into())
             }
             _ => None,
         }

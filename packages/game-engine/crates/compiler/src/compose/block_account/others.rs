@@ -336,10 +336,7 @@ impl Walker<'_> {
         // CR 603.2: the event's objects. A trigger's own description can
         // mean only the source or its host.
         for (at, role) in &self.event_objects {
-            let died = matches!(
-                role,
-                EventObjectRole::Died | EventObjectRole::LeftBattlefield
-            );
+            let died = self.paths.happened_to(at, *role, printed_events::leaves);
             if graveyard {
                 // CR 400.7e: in the graveyard the event's object is the card
                 // it became.

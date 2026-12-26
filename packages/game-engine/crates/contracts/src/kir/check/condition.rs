@@ -72,7 +72,7 @@ impl Walk<'_, '_> {
             | HistoryEvent::Draw {}
             | HistoryEvent::CreateToken {}
             | HistoryEvent::PlayLand {}
-            | HistoryEvent::KeywordAction { .. } => {}
+            | HistoryEvent::Acted { .. } => {}
         }
         for player in players {
             match player {
@@ -81,7 +81,7 @@ impl Walk<'_, '_> {
                 }
                 HistoryPlayer::EventPlayer => {
                     self.reads.insert(Ref::EventPlayer {
-                        role: EventPlayerRole::Caster,
+                        role: EventPlayerRole::Actor,
                     });
                 }
                 HistoryPlayer::Any
@@ -111,7 +111,7 @@ impl Walk<'_, '_> {
                     && self
                         .env
                         .event
-                        .is_some_and(|event| matches!(event, EventPattern::Cast { .. })))
+                        .is_some_and(|event| event.is(EventAct::Casts)))
         {
             return scope("history player role outside its context");
         }
@@ -126,7 +126,7 @@ impl Walk<'_, '_> {
                 if !self
                     .env
                     .event
-                    .is_some_and(|event| matches!(event, EventPattern::Cast { .. })) =>
+                    .is_some_and(|event| event.is(EventAct::Casts)) =>
             {
                 scope("history prefix requires a cast event")
             }
@@ -151,8 +151,7 @@ impl Walk<'_, '_> {
                     && !(query.cast_number()
                         && self.env.context == Context::Triggered
                         && self.env.event.is_some_and(|event| {
-                            *event == EventPattern::self_enters()
-                                || matches!(event, EventPattern::Cast { .. })
+                            event.enters_itself() || event.is(EventAct::Casts)
                         }))
                     && !(query.paid_options().is_some()
                         && self.env.event.is_some_and(EventPattern::reads_own_payment)) =>
@@ -375,7 +374,7 @@ impl Walk<'_, '_> {
                 PlayerExpr::Is {
                     who:
                         Ref::EventPlayer {
-                            role: EventPlayerRole::DamagedPlayer | EventPlayerRole::DefendingPlayer,
+                            role: EventPlayerRole::Other,
                         },
                 } => self.supplies_event_player(players),
                 _ => false,

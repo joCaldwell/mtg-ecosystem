@@ -102,7 +102,7 @@ impl Walker<'_> {
                     path,
                     Ok(Candidate::Related(
                         PlayerRelation::Owner,
-                        event_object(EventObjectRole::LeftBattlefield),
+                        event_object(EventObjectRole::Subject),
                     )),
                 );
             }
@@ -209,13 +209,11 @@ impl Walker<'_> {
                             | ast::Trigger::AttacksAndIsntBlocked(_)
                             | ast::Trigger::BecomesBlocked(_),
                         ),
-                    ) if !self.grouped => {
-                        Candidate::Named(kernel_player_ref(Role::DefendingPlayer))
-                    }
+                    ) if !self.grouped => Candidate::Named(kernel_player_ref(Role::Other)),
                     ("triggered", Some(ast::Trigger::PlayerAttacks(attack)))
                         if attack.per == ast::TriggerPlayerAttacksPer::Attacker =>
                     {
-                        Candidate::Named(kernel_player_ref(Role::DefendingPlayer))
+                        Candidate::Named(kernel_player_ref(Role::Other))
                     }
                     ("static", _) => Candidate::Related(PlayerRelation::Defending, source()),
                     _ => {
@@ -233,11 +231,20 @@ impl Walker<'_> {
                 self.player_mention(path, Ok(candidate));
             }
             P::AttackingPlayer(_) if !in_trigger => {
-                let player =
-                    kernel_player_ref(mtg_contracts::kir::EventPlayerRole::AttackingPlayer);
-                if self.players().any(|(named, at)| {
-                    event_mention(at) && named.who == Ok(Candidate::Named(player.clone()))
-                }) {
+                let player = kernel_player_ref(mtg_contracts::kir::EventPlayerRole::Actor);
+                let attacked = matches!(
+                    self.trigger,
+                    Some(
+                        ast::Trigger::PlayerAttacks(_)
+                            | ast::Trigger::Attacks(_)
+                            | ast::Trigger::AttacksAndIsntBlocked(_)
+                    )
+                );
+                if attacked
+                    && self.players().any(|(named, at)| {
+                        event_mention(at) && named.who == Ok(Candidate::Named(player.clone()))
+                    })
+                {
                     self.refer(path.to_owned(), player);
                 } else {
                     self.evaluated(path.to_owned());
@@ -289,7 +296,7 @@ impl Walker<'_> {
             P::PreventionEventPlayer(_) if path.contains("/prevention/after/") => {
                 self.refer(
                     path.to_owned(),
-                    kernel_player_ref(mtg_contracts::kir::EventPlayerRole::DamagedPlayer),
+                    kernel_player_ref(mtg_contracts::kir::EventPlayerRole::Other),
                 );
             }
             // Nothing says yet who these are.

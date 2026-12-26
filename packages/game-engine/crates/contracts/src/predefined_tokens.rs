@@ -1054,10 +1054,7 @@ fn has(ability: TriggeredAbility) -> kir::Change {
 }
 
 fn attacks() -> kir::EventPattern {
-    kir::EventPattern::Attacks {
-        attacker: kir::Pred::source(),
-        defender: None,
-    }
+    kir::EventAct::Attacks.of_source()
 }
 
 /// "When [pattern], if [so], [verb]."
@@ -1072,7 +1069,6 @@ fn when(pattern: kir::EventPattern, so: Option<kir::Cond>, verb: Verb) -> Trigge
             match_if: None,
             once_each_turn: false,
             action_once_each_turn: false,
-            turn: None,
         },
         program: SpellProgram::instructions(SpellTiming::Instant)
             .with_instructions([Instruction::act(verb, 0)]),

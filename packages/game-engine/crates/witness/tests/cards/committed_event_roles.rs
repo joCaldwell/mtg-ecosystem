@@ -1,8 +1,7 @@
 //! CR 120.4b, 120.8–9, 510.2, 603.2c/g, 903.3d: committed damage groups and commander event roles.
 use mtg_contracts::kir::{
-    Atom, Context, CounterKind, EventObjectRole, EventPattern, PlayerExpr, Pred, Ref, SetExpr, Verb,
+    Atom, Context, CounterKind, EventAct, EventObjectRole, PlayerExpr, Pred, Ref, SetExpr, Verb,
 };
-use mtg_core::testkit::triggers::GroupMember;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record};
 
@@ -63,7 +62,7 @@ fn combat(
     panic!("combat did not finish");
 }
 
-fn clause_def(oracle_id: &str, name: &str, event: EventPattern, verb: Verb) -> Definition {
+fn clause_def(oracle_id: &str, name: &str, event: kir::EventPattern, verb: Verb) -> Definition {
     let mut d = mtg_witness::lower(ISAMARU);
     (d.oracle_id, d.name, d.source_labels) = (oracle_id.into(), name.into(), None);
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
@@ -109,19 +108,12 @@ fn mourning_thrull_committed_damage_groups_and_prevention() {
             &[(blk, src)],
             |g| {
                 triggers = g.state.rules.stack.len();
-                let StackKind::Triggered {
-                    witness:
-                        TriggerEventWitness::Grouped {
-                            player: None,
-                            members,
-                        },
-                    ..
-                } = &g.top().unwrap().kind
-                else {
+                let StackKind::Triggered { deed, .. } = &g.top().unwrap().kind else {
                     panic!("grouped")
                 };
+                let members = deed.members();
                 assert_eq!(members.len(), hits);
-                assert!(members.iter().any(|m: &GroupMember| matches!(m.witness, TriggerEventWitness::DamageDealt { ref damage, .. } if matches!(damage.recipient, DamageRecipient::Permanent { .. }))));
+                assert!(members.iter().any(|m| matches!(&m.proof, Proof::Hit { hit, .. } if matches!(hit.recipient, DamageRecipient::Permanent { .. }))));
             },
         );
         assert_eq!(triggers, usize::from(hits > 0));
@@ -143,21 +135,19 @@ fn commander_designation_on_attack_and_reanimate_entry_events() {
     let keleth = clause_def(
         "26afa8ba-943d-4624-95ad-7d6976eb50dd",
         "Keleth commander attack clause",
-        EventPattern::Attacks {
-            attacker: Pred(vec![
-                Atom::CommanderOf {
-                    player: PlayerExpr::EachPlayer,
-                },
-                Atom::ControlledBy {
-                    player: PlayerExpr::you(Context::Triggered),
-                },
-            ]),
-            defender: None,
-        },
+        (EventAct::Attacks.of(Pred(vec![
+            Atom::CommanderOf {
+                player: PlayerExpr::EachPlayer,
+            },
+            Atom::ControlledBy {
+                player: PlayerExpr::you(Context::Triggered),
+            },
+        ])))
+        .into(),
         Verb::put_counters(
             SetExpr::One {
                 object: Ref::EventObject {
-                    role: EventObjectRole::Attacked,
+                    role: EventObjectRole::Subject,
                 },
             },
             CounterKind::PlusOnePlusOne,
@@ -194,13 +184,10 @@ fn commander_designation_on_attack_and_reanimate_entry_events() {
     let nakia = clause_def(
         "6db99647-1d6e-40ef-a0f9-95f7a2b91204",
         "Nakia commander entry clause",
-        EventPattern::Enters {
-            object: Pred(vec![Atom::CommanderOf {
-                player: PlayerExpr::you(Context::Triggered),
-            }]),
-            from: None,
-            created: false,
-        },
+        (EventAct::Enters.of(Pred(vec![Atom::CommanderOf {
+            player: PlayerExpr::you(Context::Triggered),
+        }])))
+        .into(),
         Verb::Mark {
             on: kir::MarkHolder::Player(PlayerExpr::you(Context::Triggered)),
             name: MarkName::Monarch,

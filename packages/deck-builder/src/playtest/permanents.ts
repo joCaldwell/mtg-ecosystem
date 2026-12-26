@@ -313,6 +313,7 @@ export function performPermanent(session: PlaytestSession, action: PermanentActi
       // The merging permanent is gone as one of its own, so nothing names it: only its cards stay.
       forget(f, [obj.id]);
       for (const other of Object.values(f.objects)) {
+        if (other.links) other.links.rows = other.links.rows.filter((l) => l.other !== obj.id);
         if (other.blocking) other.blocking = other.blocking.filter((id) => id !== obj.id);
         if (other.targets) other.targets = other.targets.filter((t) => !("id" in t && t.id === obj.id));
         if (other.attacking_permanent?.id === obj.id) delete other.attacking_permanent.id;

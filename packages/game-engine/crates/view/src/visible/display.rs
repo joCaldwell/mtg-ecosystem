@@ -1124,70 +1124,65 @@ pub fn beginning_step_label(step: mtg_contracts::BeginningStep) -> String {
     .into()
 }
 
-/// Stable role key, stack display label, and trigger-order template for `EventObjectRole`.
+/// Stable role key, stack display label, and trigger-order template for an
+/// object in `role` of an event that was `act`.
 pub fn event_object_role_display(
     role: mtg_contracts::kir::EventObjectRole,
+    act: Option<mtg_contracts::kir::EventAct>,
 ) -> (String, String, Option<String>) {
-    use mtg_contracts::kir::EventObjectRole as R;
-    let key = serde_tag_string(&role);
-    let label = match role {
-        R::Entered => "Entered",
-        R::Died => "Died",
-        R::DealtDamage => "Dealt damage",
-        R::Damaged => "Damaged",
-        R::CastSpell => "Cast",
-        R::Attacked => "Attacked",
-        R::Sacrificed => "Sacrificed",
-        R::LeftBattlefield => "Left the battlefield",
-        R::ManaProducer => "Tapped for mana",
-        R::AbilitySource => "Ability source",
-        R::CombatCounterpart => "Fought or blocked",
-        R::Chosen => "Chosen",
-        R::ZoneChangeSuccessor => "Became",
-        R::TurnedFaceUp => "Turned face up",
-        R::Transformed => "Transformed",
-        R::Spared => "Not destroyed",
-        R::Host => "Attached to",
-        R::Subject => "Triggered by",
+    use mtg_contracts::kir::{EventAct as A, EventObjectRole as R};
+    let (label, saw) = match (role, act) {
+        (R::Chosen, _) => ("Chosen", None),
+        (R::Other, Some(A::DealsDamage)) => ("Damaged", Some("saw damage to {}")),
+        (R::Other, Some(A::Attached | A::Unattached)) => ("Attached to", None),
+        (R::Other, Some(A::BlocksCreature | A::BecomesBlockedByCreature)) => {
+            ("Fought or blocked", None)
+        }
+        (R::Other, _) => ("Ability source", None),
+        // CR 400.7: what moved and the card it became are told alike.
+        (_, Some(A::Enters | A::IsCreated)) => ("Entered", Some("saw {} enter")),
+        (_, Some(A::Dies)) => ("Died", Some("saw {} die")),
+        (_, Some(A::Leaves | A::LeavesWithoutDying)) => {
+            ("Left the battlefield", Some("saw {} leave the battlefield"))
+        }
+        (R::ZoneChangeSuccessor, _) => ("Became", None),
+        (_, Some(A::DealsDamage)) => ("Dealt damage", Some("saw {} deal damage")),
+        (_, Some(A::IsDealtDamage)) => ("Damaged", Some("saw damage to {}")),
+        (_, Some(A::Casts)) => ("Cast", Some("saw {} cast")),
+        (_, Some(A::Attacks)) => ("Attacked", Some("saw {} attack")),
+        (_, Some(A::Sacrifices)) => ("Sacrificed", Some("saw {} sacrificed")),
+        (_, Some(A::TapsForMana)) => ("Tapped for mana", Some("saw {} tapped for mana")),
+        (_, Some(A::TurnedFaceUp)) => ("Turned face up", Some("saw {} turned face up")),
+        (_, Some(A::Transforms)) => ("Transformed", Some("saw {} transform")),
+        (_, Some(A::Spared)) => ("Not destroyed", Some("kept {} from being destroyed")),
+        (_, _) => ("Triggered by", None),
     };
-    let saw = match role {
-        R::Entered => Some("saw {} enter"),
-        R::Died => Some("saw {} die"),
-        R::DealtDamage => Some("saw {} deal damage"),
-        R::Damaged => Some("saw damage to {}"),
-        R::CastSpell => Some("saw {} cast"),
-        R::Attacked => Some("saw {} attack"),
-        R::Sacrificed => Some("saw {} sacrificed"),
-        R::LeftBattlefield => Some("saw {} leave the battlefield"),
-        R::ManaProducer => Some("saw {} tapped for mana"),
-        R::TurnedFaceUp => Some("saw {} turned face up"),
-        R::Transformed => Some("saw {} transform"),
-        R::Spared => Some("kept {} from being destroyed"),
-        R::AbilitySource
-        | R::CombatCounterpart
-        | R::Chosen
-        | R::ZoneChangeSuccessor
-        | R::Host
-        | R::Subject => None,
-    };
-    (key, label.into(), saw.map(str::to_owned))
+    (
+        serde_tag_string(&role),
+        label.into(),
+        saw.map(str::to_owned),
+    )
 }
 
-/// Stable role key and display label for `EventPlayerRole` (matches `live-stack.ts` `eventRole`).
-pub fn event_player_role_display(role: mtg_contracts::kir::EventPlayerRole) -> (String, String) {
-    use mtg_contracts::kir::EventPlayerRole as R;
-    let key = serde_tag_string(&role);
-    let label = match role {
-        R::Caster => "Caster",
-        R::ActivatingPlayer => "Activating player",
-        R::DamagedPlayer => "Damaged player",
-        R::DrawingPlayer => "Drawing player",
-        R::DefendingPlayer => "Defending player",
-        R::AttackingPlayer => "Attacking player",
-        R::ActivePlayer => "Active player",
-        R::TargetingPlayer => "Targeting player",
-        R::ActingPlayer => "Player who did it",
-        R::ControllerOfEventObject => "Its controller",
+/// Stable role key and display label for a player in `role` of an event that
+/// was `act` (matches `live-stack.ts` `eventRole`).
+pub fn event_player_role_display(
+    role: mtg_contracts::kir::EventPlayerRole,
+    act: Option<mtg_contracts::kir::EventAct>,
+) -> (String, String) {
+    use mtg_contracts::kir::{EventAct as A, EventPlayerRole as R};
+    let label = match (role, act) {
+        (R::ActivePlayer, _) => "Active player",
+        (R::ControllerOfEventObject, _) => "Its controller",
+        (R::Actor, Some(A::Casts | A::Copies | A::Expends)) => "Caster",
+        (R::Actor, Some(A::Activates | A::TapsForMana)) => "Activating player",
+        (R::Actor, Some(A::Draws)) => "Drawing player",
+        (R::Actor, Some(A::Attacks | A::DeclaresAttack)) => "Attacking player",
+        (R::Actor, Some(A::BecomesTarget)) => "Targeting player",
+        (R::Actor, _) => "Player who did it",
+        (R::Other, Some(A::DealsDamage | A::DamagePrevented)) => "Damaged player",
+        (R::Other, Some(A::BecomesTarget)) => "Targeted player",
+        (R::Other, _) => "Defending player",
     };
-    (key, label.into())
+    (serde_tag_string(&role), label.into())
 }

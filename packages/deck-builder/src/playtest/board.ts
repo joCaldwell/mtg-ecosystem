@@ -106,6 +106,7 @@ export function stack(f: Frame, was: TableObject, ids: readonly string[]) {
   const named = (id: string) => (id === was.id ? now.id : id);
   f.zones.battlefield = f.zones.battlefield.map(named);
   for (const obj of Object.values(f.objects)) {
+    for (const link of obj.links?.rows ?? []) if (link.kind === "paired") link.other = named(link.other);
     if (obj.attached_to === was.id) obj.attached_to = now.id;
     if (obj.blocking) obj.blocking = obj.blocking.map(named);
     if (obj.attacking_permanent?.id === was.id) obj.attacking_permanent.id = now.id;

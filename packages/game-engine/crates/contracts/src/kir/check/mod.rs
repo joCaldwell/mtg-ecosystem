@@ -623,7 +623,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 1 => {
                     self.env.context == Context::Triggered
                         && node.affects_target_player()
-                        && self.env.event == Some(&crate::kir::EventPattern::self_enters())
+                        && (self.env.event).is_some_and(crate::kir::EventPattern::enters_itself)
                 }
                 _ => false,
             };

@@ -336,7 +336,7 @@ pub(super) fn check_alternative_costs(d: &Definition) -> Result<(), String> {
                 .intervening_if()
                 .and_then(kir::HistoryQuery::compared)
                 .and_then(|(query, _, _)| query.paid_options());
-            t.condition.event() == Some(&kir::EventPattern::self_enters())
+            (t.condition.event()).is_some_and(kir::EventPattern::enters_itself)
                 && matches!(paid, Some(PaidOptions::Own(keys)) if keys.iter().any(|key| {
                     d.cast_option(*key)
                         .is_some_and(|o| o.keyword == Some(CastKeyword::Evoke))

@@ -120,7 +120,7 @@
 //! **Use.** Composition takes this account for every card; a declined card
 //! rejects with no fallback.
 use super::*;
-use crate::resolution::{AbilityPaths, mode_split};
+use crate::resolution::{AbilityPaths, mode_split, printed_events};
 use crate::resolution::{
     BlockResolutionSpans, ControllerRole, LitBullet, LitSelection, Past, PlayerRelation, RefEntry,
     RefEntryDerived, RefEntryDerivedDerived, RefEntryEvaluated, RefEntryRef, ResolvedRef,
@@ -166,8 +166,8 @@ use tree::{
     alternative, announced_x, aura, bound_var, controller, direct, enters_replacement,
     event_members, event_mention, event_object, event_player_ref, first_instruction, holder,
     in_quoted, in_scope, index, instruction_scope, kept_choices, kernel_player_ref, letters,
-    names_choice, operand, path_and_scope, permanent, previous_step, printed_number, quoted_at,
-    reference_entry, reroot, source, source_nouns, step_of, step_position, target_ref,
+    names_choice, operand, paid_event, path_and_scope, permanent, previous_step, printed_number,
+    quoted_at, reference_entry, reroot, source, source_nouns, step_of, step_position, target_ref,
 };
 use trigger_players::trigger_player_mentions;
 use walker::{Payer, Walker, XCosts, You, refs};

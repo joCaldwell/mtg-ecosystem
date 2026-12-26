@@ -703,13 +703,11 @@ fn encoded(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     };
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     program.instructions.push(kernel(offer, i.block));
-    let event = EventPattern::DealsDamage {
-        source: Pred::source(),
-        dealer: kir::DamageDealer::Permanent,
-        kind: kir::DamageKindFilter::Combat,
-        recipient: Some(PlayerExpr::EachPlayer),
-        permanent_recipient: None,
-    };
+    let event = kir::EventAct::DealsDamage
+        .of(Pred::source())
+        .damage(kir::DamageKindFilter::Combat, kir::DamageDealer::Permanent)
+        .to_player(PlayerExpr::EachPlayer)
+        .into();
     let grant = kir::Change::GrantAbility {
         ability: kir::GrantedAbility::Triggered(trigger_on(event, program)),
     };

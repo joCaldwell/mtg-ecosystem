@@ -531,14 +531,12 @@ impl Node {
         let event = if another {
             eligible.push(Atom::Is {
                 object: Ref::EventObject {
-                    role: EventObjectRole::Entered,
+                    role: EventObjectRole::Subject,
                 },
             });
-            EventPattern::Enters {
-                from: None,
-                created: false,
-                object: Pred(vec![creature, controlled, other]),
-            }
+            EventAct::Enters
+                .of(Pred(vec![creature, controlled, other]))
+                .into()
         } else {
             EventPattern::self_enters()
         };
@@ -638,7 +636,7 @@ pub enum Node {
     Perform {
         actor: u32,
         participant: Ref,
-        action: KeywordAction,
+        action: EventAct,
         body: Box<Node>,
     },
     If {

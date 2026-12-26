@@ -75,9 +75,9 @@ impl Knows for Reading<'_, '_, '_> {
             (
                 Compared::Same,
                 Ref::EventObject {
-                    role: crate::kir::EventObjectRole::Entered,
+                    role: crate::kir::EventObjectRole::Subject,
                 },
-            ) => self.walk.env.context == Context::Triggered,
+            ) => self.walk.env.event.is_some_and(|event| event.enters()),
             (Compared::Same, _) => false,
             // CR 109.1: a spell's "other" names an antecedent, never itself.
             (Compared::Other, Ref::Source) => self.walk.env.context != Context::Spell,
@@ -262,9 +262,9 @@ impl Walk<'_, '_> {
                 Atom::Is {
                     object:
                         other @ Ref::EventObject {
-                            role: crate::kir::EventObjectRole::Entered,
+                            role: crate::kir::EventObjectRole::Subject,
                         },
-                } => {
+                } if self.env.event.is_some_and(|event| event.enters()) => {
                     self.expect(other, &[RefKind::Object], "entrant")?;
                 }
                 Atom::Related {
