@@ -477,7 +477,14 @@ fn object_core(
     {
         mana_text = None;
     }
+    let written = (copy_exceptions.iter())
+        .filter(|_| txn.effective_copy(object).is_none())
+        .filter_map(|change| Some(change.ability()?.1.to_owned()))
+        .collect();
     let mut copy_exceptions = mtg_view::VisibleCopyExceptions::from_kir(&copy_exceptions);
+    if let Some(exceptions) = &mut copy_exceptions {
+        exceptions.added_abilities = written;
+    }
     if let Some(exceptions) = &mut copy_exceptions
         && (exceptions.name.as_ref()).is_some_and(|name| *name != definition.name)
     {

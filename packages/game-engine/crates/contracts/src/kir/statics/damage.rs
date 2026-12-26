@@ -226,11 +226,8 @@ pub(super) fn validate_damage_replacement(
                 !matches!(change, crate::QuantityModification::Subtract { .. })
                     && change.validate().is_ok()
             }
-            // CR 614.6: what happens instead, for each source's damage to
-            // each recipient.
-            EventChange::Nothing => {
-                replacement.then.is_some() && event.each_source && event.each_recipient
-            }
+            // CR 614.6: what happens instead, for each recipient.
+            EventChange::Nothing => replacement.then.is_some() && event.each_recipient,
             _ => false,
         }
     {

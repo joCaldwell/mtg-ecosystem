@@ -967,9 +967,8 @@ fn peel_step<'e>(
                 original,
                 alternative,
                 choice,
-                offered,
             } = sides(replacement, path)?;
-            let mut side = |side: Side<'e>, offer: bool| -> Result<(), Failure> {
+            let mut side = |side: Side<'e>| -> Result<(), Failure> {
                 let from = steps.len();
                 let at = wraps.len();
                 for (path, step) in &side.steps {
@@ -986,9 +985,6 @@ fn peel_step<'e>(
                 };
                 // Pushed before what encloses the same steps, outermost first.
                 let mut around = vec![outer(0, Kind::Branch)];
-                if offer {
-                    around.push(outer(0, Kind::Optional { who: None }));
-                }
                 if let Some((path, stated)) = &side.sentence {
                     around.extend(own_condition(path, stated)?.map(|kind| outer(0, kind)));
                 }
@@ -1000,14 +996,14 @@ fn peel_step<'e>(
                 let holds = branch.and_then(|branch| branch.decides(&replacement.condition));
                 return match holds {
                     _ if choice => reject("cost_program_shape"),
-                    Some(true) => side(alternative, false),
-                    Some(false) => side(original, false),
+                    Some(true) => side(alternative),
+                    Some(false) => side(original),
                     None => reject("self_replacement_shape"),
                 };
             }
             // CR 614.15: select the event before applying either alternative.
-            side(original, false)?;
-            side(alternative, offered)?;
+            side(original)?;
+            side(alternative)?;
             wraps.push(Wrap {
                 sentence,
                 last: sentence,
@@ -1017,7 +1013,7 @@ fn peel_step<'e>(
                 kind: Kind::Instead {
                     path: format!("{path}/condition"),
                     condition: &replacement.condition,
-                    choice: choice && !offered,
+                    choice,
                 },
             });
         }

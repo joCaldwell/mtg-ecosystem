@@ -86,10 +86,9 @@ impl<'e> Side<'e> {
 pub(super) struct Instead<'e> {
     pub(super) original: Side<'e>,
     pub(super) alternative: Side<'e>,
-    /// CR 608.2c-d: "you may [Y] instead"; declining performs the original.
+    /// CR 608.2c-d: "you may [Y] instead"; declining performs the original,
+    /// which may itself be a "you may".
     pub(super) choice: bool,
-    /// CR 608.2d: the original is itself a "you may".
-    pub(super) offered: bool,
 }
 
 /// CR 601.2c: whether the alternative of an optional cost announces its own
@@ -174,8 +173,8 @@ pub(super) fn sides<'e>(
     if (alternative.steps.iter()).any(|(_, step)| step.modifiers().optional) {
         return reject("self_replacement_shape");
     }
-    // CR 608.2c, 614.15: "You may X. If C, you may Y instead" is one offer,
-    // of the act that applies.
+    // CR 608.2c-d, 614.15: "You may X. If C, you may Y instead": declining Y
+    // still leaves X to accept.
     let offered = (original.steps.iter()).any(|(_, step)| step.modifiers().optional);
     if offered
         && (!choice
@@ -188,7 +187,6 @@ pub(super) fn sides<'e>(
         original,
         alternative,
         choice,
-        offered,
     })
 }
 

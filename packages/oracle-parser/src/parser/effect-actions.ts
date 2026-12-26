@@ -209,7 +209,7 @@ function parsePermanentOrSuspendedTarget(c: Cursor): ObjectRef | null {
 }
 
 /** "… and 3 damage to each player": one more hit by `source`. */
-export function parseFurtherHit(c: Cursor, source: ObjectRef): Effect | null {
+function parseFurtherHit(c: Cursor, source: ObjectRef): Effect | null {
   return c.attempt((c): Effect | null => {
     const amount = parseAmount(c);
     if (!amount || c.word("damage") === null) return null;

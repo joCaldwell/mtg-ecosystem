@@ -11,17 +11,6 @@ const BOLT: &str = record!("4457ed35-7c10-48c8-9776-456485fdf070");
 fn each_part_keeps_its_own_test() {
     run_cases(&[
         (
-            "CR 608.2c: only the part whose colour was spent deals its damage",
-            &[
-                record!(witness_only "eb2524ae-899a-4f91-9feb-0716cf689db3"),
-                BEARS,
-                ORNITHOPTER,
-            ],
-            "any; 0H Firespout; 1B Grizzly Bears; 1B Ornithopter; 0B Mountain*3; libs Forest*8",
-            "cast 0; hyb R; pay 3..=5; settle; recover",
-            "zone 1=G1; zone 2=B",
-        ),
-        (
             "CR 608.2c: the denied test puts a counter once and draws the next time",
             &[
                 record!(witness_only "c9db8f36-2c72-403e-b2b7-7cdfba5feaa4"),
@@ -80,6 +69,18 @@ fn a_copy_keeps_its_exceptions() {
             "any; 0B Lazav, Dimir Mastermind; 0H Lightning Bolt*2; 1B Grizzly Bears; 1B Ornithopter; 0B Mountain*2; libs Forest*8",
             "cast 1; t 3; pay 5; to_choice; opt y; settle; chk pt 0=2/2; chk kw 0=hexproof; restore; cast 2; t 4; pay 6; to_choice; opt y; settle; recover",
             "pt 0=0/2; kw 0=flying,hexproof",
+        ),
+        (
+            "CR 400.7e, 707.2: a copy of a card that has left the graveyard has the values it had there",
+            &[
+                record!(witness_only "8027a610-613e-4640-9840-c8778694f312"),
+                record!(witness_only "d9dfdbbb-75b3-43d3-8ed6-371cb98a0124"),
+                record!("42226b87-0746-4ebf-9fd0-108d508462af"),
+                BEARS,
+            ],
+            "any; 0B Lazav, Dimir Mastermind; 1H Makeshift Mannequin; 1B Clone; 0B Grizzly Bears; 1B Swamp*4; libs Forest*8",
+            "pass 1; cast 1; t 2; pay 4..=7; to_choice; pickc 3; restore; to_choice; opt y; settle; recover",
+            "zone 0=G0; zone 2=B; pt 2=2/2",
         ),
         (
             "CR 707.9a: a token copy's quoted trigger works from the token",
@@ -143,6 +144,20 @@ fn an_instead_replaces_only_what_it_names() {
 }
 
 #[test]
+fn a_declined_instead_still_offers_the_first() {
+    run_cases(&[(
+        "CR 608.2c-d, 614.15",
+        &[
+            record!(witness_only "473da1b6-232b-4428-a66d-30262246b47a"),
+            BEARS,
+        ],
+        "any; 0B Emeria Shepherd; 0H Plains; 0G Grizzly Bears; libs Forest*8",
+        "land 1; to_choice; t 2; to_choice; opt n; to_choice; opt y; settle; recover",
+        "zone 2=H0",
+    )]);
+}
+
+#[test]
 fn a_list_reads_its_verb_once() {
     run_cases(&[
         (
@@ -190,15 +205,17 @@ fn when_you_do_follows_what_was_done() {
 #[test]
 fn damage_can_become_something_else() {
     run_cases(&[(
-        "CR 614.6, 616.1e: the damaged player or controller picks one replacement, the damage is never dealt, and what happens instead reads its amount",
+        "CR 614.6, 616.1e, 700.1: one replacement is picked, the damage is never dealt, and what happens instead reads the amount of the whole event",
         &[
             record!(witness_only "009240f3-b7f8-4cbe-a3e9-974da66fb62c"),
             record!(witness_only "4f5a7b65-b7f4-4bad-acfd-35edfb8f86a7"),
             record!(witness_only "f9269fda-e1e6-4e10-9a64-26e8c0f38b0c"),
+            record!("a1f3da21-af6d-450e-bf0b-985d158418e6"),
             BOLT,
+            BEARS,
         ],
-        "any; 0H Lightning Bolt*3; 0B Soul-Scar Mage; 1B Phytohydra; 0B Crumbling Sanctuary; 0B Mountain*3; libs Forest*8",
-        "cast 0; t 4; pay 6; to_choice; pickc 4; restore; settle; chk ctr 4:+1=3; cast 1; t p1; pay 7; settle; chk life 1=40; cast 2; t 4; pay 8; to_choice; pickc 3; settle; recover",
-        "zone 4=B; pt 4=1/1; life 1=40; lib 1=5",
+        "any; 0H Lightning Bolt*3; 0B Soul-Scar Mage; 1B Phytohydra; 0B Crumbling Sanctuary; 0B Mountain*3; 1B Hardened Scales; 0B Grizzly Bears*2; libs Forest*8",
+        "cast 0; t 4; pay 6; to_choice; pickc 4; restore; settle; chk ctr 4:+1=4; cast 1; t p1; pay 7; settle; chk life 1=40; cast 2; t 4; pay 8; to_choice; pickc 3; settle; chk pt 4=2/2; to_turn 1; atk 4->0; blk 10->4,11->4; to PostcombatMain; settle; recover",
+        "ctr 4:+1=6; life 1=40",
     )]);
 }

@@ -184,11 +184,12 @@ fn damage_replacement(
     };
     let modify = match &*r.replace {
         R::ModifyQuantity(modify) => modify,
-        // CR 614.6: the damage is never dealt; the instructions happen
-        // instead, for each source's damage to each recipient.
+        // CR 614.6, 700.1: the damage is never dealt; the instructions
+        // happen instead, once for each recipient, and for each source when
+        // the event is what one source would deal.
         R::Effects(result) => {
             let each = kir::DamageEvent {
-                each_source: true,
+                each_source: event.source.is_some(),
                 each_recipient: true,
                 ..of_event
             };

@@ -366,6 +366,10 @@ pub struct VisibleCopyExceptions {
     pub added_subtypes: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub added_keywords: Vec<String>,
+    /// CR 707.9a: the abilities written out for a token or a copy on the
+    /// stack. A permanent that became a copy lists them as gained.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added_abilities: Vec<String>,
 }
 
 impl VisibleCopyExceptions {

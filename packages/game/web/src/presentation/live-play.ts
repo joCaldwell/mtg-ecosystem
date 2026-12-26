@@ -306,7 +306,8 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, block
     const lost = object.printed_abilities_lost, copyAbilities = lost ? [] : object.gained_abilities ?? [];
     // The engine's quotes of abilities granted, or gained with a copy, are rules text: their costs draw as symbols.
     const rules = [...object.granted_abilities?.length ? grantLines(object) ?? [] : [],
-      ...copyAbilities.flatMap(({ location, text }) => location.kind === 'exception' && text ? [text] : [])];
+      ...copyAbilities.flatMap(({ location, text }) => location.kind === 'exception' && text ? [text] : []),
+      ...lost ? [] : object.copy_exceptions?.added_abilities ?? []];
     // The current types, only where they differ from the face's type line
     // (less its supertypes, of which only a lost Legendary is said), with the
     // colours it has now. Art prints the copied card's own line, without what

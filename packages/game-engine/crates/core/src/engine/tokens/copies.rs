@@ -104,13 +104,14 @@ fn origin_copy_exceptions(
     Ok(candidates)
 }
 
-/// CR 707.9: every exception a token copy's values carry, for display: the
-/// copy effect its original had (CR 707.9b, 707.3) and its own recipe's.
+/// CR 707.9: every exception a token or spell copy's values carry, for
+/// display: the copy effect its original had (CR 707.9b, 707.3) and its own.
 pub(in crate::engine) fn token_copy_exceptions(
     txn: &RulesTxn,
     id: CardId,
     token: &TokenIdentity,
 ) -> Result<Vec<CopyChange>, String> {
+    let mut exceptions = token.spec.copy_exceptions().to_vec();
     let TokenTemplate::TokenCopy {
         original,
         original_face_down,
@@ -118,9 +119,8 @@ pub(in crate::engine) fn token_copy_exceptions(
         ..
     } = &token.spec
     else {
-        return Ok(vec![]);
+        return Ok(exceptions);
     };
-    let mut exceptions = token.spec.copy_exceptions().to_vec();
     if origin_copy_exceptions(txn, token)?
         .iter()
         .any(|candidate| !candidate.is_empty())
@@ -198,7 +198,12 @@ pub(in crate::engine) fn departed_original(
     let (transforms, face_down, copy) = if let Some(last) = last {
         (last.transforms, last.face_down, last.copy.clone())
     } else {
-        let facts = txn.source_facts(txn.entry(txn.kernel_root()?.stack_id)?)?;
+        let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+        let role = mtg_contracts::kir::EventObjectRole::ZoneChangeSuccessor;
+        let landed = (entry.kind.event_binding().ok())
+            .and_then(|binding| binding.last_facts(role, original))
+            .cloned();
+        let facts = landed.map_or_else(|| txn.source_facts(entry), Ok)?;
         if facts.object != original {
             return Err("copied original has no last known facts".into());
         }

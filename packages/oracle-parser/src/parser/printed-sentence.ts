@@ -19,7 +19,6 @@ import { defineChosenDifference, withConditionDifference } from "./condition-dif
 import { parseAmount, parseCondition, parseDuration, parsePlayerRef, isPluralPlayerRef } from "./refs.ts";
 import { type EffectContext, parseAnnouncementTime } from "./effect-core.ts";
 import { parseCounterGroup } from "./effect-zones.ts";
-import { parseFurtherHit } from "./effect-actions.ts";
 import { foldRegenerationRider, parseSentences } from "./effects.ts";
 import { type Joint, applyVoteRider, hasGroupReference, isCoordinatedModifier, parseConditionClause, parseSteps, setDuration } from "./effect-sentences.ts";
 
@@ -286,12 +285,11 @@ function parseTestedPart(c: Cursor, ctx: EffectContext, previous: Effect, leadin
   return { sentence: { ...test, steps }, start, then: joint === "then" };
 }
 
-/** "… and a loyalty counter on it", "… and 3 damage to each creature with
- * flying": the verb, and a source, are those of the instruction before. */
+/** "… and a loyalty counter on it": the verb is that of the instruction
+ * before. One "deals" is one simultaneous event (CR 608.2f), which parts
+ * with tests of their own would split, so damage has no such form. */
 function parseElidedVerb(c: Cursor, previous: Effect): Effect[] | null {
-  if (previous.effect === "put-counters") return parseCounterGroup(c);
-  const hit = previous.effect === "damage" ? parseFurtherHit(c, c.alias(previous.source)) : null;
-  return hit && [hit];
+  return previous.effect === "put-counters" ? parseCounterGroup(c) : null;
 }
 
 /** The first of the instructions that a test after the last one governs
