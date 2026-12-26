@@ -32,7 +32,9 @@ pub fn check_executes_program(
 ) -> Result<(), String> {
     executes::program(p, context, zone, event, announced_x)
 }
-pub(in crate::kir) use executes::{alternative_mana, given_cost_admitted, given_terms};
+pub(in crate::kir) use executes::{
+    alternative_mana, given_cost_admitted, given_terms, opens_graveyard,
+};
 pub(super) use executes::{
     given_activation, given_trigger, modal_shape, validate_resolution_targets,
 };

@@ -14,6 +14,10 @@ pub struct Permit {
     /// whatever is there at the offer (CR 607.2a, 611.2c: a permission
     /// changes no characteristic); any other set names its cards once.
     pub cards: SetExpr,
+    /// CR 611.2c: a resolving effect gave these cards an ability, so it named
+    /// them once, even a set that is otherwise read at each offer.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fixed: bool,
     pub who: PermitHolder,
     pub action: PlayAction,
     /// CR 611.2b: a lasting one's own condition, asked at each offer ("during
@@ -134,6 +138,7 @@ impl Permit {
     pub fn new(cards: SetExpr, who: PlayerExpr, action: PlayAction) -> Self {
         Self {
             cards,
+            fixed: false,
             who: PermitHolder::Is(who),
             action,
             when: None,
@@ -151,19 +156,6 @@ impl Permit {
         Self {
             price: Some(price),
             uses: Some(Uses::once()),
-            ..Self::new(cards, who, PlayAction::Cast)
-        }
-    }
-
-    /// CR 702.34a: `cards` have flashback for their own mana cost. A captured
-    /// card can have another face, so the spell itself must be one flashback
-    /// can be on (CR 712.6).
-    pub fn flashback(cards: SetExpr, who: PlayerExpr) -> Self {
-        Self {
-            spell: Pred(vec![Atom::AnyType {
-                kinds: vec![CardKind::Instant, CardKind::Sorcery],
-            }]),
-            price: Some(PlayPrice::granted_flashback()),
             ..Self::new(cards, who, PlayAction::Cast)
         }
     }
@@ -196,9 +188,8 @@ impl Permit {
     }
 
     /// CR 611.2c: whether a lasting one reads its cards at each offer.
-    /// Flashback changes the cards themselves, so it names them once.
     pub fn stays_live(&self) -> bool {
-        self.live_zone().is_some() && !self.price.as_ref().is_some_and(PlayPrice::exiles)
+        !self.fixed && self.live_zone().is_some()
     }
 
     /// CR 611.2a: what it gives the card played, in written order.
@@ -373,39 +364,33 @@ impl PlayPrice {
         self.replaces() && self.cost().own_mana()
     }
 
-    /// CR 702.34a: the spell is exiled whenever it would leave the stack.
+    /// CR 702.34a, 702.133a: the spell is exiled whenever it would leave the
+    /// stack.
     pub fn exiles(&self) -> bool {
         self.then == Some(crate::CastDeparture::Exile)
     }
 
     /// CR 118.9, 601.2f-h: mana in place of the mana cost, its own or stated,
-    /// or added terms only, and what else such a cast pays. Only an
-    /// alternative exiles the spell (CR 702.34a).
+    /// or added terms only, and what else such a cast pays. With a keyword it
+    /// is what the printed keyword admits.
     pub(crate) fn valid(&self) -> bool {
         let Some(cost) = self.price.sole() else {
             return false;
         };
         let mana = match (&cost.mana, self.replaces()) {
-            (None, false) => *self == Self::extra(cost.clone()) && !cost.terms.is_empty(),
+            (None, false) => self.role == Self::extra(cost.clone()).role && !cost.terms.is_empty(),
             (Some(mana), true) if mana.own => *mana == ManaPrice::own(),
             (Some(_), true) => tiers::alternative_mana(cost),
             _ => false,
         };
-        let keyword = match self.keyword {
-            Some(crate::CastKeyword::Escape) => {
-                // CR 702.138a: just as for the printed cost, the cards
-                // must be others in the spell's owner's graveyard.
-                return mana
-                    && self.own_mana()
-                    && self.then.is_none()
-                    && matches!(cost.terms.as_slice(),[CostTerm::Things(t)] if t.act == Act::Exile &&
-                        t.only_from(CostCardZone::Graveyard) && t.valid() && t.excludes_source() && !t.random);
-            }
-            Some(crate::CastKeyword::Flashback) => self.exiles(),
-            None => self.then.is_none(),
-            _ => false,
-        };
-        mana && keyword && tiers::given_terms(&cost.terms)
+        mana && match self.keyword {
+            None => self.then.is_none() && tiers::given_terms(&cost.terms),
+            Some(keyword) => tiers::opens_graveyard(&crate::CastOption {
+                price: self.price.clone(),
+                then: self.then,
+                ..crate::CastOption::new(Some(keyword), self.role)
+            }),
+        }
     }
 
     /// CR 118.9, 202.3: "pay life equal to its mana value". The source of a
@@ -420,15 +405,6 @@ impl PlayPrice {
     /// CR 601.2f: what it pays besides mana for a spell with this mana value.
     pub fn terms_for(&self, mana_value: &crate::Quantity) -> Vec<LockedTerm> {
         (self.cost().terms.locked(Some(mana_value), None)).map_or_else(|_| vec![], |terms| terms.0)
-    }
-
-    /// CR 702.34a, 118.9: flashback for the recipient's own mana cost.
-    pub fn granted_flashback() -> Self {
-        Self {
-            keyword: Some(crate::CastKeyword::Flashback),
-            then: Some(crate::CastDeparture::Exile),
-            ..Self::instead(ManaPrice::own())
-        }
     }
 
     /// CR 118.9: "without paying its mana cost".

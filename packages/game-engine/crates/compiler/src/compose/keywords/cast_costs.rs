@@ -298,7 +298,7 @@ pub(in crate::compose) fn permanent_cost(
 }
 
 /// CR 702.138a: a printed or granted escape cost exiles other cards.
-pub(crate) fn escape_exile(what: &ast::ObjectRef) -> Result<(u32, kir::Things), Failure> {
+fn escape_exile(what: &ast::ObjectRef) -> Result<(u32, kir::Things), Failure> {
     let reject = || unsupported("keyword", "keyword:escape:cost");
     let (filter, count) = costs::chosen_objects(what)
         .filter(|(_, n)| (2..=10).contains(n))
@@ -351,10 +351,15 @@ pub(in crate::compose) fn escape(
         return Err(reject());
     }
     let mana = crate::ingest::activation_mana(symbols, "keyword").map_err(|_| reject())?;
-    Ok(opening(
+    Ok(escape_for(mana, exiled))
+}
+
+/// CR 702.138a: the escape option paying this.
+fn escape_for(mana: kir::ManaPrice, exiled: kir::Things) -> CastOption {
+    opening(
         alternative_paying(CastKeyword::Escape, mana, vec![CostTerm::Things(exiled)]),
         CastZone::Graveyard,
-    ))
+    )
 }
 
 /// CR 702.34a: flashback substitutes its exact printed alternative cost.
@@ -363,9 +368,8 @@ pub(in crate::compose) fn flashback(
     line: &SourceLine,
 ) -> Result<CastOption, Failure> {
     if single_mana(keyword).is_some() {
-        let mut option = alternative(keyword, CastKeyword::Flashback, &line.text)?;
-        option.then = Some(CastDeparture::Exile);
-        return Ok(opening(option, CastZone::Graveyard));
+        let option = alternative(keyword, CastKeyword::Flashback, &line.text)?;
+        return flashback_for(option.cost().clone());
     }
     let reject = || {
         unsupported(
@@ -373,7 +377,17 @@ pub(in crate::compose) fn flashback(
             "keyword:flashback:compound-graveyard-cast-payment",
         )
     };
-    let cost = costs::keyword(keyword, line).map_err(|_| reject())?;
+    flashback_for(costs::keyword(keyword, line).map_err(|_| reject())?)
+}
+
+/// CR 702.34a: the flashback option paying this.
+fn flashback_for(cost: Cost) -> Result<CastOption, Failure> {
+    let reject = || {
+        unsupported(
+            "keyword",
+            "keyword:flashback:compound-graveyard-cast-payment",
+        )
+    };
     match cost.terms.as_slice() {
         [] | [CostTerm::Life(_)] => {}
         // Keep the existing graveyard route's fixed sacrifice domain.
@@ -410,9 +424,134 @@ pub(in crate::compose) fn harmonize(
     Ok(opening(option, CastZone::Graveyard))
 }
 
+/// CR 702.81a: retrace discards a land card.
+pub(in crate::compose) fn retrace() -> CastOption {
+    let land = Atom::Type {
+        kind: CardKind::Land,
+    };
+    discard_to_cast(CastKeyword::Retrace, Pred(vec![land]))
+}
+
+/// CR 702.133a: jump-start discards any card, and the spell is exiled as it
+/// leaves the stack.
+pub(in crate::compose) fn jump_start() -> CastOption {
+    CastOption {
+        then: Some(CastDeparture::Exile),
+        ..discard_to_cast(CastKeyword::JumpStart, Pred::default())
+    }
+}
+
+/// A graveyard keyword as another card gives it: what the printed one is,
+/// said of a card that need not print it.
+pub(crate) struct Given {
+    price: kir::PlayPrice,
+    /// CR 702.34a, 702.133a: "if the resulting spell is an instant or sorcery
+    /// spell".
+    spell: Pred,
+}
+
+impl Given {
+    /// Leave for `you` to cast `cards`, all in graveyards, with the keyword.
+    /// `fixed`: a resolving effect names them once (CR 611.2c).
+    pub(crate) fn permit(
+        self,
+        cards: kir::SetExpr,
+        you: PlayerExpr,
+        fixed: bool,
+    ) -> kir::Permit {
+        kir::Permit {
+            price: Some(self.price),
+            spell: self.spell,
+            fixed,
+            ..kir::Permit::new(cards, you, kir::PlayAction::Cast)
+        }
+    }
+}
+
+/// CR 113.10, 702.34a, 702.81a, 702.133a, 702.138a: a keyword that lets its
+/// card be cast from a graveyard, given to a card by another. Its cost is the
+/// stated one, or by `defined` the card's own mana cost and more. `None` for
+/// any other ability.
+pub(crate) fn given(ability: &ast::GainedAbility) -> Option<Result<Given, Failure>> {
+    let (keyword, defined) = match ability {
+        ast::GainedAbility::Keyword(one)
+            if one.protection_attachment_exception.is_none() && one.variants_among.is_none() =>
+        {
+            (&*one.keyword, one.cost_definition.as_deref())
+        }
+        ast::GainedAbility::Quoted(quote) => match &*quote.ability {
+            ast::Ability::Keywords(block) => match block.keywords.as_slice() {
+                [one] => (one, None),
+                _ => return None,
+            },
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let row = match keyword.keyword.as_str() {
+        "retrace" | "jump-start" | "flashback" | "escape" => given_row(keyword, defined),
+        _ => return None,
+    };
+    Some(row.map(|option| {
+        let kinds = vec![CardKind::Instant, CardKind::Sorcery];
+        Given {
+            spell: match option.then {
+                Some(_) => Pred(vec![Atom::AnyType { kinds }]),
+                None => Pred::default(),
+            },
+            price: kir::PlayPrice {
+                role: option.role,
+                keyword: option.keyword,
+                price: option.price,
+                then: option.then,
+            },
+        }
+    }))
+}
+
+fn given_row(
+    keyword: &ast::KeywordInstance,
+    defined: Option<&ast::GrantedKeywordCost>,
+) -> Result<CastOption, Failure> {
+    let refuse = || unsupported("keyword", format!("keyword:{}:given", keyword.keyword));
+    let name = keyword.keyword.as_str();
+    if matches!(name, "retrace" | "jump-start") {
+        return match (defined, parameters(keyword).is_empty()) {
+            (None, true) if name == "retrace" => Ok(retrace()),
+            (None, true) => Ok(jump_start()),
+            _ => Err(refuse()),
+        };
+    }
+    let (mana, more) = match defined {
+        // CR 118.9: "equal to its mana cost [plus …]".
+        Some(ast::GrantedKeywordCost {
+            mana_cost_of: ast::LitEachRecipient::EachRecipient,
+            reduced_by: None,
+            additional,
+        }) if parameters(keyword).is_empty() => {
+            (ManaPrice::own(), additional.as_deref().unwrap_or_default())
+        }
+        None if parameters(keyword) == ["cost"] => match keyword.cost.as_deref() {
+            Some([ast::Cost::Mana(mana), more @ ..]) if mana.multiplier.is_none() => {
+                let mana = crate::ingest::activation_mana(&mana.symbols, "keyword");
+                (mana.map_err(|_| refuse())?, more)
+            }
+            _ => return Err(refuse()),
+        },
+        _ => return Err(refuse()),
+    };
+    match (name, more) {
+        ("flashback", []) => flashback_for(Cost::mana(mana)),
+        ("escape", [ast::Cost::Exile(exile)]) if exile.from.is_none() => {
+            Ok(escape_for(mana, escape_exile(&exile.what)?.1))
+        }
+        _ => Err(refuse()),
+    }
+}
+
 /// CR 702.81a, 702.133a: retrace or jump-start casts the card from its
 /// owner's graveyard for its own mana cost and one discarded card.
-pub(in crate::compose) fn discard_to_cast(keyword: CastKeyword, discarded: Pred) -> CastOption {
+fn discard_to_cast(keyword: CastKeyword, discarded: Pred) -> CastOption {
     let discard = things(kir::Act::Discard, discarded, 1);
     let role = CastRole::Extra {
         required: true,

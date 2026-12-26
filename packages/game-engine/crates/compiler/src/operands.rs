@@ -60,7 +60,9 @@ pub(crate) use targets::{
     distinguish, share_graveyard, target_number, target_occurrence, target_together, target_zone,
     together,
 };
-pub(crate) use things::{described, group_filter, recipients, scopes, set, sources, things};
+pub(crate) use things::{
+    described, group_filter, recipients, scopes, set, sources, things, your_graveyard_cards,
+};
 pub(crate) use tokens::lower_token_recipe;
 
 /// A fixed count within `u32`.

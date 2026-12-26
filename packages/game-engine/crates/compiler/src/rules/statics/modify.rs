@@ -328,7 +328,7 @@ pub(super) fn modify(
         }
         Some(_) => return Err(gap("modifier:bindings")),
     };
-    if let Some(rule) = granted_graveyard_cost(x)? {
+    if let Some(rule) = given_casts(x)? {
         return Ok(vec![rule]);
     }
     if let Some((filter, cast)) = cast_spells(&x.what) {

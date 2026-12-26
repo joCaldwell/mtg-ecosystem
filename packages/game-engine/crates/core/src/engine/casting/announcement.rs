@@ -498,7 +498,9 @@ pub(in crate::engine) fn cast_with_flashback(txn: &RulesTxn, entry: &StackInstan
     graveyard_spell(entry)
         && match opened_graveyard(txn, entry) {
             Some(option) => option.keyword == Some(CastKeyword::Flashback),
-            None => exiling_permission(txn, entry),
+            None => (entry.permission())
+                .and_then(|id| txn.permission_cost(id))
+                .is_some_and(|cost| cost.keyword == Some(CastKeyword::Flashback)),
         }
 }
 
@@ -512,7 +514,8 @@ pub(in crate::engine) fn opened_graveyard<'d>(
     Some(definition.opening(CastZone::Graveyard)?.1)
 }
 
-/// CR 702.34a: the permission it was cast under exiles it as it leaves.
+/// CR 702.34a, 702.133a: the permission it was cast under exiles it as it
+/// leaves.
 fn exiling_permission(txn: &RulesTxn, entry: &StackInstance) -> bool {
     (entry.permission())
         .and_then(|id| txn.permission_cost(id))

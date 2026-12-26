@@ -941,9 +941,12 @@ pub(super) fn permit_effect<O: Clone>(
         Some(SpendAs::AnyType) => ", spending mana of any type",
         None => "",
     };
-    // CR 702.34a: a granted flashback is more than a permission to cast.
-    let flashback = cost.as_ref().is_some_and(|cost| cost.exiles());
-    let perm_text = perm_text.map(|t| t + if flashback { " with flashback" } else { "" });
+    // CR 702.34a: a given keyword is more than a permission to cast.
+    let keyword = (cost.as_ref()).and_then(|cost| Some(cost.keyword?.label(false).to_lowercase()));
+    let perm_text = perm_text.map(|text| match &keyword {
+        Some(keyword) => format!("{text} with {keyword}"),
+        None => text,
+    });
     let price =
         cost.as_ref().map_or_else(String::new, |cost| {
             match decision_context::price_words(cost) {

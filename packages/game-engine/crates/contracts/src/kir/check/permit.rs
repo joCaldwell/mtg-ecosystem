@@ -25,6 +25,7 @@ pub(in crate::kir) enum Stands<'a> {
 pub(in crate::kir) fn permit(permit: &Permit, stands: Stands<'_>) -> Result<(), KirError> {
     let Permit {
         cards,
+        fixed,
         who: _,
         action: _,
         when,
@@ -46,14 +47,20 @@ pub(in crate::kir) fn permit(permit: &Permit, stands: Stands<'_>) -> Result<(), 
     if by.is_some() && (price.is_some() || permit.action != PlayAction::Cast) {
         return unaudited("play permission by a cost of the card's own");
     }
-    // CR 702.34a: flashback is only on instant and sorcery cards.
-    if price.as_ref().is_some_and(PlayPrice::exiles)
-        && !(permit.spell.requires_instant_or_sorcery()
-            || cards
-                .filter()
-                .is_some_and(Pred::requires_instant_or_sorcery))
+    // CR 702.34a, 702.133a: "if the resulting spell is an instant or sorcery
+    // spell".
+    if price.as_ref().is_some_and(PlayPrice::exiles) && !permit.spell.requires_instant_or_sorcery()
     {
-        return unaudited("flashback requires instant or sorcery cards");
+        return unaudited("flashback requires instant or sorcery spells");
+    }
+    // CR 611.2c, 611.3a: a keyword a resolved effect gave stays on the cards
+    // that got it; a static's set is read at each offer.
+    let given = price.as_ref().is_some_and(|price| price.keyword.is_some());
+    if match stands {
+        Stands::Lasting(_) => given && !fixed,
+        Stands::Static { .. } | Stands::Resolving => *fixed,
+    } {
+        return unaudited("play permission given to cards");
     }
     let used = uses.as_ref().is_none_or(|uses| match stands {
         // CR 608.2g: an instruction is over before the turn is.
@@ -261,12 +268,12 @@ impl Walk<'_, '_> {
             set if set.one_in().is_some() => {
                 matches!(set.one_in(), Some((ZoneExpr::Graveyard { .. }, _)))
             }
-            // CR 611.2c: flashback names its cards once; anything else asks
-            // the spell as each is played.
+            // CR 611.2c: an ability given to cards names them once; a
+            // permission alone asks as each is played.
             SetExpr::Matching {
                 zone: ZoneExpr::Graveyard { of },
                 filter,
-            } if !given.stays_live() => {
+            } if given.fixed => {
                 self.reads(&ZoneExpr::Graveyards, filter)?;
                 of.is_you()
             }

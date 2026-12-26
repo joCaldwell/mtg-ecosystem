@@ -366,12 +366,7 @@ fn lower_casting_keyword(
             if !spell_kind || definition.can_cast_from_graveyard() {
                 return Err(unsupported("keyword", "keyword:retrace:source"));
             }
-            let land = Pred(vec![Atom::Type {
-                kind: CardKind::Land,
-            }]);
-            definition
-                .cast_options
-                .push(keywords::discard_to_cast(CastKeyword::Retrace, land));
+            definition.cast_options.push(keywords::retrace());
         }
         // CR 702.133a: discard a card as an additional cost
         // on the graveyard route; exile it on stack departure.
@@ -379,9 +374,7 @@ fn lower_casting_keyword(
             if !spell_kind || definition.can_cast_from_graveyard() || text != "Jump-start" {
                 return Err(unsupported("keyword", "keyword:jump-start:source"));
             }
-            let mut option = keywords::discard_to_cast(CastKeyword::JumpStart, Pred::default());
-            option.then = Some(CastDeparture::Exile);
-            definition.cast_options.push(option);
+            definition.cast_options.push(keywords::jump_start());
         }
         // CR 702.34a: flashback is an instant's or sorcery's
         // alternative cost from its owner's graveyard.
