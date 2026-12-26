@@ -1,9 +1,7 @@
 /* The turn over whose it is, in a fixed room beside the steps; a stop is a dot under its step. */
-.turn { display: inline-grid; justify-items: center; gap: 3px; inline-size: 8rem; padding-inline-end: 6px; }
+.turn { display: inline-grid; justify-items: center; gap: 3px; inline-size: clamp(8rem, 15vw - 4rem, 13rem); padding-inline-end: 6px; }
 .turn small { min-inline-size: 0; max-inline-size: 100%; overflow-x: clip; color: var(--game-muted); font: 500 var(--game-text-small)/1 var(--game-sans); text-overflow: ellipsis; }
-.turn .owner { display: flex; white-space: pre; }
-.owner > :first-child { min-inline-size: 0; overflow-x: clip; text-overflow: ellipsis; }
-.owner > :last-child { flex: none; }
+.turn .owner { inline-size: 100%; text-align: center; }
 .dots { display: inline-flex; gap: 4px; }
 .dot { inline-size: 5px; block-size: 5px; border-radius: 50%; background: var(--game-seat-0); }
 .dot[data-side="others"] { background: var(--game-warn); }
