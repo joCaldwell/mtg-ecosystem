@@ -591,6 +591,7 @@ pub struct DamageApplication {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualification: Option<Box<DamageReplacementQualification>>,
     pub damage: DamageId,
+    pub recipient: DamageRecipient,
     pub effect: EffectKey,
     pub before: Quantity,
     pub after: Quantity,
@@ -649,14 +650,9 @@ impl DamageGroup {
     pub(super) fn received(
         &self,
     ) -> impl Iterator<Item = (&PreparedDamage, DamageRecipient, &DamageApplication)> {
-        let mut moved = BTreeMap::new();
-        self.applications.iter().filter_map(move |application| {
+        self.applications.iter().filter_map(|application| {
             let hit = self.entries.get(application.damage.0 as usize)?;
-            let to = *moved.get(&hit.id).unwrap_or(&hit.original_recipient);
-            if let Some(recipient) = application.recipient_after {
-                moved.insert(hit.id, recipient);
-            }
-            Some((hit, to, application))
+            Some((hit, application.recipient, application))
         })
     }
 }

@@ -107,6 +107,16 @@ fn graveyard_grants() {
 fn ability_loss_layers_dependencies_and_land_types() {
     run_cases(&[
         (
+            "CR 208.5: an animated artifact loses the only ability that sets its toughness",
+            &[
+                record!("98066238-28f8-41e3-903a-d367927f23ca"),
+                record!("c1cbbda0-e02b-4b9c-8669-ea87ca629520"),
+            ],
+            "any; 0H Chimeric Mass; 0B Island*6; 0H Dress Down; libs Forest*8",
+            "cast 0; x 3; pay 1..=3; settle; use 0 pay=4 check; chk pt 0=3/3; play 7 pay=5,6 check; recover",
+            "zone 0=G0",
+        ),
+        (
             "CR 406.3: losing the permission prevents new viewers but does not revoke existing ones",
             &[
                 record!(witness_only "4993e373-4b76-4582-a789-6a3123e7ca89"),

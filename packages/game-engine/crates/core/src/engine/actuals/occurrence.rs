@@ -179,6 +179,7 @@ fn damage_members(
             .entries
             .get(hit.id.0 as usize)
             .filter(|entry| entry.id == hit.id)
+            .and_then(|entry| tx.combined(entry, None))
             .ok_or("missing prior damage member")?;
         if !seen.insert(hit.id)
             || hit.amount <= Quantity::zero()

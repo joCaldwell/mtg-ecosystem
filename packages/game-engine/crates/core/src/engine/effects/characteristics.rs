@@ -603,6 +603,12 @@ fn base_characteristics(
             c.toughness = Some(toughness);
         }
     }
+    // CR 208.5: an animated permanent can lose the ability that
+    // supplied either value. Begin layer 7c with zero for each missing one.
+    if is_creature {
+        c.power.get_or_insert_with(Quantity::zero);
+        c.toughness.get_or_insert_with(Quantity::zero);
+    }
     Ok(c)
 }
 

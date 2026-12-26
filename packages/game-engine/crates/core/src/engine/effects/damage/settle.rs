@@ -80,9 +80,10 @@ fn write_damage(
             cancelled.push(d.id);
             continue;
         };
-        if d.amount == Quantity::zero() {
+        let Some(ref joined) = tx.combined(d, None) else {
             continue;
-        }
+        };
+        let d = joined.as_ref();
 
         // CR 608.2h, 702.2e, 702.15c, 702.80b, 702.90d: all damage
         // keywords and the placer use the same current or last-known source.

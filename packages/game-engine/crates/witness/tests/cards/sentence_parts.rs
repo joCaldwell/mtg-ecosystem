@@ -304,17 +304,33 @@ fn redirects_before_spending_a_shield() {
 
 #[test]
 fn redirected_damage_from_one_source() {
-    run_cases(&[(
-        "CR 615.10: four simultaneous damage from one source loses one point",
-        &[
-            record!("618f29e1-0ea0-4457-91a6-7210f7619c9a"),
-            record!("62879f3d-ed6d-4004-8196-f3fd7f614695"),
-            record!("2c5c8250-1860-42a1-a335-071f54830d37"),
-        ],
-        "any; 0B Daunting Defender; 0H Pariah; 0B Plains*3; 0H Cone of Flame; 0B Mountain*5; libs Forest*8",
-        "play 1 t=0 pay=2..=4 check; play 5 t=p0,p1,0 pay=6..=10 check; recover",
-        "zone 0=G0; life 0=40; life 1=38",
-    )]);
+    const CONE: &str = record!("62879f3d-ed6d-4004-8196-f3fd7f614695");
+    const PARIAH: &str = record!("2c5c8250-1860-42a1-a335-071f54830d37");
+    run_cases(&[
+        (
+            "CR 615.10: four simultaneous damage from one source loses one point",
+            &[
+                record!("618f29e1-0ea0-4457-91a6-7210f7619c9a"),
+                CONE,
+                PARIAH,
+            ],
+            "any; 0B Daunting Defender; 0H Pariah; 0B Plains*3; 0H Cone of Flame; 0B Mountain*5; libs Forest*8",
+            "play 1 t=0 pay=2..=4 check; play 5 t=p0,p1,0 pay=6..=10 check; recover",
+            "zone 0=G0; life 0=40; life 1=38",
+        ),
+        (
+            "CR 614.5: double the player's share, redirect it, then double only the Dragon's original share",
+            &[
+                CONE,
+                PARIAH,
+                record!("711eea87-0fa3-46e0-a42b-fa5a86455f04"),
+                record!("68715465-6cf9-4006-87e9-31f227fe9ed3"),
+            ],
+            "any; 0B Shivan Dragon; 0H Pariah; 0B Plains*3; 0H Cone of Flame; 0B Mountain*5; 0B Furnace of Rath; libs Forest*8",
+            "play 1 t=0 pay=2..=4 check; cast 5; t p0,0,p1; pay 6..=10; to_choice; restore; pick 1; settle; recover",
+            "zone 0=G0; life 0=40; life 1=34",
+        ),
+    ]);
 }
 
 #[test]

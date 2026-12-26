@@ -257,10 +257,11 @@ fn damage_application(
         .iter()
         .find(|d| d.id == pair.damage)
         .ok_or("unknown original damage occurrence")?;
-    if d.amount <= Quantity::zero()
-        || d.applied.contains(&pair.effect)
-        || txn.recipient_chooser(&d.recipient)?.is_none()
-    {
+    let Some(ref joined) = tx.combined(d, Some(pair.effect)) else {
+        return Ok(None);
+    };
+    let d = joined.as_ref();
+    if txn.recipient_chooser(&d.recipient)?.is_none() {
         return Ok(None);
     }
     let mut qualification = None;
@@ -446,6 +447,7 @@ fn damage_application(
         relative,
         limit,
         damage: d.id,
+        recipient: d.recipient,
         effect: pair.effect,
         before: d.amount.clone(),
         after,
@@ -521,50 +523,100 @@ fn damage_offer(
 }
 
 impl DamageGroup {
-    /// CR 614.5, 614.9, 615.10: after redirection a source deals one
-    /// simultaneous amount to that recipient. Retain the original rows for
-    /// assignment, named excess and replay, and carry every used key forward.
+    // CR 614.5, 614.9, 615.10: a redirect can join pieces that have
+    // already used different effects. Each effect sees the sum of only
+    // the pieces it has yet to change. Deal their final sum as one hit.
+    pub(in crate::engine) fn combined<'a>(
+        &'a self,
+        hit: &'a PreparedDamage,
+        effect: Option<EffectKey>,
+    ) -> Option<std::borrow::Cow<'a, PreparedDamage>> {
+        if !hit.amount.is_positive() || effect.is_some_and(|key| hit.applied.contains(&key)) {
+            return None;
+        }
+        let mut joined = std::borrow::Cow::Borrowed(hit);
+        if self
+            .applications
+            .iter()
+            .any(|a| a.recipient_after.is_some())
+        {
+            let belongs = hit.same_event(effect);
+            for part in self.entries.iter().filter(|part| belongs(part)) {
+                if part.id.0 < hit.id.0 {
+                    return None;
+                }
+                if part.id != hit.id {
+                    let event = joined.to_mut();
+                    event.amount.add(&part.amount);
+                    if effect.is_none() {
+                        event.original_amount.add(&part.original_amount);
+                        for key in &part.applied {
+                            if !event.applied.contains(key) {
+                                event.applied.push(*key);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Some(joined)
+    }
+
     pub(in crate::engine) fn apply_hit(
         &mut self,
         application: DamageApplication,
     ) -> Result<(), String> {
         let index = application.damage.0 as usize;
-        let hit = self
-            .entries
-            .get_mut(index)
-            .ok_or("missing damage occurrence")?;
-        if hit.amount != application.before || hit.applied.contains(&application.effect) {
-            return Err("repeated/out-of-order damage effect".into());
+        let hit = self.entries.get(index).ok_or("missing damage occurrence")?;
+        let combined = self
+            .combined(hit, Some(application.effect))
+            .ok_or("repeated/out-of-order damage effect")?;
+        if combined.amount != application.before || hit.recipient != application.recipient {
+            return Err("invalid damage application prefix".into());
         }
-        hit.amount = application.after.clone();
-        hit.applied.push(application.effect);
-        if let Some(recipient) = application.recipient_after {
-            hit.recipient = recipient;
-            let source = hit.source.object;
-            let unpreventable = hit.unpreventable;
-            let other = self.entries.iter().position(|d| {
-                d.id != application.damage
-                    && d.source.object == source
-                    && d.recipient == recipient
-                    && d.unpreventable == unpreventable
-                    && d.amount.is_positive()
-            });
-            if let Some(other) = other {
-                let [hit, prior] = self
-                    .entries
-                    .get_disjoint_mut([index, other])
-                    .map_err(|_| "invalid damage join")?;
-                hit.amount.add(&prior.amount);
-                prior.amount = Quantity::zero();
-                for key in &prior.applied {
-                    if !hit.applied.contains(key) {
-                        hit.applied.push(*key);
-                    }
+        let update = |part: &mut PreparedDamage| {
+            part.applied.push(application.effect);
+            if let Some(to) = application.recipient_after {
+                part.recipient = to;
+            }
+        };
+        if matches!(combined, std::borrow::Cow::Borrowed(_)) {
+            let hit = &mut self.entries[index];
+            update(hit);
+            hit.amount = application.after.clone();
+        } else {
+            // Preserve each part's history through later choices. Consume
+            // reductions in original assignment order, charging the delta
+            // once, even for a per-source cap on prevention.
+            let belongs = hit.same_event(Some(application.effect));
+            let mut reduction = application.before.clone();
+            reduction.subtract(&application.after);
+            for part in &mut self.entries[index..] {
+                if belongs(part) {
+                    update(part);
+                    let used = (&part.amount).min(&reduction).clone();
+                    part.amount.subtract(&used);
+                    reduction.subtract(&used);
                 }
             }
         }
         self.applications.push(application);
         Ok(())
+    }
+}
+
+impl PreparedDamage {
+    fn same_event(&self, effect: Option<EffectKey>) -> impl Fn(&Self) -> bool + use<> {
+        let source = self.source.object;
+        let recipient = self.recipient;
+        let unpreventable = self.unpreventable;
+        move |part| {
+            part.source.object == source
+                && part.recipient == recipient
+                && part.unpreventable == unpreventable
+                && part.amount.is_positive()
+                && effect.is_none_or(|key| !part.applied.contains(&key))
+        }
     }
 }
 
@@ -582,7 +634,12 @@ fn contested(
     }
     let mut open = vec![];
     for pair in &pairs {
-        let alone = pairs.iter().filter(|p| p.damage == pair.damage).count() == 1;
+        // A different first eligible piece can still compete for the
+        // same source's damage to this recipient.
+        let hit = &tx.entries[pair.damage.0 as usize];
+        let alone = !pairs.iter().any(|p| {
+            p.effect != pair.effect && hit.same_event(None)(&tx.entries[p.damage.0 as usize])
+        });
         // A redirected hit asks its new recipient (CR 616.1f).
         let settles = alone
             && !used_up(txn, &pair.effect)
