@@ -9,6 +9,5 @@
     "../cards/cfb756dd-6fe1-430a-8f04-8b10cac62a86.json"
   ],
   "expected_ir": "../expected-ir.json",
-  "expected_digest": "base.sha256",
   "output_order": "canonical"
 }

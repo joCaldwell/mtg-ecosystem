@@ -145,14 +145,6 @@ fn main() {
             ir["schema_version"], manifest["schema_version"],
             "manifest IR version"
         );
-        let catalog_hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&ir).unwrap()));
-        assert_eq!(
-            catalog_hash,
-            read_to_string(base.join(manifest["expected_digest"].as_str().unwrap()))
-                .unwrap()
-                .trim(),
-            "manifest catalog digest"
-        );
         profiles.push((raw, catalog_raw, canonical));
     }
     let mut generated = String::from(

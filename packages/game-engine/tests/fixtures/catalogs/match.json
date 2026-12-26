@@ -29,6 +29,5 @@
     "../cards/dd3d4d96-1e88-49e1-8276-7f62c22ad91a.json"
   ],
   "expected_ir": "../expected-match-ir.json",
-  "expected_digest": "match.sha256",
   "output_order": "canonical"
 }

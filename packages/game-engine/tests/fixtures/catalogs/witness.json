@@ -64,6 +64,5 @@
     "../cards/8d02b297-97c4-4379-9862-0a462400f66f.json"
   ],
   "expected_ir": "../expected-witness-ir.json",
-  "expected_digest": "witness.sha256",
   "output_order": "canonical"
 }

@@ -15,6 +15,5 @@
     "../cards/f3e8dc56-2810-474e-a6a7-9c3555f94ae9.json"
   ],
   "expected_ir": "../expected-composition-ir.json",
-  "expected_digest": "composition.sha256",
   "output_order": "canonical"
 }

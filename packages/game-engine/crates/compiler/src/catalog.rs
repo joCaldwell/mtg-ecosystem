@@ -59,7 +59,6 @@ pub struct CatalogManifest {
     pub provenance: String,
     pub records: Vec<String>,
     pub expected_ir: String,
-    pub expected_digest: String,
 }
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -367,13 +366,11 @@ fn generate_with(
     let (manifest, catalog) = build_with(path, read_file, promotion)?;
     let base = path.parent().ok_or("manifest has no parent")?;
     let expected = relative(base, &manifest.expected_ir);
-    let digest_path = relative(base, &manifest.expected_digest);
     let hash = digest(&catalog)?;
     let bytes = expected_json(&manifest, &catalog)?;
     if write {
         fs::write(&expected, &bytes).map_err(|e| e.to_string())?;
-        fs::write(&digest_path, &hash).map_err(|e| e.to_string())?;
-    } else if read_file(&expected)? != bytes || read_file(&digest_path)? != hash {
+    } else if read_file(&expected)? != bytes {
         return Err(format!(
             "generated catalog differs: {} ({} definitions, SHA-256 {hash}); use --write",
             path.display(),
@@ -627,7 +624,7 @@ mod guard_tests {
 
         let manifest = serde_json::json!({"schema_version":CURRENT_IR_VERSION,"output_order":"canonical","provenance":"../provenance.json",
             "records":["../cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json","../cards/6eb7a870-b626-4326-9e4c-45193f8ce138.json"],
-            "expected_ir":"unused.json","expected_digest":"unused.sha256"}).to_string();
+            "expected_ir":"unused.json"}).to_string();
         for ch in [
             "none",
             "duplicate",

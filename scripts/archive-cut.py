@@ -279,7 +279,7 @@ def register_cut(args, name):
             staged_catalog = catalog_dir / catalog.name
             shutil.copyfile(catalog, staged_catalog)
             definition = json.loads(catalog.read_bytes())
-            for field in ('expected_ir', 'expected_digest'):
+            for field in ('expected_ir',):
                 output = (catalog_dir / definition[field]).resolve()
                 require(output.is_relative_to(staged) and output not in goldens.values()
                         and not output.exists(), f'invalid catalog golden path: {definition[field]}')

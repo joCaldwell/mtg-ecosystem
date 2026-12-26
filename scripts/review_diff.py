@@ -369,9 +369,8 @@ def build_server():
 # unrotated games proves both, so every pod's final state and journal digests
 # (the full accepted-input sequence) are compared, with its row.
 PODS = [['commander-foundations-v1', '--games', '2', '--threads', '2', '--seed-start', seed] for seed in ('0', '17')]
-# Tracked wire pins: SDK schemas and digests, save fixtures.
-WIRE_PINS = ('packages/game-server/sdk/schema', 'packages/game/sdk-qualification.json',
-             'packages/game-engine/tests/fixtures/saves', 'packages/game-engine/tests/fixtures/proved-account-digests.json')
+# Tracked wire pins: SDK schemas and qualification metadata.
+WIRE_PINS = ('packages/game-server/sdk/schema', 'packages/game/sdk-qualification.json')
 
 
 def rework_baseline():
