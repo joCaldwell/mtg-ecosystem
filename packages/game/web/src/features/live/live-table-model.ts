@@ -99,7 +99,8 @@ function sendPack(pairing: TablePairing, asked: DecisionRequest, state: LocalSta
 }
 
 /** What a card or seat offers while pairing: with a creature armed, what it
- * may pair with; otherwise the creatures. */
+ * may pair with; otherwise the creatures. A click on a player's card sends the
+ * attacker there: that stays a draft until confirmed. */
 export function pairCandidate(pairing: TablePairing, asked: DecisionRequest, state: LocalState, id: string) {
   const words = PAIR_WORDS[pairing.role];
   const armed = state.armed !== null ? pairing.slots[state.armed] : undefined;
@@ -107,7 +108,7 @@ export function pairCandidate(pairing: TablePairing, asked: DecisionRequest, sta
     const ends = armed.allowed.filter((end) => end.handle === id);
     const picked = ends.some((end) => state.picks[armed.slot]?.includes(end.index));
     if (state.pack ? sendPack(pairing, asked, state, id) : ends.some((end) => pairTablePick(asked, state.picks, armed.slot, end.index)))
-      return { label: `${words.partner} ${words.with} ${(state.pack?.length ?? 0) > 1 ? `${state.pack!.length} × ${armed.subject.label.split(' · ')[0]}` : armed.subject.label}`, short: words.partner, picked };
+      return { label: `${words.partner} ${words.with} ${(state.pack?.length ?? 0) > 1 ? `${state.pack!.length} × ${armed.subject.label.split(' · ')[0]}` : armed.subject.label}`, short: words.partner, picked, ...(pairing.role === 'attack' ? { surface: true } : {}) };
   }
   const slots = subjectSlots(pairing, id);
   if (!slots.length) {

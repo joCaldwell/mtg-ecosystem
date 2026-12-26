@@ -24,6 +24,9 @@ test("characteristic definitions, resolving changes, relations, and color/majori
     ["As this creature enters, it becomes your choice of a 3/3 creature with flying, a 2/5 creature with vigilance, or a 0/12 creature with defender.", ([a]) => assert.ok(a.kind === "static")],
     ["This creature has power and toughness each equal to the number of Forests you control plus the number of Bears you control.", ([a]) => assert.ok(a.kind === "static")],
     ["Whenever you cast an instant or sorcery spell from your hand, you may cast target card with the same name as that spell from your graveyard.", ([a]) => assert.ok(a.kind === "triggered")],
+    ["{1}: This creature becomes a Spirit with base power and toughness 8/8, flying, and first strike.", a => assert.match(JSON.stringify(a), /"value":8}.*"flying".*"first strike"/)],
+    ["As long as you control a land, this creature is a Dragon with base power and toughness 4/4, flying, and haste.", a => assert.match(JSON.stringify(a), /"value":4}.*"flying".*"haste"/)],
+    ['Enchanted permanent is a Treasure artifact with "{T}: Add {C}," and it loses all other abilities.', a => assert.match(JSON.stringify(a), /"abilities-granted-by-this-effect"/)],
     ["Target permanent becomes the color of your choice.", ([a]) => assert.ok(a.kind === "spell")],
     ["Target creature becomes the color or colors of your choice until end of turn.", ([a]) => assert.ok(a.kind === "spell")],
     ["{T}: Choose a color. Add one mana of that color for each different power among creatures you control.", ([a]) => assert.ok(a.kind === "activated")],
@@ -35,6 +38,7 @@ test("characteristic definitions, resolving changes, relations, and color/majori
   runRejects([
     ["As this creature enters, it becomes your choice of a 3/3 creature."],
     ["Target permanent becomes the colors of your choice."],
+    ["{1}: This creature becomes a Spirit with base power and toughness 8/8 flying."],
     ["{T}: Add one mana of that color."],
     ["This creature gets -2/-2 as long as black is the most common color among all permanents."],
     ["Destroy target creature that's one or more."],

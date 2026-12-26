@@ -270,6 +270,7 @@ export function useLiveAdapter({
         ...(offers.length || said.length ? { offers: [...offers, ...said] } : {}), ...(uses.size ? { uses: [...uses.values()] } : {}) };
     },
     optional: playing,
+    deciding: current && !!asked && asked.reason.reason !== 'priority' && !attacking,
     door: (id, half) => doorOption(id, half)?.label ?? null,
     openDoor: (id, half) => { const option = doorOption(id, half); if (option) take([option]); },
     choose: (id, group) => {

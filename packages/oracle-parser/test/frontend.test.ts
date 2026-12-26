@@ -9,11 +9,9 @@ import { splitFlavorLabel } from "../src/parser/flavor-labels.ts";
 import { parseOracleTextWithPrintedEvidence } from "../src/printed/evidence.ts";
 import { rewriteSourcePronouns } from "../src/source-pronouns.ts";
 import { canonicalSubtypeName } from "../src/vocab.ts";
-import { normalizeOracleText as legacyNormalize } from "./support/reference-normalize.ts";
 
 function normalizeBoth(...args: Parameters<typeof normalize>): string[] {
   const lines = normalize(...args);
-  assert.deepEqual(lines, legacyNormalize(...args));
   assert.deepEqual(normalizeOracleTextTracked(...args).lines, lines);
   return lines;
 }

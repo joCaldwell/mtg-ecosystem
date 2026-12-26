@@ -239,6 +239,8 @@ export function parseStaticModifiers(c: Cursor, what: ObjectRef, allowFreshChoic
         const comma = c.punct(",");
         const and = c.word("and") !== null;
         if (!comma && !and) return null;
+        // "is a Treasure artifact with "…," and it loses all other abilities".
+        if (and && c.peek(1)?.kind === "word" && (c.peek(1) as { value: string }).value === "loses") c.word("it");
         return c.isWord("is", "are", "isn't", "aren't", "get", "gets", "have", "has", "gain", "gains", "lose", "loses", "can't", "can", "must", "attacks", "attack", "blocks", "block", "assigns", "assign") ? true : null;
       });
       if (next) continue;
