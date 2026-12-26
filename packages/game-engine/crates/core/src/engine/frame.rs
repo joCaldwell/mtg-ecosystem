@@ -97,7 +97,16 @@ macro_rules! frame_walk {
                     placement: _,
                     stack_id: _,
                 } => {},
-                Frame::ResolutionChoice { frame, choice: _ } => visit($Held::Invocation(frame.stack_id)),
+                Frame::ResolutionChoice { frame, choice } => {
+                    // CR 608.2h: a copy in progress also reads its original.
+                    // Visit the resolving invocation last (see innermost).
+                    if let ResolutionChoice::CopyTargets { progress } = choice
+                        && let Some(id) = progress.original
+                    {
+                        visit($Held::Invocation(id));
+                    }
+                    visit($Held::Invocation(frame.stack_id));
+                },
                 Frame::CommanderReturn {
                     object: _,
                     destination: _,

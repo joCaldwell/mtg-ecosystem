@@ -149,7 +149,7 @@ fn spell_targets_counters_and_ability_copies_on_the_stack() {
     let save = pending.snapshot().unwrap();
     for (after, outcome) in [
         ("concede 1", "life 2=37; zone 0=G0"),
-        ("concede 0", "life 2=40; zone 1=G1"),
+        ("concede 0; choice; restore; pick -", "life 2=37; zone 1=G1"),
         ("concede 3; choice; pickp 0", "life 2=37; life 0=37"),
     ] {
         let mut g = restore_snapshot(&pending, &save);

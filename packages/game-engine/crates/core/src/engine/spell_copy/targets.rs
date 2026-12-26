@@ -99,6 +99,20 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
         definition
     };
     let operand = txn.stack_operand(frame, *what)?;
+    // CR 608.2b, 608.2h: only a copy already past its target check
+    // may read an original that left while choosing new targets.
+    let held = || match &txn.state.rules.frame {
+        Frame::ResolutionChoice {
+            frame: resolving,
+            choice: ResolutionChoice::CopyTargets { progress },
+        } if resolving.stack_id == frame.stack_id
+            && operand.legal
+            && progress.original == Some(operand.id) =>
+        {
+            txn.state.rules.detached.get(&operand.id)
+        }
+        _ => None,
+    };
     let (copied, announcement, controller) = if let Some((cast, spell)) = operand.event_cast {
         let mut announcement = cast
             .announcement
@@ -118,14 +132,22 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
             announcement,
             spell.controller,
         )
-    } else if let Some(live) = txn.live_stack_operand(&operand) {
+    } else if let Some(live) = txn.live_stack_operand(&operand).or_else(held) {
         let copied = match live.kind {
             StackKind::Spell => {
                 let original = live.source_id()?;
+                let departed = live
+                    .source_facts
+                    .as_ref()
+                    .filter(|_| txn.current(original).is_err());
+                let (face_down, definition) = match departed {
+                    Some(fact) => (fact.face_down.is_some(), txn.fact_definition(fact)?),
+                    None => (txn.is_face_down(original), txn.stack_definition(live)?),
+                };
                 Copied::Spell {
                     original,
-                    face_down: txn.is_face_down(original),
-                    definition: changed(txn.stack_definition(live)?),
+                    face_down,
+                    definition: changed(definition),
                 }
             }
             StackKind::Triggered { .. } | StackKind::Activated { .. } => Copied::Ability {
@@ -144,6 +166,7 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
         return Ok(None);
     };
     let mut copy = Copies {
+        original: operand.event_cast.is_none().then_some(operand.id),
         copied,
         exceptions,
         announcement,
@@ -223,7 +246,8 @@ fn validate_copy_choice(
             limit,
         )
     };
-    if copy.copier != progress.copier
+    if copy.original != progress.original
+        || copy.copier != progress.copier
         || !copy.may_retarget
         || n == 0
         || progress.selected.len() >= n.saturating_mul(copy.count as usize)

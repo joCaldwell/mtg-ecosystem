@@ -61,12 +61,17 @@ pub struct SpellAnnouncement {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CopyProgress {
+    /// CR 608.2h, 707.10c: hold the invocation until the last target
+    /// is chosen. A cast event already owns its frozen announcement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) original: Option<StackId>,
     copier: PlayerId,
     /// The final targets of each copy so far, in printed order.
     selected: Vec<AnnouncedTarget>,
 }
 
 struct Copies<'a> {
+    original: Option<StackId>,
     copied: Copied<'a>,
     /// CR 707.9: what the copies of a spell change in it.
     exceptions: &'a [CopyChange],
@@ -134,14 +139,14 @@ fn stack_entry_complete(txn: &RulesTxn, entry: &StackInstance) -> bool {
 }
 
 /// CR 608.2m, 707.10c, 800.4a–d: the copy is not on the stack yet.
-/// If its would-be owner or the spell it needs has gone, finish the
-/// instruction without a copy and continue the resolving effect.
+/// Only the departure of the copier prevents placing it. The original
+/// can leave independently once the choice has begun.
 pub(super) fn revalidate_departure(txn: &mut RulesTxn) -> Result<(), String> {
     if let Frame::ResolutionChoice {
         frame,
-        choice: ResolutionChoice::CopyTargets { .. },
+        choice: ResolutionChoice::CopyTargets { progress },
     } = &txn.state.rules.frame
-        && txn.copy_plan(frame)?.is_none()
+        && !txn.is_live(progress.copier)
     {
         let frame = frame.clone();
         txn.rules_mut().pending = None;
@@ -155,6 +160,7 @@ fn begin_spell_copies(txn: &mut RulesTxn, frame: Resolving) -> Result<(), String
         return txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
     };
     let count = copy.count;
+    let original = copy.original;
     let chooser =
         (copy.may_retarget && copy.announcement.targets.count() != 0).then_some(copy.copier);
     if matches!(copy.copied, Copied::Spell { .. }) {
@@ -164,6 +170,7 @@ fn begin_spell_copies(txn: &mut RulesTxn, frame: Resolving) -> Result<(), String
     txn.preflight_stack_ids(u64::from(count))?;
     if let Some(copier) = chooser {
         let progress = CopyProgress {
+            original,
             copier,
             selected: vec![],
         };
