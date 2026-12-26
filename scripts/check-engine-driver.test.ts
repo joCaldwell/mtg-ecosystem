@@ -16,7 +16,7 @@ test("plans: one feature shape, cache admission under the lock, and package.json
   assert.deepEqual(parseCheckArguments(["--gate", "--plan"]), { mode: "gate", planOnly: true, help: false, verbose: false });
   assert.throws(() => parseCheckArguments(["--gat"]), /Unknown/);
   assert.throws(() => parseCheckArguments(["--gate", "--check"]), /exactly one/);
-  assert.equal(parseEndArgs(["--cards-only", "--allow-lost", "drop.txt"]).allowLost, "drop.txt");
+  assert.equal(parseEndArgs(["--cards-only", "--cards"]).forceCards, true);
   assert.equal(parseBatchArgs(["--no-record", "--cut-archive"]).cutArchive, true);
   const shape = ["--locked", "--workspace", "--features", "mtg-core/testkit"];
   const checkShape = ["--locked", "--workspace", "--features", "mtg-core/testkit,mtg-witness/scenario-capture"];
@@ -522,9 +522,10 @@ process.exit(0);
     assert.match(gateReuse.stdout, /check:engine:gate: ok \(reused verified engine:end pass/);
     assert.equal(gateReuse.calls.some(c => c.cmd === "cargo"), false, "gate must not repeat Cargo after engine:end");
 
-    // 3. Fault 1: mid-run edit is NOT certified, and missing merge base fails explicitly.
+    // 3. Fault 1: mid-run edit FAILS naming the changed file (and is NOT certified), and missing merge base fails explicitly.
     const edited = run(["--end"], { TEST_MUTATE_DURING_RUN: "1" });
-    assert.equal(edited.status, 0, edited.stderr);
+    assert.notEqual(edited.status, 0);
+    assert.match(edited.stderr, /source changed during run:.*packages\/game-engine\/crates\/core\/src\/lib\.rs/);
     const afterMutate = run(["--gate"]);
     assert.equal(afterMutate.status, 0, afterMutate.stderr);
     assert.ok(afterMutate.calls.some(c => c.cmd === "cargo"), "mid-run mutation must not be certified in gate cache");
@@ -547,6 +548,8 @@ test("engine:batch remembers last_good_commit, lists commits since base, and onl
       fs.copyFileSync(fileURLToPath(new URL(name, import.meta.url)), path.join(repo, "scripts", name));
     }
     fs.writeFileSync(path.join(repo, ".gitignore"), "generated/\n");
+    fs.mkdirSync(path.join(repo, "packages/game-engine/tests/fixtures"), { recursive: true });
+    fs.writeFileSync(path.join(repo, "packages/game-engine/tests/fixtures/accepted-archives.json"), "[]\n");
     fs.writeFileSync(path.join(repo, "rust-toolchain.toml"), 'channel = "1.99.0"\n');
     git(["init", "--quiet", "-b", "main"]);
     git(["add", "."]);
@@ -575,7 +578,7 @@ test("engine:batch remembers last_good_commit, lists commits since base, and onl
     assert.equal(plan.last_good_commit, baseSha);
     assert.equal(plan.compare_base, baseSha);
     assert.equal(plan.head, headSha);
-    assert.equal(plan.parser_changed_since_base, true);
+    assert.equal(plan.parser_changed_since_cut, true);
     assert.equal(plan.commits_since_base.length, 1);
     assert.match(plan.commits_since_base[0], /merged parser task/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }

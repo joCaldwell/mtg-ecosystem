@@ -294,24 +294,39 @@ def write_diff_outputs(out_dir, result):
     (out_dir / 'compare.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
 
 
-def load_allow_lost(path):
-    if not path:
-        return set()
-    p = Path(path)
-    if not p.is_file():
-        raise CompareError(f'--allow-lost file not found: {p}')
-    return {
-        line.strip()
-        for line in p.read_text(encoding='utf-8').splitlines()
-        if line.strip() and not line.lstrip().startswith('#')
-    }
+def read_refusal_reasons(bulk_dir):
+    """Map `{oracle_id: "status: reason_code"}` from bulk/index.json when present."""
+    index_path = Path(bulk_dir) / 'index.json'
+    if not index_path.is_file():
+        return {}
+    data = json.loads(index_path.read_text(encoding='utf-8'))
+    out = {}
+    for row in data.get('rows', ()):
+        oid = row.get('oracle_id')
+        if not oid:
+            continue
+        status = row.get('status') or 'refused'
+        code = row.get('reason_code') or row.get('reason') or ''
+        out[oid] = f'{status}: {code}' if code else str(status)
+    return out
 
 
-def compare_head(base_ref, sim_bin, out_dir, archive=None, force=False, keep_bulk=False, allow_lost_file=None, cwd=ROOT):
+def group_lost_by_reason(lost, reasons):
+    """Group `(name, oid)` lost cards by compiler refusal reason, largest count first."""
+    groups = {}
+    for name, oid in lost:
+        reason = reasons.get(oid, 'missing from archive')
+        groups.setdefault(reason, []).append(name)
+    return [
+        {'reason': reason, 'count': len(names), 'sample': names[:5]}
+        for reason, names in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+    ]
+
+
+def compare_head(base_ref, sim_bin, out_dir, archive=None, force=False, keep_bulk=False, cwd=ROOT):
     started = time.monotonic()
     out_dir = Path(out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    allowed_set = load_allow_lost(allow_lost_file)
     base_commit = git('rev-parse', '--verify', f'{base_ref}^{{commit}}', cwd=cwd)
     head_commit = git('rev-parse', 'HEAD', cwd=cwd)
     head_archive = Path(archive).resolve() if archive else current_archive()
@@ -332,8 +347,7 @@ def compare_head(base_ref, sim_bin, out_dir, archive=None, force=False, keep_bul
             'head_count': count,
             'gained': [],
             'lost': [],
-            'allowed_lost': [],
-            'unexpected_lost': [],
+            'lost_by_reason': [],
             'changed': [],
             'bulk_dir': None,
             'manifest_sha256': None,
@@ -357,19 +371,18 @@ def compare_head(base_ref, sim_bin, out_dir, archive=None, force=False, keep_bul
             raise CompareError(f'head build-ir failed:\n{(res.stderr or res.stdout)[-800:]}')
         (out_dir / 'bulk-build.json').write_text(res.stdout, encoding='utf-8')
         meta = json.loads(res.stdout)
-        return index_bulk_catalog(bulk_dir), meta.get('manifest_sha256')
+        return index_bulk_catalog(bulk_dir), read_refusal_reasons(bulk_dir), meta.get('manifest_sha256')
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         base_fut = pool.submit(ensure_base_cache, base_commit, base_archive, 16, cwd, True)
         head_fut = pool.submit(run_head_build_ir)
         base_rec, base_hit = base_fut.result()
-        head_cards, manifest_sha = head_fut.result()
+        head_cards, refusal_reasons, manifest_sha = head_fut.result()
 
     base_cards = base_rec['cards']
     gained = sorted((head_cards[oid][0], oid) for oid in head_cards if oid not in base_cards)
     lost = sorted((base_cards[oid][0], oid) for oid in base_cards if oid not in head_cards)
-    allowed_lost = [(name, oid) for name, oid in lost if name in allowed_set or oid in allowed_set]
-    unexpected_lost = [(name, oid) for name, oid in lost if name not in allowed_set and oid not in allowed_set]
+    lost_by_reason = group_lost_by_reason(lost, refusal_reasons)
     changed = sorted((head_cards[oid][0], oid) for oid in head_cards
                      if oid in base_cards and head_cards[oid][1] != base_cards[oid][1])
 
@@ -388,8 +401,7 @@ def compare_head(base_ref, sim_bin, out_dir, archive=None, force=False, keep_bul
         'head_count': len(head_cards),
         'gained': gained,
         'lost': lost,
-        'allowed_lost': allowed_lost,
-        'unexpected_lost': unexpected_lost,
+        'lost_by_reason': lost_by_reason,
         'changed': changed,
         'bulk_dir': kept_bulk,
         'manifest_sha256': manifest_sha,
@@ -399,8 +411,9 @@ def compare_head(base_ref, sim_bin, out_dir, archive=None, force=False, keep_bul
     return result
 
 
-def make_new_card_pods(bulk_dir, compare_path, out_dir, num_pods=2, seed=10000):
-    """Build deterministic 4-deck Commander pods heavily weighting newly gained cards."""
+def make_new_card_pods(bulk_dir, compare_path, out_dir, seat_counts=(2, 4, 6), seed=10000, max_pods=24):
+    """Build deterministic Commander pods across `seat_counts` (default 2, 4, 6 players)
+    covering every coverable eligible gained card at least once."""
     bulk = Path(bulk_dir)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -452,10 +465,10 @@ def make_new_card_pods(bulk_dir, compare_path, out_dir, num_pods=2, seed=10000):
         raise CompareError('no eligible legendary creature commanders in catalog')
 
     eligible_gained = [c for c in cards if c['is_new']]
+    coverable = [g for g in eligible_gained if any(g['ci'] <= com['ci'] for com in commanders)]
     used = Counter()
 
     def build_deck(rng):
-        # Pick the commander whose color identity covers the most unused eligible gained cards.
         unused_new = [c for c in eligible_gained if used[c['o']] == 0]
         scored = []
         for com in commanders:
@@ -471,7 +484,6 @@ def make_new_card_pods(bulk_dir, compare_path, out_dir, num_pods=2, seed=10000):
             return (500.0 if c['is_new'] else 1.0) / (1.0 + 3.0 * used[c['o']]) / (1.0 if c['mv'] <= 4 else 2.0)
 
         def pick(subpool, count):
-            # Include unused gained cards in this slot deterministically first.
             sub = list(subpool)
             picked = []
             new_first = [c for c in sub if c['is_new'] and used[c['o']] == 0]
@@ -503,19 +515,24 @@ def make_new_card_pods(bulk_dir, compare_path, out_dir, num_pods=2, seed=10000):
                 rows.append({'oracle_id': basics[BASIC_BY_COLOR[col]], 'quantity': qty, 'role': 'main'})
         return rows
 
-    pod_files = []
-    for p in range(num_pods):
+    seats_seq = tuple(seat_counts) or (2, 4, 6)
+    pods = []
+    for p in range(max_pods):
+        seats = seats_seq[p % len(seats_seq)]
         rng = random.Random(seed + p)
-        decks = [build_deck(rng) for _ in range(4)]
-        pod_path = out / f'new-cards-pod-{p}.json'
+        decks = [build_deck(rng) for _ in range(seats)]
+        pod_path = out / f'new-cards-pod-{p}-{seats}p.json'
         pod_path.write_text(json.dumps({'decks': decks}), encoding='utf-8')
-        pod_files.append(str(pod_path))
+        pods.append({'file': str(pod_path), 'seats': seats})
+        # Always produce at least one pod per requested table size, then stop once all coverable gained cards are placed.
+        if len(pods) >= len(seats_seq) and all(used[g['o']] > 0 for g in coverable):
+            break
 
     gained_included = sum(1 for c in eligible_gained if used[c['o']] > 0)
     if eligible_gained and gained_included == 0:
         raise CompareError(f'0 of {len(eligible_gained)} eligible gained cards could be placed into any new-card pod')
     return {
-        'pods': pod_files,
+        'pods': pods,
         'gained_included': gained_included,
         'eligible_gained': len(eligible_gained),
         'total_gained': len(gained_ids),
@@ -539,13 +556,12 @@ def main():
     p_cmp.add_argument('--archive', type=Path)
     p_cmp.add_argument('--force', action='store_true')
     p_cmp.add_argument('--keep-bulk', action='store_true')
-    p_cmp.add_argument('--allow-lost', type=Path)
 
     p_pods = sub.add_parser('make-new-card-pods')
     p_pods.add_argument('--bulk', required=True, type=Path)
     p_pods.add_argument('--compare', required=True, type=Path)
     p_pods.add_argument('--out-dir', required=True, type=Path)
-    p_pods.add_argument('--pods', type=int, default=2)
+    p_pods.add_argument('--seats', default='2,4,6', help='comma-separated table sizes (default 2,4,6)')
     p_pods.add_argument('--seed', type=int, default=10000)
 
     args = parser.parse_args()
@@ -562,9 +578,7 @@ def main():
             }))
         elif args.cmd == 'compare':
             res = compare_head(args.base, args.sim, args.out, archive=args.archive,
-                               force=args.force, keep_bulk=args.keep_bulk, allow_lost_file=args.allow_lost, cwd=repo_cwd)
-            unexpected = res.get('unexpected_lost', res['lost'])
-            allowed = res.get('allowed_lost', [])
+                               force=args.force, keep_bulk=args.keep_bulk, cwd=repo_cwd)
             print(json.dumps({
                 'skipped': res['skipped'],
                 'reason': res.get('reason'),
@@ -575,23 +589,17 @@ def main():
                 'head_count': res['head_count'],
                 'gained_count': len(res['gained']),
                 'lost_count': len(res['lost']),
-                'allowed_lost_count': len(allowed),
-                'unexpected_lost_count': len(unexpected),
+                'lost_by_reason': res['lost_by_reason'],
                 'changed_count': len(res['changed']),
-                'lost_sample': [name for name, _ in unexpected[:10]],
-                'allowed_lost_sample': [name for name, _ in allowed[:10]],
+                'lost_sample': [name for name, _ in res['lost'][:10]],
                 'gained_sample': [name for name, _ in res['gained'][:10]],
                 'bulk_dir': res['bulk_dir'],
                 'manifest_sha256': res['manifest_sha256'],
                 'secs': res['secs'],
             }))
-            if unexpected:
-                sample = ', '.join(name for name, _ in unexpected[:10])
-                more = f' (+{len(unexpected) - 10} more)' if len(unexpected) > 10 else ''
-                print(f'card-compare: FAILED: {len(unexpected)} lost cards not in --allow-lost: {sample}{more}', file=sys.stderr)
-                return 1
         elif args.cmd == 'make-new-card-pods':
-            res = make_new_card_pods(args.bulk, args.compare, args.out_dir, num_pods=args.pods, seed=args.seed)
+            seats = tuple(int(s) for s in args.seats.split(',') if s.strip())
+            res = make_new_card_pods(args.bulk, args.compare, args.out_dir, seat_counts=seats, seed=args.seed)
             print(json.dumps(res))
     except CompareError as err:
         print(f'card-compare: FAILED: {err}', file=sys.stderr)

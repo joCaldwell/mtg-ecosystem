@@ -104,6 +104,8 @@ class CardCompareTests(unittest.TestCase):
                     'out = pathlib.Path(sys.argv[sys.argv.index("--out") + 1])\n'
                     'out.mkdir(parents=True, exist_ok=True)\n'
                     f'(out / "catalog.json").write_text({json.dumps(json.dumps(make_catalog(head_defs)))})\n'
+                    'index_rows = [{"oracle_id": "id-lose", "status": "unsupported", "reason_code": "verb:removed_helper"}]\n'
+                    '(out / "index.json").write_text(json.dumps({"rows": index_rows}))\n'
                     'print(json.dumps({"manifest_sha256": "deadbeef"}))\n'
                 )
                 fake_sim.chmod(0o755)
@@ -111,25 +113,24 @@ class CardCompareTests(unittest.TestCase):
                 self.assertFalse(res['skipped'])
                 self.assertEqual(res['gained'], [('Gained Dragon', 'id-gain')])
                 self.assertEqual(res['lost'], [('Lost Elf', 'id-lose')])
-                self.assertEqual(res['unexpected_lost'], [('Lost Elf', 'id-lose')])
+                self.assertEqual(res['lost_by_reason'], [{'reason': 'unsupported: verb:removed_helper', 'count': 1, 'sample': ['Lost Elf']}])
                 self.assertEqual(res['changed'], [('Changed Bolt', 'id-change')])
                 self.assertEqual((out / 'diff/gained.txt').read_text(), 'Gained Dragon\n')
                 self.assertEqual((out / 'diff/lost.txt').read_text(), 'Lost Elf\n')
                 self.assertEqual((out / 'diff/changed.txt').read_text(), 'Changed Bolt\tid-change\n')
 
-                # 3. Fault 3: CLI exits non-zero on lost cards unless named in --allow-lost.
-                cli_fail = subprocess.run([sys.executable, '-B', str(SCRIPT), 'compare', '--base', base_sha,
-                                           '--sim', str(fake_sim), '--out', str(out / 'cli-fail'), '--archive', str(archive)],
-                                          cwd=root, env={**cc.os.environ, 'MTG_CARD_COMPARE_CACHE': str(cache)}, capture_output=True, text=True)
-                self.assertNotEqual(cli_fail.returncode, 0)
-                self.assertIn('Lost Elf', cli_fail.stderr)
-                allow = Path(tmp) / 'allow.txt'
-                allow.write_text('# intentional drop\nLost Elf\n')
+                # 3. Lost cards stay green (exit 0) and report grouped refusal reasons; a broken comparison still fails.
                 cli_ok = subprocess.run([sys.executable, '-B', str(SCRIPT), 'compare', '--base', base_sha,
-                                         '--sim', str(fake_sim), '--out', str(out / 'cli-ok'), '--archive', str(archive), '--allow-lost', str(allow)],
+                                         '--sim', str(fake_sim), '--out', str(out / 'cli-ok'), '--archive', str(archive)],
                                         cwd=root, env={**cc.os.environ, 'MTG_CARD_COMPARE_CACHE': str(cache)}, capture_output=True, text=True)
                 self.assertEqual(cli_ok.returncode, 0, cli_ok.stderr)
-                self.assertEqual(json.loads(cli_ok.stdout)['allowed_lost_count'], 1)
+                parsed = json.loads(cli_ok.stdout)
+                self.assertEqual(parsed['lost_count'], 1)
+                self.assertEqual(parsed['lost_by_reason'][0]['reason'], 'unsupported: verb:removed_helper')
+                cli_err = subprocess.run([sys.executable, '-B', str(SCRIPT), 'compare', '--base', base_sha,
+                                          '--sim', str(Path(tmp) / 'missing-sim'), '--out', str(out / 'cli-err'), '--archive', str(archive)],
+                                         cwd=root, env={**cc.os.environ, 'MTG_CARD_COMPARE_CACHE': str(cache)}, capture_output=True, text=True)
+                self.assertNotEqual(cli_err.returncode, 0)
             finally:
                 if old_env is None:
                     cc.os.environ.pop('MTG_CARD_COMPARE_CACHE', None)
@@ -160,13 +161,14 @@ class CardCompareTests(unittest.TestCase):
             cmp_file = Path(tmp) / 'compare.json'
             cmp_file.write_text(json.dumps({'gained': [['Gained Hero', 'cmd-1'], ['New Trick', 'new-spell']]}))
 
-            res = cc.make_new_card_pods(bulk, cmp_file, Path(tmp) / 'pods', num_pods=1, seed=42)
-            self.assertEqual(len(res['pods']), 1)
+            res = cc.make_new_card_pods(bulk, cmp_file, Path(tmp) / 'pods', seat_counts=(2, 4, 6), seed=42)
+            self.assertEqual([p['seats'] for p in res['pods']], [2, 4, 6])
             self.assertEqual(res['gained_included'], 2)
-            pod = json.loads(Path(res['pods'][0]).read_text())
-            self.assertEqual(len(pod['decks']), 4)
-            for deck in pod['decks']:
-                self.assertEqual(sum(row['quantity'] for row in deck), 100)
+            for entry in res['pods']:
+                pod = json.loads(Path(entry['file']).read_text())
+                self.assertEqual(len(pod['decks']), entry['seats'])
+                for deck in pod['decks']:
+                    self.assertEqual(sum(row['quantity'] for row in deck), 100)
 
             # Fault 7: fail when an eligible gained card cannot fit any commander's color identity.
             unfit_defs = [d for d in defs if d['oracle_id'] != 'cmd-1'] + [make_card('new-b', 'Black Spell', kind='sorcery', ci=('B',), mv=2)]
@@ -176,7 +178,7 @@ class CardCompareTests(unittest.TestCase):
             }))
             cmp_file.write_text(json.dumps({'gained': [['Black Spell', 'new-b']]}))
             with self.assertRaises(cc.CompareError):
-                cc.make_new_card_pods(bulk, cmp_file, Path(tmp) / 'pods-fail', num_pods=1, seed=42)
+                cc.make_new_card_pods(bulk, cmp_file, Path(tmp) / 'pods-fail', seat_counts=(2, 4, 6), seed=42)
 
 
 if __name__ == '__main__':

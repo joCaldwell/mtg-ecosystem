@@ -34,10 +34,21 @@ export const COMPILER_AREA = [
   "packages/oracle-parser", "inputs.lock.json", "packages/game-engine/tests/fixtures/accepted-archives.json",
 ] as const;
 export const REGEN_AREA = [
-  "packages/game-engine/crates/core",
-  "packages/game-engine/crates/view",
+  "packages/game-engine/crates",
   "packages/game-server",
 ] as const;
+const KNOWN_REGEN_FILES = new Set([
+  "packages/game-engine/crates/oracle-ast/src/generated.rs",
+  "packages/game-engine/crates/oracle-ast/src/printed.rs",
+  "packages/game-engine/crates/oracle-ast/src/vocab.rs",
+  "packages/game-engine/crates/oracle-ast/src/steps.rs",
+  "packages/game-engine/crates/oracle-ast/src/field_inventory.rs",
+  "packages/game-server/sdk/schema/protocol.schema.json",
+  "packages/game-server/sdk/schema/bootstrap.schema.json",
+  "packages/game-engine/crates/core/formats/work.shape",
+  "packages/game-engine/crates/core/formats/capture.shape",
+  "packages/game-engine/crates/core/formats/snapshot.shape",
+]);
 export const AST_GEN_AREA = [
   "packages/oracle-parser/src", "scripts/generate-rust-ast.ts", "scripts/generate-rust-step-visitor.ts",
   "scripts/generate-rust-field-inventory.ts", "packages/game-engine/crates/oracle-ast/src",
@@ -86,11 +97,9 @@ export interface CardCompareSummary {
   head_count: number | null;
   gained_count: number;
   lost_count: number;
-  allowed_lost_count?: number;
-  unexpected_lost_count?: number;
+  lost_by_reason?: { reason: string; count: number; sample: string[] }[];
   changed_count: number;
   lost_sample: string[];
-  allowed_lost_sample?: string[];
   gained_sample: string[];
   bulk_dir: string | null;
   manifest_sha256: string | null;
@@ -125,6 +134,42 @@ export function firstErrorLines(text: string, maxLines = 12): string[] {
 function gitOut(root: string, ...args: string[]): string | null {
   const r = spawnSync("git", ["--no-optional-locks", ...args], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   return r.status === 0 ? r.stdout.trim() : null;
+}
+
+function dirtyFileHashes(root: string): Map<string, string> {
+  const map = new Map<string, string>();
+  const status = spawnSync("git", ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"], {
+    cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
+  });
+  if (status.status !== 0) return map;
+  const entries = status.stdout.split("\0");
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (!entry) continue;
+    const xy = entry.slice(0, 2);
+    const file = entry.slice(3);
+    if (file) {
+      const full = path.join(root, file);
+      let h = "missing";
+      try {
+        const st = fs.lstatSync(full);
+        h = st.isSymbolicLink() ? `link:${fs.readlinkSync(full)}` : st.isDirectory() ? "dir" : digest(fs.readFileSync(full));
+      } catch { /* missing */ }
+      map.set(file, `${xy}:${h}`);
+    }
+    if (xy.includes("R") || xy.includes("C")) i++;
+  }
+  return map;
+}
+
+function diffFileMaps(before: Map<string, string>, after: Map<string, string>, ignore?: ReadonlySet<string>): string[] {
+  const keys = new Set([...before.keys(), ...after.keys()]);
+  const changed: string[] = [];
+  for (const k of [...keys].sort()) {
+    if (ignore?.has(k)) continue;
+    if (before.get(k) !== after.get(k)) changed.push(k);
+  }
+  return changed;
 }
 
 export function resolveMergeBase(root: string, explicitBase?: string | null): string | null {
@@ -335,6 +380,27 @@ function printSummaryPage(p: {
     lines.push(`COMMITS (${p.commits.length}):`, ...p.commits.slice(0, 10).map(c => `  ${c}`));
     if (p.commits.length > 10) lines.push(`  ... (+${p.commits.length - 10} more)`);
   }
+  if (p.cards) {
+    const c = p.cards;
+    if (c.skipped) lines.push(`CARDS vs ${c.base.slice(0, 10)}: unchanged (${c.reason ?? "compiler inputs unchanged"}${c.main_count !== null ? `, ${c.main_count} compiled` : ""})`);
+    else {
+      lines.push(`CARDS vs ${c.base.slice(0, 10)} (${c.secs.toFixed(1)}s, base=${c.base_cache ?? "cache"}): ${c.main_count} -> ${c.head_count} (+${c.gained_count} gained, -${c.lost_count} lost, ~${c.changed_count} changed)`);
+      if (c.lost_count > 0) {
+        lines.push(`  LOST (${c.lost_count}) by refusal reason (full list: ${relPath(p.root, path.join(c.outDir, "lost.txt"))}):`);
+        if (c.lost_by_reason?.length) {
+          for (const g of c.lost_by_reason.slice(0, 10)) {
+            const more = g.count > g.sample.length ? ` (+${g.count - g.sample.length} more)` : "";
+            lines.push(`    ${g.count}x ${g.reason} (${g.sample.join(", ")}${more})`);
+          }
+          if (c.lost_by_reason.length > 10) lines.push(`    ... (+${c.lost_by_reason.length - 10} more reasons)`);
+        } else if (c.lost_sample.length) {
+          lines.push(`    ${c.lost_sample.join(", ")}${c.lost_count > c.lost_sample.length ? ` (+${c.lost_count - c.lost_sample.length} more)` : ""}`);
+        }
+      }
+      if (c.gained_sample.length) lines.push(`  GAINED (${c.gained_count}): ${c.gained_sample.join(", ")}${c.gained_count > c.gained_sample.length ? ` (+${c.gained_count - c.gained_sample.length} more)` : ""}`);
+      lines.push(`  files: ${relPath(p.root, path.join(c.outDir, "gained.txt"))}, ${relPath(p.root, path.join(c.outDir, "lost.txt"))}, ${relPath(p.root, path.join(c.outDir, "changed.txt"))}`);
+    }
+  }
   lines.push(`PASS (${passed.length}): ${passed.map(s => `${s.label} (${s.secs.toFixed(1)}s)`).join(", ") || "none"}`);
   if (skipped.length) lines.push(`SKIP (${skipped.length}): ${skipped.map(s => `${s.label}${s.reason ? ` [${s.reason}]` : ""}`).join(", ")}`);
   if (failed.length) {
@@ -344,17 +410,6 @@ function printSummaryPage(p: {
       if (f.logFile) lines.push(`    log: ${relPath(p.root, f.logFile)}`);
     }
   }
-  if (p.cards) {
-    const c = p.cards;
-    if (c.skipped) lines.push(`CARDS vs ${c.base.slice(0, 10)}: unchanged (${c.reason ?? "compiler inputs unchanged"}${c.main_count !== null ? `, ${c.main_count} compiled` : ""})`);
-    else {
-      lines.push(`CARDS vs ${c.base.slice(0, 10)} (${c.secs.toFixed(1)}s, base=${c.base_cache ?? "cache"}): ${c.main_count} -> ${c.head_count} (+${c.gained_count} gained, -${c.lost_count} lost, ~${c.changed_count} changed)`);
-      if (c.lost_sample.length) lines.push(`  LOST (${c.unexpected_lost_count ?? c.lost_count}): ${c.lost_sample.join(", ")}${(c.unexpected_lost_count ?? c.lost_count) > c.lost_sample.length ? ` (+${(c.unexpected_lost_count ?? c.lost_count) - c.lost_sample.length} more)` : ""}`);
-      if (c.allowed_lost_sample?.length) lines.push(`  ALLOWED LOST (${c.allowed_lost_count ?? c.allowed_lost_sample.length}): ${c.allowed_lost_sample.join(", ")}${(c.allowed_lost_count ?? 0) > c.allowed_lost_sample.length ? ` (+${(c.allowed_lost_count ?? 0) - c.allowed_lost_sample.length} more)` : ""}`);
-      if (c.gained_sample.length) lines.push(`  GAINED (${c.gained_count}): ${c.gained_sample.join(", ")}${c.gained_count > c.gained_sample.length ? ` (+${c.gained_count - c.gained_sample.length} more)` : ""}`);
-      lines.push(`  files: ${relPath(p.root, path.join(c.outDir, "gained.txt"))}, ${relPath(p.root, path.join(c.outDir, "lost.txt"))}, ${relPath(p.root, path.join(c.outDir, "changed.txt"))}`);
-    }
-  }
   if (p.gamesLines?.length) lines.push(...p.gamesLines);
   if (p.extraFooter?.length) lines.push(...p.extraFooter);
   (failed.length ? process.stderr : process.stdout).write(`${lines.join("\n")}\n`);
@@ -362,23 +417,22 @@ function printSummaryPage(p: {
 
 async function runCardCompare(
   baseRef: string, simBin: string, cardsDir: string,
-  opts: { cwd: string; env: NodeJS.ProcessEnv; logDir: string; force: boolean; keepBulk: boolean; allowLost?: string | null },
+  opts: { cwd: string; env: NodeJS.ProcessEnv; logDir: string; force: boolean; keepBulk: boolean },
 ): Promise<{ step: StepResult; summary: CardCompareSummary | null }> {
   const args = [
     "-B", "scripts/card-compare.py", "compare", "--base", baseRef, "--sim", simBin, "--out", cardsDir,
     ...(opts.force ? ["--force"] : []),
     ...(opts.keepBulk ? ["--keep-bulk"] : []),
-    ...(opts.allowLost ? ["--allow-lost", path.resolve(opts.cwd, opts.allowLost)] : []),
   ];
   const step = await runStep("card-compare", "python3", args, `sh scripts/engine-env.sh npm run engine:end -- --cards-only --base ${baseRef}`, { cwd: opts.cwd, env: opts.env, logDir: opts.logDir });
   let summary: CardCompareSummary | null = null;
-  if (step.stdout) {
+  if (step.status === "pass" && step.stdout) {
     try { summary = { ...JSON.parse(step.stdout.trim().split("\n").at(-1)!), outDir: cardsDir }; } catch { /* ignore */ }
   }
   return { step, summary };
 }
 
-function summarizePodRun(rawStdout: string) {
+function summarizePodRun(rawStdout: string, opts: { failOnStopLimit?: boolean; seedStart?: number } = {}) {
   const report = JSON.parse(rawStdout);
   const rows: any[] = report.rows ?? [];
   const proofsRaw: any[] = report.proofs ?? [];
@@ -386,21 +440,28 @@ function summarizePodRun(rawStdout: string) {
   const decisions = Number(report.decisions ?? rows.reduce((a, r) => a + Number(r.decisions ?? 0), 0));
   const secs = typeof report.wall_ns === "number" ? report.wall_ns / 1e9 : 0;
   const decisionsPerSec = typeof report.decisions_per_second === "number" ? report.decisions_per_second : (secs > 0 ? decisions / secs : 0);
-  const errors: string[] = [];
-  for (const p of proofsRaw) if (p?.error) errors.push(`proof ${JSON.stringify(p.case ?? "")}: ${p.error}`);
+  const faults: { msg: string; seed: number }[] = [];
+  const seedBase = opts.seedStart ?? Number(report.seed_start ?? 0);
+  const okOutcomes = opts.failOnStopLimit
+    ? new Set(["win", "draw", "finished", "turn_limit"])
+    : new Set(["win", "draw", "finished", "turn_limit", "decision_limit", "step_limit", "budget_capped"]);
+  for (const p of proofsRaw) {
+    if (p?.error) faults.push({ msg: `proof: ${p.error}`, seed: seedBase + Number(p.case?.seed_index ?? 0) });
+  }
   for (const r of rows) {
     const out = String(r.outcome ?? "").toLowerCase();
-    if (r.error || (out && !["win", "draw", "finished", "turn_limit", "decision_limit", "step_limit", "budget_capped"].includes(out))) {
-      errors.push(`case ${JSON.stringify(r.case ?? "")}: ${r.error ?? r.outcome}${r.detail ? ` (${r.detail})` : ""}`);
+    if (r.error || (out && !okOutcomes.has(out))) {
+      const msg = `${r.error ?? r.outcome}${r.detail ? ` (${r.detail})` : ""}`;
+      faults.push({ msg, seed: seedBase + Number(r.case?.seed_index ?? 0) });
     }
   }
-  return { games: Number(report.games ?? rows.length), decisions, secs, decisionsPerSec, proofs, errors };
+  return { games: Number(report.games ?? rows.length), decisions, secs, decisionsPerSec, proofs, faults, errors: faults.map(f => `seed ${f.seed}: ${f.msg}`) };
 }
 
 // ---------- `npm run engine:end` (per-task fast check & gate) ----------------
 
 export function parseEndArgs(argv: string[]) {
-  const o = { cardsOnly: false, forceCards: false, noRegen: false, verbose: false, base: null as string | null, outDir: null as string | null, allowLost: null as string | null, planOnly: false, help: false };
+  const o = { cardsOnly: false, forceCards: false, noRegen: false, verbose: false, base: null as string | null, outDir: null as string | null, planOnly: false, help: false };
   const bools: Record<string, "cardsOnly" | "forceCards" | "noRegen" | "verbose" | "planOnly" | "help"> = {
     "--cards-only": "cardsOnly", "--cards": "forceCards", "--no-regen": "noRegen",
     "--verbose": "verbose", "-v": "verbose", "--plan": "planOnly", "-h": "help", "--help": "help",
@@ -408,9 +469,9 @@ export function parseEndArgs(argv: string[]) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a in bools) o[bools[a]] = true;
-    else if (a === "--base" || a === "--out" || a === "--allow-lost") {
+    else if (a === "--base" || a === "--out") {
       if (++i >= argv.length) throw new Error(`${a} requires a value`);
-      if (a === "--base") o.base = argv[i]; else if (a === "--out") o.outDir = argv[i]; else o.allowLost = argv[i];
+      if (a === "--base") o.base = argv[i]; else o.outDir = argv[i];
     } else throw new Error(`Unknown engine:end argument: ${a}`);
   }
   return o;
@@ -421,7 +482,7 @@ export async function runEngineEnd(argv: string[], root: string, extra: { fromGa
   let opts: ReturnType<typeof parseEndArgs>;
   try { opts = parseEndArgs(argv); } catch (err) { console.error(`engine:end: ${(err as Error).message}`); return 2; }
   if (opts.help) {
-    console.log("Usage: npm run engine:end -- [--cards-only] [--cards] [--no-regen] [--allow-lost FILE] [--base REF] [--out DIR] [--plan]");
+    console.log("Usage: npm run engine:end -- [--cards-only] [--cards] [--no-regen] [--base REF] [--out DIR] [--plan]");
     console.log("Per-task end check (<3 min): cached-base card compare, compile, test:cards/rules/recovery, format, fast guards; regen & client typecheck when core/view/server/TS changed.");
     return 0;
   }
@@ -444,7 +505,7 @@ export async function runEngineEnd(argv: string[], root: string, extra: { fromGa
       mode: opts.cardsOnly ? "cards-only" : (extra.fromGate ? "gate" : "end"),
       branch, base: baseCommit, changed_count: changed?.length ?? null,
       rustChanged, compilerChanged, regenChanged, astChanged, clientChanged, parserChanged, scriptsChanged,
-      noRegen, allowLost: opts.allowLost,
+      noRegen,
       fast_tests: rustChanged && !opts.cardsOnly ? END_FAST_TESTS.map(([p, t]) => `${p}/${t}`) : [],
     }, null, 2));
     return 0;
@@ -452,7 +513,9 @@ export async function runEngineEnd(argv: string[], root: string, extra: { fromGa
 
   const env = nativeEnvironment(root);
   const preKey = endPassCacheKey(root, env, baseCommit);
-  if (extra.fromGate && !opts.cardsOnly && !opts.forceCards && !opts.allowLost) {
+  const preHead = gitOut(root, "rev-parse", "HEAD");
+  const preFiles = dirtyFileHashes(root);
+  if (extra.fromGate && !opts.cardsOnly && !opts.forceCards) {
     if (preKey && readEndPassCache(env, preKey)) {
       console.log(`check:engine:gate: ok (reused verified engine:end pass ${preKey.slice(0, 12)}, ${((performance.now() - started) / 1000).toFixed(1)}s)`);
       return 0;
@@ -484,7 +547,7 @@ export async function runEngineEnd(argv: string[], root: string, extra: { fromGa
         steps.push(b);
         if (b.status === "fail") { exitCode = b.code; return; }
       }
-      const cmp = await runCardCompare(baseCommit, simBin, cardsDir, { cwd: root, env, logDir, force: opts.forceCards || compilerChanged, keepBulk: false, allowLost: opts.allowLost });
+      const cmp = await runCardCompare(baseCommit, simBin, cardsDir, { cwd: root, env, logDir, force: opts.forceCards || compilerChanged, keepBulk: false });
       steps.push(cmp.step);
       cardsSummary = cmp.summary;
       exitCode = cmp.step.status === "fail" ? cmp.step.code : 0;
@@ -579,7 +642,7 @@ export async function runEngineEnd(argv: string[], root: string, extra: { fromGa
       steps.push({ label: "rust", status: "skip", code: 0, secs: 0, rerun: "", logFile: null, firstErrors: [], reason: "no Rust files changed" });
     }
     if (compilerChanged || opts.forceCards) {
-      if (buildOk || !rustChanged) stage1.push(runCardCompare(baseCommit, simBin, cardsDir, { cwd: root, env, logDir, force: opts.forceCards, keepBulk: false, allowLost: opts.allowLost }).then(c => { steps.push(c.step); cardsSummary = c.summary; }));
+      if (buildOk || !rustChanged) stage1.push(runCardCompare(baseCommit, simBin, cardsDir, { cwd: root, env, logDir, force: opts.forceCards, keepBulk: false }).then(c => { steps.push(c.step); cardsSummary = c.summary; }));
     } else {
       steps.push({ label: "card-compare", status: "skip", code: 0, secs: 0, rerun: "npm run engine:end -- --cards-only", logFile: null, firstErrors: [], reason: "compiler inputs unchanged" });
     }
@@ -596,10 +659,29 @@ export async function runEngineEnd(argv: string[], root: string, extra: { fromGa
     await Promise.all(stage1);
 
     await prune();
+    // Fail explicitly if source files changed during execution (ignoring known regen outputs when regen ran).
+    const postHead = gitOut(root, "rev-parse", "HEAD");
+    const postFiles = dirtyFileHashes(root);
+    const unexpected = diffFileMaps(preFiles, postFiles, noRegen ? undefined : KNOWN_REGEN_FILES);
+    const postKey = endPassCacheKey(root, env, baseCommit);
+    const headMoved = postHead !== preHead;
+    if (headMoved || unexpected.length > 0 || (noRegen && preKey && postKey !== preKey)) {
+      const detail = headMoved
+        ? [`HEAD changed during run (${preHead?.slice(0, 12)} -> ${postHead?.slice(0, 12)})`, ...unexpected]
+        : (unexpected.length ? unexpected : ["working tree or index changed during run"]);
+      steps.push({
+        label: "source-unchanged",
+        status: "fail",
+        code: 1,
+        secs: 0,
+        rerun: "sh scripts/engine-env.sh npm run engine:end",
+        logFile: null,
+        firstErrors: [`source changed during run: ${detail.slice(0, 10).join(", ")}${detail.length > 10 ? ` (+${detail.length - 10} more)` : ""}`],
+      });
+    }
     exitCode = steps.some(s => s.status === "fail") ? 1 : 0;
     // Certify only when the tree and base after checks still equal the frozen pre-check key.
-    const postKey = endPassCacheKey(root, env, baseCommit);
-    if (exitCode === 0 && !opts.allowLost && preKey && postKey === preKey) {
+    if (exitCode === 0 && preKey && postKey === preKey) {
       writeEndPassCache(env, preKey, (performance.now() - started) / 1000);
     }
   });
@@ -613,16 +695,16 @@ export async function runEngineEnd(argv: string[], root: string, extra: { fromGa
 // ---------- `npm run engine:batch` (main batch verification) -----------------
 
 export function parseBatchArgs(argv: string[]) {
-  const o = { base: null as string | null, allowLost: null as string | null, noRecord: false, cutArchive: false, verbose: false, outDir: null as string | null, planOnly: false, help: false };
+  const o = { base: null as string | null, noRecord: false, cutArchive: false, verbose: false, outDir: null as string | null, planOnly: false, help: false };
   const bools: Record<string, "noRecord" | "cutArchive" | "verbose" | "planOnly" | "help"> = {
     "--no-record": "noRecord", "--cut-archive": "cutArchive", "--verbose": "verbose", "-v": "verbose", "--plan": "planOnly", "-h": "help", "--help": "help",
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a in bools) o[bools[a]] = true;
-    else if (a === "--base" || a === "--out" || a === "--allow-lost") {
+    else if (a === "--base" || a === "--out") {
       if (++i >= argv.length) throw new Error(`${a} requires a value`);
-      if (a === "--base") o.base = argv[i]; else if (a === "--out") o.outDir = argv[i]; else o.allowLost = argv[i];
+      if (a === "--base") o.base = argv[i]; else o.outDir = argv[i];
     } else throw new Error(`Unknown engine:batch argument: ${a}`);
   }
   return o;
@@ -633,7 +715,7 @@ export async function runEngineBatch(argv: string[], root: string): Promise<numb
   let opts: ReturnType<typeof parseBatchArgs>;
   try { opts = parseBatchArgs(argv); } catch (err) { console.error(`engine:batch: ${(err as Error).message}`); return 2; }
   if (opts.help) {
-    console.log("Usage: npm run engine:batch -- [--base REF] [--allow-lost FILE] [--no-record] [--cut-archive] [--out DIR] [--plan]");
+    console.log("Usage: npm run engine:batch -- [--base REF] [--no-record] [--cut-archive] [--out DIR] [--plan]");
     console.log("Runs full deferred verification on main (all tests with MTG_RESTORE_EACH_STEP=1 on cards, Clippy, doc-tests, production-check, review-diff, all clients, tooling, archive cut, all-card diff, seeded games + new-card pods, speed).");
     return 0;
   }
@@ -649,13 +731,22 @@ export async function runEngineBatch(argv: string[], root: string): Promise<numb
     console.error(`engine:batch: no recorded last_good_commit in ${batchStatePath(process.env)}; pass --base REF for the first batch`);
     return 2;
   }
-  const commits = baseCommit && baseCommit !== head ? (gitOut(root, "log", "--oneline", `${baseCommit}..HEAD`) ?? "").split("\n").filter(Boolean) : [];
-  const diffFiles = baseCommit && baseCommit !== head ? (gitOut(root, "diff", "--name-only", "--no-renames", baseCommit, "HEAD") ?? "").split("\n").filter(Boolean) : [];
-  const parserChanged = diffFiles.some(f => within(f, PARSER_ARCHIVE_AREA));
+  const commits = baseCommit !== head ? (gitOut(root, "log", "--oneline", `${baseCommit}..HEAD`) ?? "").split("\n").filter(Boolean) : [];
+  // Detect parser changes since the last registered archive cut, not just since the last batch.
+  const lastCutCommit = gitOut(root, "log", "-1", "--format=%H", "--", "packages/game-engine/tests/fixtures/accepted-archives.json");
+  const parserDiffFiles = lastCutCommit && lastCutCommit !== head
+    ? (gitOut(root, "diff", "--name-only", "--no-renames", lastCutCommit, "HEAD") ?? "").split("\n").filter(Boolean)
+    : [];
+  const parserChangedSinceCut = parserDiffFiles.some(f => within(f, PARSER_ARCHIVE_AREA));
 
   if (opts.planOnly) {
-    console.log(JSON.stringify({ mode: "batch", branch, head, last_good_commit: prevState?.last_good_commit ?? null, compare_base: baseCommit, commits_since_base: commits, parser_changed_since_base: parserChanged, state_file: batchStatePath(process.env), will_record: !opts.noRecord }, null, 2));
+    console.log(JSON.stringify({ mode: "batch", branch, head, last_good_commit: prevState?.last_good_commit ?? null, compare_base: baseCommit, commits_since_base: commits, last_archive_cut_commit: lastCutCommit, parser_changed_since_cut: parserChangedSinceCut, state_file: batchStatePath(process.env), will_record: !opts.noRecord }, null, 2));
     return 0;
+  }
+  const dirtyStart = gitOut(root, "status", "--porcelain=v1", "--untracked-files=all");
+  if (dirtyStart) {
+    console.error("engine:batch: working tree is dirty; commit or stash edits before running a batch");
+    return 2;
   }
 
   const env = nativeEnvironment(root);
@@ -704,12 +795,17 @@ export async function runEngineBatch(argv: string[], root: string): Promise<numb
       runPool(nonCargo, 6, s => runStep(s.label, s.command, s.args, s.rerun, { cwd: root, env, logDir })).then(r => { steps.push(...r); }),
     ]);
 
-    if (parserChanged) {
-      if (opts.cutArchive) {
+    // Run the archive cut whenever parser sources changed since the last cut (uses `archive-cut.py refresh` from #2283 when available).
+    if (parserChangedSinceCut) {
+      const cutScript = path.join(root, "scripts/archive-cut.py");
+      const hasRefresh = fs.existsSync(cutScript) && /\brefresh\b/.test(fs.readFileSync(cutScript, "utf8"));
+      if (hasRefresh) {
+        steps.push(await runStep("archive-cut", "python3", ["-B", "scripts/archive-cut.py", "refresh"], "python3 -B scripts/archive-cut.py refresh", { cwd: root, env, logDir }));
+      } else if (opts.cutArchive) {
         const cut = `batch-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}`;
         steps.push(await runStep("archive-cut", "python3", ["-B", "scripts/archive-cut.py", "build", cut], `python3 -B scripts/archive-cut.py build ${cut}`, { cwd: root, env, logDir }));
       } else {
-        steps.push({ label: "archive-cut", status: "skip", code: 0, secs: 0, rerun: "npm run engine:batch -- --cut-archive", logFile: null, firstErrors: [], reason: "parser changed since last batch; pass --cut-archive to build a cut" });
+        steps.push({ label: "archive-cut", status: "skip", code: 0, secs: 0, rerun: "npm run engine:batch -- --cut-archive", logFile: null, firstErrors: [], reason: "parser changed since last cut; pass --cut-archive (or merge #2283 refresh) before advancing last_good_commit" });
       }
     }
 
@@ -757,7 +853,7 @@ export async function runEngineBatch(argv: string[], root: string): Promise<numb
       // 4. All-card compare vs last good + seeded games (base + new-card pods) + speed.
       (async () => {
         if (!buildOk || !fs.existsSync(simBin)) return;
-        const cmp = await runCardCompare(baseCommit, simBin, cardsDir, { cwd: root, env, logDir, force: true, keepBulk: true, allowLost: opts.allowLost });
+        const cmp = await runCardCompare(baseCommit, simBin, cardsDir, { cwd: root, env, logDir, force: true, keepBulk: true });
         steps.push(cmp.step);
         cardsSummary = cmp.summary;
         const basePod = await runStep("seeded-games-base", simBin, ["bench-pods", "commander-foundations-v1", "--games", "4", "--threads", "2", "--seed-start", "0"], `${simBin} bench-pods commander-foundations-v1 --games 4 --threads 2 --seed-start 0`, { cwd: root, env, logDir });
@@ -777,48 +873,108 @@ export async function runEngineBatch(argv: string[], root: string): Promise<numb
         const cs = cardsSummary as CardCompareSummary | null;
         if (cs && cs.gained_count > 0 && cs.bulk_dir && cs.manifest_sha256) {
           const podsDir = path.join(logDir, "new-card-pods");
-          const mk = await runStep("make-new-card-pods", "python3", ["-B", "scripts/card-compare.py", "make-new-card-pods", "--bulk", cs.bulk_dir, "--compare", path.join(cardsDir, "compare.json"), "--out-dir", podsDir, "--pods", "2"], `python3 -B scripts/card-compare.py make-new-card-pods --bulk ${cs.bulk_dir} --compare ${path.join(cardsDir, "compare.json")} --out-dir ${podsDir}`, { cwd: root, env, logDir });
+          const mk = await runStep("make-new-card-pods", "python3", ["-B", "scripts/card-compare.py", "make-new-card-pods", "--bulk", cs.bulk_dir, "--compare", path.join(cardsDir, "compare.json"), "--out-dir", podsDir, "--seats", "2,4,6"], `python3 -B scripts/card-compare.py make-new-card-pods --bulk ${cs.bulk_dir} --compare ${path.join(cardsDir, "compare.json")} --out-dir ${podsDir}`, { cwd: root, env, logDir });
           steps.push(mk);
           if (mk.status === "pass" && mk.stdout) {
-            const info = JSON.parse(mk.stdout.trim().split("\n").at(-1)!) as { pods: string[]; gained_included: number; eligible_gained: number; total_gained: number };
+            const info = JSON.parse(mk.stdout.trim().split("\n").at(-1)!) as { pods: { file: string; seats: number }[]; gained_included: number; eligible_gained: number; total_gained: number };
             if (info.eligible_gained > 0 && info.gained_included === 0) {
               mk.status = "fail"; mk.code = 1; mk.firstErrors = [`0 of ${info.eligible_gained} eligible gained cards included in new-card pods`];
             } else {
-              let totalGames = 0;
-              const errs: string[] = [];
-              for (let i = 0; i < info.pods.length; i++) {
-                const ps = await runStep(`seeded-games-new-${i}`, simBin, ["bench-pods", "--bulk-artifact", cs.bulk_dir, "--manifest-sha", cs.manifest_sha256, "--pod-decks", info.pods[i], "--games", "2", "--threads", "2", "--seed-start", String(i * 10)], `sh scripts/engine-env.sh npm run engine:batch -- --base ${baseCommit}`, { cwd: root, env, logDir });
-                if (ps.status === "pass" && ps.stdout) {
-                  const p = summarizePodRun(ps.stdout);
-                  totalGames += p.games;
-                  if (p.errors.length) { ps.status = "fail"; ps.code = 1; ps.firstErrors = p.errors; errs.push(...p.errors); }
-                } else errs.push(`pod ${i} failed (exit ${ps.code})`);
-                steps.push(ps);
+              // Play as many 2p/4p/6p new-card games as fit in ~3 minutes using free cores beside other parts,
+              // with a per-game decision limit so bot loops surface as faults.
+              const budgetSecs = Number(env.MTG_BATCH_NEW_GAME_BUDGET_SECS ?? 180);
+              const decisionLimit = Number(env.MTG_BATCH_NEW_GAME_DECISION_LIMIT ?? 12000);
+              const threads = Math.max(2, Math.min(8, Math.floor(os.availableParallelism() / 4)));
+              const gamesPerBatch = Math.max(4, threads);
+              const tGames = performance.now();
+              const grouped = new Map<string, { count: number; pod: string; seats: number; seed: number }>();
+              let totalGames = 0, totalFaults = 0, seedCursor = 0, runFailed = false;
+              const podLogs: string[] = [];
+              for (let wave = 0; wave < 40; wave++) {
+                let ranAny = false;
+                for (let i = 0; i < info.pods.length; i++) {
+                  if (wave > 0 && (performance.now() - tGames) / 1000 >= budgetSecs) break;
+                  const pod = info.pods[i];
+                  const seedStart = seedCursor;
+                  seedCursor += gamesPerBatch;
+                  ranAny = true;
+                  const ps = await spawnCapture(simBin, [
+                    "bench-pods", "--bulk-artifact", cs.bulk_dir, "--manifest-sha", cs.manifest_sha256,
+                    "--pod-decks", pod.file, "--games", String(gamesPerBatch), "--threads", String(threads),
+                    "--seed-start", String(seedStart), "--decision-limit", String(decisionLimit),
+                  ], { cwd: root, env });
+                  podLogs.push(`=== wave=${wave} pod=${path.basename(pod.file)} (${pod.seats}p) seed_start=${seedStart} rc=${ps.code} (${ps.secs.toFixed(1)}s) ===\n${ps.combined}`);
+                  if (ps.code !== 0) {
+                    runFailed = true;
+                    totalFaults++;
+                    const msg = firstErrorLines(ps.combined, 1)[0] ?? `exit ${ps.code}`;
+                    const g = grouped.get(msg);
+                    if (g) g.count++; else grouped.set(msg, { count: 1, pod: path.basename(pod.file), seats: pod.seats, seed: seedStart });
+                  } else {
+                    try {
+                      const parsed = summarizePodRun(ps.stdout, { failOnStopLimit: true, seedStart });
+                      totalGames += parsed.games;
+                      for (const f of parsed.faults) {
+                        totalFaults++;
+                        const g = grouped.get(f.msg);
+                        if (g) g.count++; else grouped.set(f.msg, { count: 1, pod: path.basename(pod.file), seats: pod.seats, seed: f.seed });
+                      }
+                    } catch (err) {
+                      runFailed = true; totalFaults++;
+                      const msg = `parse error: ${(err as Error).message}`;
+                      const g = grouped.get(msg);
+                      if (g) g.count++; else grouped.set(msg, { count: 1, pod: path.basename(pod.file), seats: pod.seats, seed: seedStart });
+                    }
+                  }
+                }
+                if (!ranAny || (performance.now() - tGames) / 1000 >= budgetSecs) break;
               }
-              gamesLines.push(`SEEDED GAMES (new cards): ${totalGames} games across ${info.pods.length} pods (${info.gained_included}/${info.eligible_gained} eligible gained cards included)${errs.length ? ` — ${errs.length} FAULTS` : " — ok"}`);
+              const secs = (performance.now() - tGames) / 1000;
+              const newLog = path.join(logDir, "seeded-games-new.log");
+              fs.writeFileSync(newLog, podLogs.join("\n"), "utf8");
+              const faultLines = [...grouped.entries()]
+                .sort((a, b) => b[1].count - a[1].count)
+                .map(([msg, info]) => `${info.count}x ${msg} [replay: ${info.seats}p ${info.pod}, seed ${info.seed}]`);
+              steps.push({
+                label: "seeded-games-new",
+                status: totalFaults > 0 || runFailed ? "fail" : "pass",
+                code: totalFaults > 0 || runFailed ? 1 : 0,
+                secs,
+                rerun: `sh scripts/engine-env.sh npm run engine:batch -- --base ${baseCommit}`,
+                logFile: newLog,
+                firstErrors: faultLines,
+              });
+              const seatsDesc = [...new Set(info.pods.map(p => `${p.seats}p`))].join("/");
+              gamesLines.push(`SEEDED GAMES (new cards): ${totalGames} games across ${info.pods.length} pods (${seatsDesc}; ${info.gained_included}/${info.eligible_gained} gained cards, limit=${decisionLimit}) in ${secs.toFixed(1)}s${totalFaults ? ` — ${totalFaults} FAULTS in ${grouped.size} groups` : " — ok"}`);
             }
           }
         } else {
-          gamesLines.push(`SEEDED GAMES (new cards): skipped (0 newly gained cards since ${baseCommit ? baseCommit.slice(0, 10) : "base"})`);
+          gamesLines.push(`SEEDED GAMES (new cards): skipped (0 newly gained cards since ${baseCommit.slice(0, 10)})`);
         }
         if (cs?.bulk_dir) fs.rmSync(cs.bulk_dir, { recursive: true, force: true });
       })(),
     ]);
 
     await runStep(cachePrune.label, cachePrune.command, cachePrune.args, "python3 -B scripts/engine-cache.py prune", { cwd: root, env, logDir, lockFd, extraEnv: { MTG_ENGINE_LOCK_FD: "3" } }).catch(() => undefined);
+    const endHead = gitOut(root, "rev-parse", "HEAD");
+    const dirtyEnd = gitOut(root, "status", "--porcelain=v1", "--untracked-files=all");
+    if (endHead !== head || dirtyEnd) {
+      const files = dirtyEnd ? dirtyEnd.split("\n").map(l => l.slice(3)).filter(Boolean) : [];
+      steps.push({ label: "source-unchanged", status: "fail", code: 1, secs: 0, rerun: "npm run engine:batch", logFile: null, firstErrors: [`working tree changed during batch: ${endHead !== head ? `HEAD ${head.slice(0, 12)} -> ${endHead?.slice(0, 12)}` : files.slice(0, 10).join(", ")}`] });
+    }
     exitCode = steps.some(s => s.status === "fail") ? 1 : 0;
   });
 
   const extraFooter: string[] = [];
-  const isClean = !gitOut(root, "status", "--porcelain=v1");
-  if (exitCode === 0 && !opts.noRecord && isClean) {
+  const cutSkipped = steps.some(s => s.label === "archive-cut" && s.status === "skip");
+  if (exitCode === 0 && !opts.noRecord && !cutSkipped) {
     const ar = spawnSync("python3", ["-B", "scripts/inputs.py", "current-archive"], { cwd: root, encoding: "utf8" });
     const archiveSha = ar.status === 0 && fs.existsSync(ar.stdout.trim()) ? path.basename(ar.stdout.trim()) : null;
     const fc = cardsSummary as CardCompareSummary | null;
     const rec = await recordBatchStateIfForward(root, env, { last_good_commit: head, last_good_at: new Date().toISOString(), speed_decisions_per_sec: measuredSpeed, card_count: fc?.head_count ?? null, archive_sha256: archiveSha, pod_proofs: measuredProofs });
     extraFooter.push(`BATCH STATE: ${rec.reason}`);
   } else if (exitCode === 0) {
-    extraFooter.push(`BATCH STATE: unchanged (${opts.noRecord ? "--no-record" : "dirty working tree"})`);
+    extraFooter.push(`BATCH STATE: unchanged (${opts.noRecord ? "--no-record" : "archive-cut skipped"})`);
   } else {
     extraFooter.push(`BATCH STATE: kept last_good_commit=${prevState?.last_good_commit?.slice(0, 12) ?? "none"} (batch had failures)`);
   }

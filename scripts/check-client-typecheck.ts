@@ -1,12 +1,13 @@
 // Client type-check phase: builds the SDK from the tracked schema, prepares
 // client fixtures, and runs tsc across `packages/game` (or all client packages
-// with `--all`). On a fresh worktree whose locked `node_modules` have not been
-// installed yet, installs the missing locked trees once under a worktree-local
-// lock (`npm ci --workspaces=false --ignore-scripts --prefer-offline`) instead
-// of reporting a false typecheck failure.
+// with `--all`). On a fresh worktree or after any `package-lock.json` change,
+// installs missing/stale locked `node_modules` once under a worktree-local
+// lock (`npm ci --workspaces=false --ignore-scripts --prefer-offline`) and
+// writes a SHA-256 lock stamp, instead of reporting a false failure.
 //
 // Usage: node scripts/check-client-typecheck.ts [--deps-only] [--all]
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,21 +21,20 @@ const requiredPkgs = checkAll
   ? ["game-server/sdk", "game", "game-ui", "deck-builder", "multiverse"]
   : ["game-server/sdk", "game", "game-ui", "deck-builder"];
 
+const STAMP_NAME = ".mtg-lock-sha256";
+const lockDigest = (lockPath: string) => createHash("sha256").update(fs.readFileSync(lockPath)).digest("hex");
+
 function needsInstall(pkg: string): boolean {
   const pkgDir = path.join(root, "packages", pkg);
   const lockPath = path.join(pkgDir, "package-lock.json");
   if (!fs.existsSync(lockPath)) return false;
   if (!fs.existsSync(path.join(pkgDir, "node_modules/.package-lock.json"))) return true;
-  const lock = JSON.parse(fs.readFileSync(lockPath, "utf8"));
-  const expectedTs = lock.packages?.["node_modules/typescript"]?.version;
-  if (expectedTs) {
-    const installedTs = path.join(pkgDir, "node_modules/typescript/package.json");
-    const actualTs = fs.existsSync(installedTs)
-      ? JSON.parse(fs.readFileSync(installedTs, "utf8")).version
-      : undefined;
-    if (actualTs !== expectedTs) return true;
+  const stampPath = path.join(pkgDir, "node_modules", STAMP_NAME);
+  try {
+    return fs.readFileSync(stampPath, "utf8").trim() !== lockDigest(lockPath);
+  } catch {
+    return true;
   }
-  return false;
 }
 
 const installCmd = (pkg: string) =>
@@ -43,7 +43,7 @@ const installCmd = (pkg: string) =>
 const missing = requiredPkgs.filter(needsInstall);
 if (missing.length > 0) {
   if (noAutoInstall) {
-    console.error(`client-typecheck: packages/${missing[0]} dependencies are not installed from its lock; run from the repository root: ${installCmd(missing[0])}`);
+    console.error(`client-typecheck: packages/${missing[0]} dependencies are missing or stale vs its lock; run from the repository root: ${installCmd(missing[0])}`);
     process.exit(1);
   }
   const lockFile = path.join(root, "generated", ".npm-install.lock");
@@ -57,6 +57,13 @@ if (missing.length > 0) {
     if (res.stderr) console.error(res.stderr.trim().slice(-600));
     console.error(`Run manually: ${installCmd(missing[0])}`);
     process.exit(res.status || 1);
+  }
+  for (const pkg of missing) {
+    const pkgDir = path.join(root, "packages", pkg);
+    const lockPath = path.join(pkgDir, "package-lock.json");
+    if (fs.existsSync(lockPath) && fs.existsSync(path.join(pkgDir, "node_modules"))) {
+      fs.writeFileSync(path.join(pkgDir, "node_modules", STAMP_NAME), `${lockDigest(lockPath)}\n`, "utf8");
+    }
   }
 }
 
