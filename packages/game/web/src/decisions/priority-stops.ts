@@ -103,9 +103,11 @@ type Question = NonNullable<PilotStatus['questions']>[number];
  * earlier, so the bar offers "Always" from its first frame; a trigger the card doesn't print itself is only in the Stops window. */
 export function askedBefore(questions: readonly Question[] | undefined, topId: string | null, context: DecisionContext | null | undefined, decision: Decision | null | undefined): Question['question'] | null {
   if (decision?.reason.reason !== 'optional_effect' || decision.candidates.length !== 2 || context?.source?.kind !== 'triggered') return null;
-  const { source, prompt } = context, label = (flag: 'accept' | 'decline') => context.candidates?.[decision.candidates.findIndex((c) => c.candidate === 'flag' && c.flag === flag)]?.text;
+  const { source, prompt } = context, label = (flag: 'accept' | 'decline') => context.candidates?.[decision.candidates.findIndex((c) => c.candidate === 'flag' && c.flag === flag)];
+  const yes = label('accept');
+  if (!yes || yes.priced) return null;
   return questions?.find(({ question: q, by, again }) => (again || (by ?? null) !== topId) && q.key.origin === 'intrinsic' && q.key.oracle === source.oracle_id && q.key.index === source.ability
-    && q.prompt === prompt && q.yes === label('accept') && q.no === label('decline'))?.question ?? null;
+    && q.prompt === prompt && q.yes === yes.text && q.no === label('decline')?.text)?.question ?? null;
 }
 
 export function sameKey(a: TriggerKey, b: TriggerKey): boolean {

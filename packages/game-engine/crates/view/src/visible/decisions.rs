@@ -178,6 +178,10 @@ pub struct CandidateLabel {
     pub hit: Option<Box<VisibleDamageEffectCandidate>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verb: Option<String>,
+    /// CR 118.12, 608.2d: accepting this optional offer pays a cost or
+    /// gives something up. The player must decide each time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub priced: bool,
     /// The mana this option costs now. A cast from hand or the command zone
     /// carries it only when it differs from the face's printed cost (CR 601.2f,
     /// 903.8), or is face down. Where the price waits on one target, each

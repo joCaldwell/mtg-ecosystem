@@ -96,7 +96,10 @@ fn granted_triggers_independence_stacking_kataki_and_wards() {
     let mut lands = vec![6u32, 7, 8, 9, 10, 11];
     let mut paid = vec![];
     for _ in 0..2 {
-        exec(&mut g, "to_choice; chk reason=1:OptionalEffect");
+        exec(
+            &mut g,
+            "to_choice; chk reason=1:OptionalEffect; chk priced 1=y",
+        );
         let (gr, _) = *stacked(&g).last().unwrap();
         exec(&mut g, "opt y");
         let pay: Vec<u32> = lands.drain(..if gr == guardian { 2 } else { 4 }).collect();
