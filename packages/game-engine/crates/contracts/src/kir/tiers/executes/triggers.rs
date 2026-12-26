@@ -160,6 +160,20 @@ fn event_trigger(
 ) -> Result<(), String> {
     let kind = d.characteristics.kind;
     let key = a.condition.reporting_key();
+    for crate::Instruction::Kernel { node, .. } in &a.program.instructions {
+        if let Some(kir::LinkWrite::Join {
+            kind: kir::LinkKind::Paired,
+            ..
+        }) = node.write()
+        {
+            let (_, condition, _) =
+                kir::Node::pair_entry(*pattern != kir::EventPattern::self_enters());
+            if a.condition.intervening_if() != Some(&condition) || a.program.instructions.len() != 1
+            {
+                return cell("trigger", "pair:condition");
+            }
+        }
+    }
     kir::check_event(pattern, d.attaches(), kir::Links::of(d))
         .map_err(|e| format!("cell:trigger:{key}:{e}"))?;
     if pattern.names_enchanted_player() && !kir::statics::enchants_player(d) {

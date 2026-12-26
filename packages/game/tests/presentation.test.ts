@@ -193,11 +193,18 @@ test('each of two identical permanents links only its own exile, with a return o
   const source = objects.find(o => o.zone.zone === 'hand')!;
   source.zone = { zone: 'battlefield' };
   objects.push({ ...source, handle: 'second' });
-  for (const [i, exiled_by] of [source.handle, 'second'].entries())
-    objects.push({ ...source, zone: { zone: 'exile' }, handle: `held-${i}`, exiled_by, exiled_until_it_leaves: i === 0 });
+  read.state.observation.view.links = [source.handle, 'second'].map((to, i) => {
+    const from = 'held-' + i;
+    objects.push({ ...source, zone: { zone: 'exile' }, handle: from });
+    return { kind: i === 0 ? 'until_source_leaves' : 'linked_exile', from, to, gives: [] };
+  });
+  read.state.observation.view.links.push({ kind: 'paired', from: source.handle, to: 'second', gives: [{ by: 'second', text: 'Both creatures have flying.' }] });
+  const groups = livePlayModel(read, metadata)!.linkedCards!;
+  assert.deepEqual(groups.map(group => [group.host.id, ...group.others.map(l => l.id)]),
+    [[source.handle, 'held-0'], ['second', 'held-1'], ['second', source.handle]]);
   const cards = livePlayModel(read, metadata)!.objects;
   assert.deepEqual([source.handle, 'second', 'held-0', 'held-1'].map(id => cards.get(id)!.links?.map(l => [l.id, !!l.consequence])),
-    [[['held-0', false]], [['held-1', false]], [[source.handle, true]], [['second', false]]]);
+    [[['held-0', false], ['second', true]], [['held-1', false], [source.handle, true]], [[source.handle, true]], [['second', false]]]);
 });
 
 test('live model handles face-down cards, stack facts/aliases, monarch/aura, turn order and printed sources', () => {
@@ -252,7 +259,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
     added_types: ['artifact'], removed_supertypes: ['legendary'], added_keywords: ['haste'], added_abilities: ['Sacrifice this token.'], no_mana_cost: true, recolored: ['B'] } });
   obj.gained_abilities = [{ oracle_id: obj.oracle_id, location: { kind: 'activated', index: 0 } }];
   fd.state.observation.view.objects.push({ ...twin, handle: 'linked', zone: { zone: 'exile' }, characteristics: null,
-    exiled_by: obj.handle, exiled_until_it_leaves: true, face_down: true });
+    face_down: true });
+  fd.state.observation.view.links = [{ kind: 'until_source_leaves', from: 'linked', to: obj.handle, gives: [] }];
   obj.keywords = [kw('haste'), kw('first strike')];
   obj.keyword_changes = { gained: [kw('first strike')], lost: [kw('flying')], gained_qualities: ['artifacts'],
     lost_qualities: ['Demons', 'Dragons'] };

@@ -539,6 +539,18 @@ fn bind_pick(
     if free && selected.is_empty() {
         return txn.return_kernel(task.resume);
     }
+    if let [other] = selected.as_slice()
+        && matches!(
+            txn.writing_instruction()?.write(),
+            Some(mtg_contracts::kir::LinkWrite::Join {
+                kind: mtg_contracts::kir::LinkKind::Paired,
+                ..
+            })
+        )
+    {
+        let source = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
+        txn.pair(source, *other, chooser)?;
+    }
     // CR 701.54d: save the selection even when it is the bearer already.
     if choosing_for_action(txn, &task)?
         && let Frame::Kernel { task: parent } = txn.saved_frame_mut(task.resume)?

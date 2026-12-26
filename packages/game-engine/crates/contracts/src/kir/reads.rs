@@ -180,6 +180,7 @@ fn in_pred(filter: &Pred, test: Test<'_>) -> bool {
                 | Atom::Layout { .. }
                 | Atom::Is { .. }
                 | Atom::IsNot { .. }
+                | Atom::Related { .. }
                 | Atom::AttachedTo { .. } => false,
             }
     })

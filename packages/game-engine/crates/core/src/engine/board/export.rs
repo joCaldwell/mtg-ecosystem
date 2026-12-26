@@ -702,9 +702,39 @@ impl Export<'_> {
                 _ => return Err("an attachment's host is not present".into()),
             },
         };
-        let exiled_with = (memory.kind())
-            .map(|until_leaves| self.exiled_with(*id, &memory, until_leaves))
-            .transpose()?;
+        let mut links = (memory.kind())
+            .map(|until_leaves| self.exile_results(*id, &memory, until_leaves))
+            .transpose()?
+            .unwrap_or_default();
+        let nothing_exiled = memory.kind().is_some() && links.is_empty();
+        if let Some(partner) = self.txn.partner(*id)
+            && id.card < partner.card
+            && let Some(At::Card(other)) = self.row(partner)
+        {
+            links.push(BoardLink {
+                kind: BoardLinkKind::Paired,
+                other,
+            });
+        }
+        for row in &self.txn.state.rules.linked_exile {
+            if let linked_returns::LinkRow::On {
+                kind: mtg_contracts::kir::LinkKind::Encoded,
+                host,
+                card,
+                ..
+            } = row
+                && self
+                    .txn
+                    .linked_permanent(*host)
+                    .is_some_and(|o| o.id == *id)
+                && let Some(At::Card(other)) = self.row(*card)
+            {
+                links.push(BoardLink {
+                    kind: BoardLinkKind::Encoded,
+                    other,
+                });
+            }
+        }
         let merged = parts.split_off(1);
         let BoardComponent {
             handle,
@@ -733,19 +763,20 @@ impl Export<'_> {
             nothing_chosen: !entered.is_empty() && choices.is_empty(),
             // One that is running is dropped by its own kind.
             no_effect_running: keeps_effect,
-            exiled_with,
+            links,
+            nothing_exiled,
             merged,
             unexplained: vec![],
         })
     }
 
     /// CR 607.2a, 610.3: the cards a board can say `source` exiled.
-    fn exiled_with(
+    fn exile_results(
         &self,
         source: ObjectId,
         memory: &inspect::ExileMemory,
         until_leaves: bool,
-    ) -> Result<Vec<BoardHandle>, String> {
+    ) -> Result<Vec<BoardLink>, String> {
         let txn = self.txn;
         let mut named = vec![];
         for (by, exiled, until) in txn.exile_links() {
@@ -759,7 +790,10 @@ impl Export<'_> {
             if memory.names(status, Some(txn.physical_definition(exiled.card)?))
                 && let Some(At::Card(handle)) = self.row(exiled)
             {
-                named.push(handle);
+                named.push(BoardLink {
+                    kind: BoardLinkKind::Exiled,
+                    other: handle,
+                });
             }
         }
         Ok(named)
@@ -932,7 +966,7 @@ impl Export<'_> {
     fn ability_order(&mut self, permanents: &[&Object]) -> Result<(), String> {
         let is_keyword = |stack: &CounterStack| matches!(stack.kind, CounterKind::Keyword { .. });
         let grants = |object: &Object| {
-            object.keyword_timestamp.is_some() && matches!(object.zone, Zone::Graveyard { .. })
+            object.keyword_timestamp.is_some() && ability_layers::public_zone(object.zone).is_some()
         };
         let mut objects = self.txn.state.rules.objects.values();
         if !objects.any(|object| {
@@ -1097,11 +1131,14 @@ impl Export<'_> {
         Ok(())
     }
 
-    /// The links no permanent's `exiled_with` gives.
+    /// The links no permanent's `links` gives.
     fn linked_exile(&mut self, battlefield: &[BoardPermanent]) -> Result<(), String> {
         let txn = self.txn;
-        let named = battlefield.iter().filter_map(|p| p.exiled_with.as_ref());
-        let named: BTreeSet<_> = named.flatten().collect();
+        let named: BTreeSet<_> = battlefield
+            .iter()
+            .flat_map(|p| &p.links)
+            .map(|l| &l.other)
+            .collect();
         for (source, exiled, _) in txn.exile_links() {
             if let Some(at) = self.row(exiled)
                 && !matches!(&at, At::Card(card) if named.contains(card))

@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { ServiceError } from "../errors.ts";
 import {
-  addCounter, byVisibility, enterLoyal, faceDownLabels, forget, isCovered, isWalker, known, livePlayer,
+  addCounter, byVisibility, enterLoyal, faceDownLabels, forget, forgetExile, isCovered, isWalker, known, livePlayer,
   NEW_TIMESTAMP, object, playedFace, publicName, stack, takeApart, turned, vanish, zoneOf,
 } from "./board.ts";
 import { makeObject, type PlaytestSession } from "./frame.ts";
@@ -313,6 +313,7 @@ export function performPermanent(session: PlaytestSession, action: PermanentActi
       // The merging permanent is gone as one of its own, so nothing names it: only its cards stay.
       forget(f, [obj.id]);
       for (const other of Object.values(f.objects)) {
+        if (other.links) other.links.rows = other.links.rows.filter((l) => l.other !== obj.id);
         if (other.blocking) other.blocking = other.blocking.filter((id) => id !== obj.id);
         if (other.targets) other.targets = other.targets.filter((t) => !("id" in t && t.id === obj.id));
         if (other.attacking_permanent?.id === obj.id) delete other.attacking_permanent.id;
@@ -379,7 +380,8 @@ export function performPermanent(session: PlaytestSession, action: PermanentActi
       if (!card && obj.copied === undefined) break;
       const walked = isWalker(playedFace(session, obj));
       // What it chose, exiled or unlocked belongs to what it was.
-      for (const mark of ["copied", "remembered", "exiled_with", "locked", "class_level"] as const) delete obj[mark];
+      forgetExile(obj);
+      for (const mark of ["copied", "remembered", "locked", "class_level"] as const) delete obj[mark];
       Object.assign(obj, { ...(card ? { copied: card.oracle_id } : {}), face: action.face ?? 0, power: null, toughness: null });
       if (!obj.face_down) {
         obj.row = defaultRow(playedFace(session, obj));

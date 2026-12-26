@@ -96,10 +96,10 @@ pub use engine::{
 };
 pub use engine::{
     BOARD_PROFILE, BoardAdmissionError, BoardAsk, BoardCard, BoardCommander, BoardCopyOf,
-    BoardDrop, BoardExile, BoardExport, BoardFaceDown, BoardHandle, BoardHost, BoardPermanent,
-    BoardPermanentKind, BoardPlayer, BoardRefusal, BoardRefusalCode, BoardStart, BoardSubject,
-    BoardToken, DropKind, NotNow, UnexplainedFact, board_catalog, board_ready, export_board,
-    inspect_board,
+    BoardDrop, BoardExile, BoardExport, BoardFaceDown, BoardHandle, BoardHost, BoardLink,
+    BoardLinkKind, BoardPermanent, BoardPermanentKind, BoardPlayer, BoardRefusal, BoardRefusalCode,
+    BoardStart, BoardSubject, BoardToken, DropKind, NotNow, UnexplainedFact, board_catalog,
+    board_ready, export_board, inspect_board,
 };
 pub use engine::{
     ChooseValueKind, CostZone, EffectMark, EffectMarkIcon, EffectMarkTone, GrantedAbilityKind,

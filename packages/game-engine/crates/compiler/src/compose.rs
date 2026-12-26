@@ -84,12 +84,12 @@ pub(super) struct Card<'a> {
 impl Card<'_> {
     /// CR 301.5, 303.4: an Equipment is attached as equipment and an Aura as
     /// an enchantment.
-    pub fn attaches_as(&self, kind: ast::ObjectRefVariant29Ref) -> bool {
+    pub fn attaches_as(&self, kind: ast::ObjectRefVariant28Ref) -> bool {
         match kind {
-            ast::ObjectRefVariant29Ref::Enchanted => {
+            ast::ObjectRefVariant28Ref::Enchanted => {
                 self.bestows || self.subtypes.iter().any(|s| s == "Aura")
             }
-            ast::ObjectRefVariant29Ref::Equipped => self.subtypes.iter().any(|s| s == "Equipment"),
+            ast::ObjectRefVariant28Ref::Equipped => self.subtypes.iter().any(|s| s == "Equipment"),
         }
     }
     fn has_type(&self, kind: CardKind) -> bool {
@@ -99,10 +99,10 @@ impl Card<'_> {
 
 /// CR 301.5, 303.4: the subtype of a permanent attached as "equipped"
 /// (an Equipment) or "enchanted" (an Aura).
-pub(crate) fn attachment_subtype(kind: ast::ObjectRefVariant29Ref) -> &'static str {
+pub(crate) fn attachment_subtype(kind: ast::ObjectRefVariant28Ref) -> &'static str {
     match kind {
-        ast::ObjectRefVariant29Ref::Equipped => "Equipment",
-        ast::ObjectRefVariant29Ref::Enchanted => "Aura",
+        ast::ObjectRefVariant28Ref::Equipped => "Equipment",
+        ast::ObjectRefVariant28Ref::Enchanted => "Aura",
     }
 }
 
@@ -122,10 +122,10 @@ fn attachment_words(card: &Card<'_>, ability: &ast::Ability) -> Result<(), Failu
         {
             quote = Some(format!("{path}/"));
         }
-        if let ast::AbilityNode::Object(ast::ObjectRef::Variant29(host)) = node {
+        if let ast::AbilityNode::Object(ast::ObjectRef::Variant28(host)) = node {
             let printed = attachment_subtype(host.r#ref);
             mismatched |= !card.subtypes.iter().any(|s| s == printed)
-                && !(card.bestows && host.r#ref == ast::ObjectRefVariant29Ref::Enchanted);
+                && !(card.bestows && host.r#ref == ast::ObjectRefVariant28Ref::Enchanted);
         }
     });
     if mismatched {
@@ -309,6 +309,7 @@ fn control_env<'a>(
         },
         exiles_source: false,
         chosen_counter_removal: false,
+        spell_grantor: false,
         granted: false,
     }
 }

@@ -252,7 +252,7 @@ fn abilities_modifier(
     // The printed noun proves the recipient for keyword lowering,
     // without becoming a live filter on the attachment.
     let proof = match what {
-        ast::ObjectRef::Variant29(host) if host.noun == "creature" => {
+        ast::ObjectRef::Variant28(host) if host.noun == "creature" => {
             &Scope::attached(Pred::creature())
         }
         _ => affects,
@@ -373,7 +373,7 @@ pub(super) fn modify(
 }
 
 /// The changes `x` makes to what `affects` names.
-fn reaching(
+pub(super) fn reaching(
     x: &ast::StaticEffectModify,
     affects: Scope,
     bound: Option<Amount>,

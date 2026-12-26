@@ -640,6 +640,17 @@ pub(super) fn entry_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     let intervening;
     let pattern = match i.keyword.keyword.as_str() {
+        "soulbond" => {
+            return Ok([false, true]
+                .into_iter()
+                .map(|another| {
+                    let (event, condition, choice) = Node::pair_entry(another);
+                    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+                    program.instructions.push(kernel(choice, block));
+                    Piece::Triggered(trigger_on_if(event, Some(condition), program))
+                })
+                .collect());
+        }
         // CR 702.75a, 406.3, 607.2a: "When this permanent enters, look at the
         // top N cards of your library. Exile one of them face down and put
         // the rest on the bottom of your library in a random order." The

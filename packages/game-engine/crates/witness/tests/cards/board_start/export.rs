@@ -287,7 +287,7 @@ fn piles_load_by_their_top_and_only_as_a_game_makes_them() {
     let (cards, mut board) = on_board(&[HERON, CHARLATAN, LION, DARK_IMPOSTOR, CLONE], places);
     cover(&mut board, 1);
     cover(&mut board, 0);
-    board.battlefield[1].exiled_with = exiled(&[]);
+    board.battlefield[1].nothing_exiled = true;
     player(&mut board, 2).mana = [Color::U, Color::G, Color::W]
         .map(|c| (c, 20.into()))
         .into();
@@ -479,16 +479,17 @@ fn exiled_cards_return_when_what_exiled_them_leaves() {
     let places = "2B Oblivion Ring; 2B Banishing Light; 0E Grizzly Bears; 1E Colossal Dreadmaw; 3E Sol Ring; 0E Isamaru, Hound of Konda; 2H Naturalize; libs Island*2";
     let (cards, mut board) = on_board(&raws, places);
     player(&mut board, 2).mana = [(Color::G, 2.into())].into();
-    board.battlefield[0].exiled_with = exiled(&["2", "3"]);
+    board.battlefield[0].links = exiled(&["2", "3"]);
     // Whether each seat's Sol Ring names Banishing Light as holding it.
     let held = |g: &Game| {
         [0, 1, 2, 3].map(|seat| {
-            let rows = g.observe_seat(seat).view.objects;
+            let view = g.observe_seat(seat).view;
+            let rows = view.objects;
             let row = |name| rows.iter().find(|o| o.oracle_id == oracle_id(&cards, name));
             let ring = row("Sol Ring").unwrap();
-            assert_eq!(ring.exiled_by.is_some(), ring.exiled_until_it_leaves);
-            ring.exiled_by.is_some()
-                && ring.exiled_by == row("Banishing Light").map(|o| o.handle.clone())
+            let relation = view.links.iter().find(|l| l.from == ring.handle);
+            assert!(relation.is_none_or(|l| l.kind == VisibleLinkKind::UntilSourceLeaves));
+            relation.is_some_and(|l| Some(&l.to) == row("Banishing Light").map(|o| &o.handle))
         })
     };
     for (by_light, leaves, [ring, light]) in [
@@ -496,7 +497,8 @@ fn exiled_cards_return_when_what_exiled_them_leaves() {
         (&["4"], "Banishing Light", ["E", "B"]),
         (&[], "Banishing Light", ["E", "E"]),
     ] {
-        board.battlefield[1].exiled_with = exiled(by_light);
+        board.battlefield[1].links = exiled(by_light);
+        board.battlefield[1].nothing_exiled = by_light.is_empty();
         let mut g = loaded_as_sent(&cards, &board);
         assert_eq!(held(&g), [!by_light.is_empty(); 4]);
         let script = format!(
@@ -547,7 +549,7 @@ fn a_token_copy_has_all_of_its_cards_text() {
             permanent.kind = copy_of(oracle_id, None);
         }
     }
-    board.battlefield[0].exiled_with = exiled(&["4"]);
+    board.battlefield[0].links = exiled(&["4"]);
     board.battlefield[1].counters = vec![("ice".into(), 1.into())];
     board.battlefield[2]
         .marks
@@ -634,7 +636,7 @@ fn a_card_that_is_a_copy_plays_on_and_leaves_as_itself() {
         (token.name, token.keywords) = ("Devil Token".into(), Some(vec![]));
         *of = BoardCopyOf::Token(token);
     }
-    board.battlefield[2].exiled_with = exiled(&["5"]);
+    board.battlefield[2].links = exiled(&["5"]);
     board.battlefield[3].back_face = true;
 
     let mut g = loaded_as_sent(&cards, &board);
@@ -702,4 +704,80 @@ fn a_card_that_chose_nothing_exports_and_loads() {
     let forest = id(&g, &cards, 2, "Forest");
     exec(&mut g, &format!("mana {forest}; req; recover"));
     check(&g, "stack=0; mana 2=G:1");
+}
+
+/// CR 702.95. Pairing is optional and doesn't answer any exile question.
+#[test]
+fn soulbond_gives_both_creatures_double_strike() {
+    let paladin = mtg_witness::record!("ded0316f-5eed-4a80-91ad-ca236fd16f01");
+    let (cards, field) = on_board(&[paladin], "2B Silverblade Paladin; libs Island*2");
+    loaded_as_sent(&cards, &field);
+    let (cards, mut board) = on_board(
+        &[paladin],
+        "2B Grizzly Bears; 2B Colossal Dreadmaw; 2H Silverblade Paladin; libs Island*2",
+    );
+    player(&mut board, 2).mana = [(Color::W, 3.into())].into();
+    let mut g = start(&cards, &board);
+    run(
+        &mut g,
+        &cards,
+        "cast [Silverblade Paladin]; finish; choice; restore; pickc [Grizzly Bears]; settle_stack; recover; \
+         chk kw [Grizzly Bears]=double strike; chk kw [Silverblade Paladin]=double strike,soulbond",
+    );
+    let view = g.observe_seat(0).view;
+    assert!(
+        matches!(view.links.as_slice(), [l] if l.kind == VisibleLinkKind::Paired && !l.gives.is_empty())
+    );
+    loaded_as_sent(&cards, &exported(&g).board);
+
+    // CR 702.95e. A board drops temporary animation, so the pair ends on load.
+    let vault = mtg_witness::record!(witness_only "6b3cc59a-7ea5-4eb5-9bf9-5a9c07f80e2b");
+    let (cards, mut board) = on_board(
+        &[paladin, vault],
+        "2B Mutavault; 2H Silverblade Paladin; libs Island*2",
+    );
+    player(&mut board, 2).mana = [(Color::W, 4.into())].into();
+    let mut g = start(&cards, &board);
+    run(
+        &mut g,
+        &cards,
+        "act [Mutavault]; finish; settle_stack; cast [Silverblade Paladin]; finish; choice; pickc [Mutavault]; settle_stack; chk kw [Mutavault]=double strike",
+    );
+    let again = start(&cards, &exported(&g).board);
+    assert!(again.observe_seat(2).view.links.is_empty());
+}
+
+/// CR 702.99. The stolen host's controller casts each copy.
+#[test]
+fn a_stolen_creature_carries_two_encoded_spells() {
+    let cards = catalog(&[
+        mtg_witness::record!("649d983a-e861-4893-8ae8-fb0a22cfad0a"),
+        mtg_witness::record!("30b533a3-afc3-4500-a8f0-54e84301988f"),
+    ]);
+    let mut board = sent(
+        Board::from_catalog(cards.clone(), "board")
+            .card("Grizzly Bears", 0, 2, Zone::Battlefield)
+            .hand(2, "Last Thoughts")
+            .hand(2, "Stolen Identity")
+            .libraries("Island", 4),
+    );
+    player(&mut board, 2).mana = [(Color::U, 10.into())].into();
+    let mut g = start(&cards, &board);
+    run(
+        &mut g,
+        &cards,
+        "cast [Last Thoughts]; finish; choice; restore; pickc [Grizzly Bears]; settle_stack; recover; chk zone [Last Thoughts]=E; \
+         cast [Stolen Identity]; t [Grizzly Bears]; finish; choice; pickc [Grizzly Bears]; settle_stack; recover",
+    );
+    let view = g.observe_seat(0).view;
+    assert!(
+        matches!(view.links.as_slice(), [a,b] if a.from != b.from && a.to == b.to && [a,b].iter().all(|l| l.kind == VisibleLinkKind::Encoded && !l.gives.is_empty()))
+    );
+    loaded_as_sent(&cards, &exported(&g).board);
+    run(
+        &mut g,
+        &cards,
+        "to Attackers; atk [Grizzly Bears]->1; pass 4; blk -; choice; restore; order 1,0; choice; flag accept; choice; pick 1; \
+         choice; flag accept; choice; pick 1; t [Grizzly Bears]; settle_stack; recover; chk hand 2=2; chk tok 2=2",
+    );
 }

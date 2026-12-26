@@ -37,6 +37,24 @@ pub enum AbilityTest {
     TapCost,
 }
 
+/// CR 702.95, 702.99. Relationships are between incarnations.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkKind {
+    Paired,
+    Encoded,
+}
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Ends {
+    Other,
+    Both,
+}
+
 /// One conjunct of an object predicate. Card types, supertypes and subtypes
 /// are the object's current ones (CR 205, 613.1d); colors are current colors
 /// (CR 105, 613.1e); power, toughness and keywords are fully derived
@@ -45,6 +63,11 @@ pub enum AbilityTest {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "atom", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Atom {
+    Related {
+        kind: LinkKind,
+        ends: Ends,
+        source: Option<Ref>,
+    },
     History {
         query: Box<HistoryQuery>,
         cmp: Cmp,
@@ -251,6 +274,7 @@ pub(super) fn counter_test_valid(kind: Option<&CounterKind>, value: &Quantity) -
 /// How a permanent stands to one other permanent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Relation {
+    Linked(LinkKind, Ends),
     /// CR 301.5, 303.4b: attached to it.
     Attached,
     /// CR 509.1g: blocking it.
@@ -271,6 +295,11 @@ impl Atom {
     /// What this says of the object and another permanent, and which one.
     pub fn relation(&self) -> Option<(Relation, &Ref)> {
         match self {
+            Self::Related {
+                kind,
+                ends,
+                source: Some(source),
+            } => Some((Relation::Linked(*kind, *ends), source)),
             Self::AttachedTo { host } => Some((Relation::Attached, host)),
             Self::Blocking {
                 attacker: Some(attacker),
@@ -1224,5 +1253,26 @@ pub(crate) fn bound_reads_announced_x(value: &Amount) -> bool {
         } => bound_reads_announced_x(minuend) || bound_reads_announced_x(subtrahend),
         Amount::Times { of, .. } => bound_reads_announced_x(of),
         _ => value.is_announced_x(),
+    }
+}
+
+impl Pred {
+    /// CR 707.12. Every nonempty alternative requires a nonpermanent spell.
+    pub fn requires_instant_or_sorcery(&self) -> bool {
+        let spell = |kinds: &[CardKind]| {
+            !kinds.is_empty()
+                && kinds
+                    .iter()
+                    .all(|kind| matches!(kind, CardKind::Instant | CardKind::Sorcery))
+        };
+        self.0.iter().any(|atom| match atom {
+            Atom::Type { kind } => spell(std::slice::from_ref(kind)),
+            Atom::AnyType { kinds } => spell(kinds),
+            Atom::AnyOf { alternatives } => {
+                !alternatives.is_empty()
+                    && alternatives.iter().all(Pred::requires_instant_or_sorcery)
+            }
+            _ => false,
+        })
     }
 }

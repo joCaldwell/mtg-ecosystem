@@ -467,7 +467,7 @@ impl Walker<'_> {
         // "That creature" is one the text introduced, not one it calls
         // "enchanted creature" or by its own name.
         let introduced = |c: &Referent| {
-            !matches!(self.paths.object(&c.at), Some(ast::ObjectRef::Variant29(_)))
+            !matches!(self.paths.object(&c.at), Some(ast::ObjectRef::Variant28(_)))
                 && !self.prints_source(&c.at)
         };
         // CR 400.7: what an instruction put elsewhere is not in play.

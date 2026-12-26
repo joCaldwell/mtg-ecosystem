@@ -3309,9 +3309,6 @@ export type ObjectRef =
   | { ref: "targeted-by"; source: ObjectRef | { ref: "affected-object" }; filter: ObjectFilter }
   /** Symbolic event/linked referent; antecedent resolution is a later pass. */
   | { ref: "related"; filter: ObjectFilter; relation: ObjectRelation; number: "singular" | "plural" }
-  /** CR 702.95b: both members of a soulbond pair — `of` and the creature
-   * it is paired with. Denotes nothing while `of` is unpaired. */
-  | { ref: "soulbond-pair"; of: ObjectRef }
   /** Complement of the selected objects in the contextual or stated pool.
    * `own-preceding-choices`: the objects chosen from this player's own
    * permanents by the preceding choice, whoever chose them. */
@@ -3353,6 +3350,7 @@ export type ObjectRelation = {
   period?: "this-turn";
   who?: PlayerRef;
 } & (
+  | { relation: "linked-object"; source: ObjectRef; kind: "paired"; ends: "both" }
   /** What the named event actually did, after replacement and impossibility
    * (CR 608.2c, 609.3, 614.6). The enclosing filter describes each object as
    * that event happened to it, not its current state (608.2h–i). "die" is

@@ -687,8 +687,7 @@ fn commit_moves(
         let frame = rules_txn.kernel_root()?;
         let source = rules_txn.entry(frame.stack_id)?.source_id()?;
         // CR 610.3b: an already departed source cannot start this exile.
-        if to == Destination::ExileUntilSourceLeaves
-            && !rules_txn.link_source_on_battlefield(source)
+        if to == Destination::ExileUntilSourceLeaves && rules_txn.linked_permanent(source).is_none()
         {
             return rules_txn.complete_evaluated(
                 task,

@@ -13,7 +13,7 @@ use mtg_contracts::kir::HistoryCombatRole;
 pub struct SampledWorldProjection {
     pub(super) battlefield: BTreeMap<String, BattlefieldHistory>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(super) graveyard_grants: BTreeMap<String, GraveyardGrant>,
+    pub(super) public_grants: BTreeMap<String, PublicGrant>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) emblems: Vec<PublicEmblem>,
     pub(super) players: Seats<PlayerHistory>,
@@ -416,7 +416,8 @@ impl SampledWorldProjection {
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct GraveyardGrant {
+pub(super) struct PublicGrant {
+    pub(super) zone: Zone,
     pub(super) timestamp: u64,
     pub(super) rank: u8,
 }
@@ -529,6 +530,9 @@ fn project_sampled_world(
 ) -> Result<SampledWorldProjection, SearchRejection> {
     let rules = &txn.state.rules;
     let view = &observation.view;
+    if !view.links.is_empty() {
+        return Err(history_rejection("observation.view.links"));
+    }
     if rules.history.combat.is_some() {
         return Err(history_rejection("history.combat"));
     }
@@ -568,7 +572,7 @@ fn project_sampled_world(
     }
 
     let mut battlefield = BTreeMap::new();
-    let mut graveyard_grants = BTreeMap::new();
+    let mut public_grants = BTreeMap::new();
     let mut times = BTreeSet::new();
     // CR 114.3: a grant discloses the definition, never its physical card
     // or a handle linking that card to a subsequently hidden appearance.
@@ -634,7 +638,6 @@ fn project_sampled_world(
     };
     for (i, row) in view.objects.iter().enumerate() {
         if row.face_down
-            || row.exiled_by.is_some()
             || matches!(row.zone, Zone::Library { .. } | Zone::Stack)
             || matches!(row.zone, Zone::Hand { owner } if owner != view.viewer)
         {
@@ -661,18 +664,20 @@ fn project_sampled_world(
                 "observation.view.objects[{i}].state"
             )));
         }
-        if matches!(row.zone, Zone::Graveyard { .. })
-            && ability_layers::graveyard_grantor(
+        if ability_layers::public_zone(row.zone).is_some()
+            && ability_layers::public_grantor(
                 txn.physical_definition(object.id.card).map_err(invariant)?,
+                row.zone,
             )
         {
             let timestamp = object
                 .keyword_timestamp
-                .ok_or_else(|| invariant("missing graveyard grant time"))?;
+                .ok_or_else(|| invariant("missing public grant time"))?;
             times.insert(timestamp);
-            graveyard_grants.insert(
+            public_grants.insert(
                 row.handle.0.clone(),
-                GraveyardGrant {
+                PublicGrant {
+                    zone: row.zone,
                     timestamp,
                     rank: object.keyword_rank,
                 },
@@ -743,7 +748,7 @@ fn project_sampled_world(
     for grant in &mut emblems {
         grant.timestamp = ranks[&grant.timestamp];
     }
-    for grant in graveyard_grants.values_mut() {
+    for grant in public_grants.values_mut() {
         grant.timestamp = ranks[&grant.timestamp];
     }
     for object in battlefield.values_mut() {
@@ -914,7 +919,7 @@ fn project_sampled_world(
     }
     Ok(SampledWorldProjection {
         battlefield,
-        graveyard_grants,
+        public_grants,
         emblems,
         players,
         history,

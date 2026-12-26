@@ -243,3 +243,5 @@
 .links[data-compact] .linkRow { margin-block-start: 5px; }
 .links[data-compact] .portrait { inline-size: 44px; block-size: 28px; }
 .links[data-compact] .linkRow strong { font-size: 14px; }
+
+.links[data-names] :is(.consequence, .portrait) { display: none; }

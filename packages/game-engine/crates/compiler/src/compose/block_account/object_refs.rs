@@ -107,7 +107,7 @@ impl Walker<'_> {
             // source that its trigger event or a cost moved names its
             // last-known host (CR 113.7a, 608.2h); one an instruction
             // moves is unproved.
-            Reference::Object(ObjectRef::Variant29(_) | ObjectRef::Fortified(_)) => {
+            Reference::Object(ObjectRef::Variant28(_) | ObjectRef::Fortified(_)) => {
                 if self.instruction_moved && !in_trigger {
                     return Err(no("attached:source-moved"));
                 }

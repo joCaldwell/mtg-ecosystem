@@ -583,24 +583,63 @@ fn exiled_facts(
     let faces = || shown.iter().flat_map(|card| &card.lasting);
     let mut memory = ExileMemory::default();
     faces().for_each(|face| memory.read(face));
+    let links = &permanent.links;
+    for link in links.iter().filter(|l| l.kind == BoardLinkKind::Paired) {
+        out.unless(
+            link.other != permanent.handle
+                && board.battlefield.iter().any(|p| p.handle == link.other),
+            at,
+            Code::BadValue,
+        );
+        for endpoint in [&permanent.handle, &link.other] {
+            let count = board
+                .battlefield
+                .iter()
+                .map(|p| {
+                    p.links
+                        .iter()
+                        .filter(|l| {
+                            l.kind == BoardLinkKind::Paired
+                                && (&p.handle == endpoint || &l.other == endpoint)
+                        })
+                        .count()
+                })
+                .sum::<usize>();
+            out.unless(count == 1, at, Code::BadValue);
+        }
+    }
+    let named_once = |card: &BoardHandle| {
+        board
+            .battlefield
+            .iter()
+            .flat_map(|p| &p.links)
+            .filter(|named| &named.other == card)
+            .count()
+            == 1
+    };
+    for link in links.iter().filter(|l| l.kind == BoardLinkKind::Encoded) {
+        let proved=board.players().flat_map(|(_,p)|&p.exile).any(|card|{
+            card.handle==link.other && matches!(card.exiled,None|Some(BoardExile::FaceUp)) &&
+            lookup(&card.oracle_id).is_ok_and(|d|d.spell.as_ref().is_some_and(|p|
+                matches!(p.instructions.last(),Some(mtg_contracts::Instruction::Kernel{node,..}) if *node==mtg_contracts::kir::Node::encode_choice())))
+        });
+        out.unless(proved && named_once(&link.other), at, Code::BadValue);
+    }
+    let mut named = links
+        .iter()
+        .filter(|l| l.kind == BoardLinkKind::Exiled)
+        .peekable();
+    let has_exile = named.peek().is_some();
     if !memory.any() {
-        return out.unless(permanent.exiled_with.is_none(), at, Code::BadValue);
+        return out.unless(!permanent.nothing_exiled && !has_exile, at, Code::BadValue);
     }
     let exiled = board.players().flat_map(|(_, player)| &player.exile);
     let could_name: Vec<_> = exiled
         .filter(|card| memory.names(card.exiled, lookup(&card.oracle_id).ok()))
         .map(|card| card.handle.clone())
         .collect();
-    let named_once = |card: &BoardHandle| {
-        let lists = board
-            .battlefield
-            .iter()
-            .filter_map(|p| p.exiled_with.as_ref());
-        lists.flatten().filter(|named| *named == card).count() == 1
-    };
-    let answered = (permanent.exiled_with.as_ref()).is_some_and(|cards| {
-        (cards.iter()).all(|card| could_name.contains(card) && named_once(card))
-    });
+    let answered = permanent.nothing_exiled != has_exile
+        && named.all(|l| could_name.contains(&l.other) && named_once(&l.other));
     let refused_anyway = faces()
         .flat_map(|face| face.remembered_facts())
         .any(|fact| {

@@ -614,6 +614,7 @@ fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
         | Atom::Keyword { .. }
         | Atom::Is { .. }
         | Atom::IsNot { .. }
+        | Atom::Related { .. }
         | Atom::AttachedTo { .. }
         | Atom::Attached { .. }
         | Atom::Targets { .. }

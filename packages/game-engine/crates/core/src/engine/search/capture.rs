@@ -207,8 +207,11 @@ fn capture_unit(
                 "foreign viewer history".into(),
             ));
         }
+        if !view.links.is_empty() {
+            return Err(SearchRejection::UnsupportedHistory("linked cards".into()));
+        }
         if let Some(object) = view.objects.get(w.object_cursor) {
-            if object.face_down || object.exiled_by.is_some() {
+            if object.face_down {
                 return Err(SearchRejection::UnsupportedHistory(format!(
                     "permitted_history[{}].objects[{}].visibility",
                     w.history_cursor, w.object_cursor

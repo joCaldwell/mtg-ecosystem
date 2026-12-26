@@ -395,11 +395,11 @@ fn printed_statics<'a>(
                     FunctioningZone::Battlefield,
                     txn.copiable_definition(source.id).ok()?,
                 )
-            } else if graveyard && matches!(source.zone, Zone::Graveyard { .. }) {
-                (
-                    FunctioningZone::Graveyard,
-                    txn.physical_definition(*id).ok()?,
-                )
+            } else if graveyard
+                && let Some(zone) = super::public_zone(source.zone)
+                && source.exiled_face_down.is_none()
+            {
+                (zone, txn.physical_definition(*id).ok()?)
             } else {
                 return None;
             };

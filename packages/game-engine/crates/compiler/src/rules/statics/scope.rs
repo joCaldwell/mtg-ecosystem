@@ -1,6 +1,43 @@
 //! Static scopes, subject filters, players and condition combinators (CR 611.3a).
 use super::*;
 
+/// CR 702.95b. Only the pair named in this clause, while it exists.
+pub(super) fn pair_scope(
+    pair: &ast::ConditionPaired,
+    what: &ast::ObjectRef,
+) -> Result<Scope, Failure> {
+    let ast::ObjectRef::Related(set) = what else {
+        return Err(gap("paired:subject"));
+    };
+    let ast::ObjectRelation::LinkedObject(link) = &*set.relation else {
+        return Err(gap("paired:relation"));
+    };
+    let creature = kir::Atom::Type {
+        kind: CardKind::Creature,
+    };
+    let mut partner = (*pair.with).clone();
+    if link.period.is_some()
+        || link.who.is_some()
+        || link.source != pair.what
+        || !names_source_subject(&pair.what)
+        || crate::references::in_quoted()
+        || set.number != ast::ObjectRefCopyResultNumber::Plural
+        || !matches!(partner.other_than.take().as_deref(),Some(ast::ObjectFilterOtherThan::ObjectRef(r)) if r == &pair.what)
+        || partner != *set.filter
+        || Printed::rule().describe(&set.filter, Thing::Permanent)?.0 != [creature.clone()]
+    {
+        return Err(gap("paired:filter"));
+    }
+    Ok(Scope::matching(Pred(vec![
+        creature,
+        kir::Atom::Related {
+            kind: kir::LinkKind::Paired,
+            ends: kir::Ends::Both,
+            source: Some(kir::Ref::Source),
+        },
+    ])))
+}
+
 pub(super) fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure> {
     use ast::ObjectRef as R;
     match what {
@@ -24,14 +61,14 @@ pub(super) fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure
         // CR 301.5, 303.4: the host is whatever the source is attached to;
         // [`crate::compose::attachment_words`] matched "equipped" or "enchanted" to the
         // card's subtype.
-        R::Variant29(x) if !spell && x.noun != "player" => {
+        R::Variant28(x) if !spell && x.noun != "player" => {
             // CR 303.4m: the repeated noun identifies the host. Its type
             // may change before attachment legality is checked again.
             Ok(Scope::attached(Pred(vec![])))
         }
         // CR 301.5f: a spell is attached to nothing; no attachment scope
         // names a fortified land.
-        R::Variant29(_) => Err(gap("scope:attached:spell")),
+        R::Variant28(_) => Err(gap("scope:attached:spell")),
         R::Fortified(_) => Err(gap("scope:fortified")),
         // CR 301.5, 303.4: a node the block account resolved to the host,
         // such as "it" after "equipped creature".
