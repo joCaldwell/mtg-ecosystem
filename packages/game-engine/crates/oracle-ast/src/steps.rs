@@ -1170,6 +1170,7 @@ spelling! { LitBeTargeted: Self::BeTargeted => Some("be-targeted") }
 spelling! { LitBeforeEntry: Self::BeforeEntry => Some("before-entry") }
 spelling! { LitBeginning: Self::Beginning => Some("beginning") }
 spelling! { LitBoast: Self::Boast => Some("boast") }
+spelling! { LitBoth: Self::Both => Some("both") }
 spelling! { LitCard: Self::Card => Some("card") }
 spelling! { LitCardName: Self::CardName => Some("card-name") }
 spelling! { LitCascade: Self::Cascade => Some("cascade") }
@@ -1247,6 +1248,7 @@ spelling! { LitOriginal: Self::Original => Some("original") }
 spelling! { LitOriginalTarget: Self::OriginalTarget => Some("original-target") }
 spelling! { LitOwnPrecedingChoices: Self::OwnPrecedingChoices => Some("own-preceding-choices") }
 spelling! { LitOwner: Self::Owner => Some("owner") }
+spelling! { LitPaired: Self::Paired => Some("paired") }
 spelling! { LitParity: Self::Parity => Some("parity") }
 spelling! { LitPayCost: Self::PayCost => Some("pay-cost") }
 spelling! { LitPerMemberOccurrence: Self::PerMemberOccurrence => Some("per-member-occurrence") }
@@ -1326,8 +1328,6 @@ spelling! { ObjectRefVariant28Ref: Self::Equipped => Some("equipped"), Self::Enc
 spelling! { ObjectRefZoneCardsZone: Self::Hand => Some("hand"), Self::Graveyard => Some("graveyard"), Self::Library => Some("library") }
 spelling! { ObjectRelationEventResultEvent: Self::Cast => Some("cast"), Self::Reveal => Some("reveal"), Self::Sacrifice => Some("sacrifice"), Self::Discard => Some("discard"), Self::Exile => Some("exile"), Self::Mill => Some("mill"), Self::Return => Some("return"), Self::Die => Some("die"), Self::Draw => Some("draw"), Self::Destroy => Some("destroy"), Self::Tap => Some("tap"), Self::Counter => Some("counter"), Self::Choose => Some("choose"), Self::Create => Some("create"), Self::Goad => Some("goad") }
 spelling! { ObjectRelationEventResultScope: Self::Contextual => Some("contextual"), Self::ThisWay => Some("this-way") }
-spelling! { ObjectRelationLinkedObjectEnds: Self::Both => Some("both"), Self::Other => Some("other") }
-spelling! { ObjectRelationLinkedObjectKind: Self::Paired => Some("paired"), Self::Haunting => Some("haunting") }
 spelling! { ObjectRelationTappedForCostAction: Self::Crew => Some("crew"), Self::Saddle => Some("saddle"), Self::Convoke => Some("convoke") }
 spelling! { ObjectRelationZoneChangeFrom: Self::Anywhere => Some("anywhere"), _ => None }
 spelling! { PaymentRestrictionPart: Self::X => Some("x"), Self::Total => Some("total") }

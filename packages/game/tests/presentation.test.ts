@@ -196,7 +196,7 @@ test('each of two identical permanents links only its own exile, with a return o
   read.state.observation.view.links = [source.handle, 'second'].map((to, i) => {
     const from = 'held-' + i;
     objects.push({ ...source, zone: { zone: 'exile' }, handle: from });
-    return { kind: i === 0 ? 'exiled_until_it_leaves' : 'exiled_with', from, to, gives: [] };
+    return { kind: i === 0 ? 'until_source_leaves' : 'linked_exile', from, to, gives: [] };
   });
   read.state.observation.view.links.push({ kind: 'paired', from: source.handle, to: 'second', gives: [{ by: 'second', text: 'Both creatures have flying.' }] });
   const groups = livePlayModel(read, metadata)!.linkedCards!;
@@ -260,7 +260,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   obj.gained_abilities = [{ oracle_id: obj.oracle_id, location: { kind: 'activated', index: 0 } }];
   fd.state.observation.view.objects.push({ ...twin, handle: 'linked', zone: { zone: 'exile' }, characteristics: null,
     face_down: true });
-  fd.state.observation.view.links = [{ kind: 'exiled_until_it_leaves', from: 'linked', to: obj.handle, gives: [] }];
+  fd.state.observation.view.links = [{ kind: 'until_source_leaves', from: 'linked', to: obj.handle, gives: [] }];
   obj.keywords = [kw('haste'), kw('first strike')];
   obj.keyword_changes = { gained: [kw('first strike')], lost: [kw('flying')], gained_qualities: ['artifacts'],
     lost_qualities: ['Demons', 'Dragons'] };
@@ -280,7 +280,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const back = linked.pileCards.get('exile')!.find(c => c.id === 'linked')!;
   assert.deepEqual([source.links?.[0]?.face, back.face, back.hiddenFace?.name, back.links?.[0]?.face.name],
     [{ name: 'Face-down card' }, { name: 'Face-down card' }, printed.get(twin.oracle_id)?.name, copy.name]);
-  assert.equal(back.links?.[0]?.consequence, undefined);
+  assert.ok(back.links?.[0]?.consequence?.includes('the face-down card'));
   assert.equal(copy.typeLine, legend.faces[0]!.type_line!.replace('Legendary Creature', 'Artifact Creature'));
   assert.ok(copy.text?.endsWith('Haste'));
   assert.ok(source.rules?.includes('Sacrifice this token.'));

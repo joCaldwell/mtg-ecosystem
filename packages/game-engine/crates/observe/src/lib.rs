@@ -338,7 +338,7 @@ pub fn encode(
             // CR 607.2a: only a card a linked ability reads.
             v.links
                 .iter()
-                .find(|l| l.kind == mtg_view::VisibleLinkKind::ExiledWith && l.from == o.handle)
+                .find(|l| l.kind == mtg_view::VisibleLinkKind::LinkedExile && l.from == o.handle)
                 .map(|l| &l.to)
                 .map_or(-1, object),
         ]);

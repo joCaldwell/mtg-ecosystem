@@ -233,8 +233,7 @@ function publicLinks(view: View, byHandle: ReadonlyMap<string, VisibleObject>, p
   const links = new Map<string, PlayLink[]>(), groups = new Map<string, PlayLinkGroup>();
   const describe = (to: VisibleObject, kind: PlayLink['kind']): PlayLink => {
     const pile = to.zone.zone === 'exile', seat = pile ? to.owner : to.controller, mine = seat === view.viewer;
-    const shown = to.face_down ? null : faceOf(to, printed, images);
-    const face = { name: shown?.name ?? 'Face-down card', ...(shown?.image ? { image: shown.image } : {}), ...(shown?.fallbackImage ? { fallbackImage: shown.fallbackImage } : {}) };
+    const face = to.face_down ? { name: 'Face-down card' } : faceOf(to, printed, images);
     return {
       id: to.handle, kind, face, faceDown: !!to.face_down,
       ...(!mine ? { player: { id: seatHandle(seat), name: name(seat), tone: tones.get(seat) ?? 0 } } : {}),
@@ -249,7 +248,7 @@ function publicLinks(view: View, byHandle: ReadonlyMap<string, VisibleObject>, p
   };
   for (const row of view.links ?? []) {
     const from = byHandle.get(row.from), to = byHandle.get(row.to);
-    const pair = row.kind === 'paired', encoded = row.kind === 'encoded', until = row.kind === 'exiled_until_it_leaves';
+    const pair = row.kind === 'paired', encoded = row.kind === 'encoded', until = row.kind === 'until_source_leaves';
     if (!from || !to || to.zone.zone !== 'battlefield' || from.zone.zone !== (pair ? 'battlefield' : 'exile')) continue;
     const host = describe(to, pair ? 'Paired with' : encoded ? 'Encoded on' : 'Exiled by');
     const other = describe(from, pair ? 'Paired with' : encoded ? 'Encoded' : 'Exiled');
@@ -258,7 +257,8 @@ function publicLinks(view: View, byHandle: ReadonlyMap<string, VisibleObject>, p
       const giver = line.by === row.from ? other : host;
       return pair ? giver.face.name + ' — ' + line.text : line.text;
     }).join(' ') : '';
-    const returnText = until && safe ? 'When this ' + (to.characteristics?.kind ?? 'permanent') + ' leaves the battlefield, ' + other.face.name + ' returns.' : '';
+    const subject = from.face_down ? 'the face-down card' : other.face.name;
+    const returnText = until ? 'When this ' + (to.face_down ? 'permanent' : to.characteristics?.kind ?? 'permanent') + ' leaves the battlefield, ' + subject + ' returns.' : '';
     const reverse = { ...host, ...(lines || returnText ? { consequence: lines || returnText } : {}) };
     const forward = { ...other, ...(until ? { duration: 'until this leaves the battlefield' } : {}), ...(lines ? { consequence: lines } : {}) };
     add(row.from, reverse);

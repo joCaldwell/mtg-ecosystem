@@ -20,11 +20,10 @@ pub struct VisibleAttacker<O = ObjectHandle> {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum VisibleLinkKind {
-    ExiledWith,
-    ExiledUntilItLeaves,
+    LinkedExile,
+    UntilSourceLeaves,
     Paired,
     Encoded,
-    Haunting,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

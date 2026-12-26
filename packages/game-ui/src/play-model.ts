@@ -114,7 +114,7 @@ export interface PlayLink {
   readonly id: string;
   readonly kind: 'Exiled' | 'Exiled by' | 'Paired with' | 'Encoded on' | 'Encoded';
   readonly owner?: string;
-  readonly face: Pick<PlayFace, 'name' | 'image' | 'fallbackImage'>;
+  readonly face: PlayFace;
   readonly faceDown: boolean;
   readonly player?: { readonly id: string; readonly name: string; readonly tone: number };
   readonly place: string;

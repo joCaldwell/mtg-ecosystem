@@ -107,16 +107,17 @@ export function PlayEffects({ dungeons, linkedCards = [], effects, active, seats
   </PlayPanel>;
 }
 
-/** What the effect gives that the first of these cards to miss it does not have now. */
 function LinkedEnd({ link }: { link: PlayLink }) {
   const { cards } = usePlay();
-  const card = cards.get(link.id);
+  const card = cards.get(link.id) ?? { id: link.id, face: link.face };
   return <div className={styles.linkedEnd}>
     <PlayReference card={link.faceDown ? null : card}>{link.face.name}</PlayReference>
-    <span>{[link.player?.name, link.place, link.owner].filter(Boolean).join(' · ')}</span>
+    <span>{link.player && <><span className={styles.by} style={seatTone(link.player.tone)}>{link.player.name}</span> · </>}
+      {link.place}{link.owner && <> · {link.owner}</>}</span>
   </div>;
 }
 
+/** What the effect gives that the first of these cards to miss it does not have now. */
 function Unmet({ effect, cards }: { effect: PlayEffect; cards: readonly string[] }) {
   const text = cards.map((card) => effect.unmetOn?.[card]).find(Boolean);
   return text ? <span className={styles.unmet}><PlayManaText text={text} /></span> : null;

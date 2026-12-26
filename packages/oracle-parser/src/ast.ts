@@ -3350,7 +3350,7 @@ export type ObjectRelation = {
   period?: "this-turn";
   who?: PlayerRef;
 } & (
-  | { relation: "linked-object"; source: ObjectRef; kind: "paired" | "haunting"; ends: "other" | "both" }
+  | { relation: "linked-object"; source: ObjectRef; kind: "paired"; ends: "both" }
   /** What the named event actually did, after replacement and impossibility
    * (CR 608.2c, 609.3, 614.6). The enclosing filter describes each object as
    * that event happened to it, not its current state (608.2h–i). "die" is

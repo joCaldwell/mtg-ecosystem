@@ -488,7 +488,7 @@ fn exiled_cards_return_when_what_exiled_them_leaves() {
             let row = |name| rows.iter().find(|o| o.oracle_id == oracle_id(&cards, name));
             let ring = row("Sol Ring").unwrap();
             let relation = view.links.iter().find(|l| l.from == ring.handle);
-            assert!(relation.is_none_or(|l| l.kind == VisibleLinkKind::ExiledUntilItLeaves));
+            assert!(relation.is_none_or(|l| l.kind == VisibleLinkKind::UntilSourceLeaves));
             relation.is_some_and(|l| Some(&l.to) == row("Banishing Light").map(|o| &o.handle))
         })
     };

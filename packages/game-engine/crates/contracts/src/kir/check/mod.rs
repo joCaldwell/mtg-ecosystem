@@ -606,7 +606,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                 crate::kir::LinkKind::Encoded => {
                     last && self.env.context == Context::Spell && *node == Node::encode_choice()
                 }
-                _ => false,
             };
             if !valid {
                 return unaudited("invalid relation producer");

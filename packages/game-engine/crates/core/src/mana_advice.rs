@@ -253,7 +253,7 @@ fn view_condition(
                             o.zone == Zone::Exile
                                 && !o.face_down
                                 && view.links.iter().any(|l| {
-                                    l.kind == mtg_view::VisibleLinkKind::ExiledWith
+                                    l.kind == mtg_view::VisibleLinkKind::LinkedExile
                                         && l.from == o.handle
                                         && &l.to == source
                                 })

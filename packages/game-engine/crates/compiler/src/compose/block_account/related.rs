@@ -57,10 +57,10 @@ impl Walker<'_> {
         printed_ref: Option<&str>,
     ) -> Proof<()> {
         match related {
-            _ if matches!(related.relation.as_ref(), ast::ObjectRelation::LinkedObject(link)
-                if link.kind == ast::ObjectRelationLinkedObjectKind::Paired
-                && link.ends == ast::ObjectRelationLinkedObjectEnds::Both
-                && related.number == ast::ObjectRefCopyResultNumber::Plural) =>
+            _ if matches!(
+                related.relation.as_ref(),
+                ast::ObjectRelation::LinkedObject(_)
+            ) && related.number == ast::ObjectRefCopyResultNumber::Plural =>
             {
                 self.refer(path.to_owned(), bound_var(path));
             }

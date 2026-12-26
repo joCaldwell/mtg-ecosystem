@@ -707,7 +707,6 @@ fn visible_links<O: for<'a> From<&'a HandleId<b'o'>>>(
             } => (
                 match kind {
                     LinkKind::Encoded => Kind::Encoded,
-                    LinkKind::Haunting => Kind::Haunting,
                     LinkKind::Paired => continue,
                 },
                 txn.linked_object(*card, Zone::Exile),
@@ -726,9 +725,9 @@ fn visible_links<O: for<'a> From<&'a HandleId<b'o'>>>(
                 ..
             } => (
                 if *until_leaves {
-                    Kind::ExiledUntilItLeaves
+                    Kind::UntilSourceLeaves
                 } else {
-                    Kind::ExiledWith
+                    Kind::LinkedExile
                 },
                 txn.linked_object(*card, Zone::Exile),
                 txn.linked_permanent(group.source),

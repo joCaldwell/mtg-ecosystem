@@ -16097,11 +16097,10 @@
     },
     "VisibleLinkKind": {
       "enum": [
-        "exiled_with",
-        "exiled_until_it_leaves",
+        "linked_exile",
+        "until_source_leaves",
         "paired",
-        "encoded",
-        "haunting"
+        "encoded"
       ],
       "type": "string"
     },

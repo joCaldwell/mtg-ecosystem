@@ -21,8 +21,6 @@ pub(super) fn pair_scope(
         || link.source != pair.what
         || !names_source_subject(&pair.what)
         || crate::references::in_quoted()
-        || link.kind != ast::ObjectRelationLinkedObjectKind::Paired
-        || link.ends != ast::ObjectRelationLinkedObjectEnds::Both
         || set.number != ast::ObjectRefCopyResultNumber::Plural
         || !matches!(partner.other_than.take().as_deref(),Some(ast::ObjectFilterOtherThan::ObjectRef(r)) if r == &pair.what)
         || partner != *set.filter

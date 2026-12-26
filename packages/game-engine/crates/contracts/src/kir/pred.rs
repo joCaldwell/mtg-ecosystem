@@ -37,7 +37,7 @@ pub enum AbilityTest {
     TapCost,
 }
 
-/// CR 702.95, 702.99, 702.55. Relationships are between incarnations.
+/// CR 702.95, 702.99. Relationships are between incarnations.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -45,7 +45,6 @@ pub enum AbilityTest {
 pub enum LinkKind {
     Paired,
     Encoded,
-    Haunting,
 }
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
