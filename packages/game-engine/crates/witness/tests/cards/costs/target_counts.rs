@@ -124,3 +124,57 @@ fn target_count_cost_locking_hinata_and_variable_targets() {
             .all(|(_, a)| a.is_empty())
     );
 }
+
+#[test]
+fn live_proposal_prices() {
+    run_cases(&[
+        (
+            "CR 601.3b: outside main phase only the commander opens the Aura's timing",
+            &[record!("8e589dca-d31e-4d2f-81b1-18e5f9198795")],
+            "any; 0H Timely Ward; 0B! Isamaru, Hound of Konda; 0B Grizzly Bears; 0B Plains*3; libs Island*6",
+            "to BeginCombat; cast 0; req; restore; chk offer_objs=1; t 1; pay 3..=5; settle; recover",
+            "attach 0=1",
+        ),
+        (
+            "CR 115.3: two target instances on one creature give one discount",
+            &[
+                record!("70d2f5f7-f727-48e1-9532-8d365b1c1ae5"),
+                AGONY_WARP,
+                SPHERE_OF_RESISTANCE,
+            ],
+            "any; 0B Battlefield Thaumaturge; 0H Agony Warp; 1B Grizzly Bears; 0B Sphere of Resistance*2; 0B Island*2; 0B Swamp; libs Forest*5",
+            "cast 1; t 2 | 2; req; restore",
+            "cost=1+U,B",
+        ),
+        (
+            "CR 601.2f: the caster locks a reduction equal to the holder's power",
+            &[
+                record!("a9ab17ce-ba07-4ce8-99f9-9c4c633957f7"),
+                record!("62879f3d-ed6d-4004-8196-f3fd7f614695"),
+            ],
+            "any; 0B Vadrik, Astral Archmage; 0H Cone of Flame; 0B Mountain*4; libs Island*5",
+            "cast 1; t p1,p2,p3; req; recover",
+            "cost=2+R,R",
+        ),
+        (
+            "CR 602.2b: a loyalty cost is distinct from other activations",
+            &[
+                record!("15d38195-b661-42c1-82c9-1af2a3ba2ea5"),
+                record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba"),
+            ],
+            "any; 1B Eidolon of Obstruction; 0B Jace Beleren; 0B Island; libs Island*6",
+            "act 1.0; req",
+            "cost=1",
+        ),
+        (
+            "CR 601.2b, 601.2i: the first kicked spell reads the proposal and the next reads its payment",
+            &[
+                record!("a9596b05-e0bb-4e70-82fe-5db60f87bf3d"),
+                record!("eb44b65d-6b56-4f20-a4fb-c5dd147a54c4"),
+            ],
+            "any; 0B Vine Gecko; 0H Skyclave Relic*2; 0B Forest*11; libs Forest*8",
+            "cast 1; add_cost kicker; req; chk cost=5; pay 3..=7; settle; cast 2; add_cost kicker; req; restore",
+            "cost=6",
+        ),
+    ]);
+}

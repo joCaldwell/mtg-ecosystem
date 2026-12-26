@@ -122,10 +122,13 @@ test('hovering an exiler names its card and lights the closed pile, and the open
   await expect(pile).toHaveAttribute('data-linked', 'true');
   await page.mouse.move(2, 2);
   await expect(pile).not.toHaveAttribute('data-linked', 'true');
-  // The opened pile's preview still names the exiler.
+  // The opened pile's preview still names the exiler, and so does its list's own panel.
   await pile.click();
   await page.getByLabel('Exile', { exact: true }).locator('[data-play-card]').hover();
   await expect(page.locator('[data-play-popup] [data-links]')).toBeVisible();
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+  await page.getByLabel('Exile', { exact: true }).locator('[data-play-card]').hover();
+  await expect(page.getByLabel('Preview', { exact: true }).locator('[data-links]')).toContainText('Plains');
 });
 
 test('a card attached to a player marks and lights that player, from the card and from its Effects line', async ({ page }, info) => {

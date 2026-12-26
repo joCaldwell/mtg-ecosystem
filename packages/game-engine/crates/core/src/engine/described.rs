@@ -52,7 +52,7 @@ pub(super) struct Binder<'a> {
     /// source, one with a price, or one about to enter.
     pub(super) holder: Option<Maker<'a>>,
     /// CR 614.12: only what is there before `holder` enters counts.
-    pub(super) entering: bool,
+    pub(super) entering: Option<(&'a Object, Option<&'a StackInstance>)>,
     /// A triggered ability whose "if" is read.
     pub(super) trigger: Option<condition::TriggerRead<'a>>,
     /// CR 611.2c: what an effect is on, or the one an instruction acts on.
@@ -66,8 +66,6 @@ pub(super) struct Binder<'a> {
     pub(super) last: Option<&'a ObjectBefore>,
     pub(super) removed: Option<&'a Quantity>,
     pub(super) given: Option<Given<'a>>,
-    /// CR 601.2f: how many targets were announced.
-    pub(super) targets: Option<u32>,
     /// What the quantifiers around the read name.
     pub(super) vars: &'a [(u32, Named)],
 }
@@ -86,7 +84,7 @@ impl<'a> Binder<'a> {
             task: None,
             at: ReadAt::Now,
             holder: None,
-            entering: false,
+            entering: None,
             trigger: None,
             recipients: &[],
             lasting: false,
@@ -94,7 +92,6 @@ impl<'a> Binder<'a> {
             last: None,
             removed: None,
             given: None,
-            targets: None,
             vars: &[],
         }
     }
@@ -158,9 +155,9 @@ impl<'a> Binder<'a> {
     }
 
     /// CR 614.12: a permanent about to enter.
-    pub(super) fn entering(entrant: &'a Object) -> Self {
+    pub(super) fn entering(entrant: &'a Object, spell: Option<&'a StackInstance>) -> Self {
         Self {
-            entering: true,
+            entering: Some((entrant, spell)),
             ..Self::holding(entrant, ReadAt::Now)
         }
     }
@@ -191,14 +188,6 @@ impl<'a> Binder<'a> {
     /// CR 601.2b: a condition of the spell being announced.
     pub(super) fn announcing(self, spell: Option<&'a Characteristics>) -> Self {
         Self { spell, ..self }
-    }
-
-    /// CR 601.2f: the price of something with `count` announced targets.
-    pub(super) fn priced(self, count: u32) -> Self {
-        Self {
-            targets: Some(count),
-            ..self
-        }
     }
 
     /// CR 605: mana of a source that may have left, with the counters its

@@ -40,6 +40,40 @@ fn attackers(g: &mut Game) -> Decision<Rules> {
 }
 
 #[test]
+fn live_rule_subjects() {
+    run_cases(&[
+        (
+            "a defender without untapped land can still be attacked",
+            &[record!("77a963a3-473a-4c34-bc46-8ef016a92c0c")],
+            "0B Veteran Brawlers; 1B Forest; libs Forest*6",
+            "atk 0->2; to Main2; recover",
+            "life 2=36; life 1=40",
+        ),
+        (
+            "Hobble checks the color of its host",
+            &[record!("c2398875-0912-4210-90bd-b2d568a580cf")],
+            "0H Hobble; 0B Plains*3; 0B Grizzly Bears; 1B Typhoid Rats; libs Forest*6",
+            "play 0 t=5 pay=1..=3 check",
+            "blocks 5=!4",
+        ),
+        (
+            "the artifact keeps its layer-four membership through its setter",
+            &[record!("2dd7a4dc-902a-4e85-8a3b-c96a898fba86")],
+            "0H Animate Artifact; 0B Sol Ring; 0B Island*4; libs Forest*6",
+            "play 0 t=1 pay=2..=5 check",
+            "pt 1=1/1",
+        ),
+        (
+            "entry history expires with the turn",
+            &[record!("0cca60c3-f0be-494d-8c2c-9b135ef83165")],
+            "0H Crew Captain; 0B Swamp; 0B Mountain; 0B Forest; libs Forest*6",
+            "play 0 pay=1..=3 check; chk has_kw 0=indestructible; next_turn",
+            "no_kw 0=indestructible",
+        ),
+    ]);
+}
+
+#[test]
 fn continuous_layers_expiry_control_protection_and_lieutenants() {
     run_cases(&[
         (

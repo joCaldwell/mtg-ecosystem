@@ -205,11 +205,6 @@ impl<'a> Binder<'a> {
                 };
                 counted(blockers(txn, source).saturating_sub(*beyond as usize))?
             }
-            // CR 115.3, 601.2f: the announced targets, beyond the first few.
-            Amount::SpellTargets { beyond } => {
-                let targets = self.targets.ok_or("targets outside a price")?;
-                Quantity::from(i64::from(targets.saturating_sub(*beyond)))
-            }
             Amount::UpkeepsInControl { object, player } => {
                 let player = present!(self.one(txn, player)?);
                 return self.upkeeps_held(txn, object, player);
@@ -367,6 +362,13 @@ impl<'a> Binder<'a> {
     /// CR 107.3: the X announced for what is asking, or for the spell its
     /// source or event was.
     pub(super) fn announced_x(&self, txn: &RulesTxn) -> Result<Option<Quantity>, String> {
+        if let Some((_, spell)) = self.entering {
+            return Ok(Some(
+                spell
+                    .and_then(|spell| spell.declaration.x.clone())
+                    .unwrap_or_default(),
+            ));
+        }
         if let Some(read) = self.trigger {
             return kir::entry_x(txn, read.source, read.deed);
         }
@@ -736,6 +738,16 @@ impl<'a> Binder<'a> {
         query: &HistoryQuery,
     ) -> Result<Quantity, String> {
         use history_query::HistoryContext;
+        if let Some((entrant, spell)) = self.entering {
+            return txn.read_history(
+                query,
+                HistoryContext {
+                    cast: spell.map(|spell| spell.id),
+                    entrant: Some(entrant),
+                    ..HistoryContext::for_controller(self.you)
+                },
+            );
+        }
         if let Some(PaidOptions::Own(options)) = query.paid_options()
             && let Some(holder) = self.holder.and_then(Maker::object)
         {

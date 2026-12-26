@@ -16,6 +16,7 @@ fn calculation<'a>(
         // surrounding instruction does not consume those occurrences.
         if !used
             || references::printed_x(step).is_some()
+            || matches!(step, ast::Effect::PreventDamage(p) if p.prevention.bindings.is_some())
             || matches!(
                 step,
                 ast::Effect::CreateReflexiveTrigger(_) | ast::Effect::CreateDelayedTrigger(_)

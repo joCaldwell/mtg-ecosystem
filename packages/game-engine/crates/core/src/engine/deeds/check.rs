@@ -299,11 +299,10 @@ fn moved(txn: &RulesTxn, deed: &Deed, act: EventAct) -> Result<bool, String> {
         && match act {
             // CR 614.6, 701.9a: discarded wherever a replacement sent it.
             Act::Discards => deed.who.is_some_and(hand),
-            // CR 116.2a, 305.4: the owner played a nontoken card.
+            // CR 116.2a, 305.4: a nontoken card, which another player may own.
             Act::PlaysLand => {
                 !rules.tokens.contains_key(&previous.card)
                     && deed.who.is_some()
-                    && owner(previous.card) == deed.who
                     && change.from != Zone::Battlefield
                     && change.destination == Zone::Battlefield
                     && entered(what)?

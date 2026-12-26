@@ -411,7 +411,7 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
         (cast.from, entry.permission()),
         0,
         &[],
-        None,
+        (None, entry.declaration.chosen()),
     )?;
     let declared = cast::Declaration {
         modes: Some(mask),

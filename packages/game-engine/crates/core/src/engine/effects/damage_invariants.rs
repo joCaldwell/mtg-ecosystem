@@ -416,31 +416,50 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
             return Err("invalid assigned combat source".into());
         }
     }
-    let mut proposals = tx
-        .entries
-        .iter()
-        .map(|d| (d.id, (d.original_amount.clone(), d.original_recipient)))
-        .collect::<BTreeMap<_, _>>();
+    let mut prefix = tx.clone();
+    prefix.applications.clear();
+    for hit in &mut prefix.entries {
+        hit.amount = hit.original_amount.clone();
+        hit.recipient = hit.original_recipient;
+        hit.applied.clear();
+    }
     let everyone_live = txn.seating().all().all(|player| txn.is_live(player));
-    let mut used: BTreeMap<DamageId, Vec<EffectKey>> = BTreeMap::new();
     let mut shields: BTreeMap<EffectId, Quantity> = BTreeMap::new();
     for a in &tx.applications {
-        let d = tx
+        let d = prefix
             .entries
-            .iter()
-            .find(|d| d.id == a.damage)
-            .ok_or("unknown application occurrence")?;
-        let (before, recipient) = proposals
-            .get_mut(&a.damage)
-            .ok_or("missing application proposal")?;
-        let uses = used.entry(a.damage).or_default();
-        if *before != a.before || a.before <= Quantity::zero() || uses.contains(&a.effect) {
-            return Err("repeated/out-of-order damage effect prefix".into());
+            .get(a.damage.0 as usize)
+            .ok_or("unknown application occurrence")?
+            .clone();
+        if !a.before.is_positive() {
+            return Err("empty damage prefix".into());
         }
-        let mut d = d.clone();
-        d.recipient = *recipient;
-        d.amount = before.clone();
+        // CR 616.1f: as long as the board is intact, re-read eligibility,
+        // roles and limits from the authenticated prefix rather than the save.
+        if everyone_live {
+            let pair = DamageEffectCandidate {
+                effect: a.effect,
+                damage: a.damage,
+            };
+            if txn.damage_application(&prefix, &pair)?.as_ref() != Some(a) {
+                return Err("invalid damage application".into());
+            }
+            prefix.apply_hit(txn, a.clone())?;
+            continue;
+        }
+        if let Some(role) = a.relative.as_deref() {
+            txn.validate_fact_identity(role)?;
+            if role.object != d.source.object
+                && d.recipient
+                    != (DamageRecipient::Permanent {
+                        object: role.object,
+                    })
+            {
+                return Err("damage role differs from its hit".into());
+            }
+        }
         let mut redirected = None;
+        let mut change = None;
         if a.qualification
             .as_ref()
             .is_some_and(|q| q.quality.is_some())
@@ -575,6 +594,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                         replacement,
                         bound,
                         remaining,
+                        ..
                     } => {
                         let mtg_contracts::kir::ReplacedEvent::Damage(event) = &replacement.event
                         else {
@@ -583,10 +603,13 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                         if !damage_rules::may_watch(event, bound, &d.recipient) {
                             return Err("resolved damage effect names another recipient".into());
                         }
+                        change = Some(&replacement.change);
                         if let EventChange::Redirect { to } = &replacement.change {
-                            let to = damage_rules::bound_destination(to, bound)
-                                .filter(|to| *to != d.recipient)
-                                .ok_or("redirect prefix has no destination")?;
+                            let to = damage_rules::project(to, a.relative.as_deref(), |name| {
+                                damage_rules::captured_recipient(name, bound)
+                            })
+                            .filter(|to| *to != d.recipient)
+                            .ok_or("redirect prefix has no destination")?;
                             redirected = Some(to);
                             (a.before.clone(), Quantity::zero())
                         } else if unprevented(replacement, a) {
@@ -603,6 +626,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                                 &replacement.change,
                                 &a.before,
                                 left,
+                                None,
                             )?
                             .ok_or("damage prefix applied a prevention of nothing")?;
                             shields.entry(*id).or_default().add(&prevented);
@@ -665,6 +689,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                     else {
                         return Err("static damage prefix names no rule".into());
                     };
+                    change = Some(&replacement.change);
                     if !matches!(
                         replacement.event,
                         mtg_contracts::kir::ReplacedEvent::Damage(_)
@@ -673,8 +698,14 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                     }
                     if let EventChange::Redirect { to } = &replacement.change {
                         let destination =
-                            damage_rules::redirect_recipient(to, holder.object, holder.attached_to)
-                                .ok_or("redirect prefix has no destination")?;
+                            damage_rules::project(to, a.relative.as_deref(), |name| {
+                                damage_rules::redirect_recipient(
+                                    name,
+                                    holder.object,
+                                    holder.attached_to,
+                                )
+                            })
+                            .ok_or("redirect prefix has no destination")?;
                         if destination == d.recipient {
                             return Err("redirect prefix leaves recipient unchanged".into());
                         }
@@ -687,7 +718,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                                 && txn.is_live(holder.controller))
                         {
                             let applied = txn.static_damage_application(tx.kind, &d, *ability)?;
-                            if applied.and_then(|(_, _, to)| to) != Some(destination) {
+                            if applied.and_then(|read| read.recipient) != Some(destination) {
                                 return Err(
                                     "redirect prefix destination differs from static rule".into()
                                 );
@@ -698,8 +729,13 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                     } else if unprevented(replacement, a) {
                         (a.before.clone(), Quantity::zero())
                     } else {
-                        damage_rules::changed_amounts(&replacement.change, &a.before, None)?
-                            .ok_or("damage prefix applied a prevention of nothing")?
+                        damage_rules::changed_amounts(
+                            &replacement.change,
+                            &a.before,
+                            None,
+                            a.limit.as_ref(),
+                        )?
+                        .ok_or("damage prefix applied a prevention of nothing")?
                     }
                 }
             }
@@ -707,22 +743,11 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
         if a.after != after || a.prevented != prevented || a.recipient_after != redirected {
             return Err("invalid transformed damage prefix".into());
         }
-        *before = after;
-        if let Some(redirected) = redirected {
-            *recipient = redirected;
-        }
-        uses.push(a.effect);
+        prefix.apply_recorded_hit(a.clone(), change)?;
     }
-    for d in &tx.entries {
-        if !proposals
-            .get(&d.id)
-            .is_some_and(|(amount, recipient)| *amount == d.amount && *recipient == d.recipient)
-            || used.get(&d.id).cloned().unwrap_or_default() != d.applied
-        {
-            return Err("damage ledger/prefix mismatch".into());
-        }
+    if prefix.entries != tx.entries {
+        return Err("damage ledger/prefix mismatch".into());
     }
-
     Ok(())
 }
 

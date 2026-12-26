@@ -250,6 +250,15 @@ fn damage_replacement_effect<O>(
     out.affects = (!on.is_empty()).then(|| on.join(" and "));
     let next = replacement.uses == mtg_contracts::kir::ReplacementUses::Next;
     let mut of = damage_kind_prefix(event.kind).to_string() + "damage";
+    if let Some((cmp, n)) = &event.incoming {
+        use mtg_contracts::kir::Cmp;
+        let test = match cmp {
+            Cmp::AtLeast => "at least",
+            Cmp::AtMost => "at most",
+            Cmp::Exactly => "exactly",
+        };
+        of = format!("{test} {n} {of}");
+    }
     if event.involving.is_some() {
         of += " dealt to and dealt by it";
     }
@@ -261,10 +270,20 @@ fn damage_replacement_effect<O>(
         );
     } else if let EventChange::Redirect { to } = change {
         out.mark = EffectMark::new(EffectMarkIcon::Shift, EffectMarkTone::Accent);
-        let to = match damage_rules::bound_destination(to, bound) {
-            Some(DamageRecipient::Player { player }) => Some(player_inside(ctx.viewer, player)),
-            Some(DamageRecipient::Permanent { object }) => ctx.one_target(object, target_view)?.1,
-            None => None,
+        use mtg_contracts::kir::{DestinationOfHit, HitRole};
+        let to = match to {
+            DestinationOfHit::Controller(HitRole::Source) => Some("the source’s controller".into()),
+            DestinationOfHit::Controller(HitRole::Recipient) => {
+                Some("the recipient’s controller".into())
+            }
+            DestinationOfHit::Object(_) => Some("the source".into()),
+            DestinationOfHit::Bound(name) => match damage_rules::captured_recipient(name, bound) {
+                Some(DamageRecipient::Player { player }) => Some(player_inside(ctx.viewer, player)),
+                Some(DamageRecipient::Permanent { object }) => {
+                    ctx.one_target(object, target_view)?.1
+                }
+                None => None,
+            },
         };
         let the = if next { "the next " } else { "" };
         out.text = by.zip(to).map_or_else(
@@ -276,6 +295,15 @@ fn damage_replacement_effect<O>(
         out.mark = EffectMark::new(EffectMarkIcon::Shield, EffectMarkTone::Good);
         let amount = match remaining {
             Some(left) => format!("the next {left}"),
+            None if let EventChange::Prevent {
+                amount: mtg_contracts::kir::PreventionAmount::Half { round_up },
+            } = change =>
+            {
+                format!(
+                    "half (rounded {}) of the next",
+                    if *round_up { "up" } else { "down" }
+                )
+            }
             None if next => "the next".into(),
             None => "all".into(),
         };
@@ -769,7 +797,7 @@ pub(super) fn spell_rule_effect<O>(
                             ctx.source_name
                         )
                     }
-                    SpellRuleGift::AsThoughFlash => {
+                    SpellRuleGift::AsThoughFlash { .. } => {
                         format!("can be cast as though {} flash", one("it had", "they had"))
                     }
                     SpellRuleGift::Cost(change) => {

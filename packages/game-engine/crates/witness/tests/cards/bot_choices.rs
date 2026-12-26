@@ -106,6 +106,16 @@ fn bots_take_what_is_free_and_split_piles_evenly() {
             "cast 0; pay 1..=7",
             "chk zone 8=B; chk zone 9=G1",
         ),
+        // CR 608.2d: "up to three" asks a number first; all of it, against theirs.
+        (
+            &[
+                record!("36924990-8e3a-434e-bcd1-f03603cb350d"),
+                record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba"),
+            ],
+            "any; 0H Mabel, Bitter Recluse; 0B Swamp; 1B Jace Beleren; libs Island*4".into(),
+            "cast 0; pay 1",
+            "chk zone 2=G1",
+        ),
         (
             &[record!("437b2dab-15e0-4b9a-a204-58622d37a3b3")],
             "any; empty; 0H Fact or Fiction; 0B Island*4; 0L Grizzly Bears; 0L Island*4".into(),

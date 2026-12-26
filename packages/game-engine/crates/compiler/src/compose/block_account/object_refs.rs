@@ -365,6 +365,24 @@ impl Walker<'_> {
             }
             // CR 614.1a: this static replacement's affected object is
             // the object named in the replaced move.
+            // CR 614.9: a damage role is local to the redirection's
+            // destination. Only an object recipient has a controller.
+            Reference::Object(ObjectRef::ReplacementEventObject(object))
+                if let Some(parent) = path.strip_suffix("/redirection/redirectTo/of")
+                    .or_else(|| path.strip_suffix("/redirection/redirectTo"))
+                && let Some(r) = tree.nodes(parent).find_map(|node| match node {
+                    AbilityNode::StaticEffect(ast::StaticEffect::RedirectDamage(x)) => Some(&x.redirection),
+                    AbilityNode::Effect(ast::Effect::RedirectDamage(x)) => Some(&x.redirection),
+                    _ => None,
+                }) => {
+                    use ast::ObjectRefReplacementEventObjectRole as Part;
+                    let role = match object.role {
+                        Part::Source => EventObjectRole::Subject,
+                        Part::Recipient if matches!(r.to.as_deref(), Some([ast::ConditionTargetsTarget::ObjectRef(_)])) => EventObjectRole::Other,
+                        _ => return Err(no("ref:damage-role")),
+                    };
+                    self.refer(path.to_owned(), event_object(role));
+                }
             Reference::Object(ObjectRef::ReplacementEventObject(object))
                 if let Some(affected) = self
                     .paths

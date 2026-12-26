@@ -63,16 +63,15 @@ fn prevented(facts: &OccurrenceResult) -> Vec<Beat> {
         if settled.cancelled.contains(&entry.id) {
             continue;
         }
-        let mut recipient = entry.original_recipient;
         let mut prevented: Vec<(DamageRecipient, Quantity)> = vec![];
         for application in group.applications.iter().filter(|a| a.damage == entry.id) {
+            let recipient = application.recipient;
             if application.prevented > Quantity::zero() {
                 match prevented.iter_mut().find(|(to, _)| *to == recipient) {
                     Some((_, amount)) => amount.add(&application.prevented),
                     None => prevented.push((recipient, application.prevented.clone())),
                 }
             }
-            recipient = application.recipient_after.unwrap_or(recipient);
         }
         for (recipient, amount) in prevented {
             let hit = ActualDamage {

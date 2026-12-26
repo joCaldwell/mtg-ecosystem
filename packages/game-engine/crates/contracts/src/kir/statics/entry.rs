@@ -286,8 +286,7 @@ pub(super) fn validate_entry(
                         },
                         read: Read::Entry(&definition.cast_options),
                     })
-                    .supplies(amount)
-                    || *amount == Amount::announced_x())
+                    .supplies(amount))
             {
                 Ok(())
             } else {

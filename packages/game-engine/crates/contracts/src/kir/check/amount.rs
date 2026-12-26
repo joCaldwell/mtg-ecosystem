@@ -84,7 +84,6 @@ impl Walk<'_, '_> {
                 }
             }
             // CR 601.2f: read only as a spell cost change's multiplier.
-            Amount::SpellTargets { .. } => scope("a spell's target count is read only by its cost"),
             // CR 903.4f: read only as an activation's life cost.
             Amount::CommanderIdentityColors { .. } => {
                 scope("commander identity colors outside an activation's life cost")

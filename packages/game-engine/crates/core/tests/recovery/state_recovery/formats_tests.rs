@@ -1822,9 +1822,9 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let st = json!(EffectKey::StaticAbility {
         ability: StaticKey::printed(obj, 0)
     });
-    let app0 = json!({"damage": 0, "effect": eff1, "before": "4", "after": "3", "prevented": "1"});
+    let app0 = json!({"damage": 0, "recipient": orig_rec, "effect": eff1, "before": "4", "after": "3", "prevented": "1"});
     let perm_rec = json!({"recipient": "permanent", "object": obj});
-    let app1 = json!({"damage": 0, "effect": st, "before": "3", "after": "3", "prevented": "0", "recipient_after": perm_rec});
+    let app1 = json!({"damage": 0, "recipient": orig_rec, "effect": st, "before": "3", "after": "3", "prevented": "0", "recipient_after": perm_rec});
     let dmg_cases = json!([
         [orig_rec, [app0], [eff1], "40", "37", [{"commander": obj.card, "recipient": 1, "amount": "3", "previous": "0", "current": "3"}], []],
         [perm_rec, [app0, app1], [eff1, st], "0", "3", [], [{"hits": [0], "placer": 0}]]

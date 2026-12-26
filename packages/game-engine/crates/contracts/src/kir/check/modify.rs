@@ -21,6 +21,9 @@ impl VerbDesc for Modify {
                 if matches!(replacement.event, ReplacedEvent::Move { .. }) {
                     walk.audit_resolved_move(replacement, until)?;
                 }
+                if let ReplacementUses::Amount { amount } = &replacement.uses {
+                    walk.amount(amount)?;
+                }
                 walk.replaced_names(&replacement.named())?;
                 (replacement.event.players())
                     .filter(|player| !matches!(player, PlayerExpr::Is { .. }))

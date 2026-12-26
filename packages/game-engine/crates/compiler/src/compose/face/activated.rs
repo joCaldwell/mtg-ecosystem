@@ -325,7 +325,7 @@ fn lower_priced(
             own_mana_cost: true,
             for_each: None,
             when: Some(kir::Cond::source_entered()),
-            targets: None,
+            targets: vec![],
         });
     }
     let printed_restriction = restriction.as_deref();
