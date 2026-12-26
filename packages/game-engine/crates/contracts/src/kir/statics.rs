@@ -47,7 +47,7 @@ use spells::validate_spell_or_player_rule;
 pub use spells::{
     ActivationBan, Allowance, CastOrigin, CostChange, HandSizeChange, LookAudience, ManaChange,
     PlayedFrom, Priced, PricedAction, SpellCasts, SpellOptionGift, SpellRule, SpellRuleGift,
-    TapKeyword, cast_trigger_admitted, program_grants_ability,
+    TapKeyword, TargetMeasure, cast_trigger_admitted, program_grants_ability,
 };
 
 #[mtg_de::via_value(crate)]
@@ -655,20 +655,6 @@ fn validate_rule(
 ) -> Result<(), String> {
     let functioning_zone = ability.functioning_zone;
     let invalid = |reason| Err(format!("cell:static:{reason}"));
-    if let Rule::CostChange {
-        of:
-            Priced::Spells {
-                affects,
-                caster,
-                cast_if: Some(cast_if),
-                ..
-            },
-        ..
-    } = rule
-        && !spells::ordinal_cast_if(cast_if, affects, caster)
-    {
-        return invalid("spell-cost:cast-if");
-    }
     // CR 604.1, 611.3a: read as the rule applies, over the
     // current game; a battlefield static reads its permanent.
     let asker = match functioning_zone {

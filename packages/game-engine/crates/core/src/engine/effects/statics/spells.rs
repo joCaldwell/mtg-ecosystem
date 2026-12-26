@@ -1,7 +1,7 @@
 //! Spell and activation static rules: cost changes, uncounterable, split-second, and flash permissions.
 use crate::engine::ability_layers::Maker;
 use crate::engine::described::Binder;
-use mtg_contracts::KeywordAbility;
+use mtg_contracts::kir::AbilitySort;
 use mtg_contracts::kir::Resolved;
 use mtg_contracts::kir::{
     CastOrigin, Deed, Pred, Priced, PricedAction, Rule, SpellRuleGift, StaticEffect, Subject,
@@ -97,10 +97,10 @@ impl RulesTxn {
         source: ObjectId,
         activator: PlayerId,
         mana_ability: bool,
-        keyword: Option<KeywordAbility>,
+        sort: Option<AbilitySort>,
         targets: &[ObjectId],
     ) -> Result<(Vec<costs::LockedChange>, costs::OpenCut), String> {
-        static_activation_changes(self, source, activator, mana_ability, keyword, targets)
+        static_activation_changes(self, source, activator, mana_ability, sort, targets)
     }
 
     #[inline]
@@ -286,7 +286,7 @@ fn static_cost_changes(
                     affects,
                     caster: who,
                     cast_from,
-                    cast_if,
+                    casts,
                 },
             change,
         } = rule
@@ -306,7 +306,7 @@ fn static_cost_changes(
             })
             // CR 601.2f: the Nth such spell this turn; this cast is not
             // yet in the turn's history.
-            && txn.condition_holds(source, cast_if.as_ref(), ReadAt::Now)?
+            && spell_gifts::priced_cast(txn, caster, *casts, affects, *cast_from)?
         {
             changes.extend(costs::LockedChange::made(
                 txn, source, change, targets, chosen, &mut open,
@@ -345,7 +345,7 @@ fn static_activation_changes(
     source: ObjectId,
     activator: PlayerId,
     mana_ability: bool,
-    keyword: Option<KeywordAbility>,
+    sort: Option<AbilitySort>,
     targets: &[ObjectId],
 ) -> Result<(Vec<costs::LockedChange>, costs::OpenCut), String> {
     let target = txn.current(source)?;
@@ -371,11 +371,14 @@ fn static_activation_changes(
                         affects,
                         abilities,
                         activator: who,
-                        keyword: named,
+                        sort: named,
                     },
                 change,
             } if abilities.covers(mana_ability)
-                && named.is_none_or(|named| keyword.is_some_and(|k| k.counts_as(named)))
+                && named.is_none_or(|wanted| match (wanted, sort) {
+                    (AbilitySort::Keyword(family), Some(AbilitySort::Keyword(k))) => k.counts_as(family),
+                    _ => Some(wanted) == sort,
+                })
                 && txn.static_player(who, txn.seats(held.maker), activator)
                 // `Anywhere` (KIR admits it only with no filter): the ability wherever it functions.
                 && affects.zone().is_none_or(|zone| {

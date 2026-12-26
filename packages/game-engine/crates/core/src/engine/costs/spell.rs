@@ -117,7 +117,7 @@ fn target_prices(
                 return quote_declared(txn, quoted);
             }
             let ability = txn.entry_activated(entry)?;
-            let targets: Vec<_> = picks.objects().collect();
+            let targets = picks.priced(txn);
             let (lock, _) =
                 txn.activation_cost_lock(source, entry.controller, Some(ability), &targets)?;
             let declared = &entry.declaration;

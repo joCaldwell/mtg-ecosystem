@@ -68,16 +68,16 @@ impl LockedChange {
         open: &mut OpenCut,
     ) -> Result<Option<Self>, String> {
         let mut by = change.by.clone();
-        let waits = change.targets.is_some()
-            || matches!(change.for_each, Some(Amount::SpellTargets { .. }))
-            || change.reads_target();
-        if waits {
+        if !change.targets.is_empty() || change.reads_target() {
             *open = std::mem::take(open).max(OpenCut::of(&by));
         }
-        if let Some(wanted) = &change.targets
-            && !txn.chosen_target_in(wanted, maker, chosen)?
-        {
-            return Ok(None);
+        for measure in &change.targets {
+            let n = txn.target_measure(measure, maker, targets, chosen)?;
+            if n == 0 { return Ok(None); }
+            if n > 1 {
+                let mana = by.mana_mut();
+                *mana = mana.times(&Quantity::from(i64::from(n)))?;
+            }
         }
         if change.own_mana_cost {
             // CR 202.1b, 118.6: an object can have no mana cost.
@@ -96,7 +96,6 @@ impl LockedChange {
                 return Ok(None);
             }
             let times = Binder::holding(maker, effects::ReadAt::Now)
-                .priced(targets)
                 .acting_on(chosen)
                 .amount(txn, amount)?;
             let mana = by.mana_mut();
@@ -602,7 +601,11 @@ fn activation_cost_lock(
         source,
         activator,
         ability.is_none(),
-        ability.and_then(|ability| ability.keyword),
+        ability.and_then(|ability| {
+            use mtg_contracts::kir::AbilitySort;
+            if ability.cost().terms.is_loyalty() { Some(AbilitySort::Loyalty) }
+            else { ability.keyword.map(AbilitySort::Keyword) }
+        }),
         targets,
     )?;
     if changes.is_empty() && statics.is_empty() {

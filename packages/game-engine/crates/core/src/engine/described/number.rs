@@ -205,11 +205,6 @@ impl<'a> Binder<'a> {
                 };
                 counted(blockers(txn, source).saturating_sub(*beyond as usize))?
             }
-            // CR 115.3, 601.2f: the announced targets, beyond the first few.
-            Amount::SpellTargets { beyond } => {
-                let targets = self.targets.ok_or("targets outside a price")?;
-                Quantity::from(i64::from(targets.saturating_sub(*beyond)))
-            }
             Amount::UpkeepsInControl { object, player } => {
                 let player = present!(self.one(txn, player)?);
                 return self.upkeeps_held(txn, object, player);

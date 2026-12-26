@@ -305,7 +305,6 @@ impl<'t> Reach<'t> {
         match amount {
             Amount::Fixed { .. }
             | Amount::CountPlayers { .. }
-            | Amount::SpellTargets { .. }
             | Amount::StartingLife { .. }
             | Amount::Devotion { .. } => Some(0),
             Amount::History { query } => still(match query.event {
@@ -349,7 +348,6 @@ impl<'t> Reach<'t> {
                     amount,
                     Amount::Fixed { .. }
                         | Amount::CountPlayers { .. }
-                        | Amount::SpellTargets { .. }
                         | Amount::History { .. }
                 ))
     }
@@ -420,8 +418,6 @@ impl<'t> Reach<'t> {
     ) -> Option<OpenCut> {
         let now = || match multiplier {
             None => Some(Quantity::from(1)),
-            // CR 601.2c: the cut its targets leave open covers these.
-            Some(Amount::SpellTargets { .. }) => None,
             Some(amount) => (Binder::holding(holder, ReadAt::Now).amount(self.txn, amount)).ok(),
         };
         let rise = || multiplier.map_or(Some(0), |amount| self.rise(amount));
@@ -497,7 +493,7 @@ impl<'t> Reach<'t> {
                             Priced::Spells {
                                 affects,
                                 caster,
-                                cast_if,
+                                casts, cast_from,
                                 ..
                             },
                         change:
@@ -512,12 +508,9 @@ impl<'t> Reach<'t> {
             else {
                 continue;
             };
-            // `cast_if` counts earlier casts, which no mana ability changes.
+            // CR 601.2i: only completed casts count.
             if !(self.txn).static_player(caster, self.txn.seats(holder), self.player)
-                || !self
-                    .txn
-                    .condition_holds(holder, cast_if.as_ref(), ReadAt::Now)
-                    .ok()?
+                || !crate::engine::spell_gifts::priced_cast(self.txn, self.player, *casts, affects, *cast_from).ok()?
             {
                 continue;
             }

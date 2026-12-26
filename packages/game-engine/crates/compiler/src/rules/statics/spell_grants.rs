@@ -117,7 +117,7 @@ fn grants(
                             affects: kir::Scope::matching(spells.clone()),
                             caster: caster.clone(),
                             cast_from: None,
-                            cast_if: None,
+                            casts: kir::SpellCasts::Every,
                         },
                         change,
                     },

@@ -55,7 +55,7 @@ fn reduce_generic_cast_cost(multiplier: kir::Amount) -> Piece {
                     affects: Scope::Source,
                     caster: PlayerExpr::static_controller(),
                     cast_from: None,
-                    cast_if: None,
+                    casts: kir::SpellCasts::Every,
                 },
                 change: generic_reduction(multiplier),
             },

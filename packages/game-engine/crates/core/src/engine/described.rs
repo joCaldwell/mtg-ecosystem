@@ -66,8 +66,6 @@ pub(super) struct Binder<'a> {
     pub(super) last: Option<&'a ObjectBefore>,
     pub(super) removed: Option<&'a Quantity>,
     pub(super) given: Option<Given<'a>>,
-    /// CR 601.2f: how many targets were announced.
-    pub(super) targets: Option<u32>,
     /// What the quantifiers around the read name.
     pub(super) vars: &'a [(u32, Named)],
 }
@@ -94,7 +92,6 @@ impl<'a> Binder<'a> {
             last: None,
             removed: None,
             given: None,
-            targets: None,
             vars: &[],
         }
     }
@@ -179,14 +176,6 @@ impl<'a> Binder<'a> {
     /// CR 601.2b: a condition of the spell being announced.
     pub(super) fn announcing(self, spell: Option<&'a Characteristics>) -> Self {
         Self { spell, ..self }
-    }
-
-    /// CR 601.2f: the price of something with `count` announced targets.
-    pub(super) fn priced(self, count: u32) -> Self {
-        Self {
-            targets: Some(count),
-            ..self
-        }
     }
 
     /// CR 605: mana of a source that may have left, with the counters its

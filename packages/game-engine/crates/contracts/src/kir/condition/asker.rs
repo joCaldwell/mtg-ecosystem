@@ -316,7 +316,7 @@ impl Knows for Asker<'_> {
                     | Held::Votes
                     | Held::Uses(_)
                     | Held::Share
-                    | Held::Targets
+                   
                     | Held::Payments(_) => false,
                 },
                 "amount",

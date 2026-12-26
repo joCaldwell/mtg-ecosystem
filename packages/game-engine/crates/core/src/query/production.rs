@@ -253,7 +253,7 @@ fn interferes(
                     Priced::Abilities {
                         affects,
                         abilities,
-                        keyword,
+                        sort,
                         ..
                     },
                 change,
@@ -265,7 +265,7 @@ fn interferes(
                         !tap_stable(filter, board.counters_move)
                     }
                 };
-                keyword.is_none()
+                sort.is_none()
                     && abilities.covers(true)
                     // A count of permanents or cards moves with them.
                     && (may_change(condition)

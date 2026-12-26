@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use mtg_contracts::kir::{
-    Amount, Atom, Layer, MarkForm, MarkIs, MarkName, Needs, Pred, Ref, Relation, Resolved, Scope,
+    Amount, Atom, TargetMeasure, Layer, MarkForm, MarkIs, MarkName, Needs, Pred, Ref, Relation, Resolved, Scope,
 };
 use mtg_contracts::{Characteristics, KeywordAbility, KeywordList, Quantity};
 
@@ -292,16 +292,36 @@ impl RulesTxn {
         attachment_matches(self, rest, source, facts)
     }
 
-    /// CR 115.1, 601.2c: some chosen object target is in `scope`.
-    #[inline]
-    pub(in crate::engine) fn chosen_target_in(
-        &self,
-        scope: &Scope,
-        source: Maker<'_>,
-        chosen: &[ObjectId],
-    ) -> Result<bool, String> {
-        chosen_target_in(self, scope, source, chosen)
+    /// CR 115.3, 601.2c: count occurrences or qualifying identities, using
+    /// only picks whose actual zone and incarnation are known.
+    pub(in crate::engine) fn target_measure(
+        &self, measure: &TargetMeasure, source: Maker<'_>, count: u32, chosen: &[ObjectId],
+    ) -> Result<u32, String> {
+        if let TargetMeasure::Occurrences { beyond } = measure {
+            return Ok(count.saturating_sub(*beyond));
+        }
+        let scope = measure.scope().ok_or("missing target scope")?;
+        let mut matches = std::collections::BTreeSet::new();
+        for id in chosen {
+            let Ok(object) = self.current(*id) else { continue; };
+            let reached = match scope {
+                Scope::Matching { zone, filter, .. } if !zone.is_battlefield() => {
+                    let there = match zone {
+                        mtg_contracts::kir::ZoneExpr::Graveyards => matches!(object.zone, Zone::Graveyard { .. }),
+                        zone => crate::engine::layers::types::zone_reaches(zone, object),
+                    };
+                    there && self.static_predicate(filter, Holder::of(self, source), &self.facts_now(object, None)?)?
+                }
+                _ => object.present_on_battlefield() && declaration_scope(self, scope, source, *id)?,
+            };
+            if reached {
+                if matches!(measure, TargetMeasure::Any(_)) { return Ok(1); }
+                matches.insert(*id);
+            }
+        }
+        u32::try_from(matches.len()).map_err(|_| "target count".into())
     }
+
 }
 
 fn attachment_matches(
@@ -696,42 +716,6 @@ fn declaration_scope(
             txn.holder_matches(filter, Holder::of(txn, source), target)
         }
     }
-}
-
-/// A target outside the scope's zone never matches; a matching one is read on
-/// its final values (CR 613.1, 708.2a).
-fn chosen_target_in(
-    txn: &RulesTxn,
-    scope: &Scope,
-    source: Maker<'_>,
-    chosen: &[ObjectId],
-) -> Result<bool, String> {
-    for id in chosen {
-        let reached = match scope {
-            Scope::Matching { zone, filter, .. } if !zone.is_battlefield() => {
-                let Ok(object) = txn.current(*id) else {
-                    continue;
-                };
-                let there = match zone {
-                    mtg_contracts::kir::ZoneExpr::Graveyards => {
-                        matches!(object.zone, Zone::Graveyard { .. })
-                    }
-                    zone => crate::engine::layers::types::zone_reaches(zone, object),
-                };
-                there
-                    && txn.static_predicate(
-                        filter,
-                        Holder::of(txn, source),
-                        &txn.facts_now(object, None)?,
-                    )?
-            }
-            _ => declaration_scope(txn, scope, source, *id)?,
-        };
-        if reached {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 /// CR 613.6, 614.12: whether a static ability of `source` reaches the object

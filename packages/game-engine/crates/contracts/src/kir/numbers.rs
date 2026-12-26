@@ -62,8 +62,6 @@ pub enum Held<'a> {
     Votes,
     Uses(UseMade),
     Share,
-    /// CR 601.2f: the targets announced.
-    Targets,
     Payments(&'a [CastOptionKey]),
 }
 
@@ -138,7 +136,6 @@ impl Amount {
             Self::Votes { .. } => Row::Leaf(Ask::Held(Held::Votes)),
             Self::AbilityUses { made } => Row::Leaf(Ask::Held(Held::Uses(*made))),
             Self::Share { .. } => Row::Leaf(Ask::Held(Held::Share)),
-            Self::SpellTargets { .. } => Row::Leaf(Ask::Held(Held::Targets)),
             Self::CostPayments { options } => Row::Leaf(Ask::Held(Held::Payments(options))),
             Self::Times { factor, .. } => Row::Math(Math::Times(factor)),
             Self::Fraction { .. } => Row::Math(Math::Fraction),
@@ -349,7 +346,7 @@ impl Knows for Announcing<'_> {
             }
             Ask::Held(Held::Number(Ref::EventAmount)) => triggered,
             Ask::Held(Held::Number(of)) => self.taken.is_some_and(|taken| taken(of)),
-            Ask::Held(Held::Votes | Held::Uses(_) | Held::Share | Held::Targets) => false,
+            Ask::Held(Held::Votes | Held::Uses(_) | Held::Share) => false,
         };
         match known {
             true => Ok(()),

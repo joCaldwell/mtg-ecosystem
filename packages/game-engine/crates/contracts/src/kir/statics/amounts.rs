@@ -244,6 +244,7 @@ impl<'a> Counting<'a> {
             (Read::Condition, OfThings::Alike(_)) => board,
             (Read::Cost | Read::Entry(_) | Read::Give, OfThings::Total(Stat::ManaValue)) => true,
             (Read::Cost | Read::Entry(_) | Read::Give, OfThings::Total(_)) => board,
+            (Read::Cost, OfThings::Greatest(Stat::ManaValue)) => true,
             (Read::Cost | Read::Entry(_) | Read::Give, OfThings::Greatest(stat)) => {
                 board && stat != Stat::ManaValue
             }
@@ -264,6 +265,7 @@ impl<'a> Counting<'a> {
             // CR 202.3b: settled before any effect in layer 7.
             OfThing::Stat(stat) => match self.read {
                 Read::Give => *object == Ref::Source,
+                Read::Cost => *object == Ref::Source && stat == Stat::Power,
                 Read::Define | Read::Set(_) | Read::Modify(_) => {
                     (member
                         || *object == Ref::Source
@@ -286,6 +288,7 @@ impl<'a> Counting<'a> {
                 you && matches!(
                     self.read,
                     Read::Condition
+                        | Read::Cost
                         | Read::Define
                         | Read::Set(_)
                         | Read::Modify(_)
@@ -369,7 +372,7 @@ impl Knows for Counting<'_> {
                 self.site.links.answers(of, ValueKind::Number)
             }
             Ask::Held(
-                Held::Number(_) | Held::Votes | Held::Uses(_) | Held::Share | Held::Targets,
+                Held::Number(_) | Held::Votes | Held::Uses(_) | Held::Share,
             ) => false,
         })
     }
@@ -408,6 +411,7 @@ impl Knows for Counting<'_> {
             }
             (
                 Read::Condition
+                | Read::Cost
                 | Read::Define
                 | Read::Set(_)
                 | Read::Modify(_)
@@ -415,6 +419,7 @@ impl Knows for Counting<'_> {
                 | Read::Give,
                 Math::Sum(n),
             ) => n >= 2,
+            (Read::Cost, Math::Difference) => true,
             (Read::Condition | Read::Set(_), Math::Fraction | Math::Difference) => true,
             _ => false,
         })
