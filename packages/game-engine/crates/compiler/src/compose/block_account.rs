@@ -310,7 +310,7 @@ fn face_account(
         let mut refs = match refs(
             &paths,
             &tree,
-            (&line.node_starts, &line.text),
+            (&line.node_starts, &line.text, &line.printed_names),
             permanent,
             Some(&source.type_line),
             x_cost,

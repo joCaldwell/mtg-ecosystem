@@ -202,3 +202,20 @@ fn pending_death_watches_lifecycle_and_forgeries() {
     exec(&mut g, "settle");
     check(&g, "tok 0=1; tok 1=0");
 }
+
+#[test]
+fn a_death_watch_reads_whose_graveyard_the_creature_reaches() {
+    const SAFFI: &str = record!(witness_only "84ba3e2c-ea96-470b-92c6-b937dc87549b");
+    // One is owned by each player, and the other player controls it.
+    for (bears, after) in [("1>0B", "zone 1=G1"), ("0>1B", "zone 1=B; ctrl 1=0")] {
+        mtg_witness::run_cases(&[(
+            "CR 400.3, 603.7e: a graveyard is its owner's",
+            &[SAFFI],
+            &format!(
+                "any; 0B Saffi Eriksdotter; {bears} Grizzly Bears; 0H Lightning Bolt; 0B Mountain; libs Forest*8"
+            ),
+            "act 0; t 1; settle; play 2 t=1 pay=3 prio; settle",
+            after,
+        )]);
+    }
+}

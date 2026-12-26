@@ -6,7 +6,7 @@ use super::{divided_total, field, paid_count, printed_count};
 use crate::ast;
 use mtg_contracts::{
     Instruction, TargetNumber, TargetRoute,
-    kir::{self, Amount, Context, PlayerExpr, Verb},
+    kir::{self, Amount, PlayerExpr, Verb},
 };
 
 /// Lower one step whose operand announces a group of several targets, or
@@ -129,8 +129,7 @@ fn apply(
     // an event each (CR 603.2c, 120.3). A number read for one target can't
     // be read again for the next (CR 608.2h).
     let joint = match step {
-        ast::Effect::PutCounters(_) => true,
-        ast::Effect::Damage(_) => cx.context != Context::Spell,
+        ast::Effect::PutCounters(_) | ast::Effect::Damage(_) => true,
         _ => cx.x_consumed,
     };
     let most = match number.fixed() {

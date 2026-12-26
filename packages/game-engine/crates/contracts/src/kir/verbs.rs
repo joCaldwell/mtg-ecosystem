@@ -745,18 +745,6 @@ impl Verb {
             Self::InstallRule { rule, .. } => {
                 matches!(rule.subject(), Some(Subject::Held { what }) if whole(what))
             }
-            // CR 120.3, 608.2b: one damage event dealing the amount to each
-            // legal member of the whole group.
-            Self::Damage { source, hits, .. } if matches!(hits.as_slice(), [DamageHit { to, .. }]
-                if matches!(to.as_slice(), [DamageTo::Objects { set }] if whole(set))) =>
-            {
-                let reads = Node::Do(Self::damage(
-                    *source,
-                    DamageTo::Ref { who: Ref::Source },
-                    hits[0].amount.clone(),
-                ));
-                target_slots(&reads).is_empty()
-            }
             // CR 120.3, 608.2f: one damage event, each hit dealing the shared
             // amount to a group's sole pick; an illegal one's hit has no
             // recipient. One hit is the one-target form its own slot rules

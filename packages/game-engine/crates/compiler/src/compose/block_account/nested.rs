@@ -40,7 +40,7 @@ impl Walker<'_> {
         let rows = refs(
             &AbilityPaths::new(&typed),
             &Tree::new(&typed, None),
-            (&starts, self.text),
+            (&starts, self.text, self.printed_names),
             self.permanent,
             self.line,
             XCosts::default(),
@@ -103,7 +103,7 @@ impl Walker<'_> {
         let rows = refs(
             &inner,
             &tree,
-            (&starts, self.text),
+            (&starts, self.text, self.printed_names),
             true,
             None,
             XCosts::default(),
@@ -471,7 +471,7 @@ impl Walker<'_> {
         let mut rows = refs(
             &inner,
             &Tree::new(&typed, None),
-            (&self.starts_within(path), self.text),
+            (&self.starts_within(path), self.text, self.printed_names),
             self.permanent,
             self.line,
             XCosts::default(),
