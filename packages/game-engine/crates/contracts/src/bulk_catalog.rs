@@ -101,6 +101,39 @@ pub struct ProvenanceText {
     pub source_json: String,
 }
 
+impl ProvenanceText {
+    /// Restore one detached definition, including any part derived from
+    /// the same printed face (CR 719.3). Both catalog readers use this path.
+    pub fn attach(self, definition: &mut Definition) -> Result<(), String> {
+        let faces = definition.layout.raw_parts();
+        if self.oracle_id != definition.oracle_id || self.abilities_json.len() != faces {
+            return Err(format!(
+                "bulk provenance does not match {}",
+                definition.oracle_id
+            ));
+        }
+        let mut abilities = self.abilities_json.into_iter();
+        let mut fill = |p: &mut SourceProvenance| {
+            if !p.source_json.is_empty() || !p.abilities_json.is_empty() {
+                return Err("bulk catalog definition is not detached".to_owned());
+            }
+            p.source_json.clone_from(&self.source_json);
+            p.abilities_json = abilities.next().unwrap_or_default();
+            Ok(())
+        };
+        fill(&mut definition.provenance)?;
+        if let Some(back) = &mut definition.back_face {
+            fill(&mut back.provenance)?;
+            if definition.layout.prototype() {
+                back.provenance
+                    .abilities_json
+                    .clone_from(&definition.provenance.abilities_json);
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The bulk `provenance.json` sidecar. The bulk catalog's definitions carry
 /// empty `source_json` and `abilities_json`; this file holds that text, pinned
 /// by each definition's `source_sha256` and `ast_sha256` and by the manifest.
@@ -125,31 +158,7 @@ impl BulkProvenance {
             return Err("bulk provenance and catalog definitions differ".into());
         }
         for (text, definition) in self.definitions.into_iter().zip(&mut catalog.definitions) {
-            let faces = definition.layout.raw_parts();
-            if text.oracle_id != definition.oracle_id || text.abilities_json.len() != faces {
-                return Err(format!(
-                    "bulk provenance does not match {}",
-                    definition.oracle_id
-                ));
-            }
-            let mut abilities = text.abilities_json.into_iter();
-            let mut fill = |p: &mut SourceProvenance| {
-                if !p.source_json.is_empty() || !p.abilities_json.is_empty() {
-                    return Err("bulk catalog definition is not detached".to_owned());
-                }
-                p.source_json.clone_from(&text.source_json);
-                p.abilities_json = abilities.next().unwrap_or_default();
-                Ok(())
-            };
-            fill(&mut definition.provenance)?;
-            if let Some(back) = &mut definition.back_face {
-                fill(&mut back.provenance)?;
-                if definition.layout.prototype() {
-                    back.provenance
-                        .abilities_json
-                        .clone_from(&definition.provenance.abilities_json);
-                }
-            }
+            text.attach(definition)?;
         }
         Ok(())
     }
