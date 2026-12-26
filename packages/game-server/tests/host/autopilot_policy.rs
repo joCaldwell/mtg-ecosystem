@@ -339,7 +339,7 @@ mod autopilot {
         o["view"]["turn_owner"] = o["view"]["viewer"].clone();
         o["decision"]["reason"] = json!({"reason": "attackers"});
         o["decision"]["shape"] = json!({"shape": "declare", "act": "attack", "pairs": [],
-            "rows": [{"subject": 0, "allowed": [1], "most": 1}], "ends": [], "limits": []});
+            "rows": [{"subject": 0, "allowed": [1], "most": 1, "wants": 0, "others": 0}], "ends": [], "limits": []});
         let observation = serde_json::from_value(o).unwrap();
         for (yields, skips) in [
             (json!([]), false),
