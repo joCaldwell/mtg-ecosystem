@@ -326,7 +326,10 @@ impl Walk<'_, '_, '_> {
         }
         if let Some(read) = self.asked.trigger
             && let Amount::CountersOn {
-                object: Ref::EventObject { role },
+                on:
+                    SetExpr::One {
+                        object: Ref::EventObject { role },
+                    },
                 counter,
             } = amount
             && triggers::frozen_role(*role)
@@ -336,7 +339,7 @@ impl Walk<'_, '_, '_> {
             let value = read
                 .binding
                 .departure_facts(*role)
-                .map(|facts| facts.counter_balance(counter.as_ref()));
+                .map(|facts| facts.counter_balance(counter.named()));
             return self.departure_value(&Bound::Count, value);
         }
         if let Some(read) = self.asked.trigger

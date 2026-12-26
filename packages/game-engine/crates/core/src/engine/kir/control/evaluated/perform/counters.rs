@@ -156,11 +156,6 @@ pub(in crate::engine::kir::control::evaluated) fn own_amount(
 ) -> Result<Quantity, String> {
     let recipients = [object];
     let binder = Binder::resolving(txn, txn.kernel_root()?, Some(task))?.acting_on(&recipients);
-    if matches!(part.amount, Amount::CountersOn { .. }) {
-        let counter = Some(part.counter.clone());
-        let object = Ref::Recipient;
-        return binder.amount(txn, &Amount::CountersOn { object, counter });
-    }
     binder.amount(txn, &part.amount)
 }
 

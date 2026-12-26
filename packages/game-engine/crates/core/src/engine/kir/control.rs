@@ -208,6 +208,17 @@ impl Shown {
     }
 }
 
+/// CR 608.2d: the kind of counter an enclosing choice named.
+pub(in crate::engine) fn chosen_kind(
+    task: &Task,
+    of: &Ref,
+) -> Result<mtg_contracts::kir::CounterKind, String> {
+    match bound_answer(task, of)? {
+        PickedValue::CounterKind { counter } => Ok(counter),
+        _ => Err("unbound counter kind".into()),
+    }
+}
+
 /// The value an enclosing choice gave for `of`; an error for one it should
 /// have given and didn't.
 pub(in crate::engine) fn bound_answer(task: &Task, of: &Ref) -> Result<PickedValue, String> {

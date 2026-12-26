@@ -712,8 +712,11 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
                 Cond::Compare {
                     left:
                         Amount::CountersOn {
-                            object: Ref::Source,
-                            counter: Some(CounterKind::PlusOnePlusOne),
+                            on:
+                                SetExpr::One {
+                                    object: Ref::Source,
+                                },
+                            counter: CounterPick::Named(CounterKind::PlusOnePlusOne),
                         },
                     cmp: Cmp::AtMost,
                     right,

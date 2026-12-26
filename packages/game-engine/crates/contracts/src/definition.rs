@@ -434,7 +434,7 @@ impl Definition {
                 hold: kir::Open {
                     scope: kir::Scope::Source,
                     condition: Some(kir::Cond::Compare {
-                        left: kir::Amount::CountersOn { object: kir::Ref::Source, .. },
+                        left: kir::Amount::CountersOn { on: kir::SetExpr::One { object: kir::Ref::Source }, .. },
                         ..
                     }),
                 },

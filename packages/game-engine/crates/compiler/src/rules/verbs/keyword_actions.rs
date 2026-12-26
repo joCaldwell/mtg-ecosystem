@@ -663,10 +663,7 @@ fn one_token(controller: PlayerExpr, token: TokenRecipe) -> kir::Node {
 /// CR 701.46a: the counters are looked for as the ability resolves.
 pub(super) fn adapt(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instruction, Failure> {
     let has_none = kir::Cond::Compare {
-        left: Amount::CountersOn {
-            object: Ref::Source,
-            counter: Some(kir::CounterKind::PlusOnePlusOne),
-        },
+        left: Amount::counters_on(Ref::Source, kir::CounterKind::PlusOnePlusOne),
         cmp: Cmp::AtMost,
         right: Amount::fixed(0),
     };

@@ -1,10 +1,10 @@
 //! Replacement, prevention, condition, player-action, and delayed-trigger wording.
 use crate::engine::{PlayerId, RulesTxn, replacement};
 use mtg_contracts::kir::{
-    ActivationBan, Amount, Atom, Cmp, Cond, Deed, Destination, EventChange, EventObjectRole,
-    EventPattern, HistoryZone, LibraryPlace, NamedTurn, Node, PlayedFrom, PlayerExpr, Ref,
-    ReplacedEvent, ReplacementUses, SetExpr, Targeter, TargeterKind, TokenChange, Verb, Waits,
-    ZoneExpr,
+    ActivationBan, Amount, Atom, Cmp, Cond, CounterPick, Deed, Destination, EventChange,
+    EventObjectRole, EventPattern, HistoryZone, LibraryPlace, NamedTurn, Node, PlayedFrom,
+    PlayerExpr, Ref, ReplacedEvent, ReplacementUses, SetExpr, Targeter, TargeterKind, TokenChange,
+    Verb, Waits, ZoneExpr,
 };
 use mtg_contracts::{Quantity, QuantityModification};
 use mtg_view::beginning_step_label;
@@ -360,8 +360,8 @@ pub(in crate::engine) fn format_condition(
         Cond::Compare {
             left:
                 Amount::CountersOn {
-                    object,
-                    counter: Some(kind),
+                    on: SetExpr::One { object },
+                    counter: CounterPick::Named(kind),
                 },
             cmp: Cmp::AtLeast,
             right: Amount::Fixed { value },

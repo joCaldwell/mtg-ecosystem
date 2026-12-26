@@ -387,7 +387,10 @@ fn own_cond_stable(cond: &Cond, counters_move: bool) -> bool {
         Cond::Compare {
             left:
                 Amount::CountersOn {
-                    object: Ref::Source,
+                    on:
+                        SetExpr::One {
+                            object: Ref::Source,
+                        },
                     ..
                 },
             right: Amount::Fixed { .. },

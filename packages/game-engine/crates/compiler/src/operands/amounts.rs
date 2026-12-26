@@ -245,7 +245,7 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
             use ast::ConditionTargetsTarget as On;
             lower_counter_amount(count, |on| {
                 Ok(match on {
-                    On::ObjectRef(on) => CounterHolder::Object(at.object(on)?),
+                    On::ObjectRef(on) => CounterHolder::Objects(at.among(on)?),
                     On::PlayerRef(who) => CounterHolder::Player(players::player(who, at)?),
                 })
             })?
@@ -471,11 +471,11 @@ pub(crate) fn attribute_stat(attribute: ast::ComparedRanksAttribute) -> kir::Sta
 
 /// CR 122.1: what the counters of a printed count are on.
 pub(crate) enum CounterHolder {
-    Object(Ref),
+    Objects(SetExpr),
     Player(PlayerExpr),
 }
 
-/// CR 122.1: the counters on the object, or that the player has, `resolve`
+/// CR 122.1: the counters on the objects together, or that the player has, `resolve`
 /// names. A group of players is counted only as a printed total.
 pub(crate) fn lower_counter_amount(
     count: &ast::AmountCounterCount,
@@ -484,12 +484,13 @@ pub(crate) fn lower_counter_amount(
     let ast::AmountCounterCount { counter, on, total } = count;
     use ast::ObjectFilterCounterConstraintsItemCounter as Counter;
     Ok(match resolve(on)? {
-        CounterHolder::Object(object) => Amount::CountersOn {
-            object,
-            counter: match (&**counter, total) {
-                (Counter::CounterSpec(spec), None) => Some(object_counter_kind(&spec.r#type)?),
-                (Counter::Any, _) => None,
-                _ => return Err(operand("amount", "counter_count:kind")),
+        CounterHolder::Objects(on) => Amount::CountersOn {
+            on,
+            counter: match &**counter {
+                Counter::CounterSpec(spec) => {
+                    kir::CounterPick::Named(object_counter_kind(&spec.r#type)?)
+                }
+                Counter::Any => kir::CounterPick::Any,
             },
         },
         CounterHolder::Player(player) if player.is_group() && total.is_none() => {

@@ -121,7 +121,9 @@ fn stable_count(
                 },
         } => (!counters || query::production::tap_stable(filter, true)) && !uncounted(Some(filter)),
         Amount::CountersOn {
-            object: Ref::Source,
+            on: SetExpr::One {
+                object: Ref::Source,
+            },
             ..
         } => true,
         Amount::Times { of, .. } => stable_count(of, counters, uncounted),

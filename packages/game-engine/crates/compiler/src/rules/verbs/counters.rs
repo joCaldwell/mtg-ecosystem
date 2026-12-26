@@ -19,16 +19,15 @@ pub(super) fn double(
         }
         ast::EffectDoubleCountersCounter::EachKind => None,
     };
-    let amount = Amount::CountersOn {
-        object: Ref::Recipient,
-        counter: counter.clone(),
-    };
     Ok(cx.act(match counter {
-        Some(kind) => Verb::put_counters(on, kind, amount),
+        Some(kind) => {
+            let own = Amount::counters_on(Ref::Recipient, kind.clone());
+            Verb::put_counters(on, kind, own)
+        }
         None => Verb::AddExistingCounters {
             on,
             players: None,
-            amount,
+            amount: Amount::each_kind_on(Ref::Recipient),
         },
     }))
 }
@@ -60,10 +59,7 @@ pub(super) fn put_of(
     Ok(cx.act(Verb::AddExistingCounters {
         on,
         players: None,
-        amount: Amount::CountersOn {
-            object: held,
-            counter: None,
-        },
+        amount: Amount::each_kind_on(held),
     }))
 }
 
@@ -452,10 +448,7 @@ fn divided_transfer(
         return Err(step("move-counters", "split"));
     }
     let counter = object_counter_kind(&spec.r#type)?;
-    let total = Amount::CountersOn {
-        object: Ref::Source,
-        counter: Some(counter.clone()),
-    };
+    let total = Amount::counters_on(Ref::Source, counter.clone());
     let among = SetExpr::battlefield(cx.permanents(&to.filter, None)?);
     Ok(division(
         cx,

@@ -121,7 +121,7 @@ pub fn plain_counter_name(name: &str) -> bool {
 }
 
 /// CR 122.1: which kinds of counter an instruction, a cost or a watch means.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum CounterPick {
     Named(CounterKind),
@@ -135,12 +135,24 @@ pub enum CounterPick {
     Each,
 }
 
+/// CR 122.1: a kind a card names, or all of them together.
+impl From<Option<CounterKind>> for CounterPick {
+    fn from(kind: Option<CounterKind>) -> Self {
+        kind.map_or(Self::Any, Self::Named)
+    }
+}
+
 impl CounterPick {
     pub fn named(&self) -> Option<&CounterKind> {
         match self {
             Self::Named(kind) => Some(kind),
             _ => None,
         }
+    }
+
+    /// CR 122.1: whether one number says how many of these there are.
+    pub fn counts(&self) -> bool {
+        matches!(self, Self::Any) || self.named().is_some_and(CounterKind::valid)
     }
 
     pub fn valid(&self) -> bool {

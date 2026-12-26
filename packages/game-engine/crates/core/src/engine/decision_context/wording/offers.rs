@@ -13,7 +13,7 @@ use crate::engine::{
     ObjectHandle, ObjectId, PlayerId, Quantity, RulesTxn, Shape, TargetUse, Viewer, Zone,
     battlefield_entry, frame, kir, replacement::ReplacementChoice,
 };
-use mtg_contracts::kir::{Rule, Subject};
+use mtg_contracts::kir::{CounterPick, Rule, Subject};
 use mtg_contracts::{
     Keyword,
     kir::{
@@ -1151,7 +1151,7 @@ fn paid_per_counter(txn: &RulesTxn, node: &Node) -> Option<String> {
         times:
             Some(CostN::Is(
                 times @ Amount::CountersOn {
-                    counter: Some(counter),
+                    counter: CounterPick::Named(counter),
                     ..
                 },
             )),

@@ -4,7 +4,7 @@
 //! batch. Resolving effects and bound payments share placement settlement.
 use super::*;
 use mtg_contracts::kir::{
-    Amount, CounterKind, CounterPick, PickedValue, PlayerCounterKind, PlayerCounters, Resolved,
+    Amount, CounterKind, CounterPick, PlayerCounterKind, PlayerCounters, Resolved,
 };
 
 #[mtg_de::via_value]
@@ -657,10 +657,7 @@ pub(super) fn counter_removal(
         };
         let kinds: Vec<CounterKind> = match counter {
             CounterPick::Named(kind) => vec![kind.clone()],
-            CounterPick::Chosen { of } => match kir::control::bound_answer(task, of)? {
-                PickedValue::CounterKind { counter } => vec![counter],
-                _ => return Err("unbound counter kind".into()),
-            },
+            CounterPick::Chosen { of } => vec![kir::control::chosen_kind(task, of)?],
             CounterPick::Each => row.counter_kinds().collect(),
             CounterPick::Any => return Err("an undivided total across kinds".into()),
         };

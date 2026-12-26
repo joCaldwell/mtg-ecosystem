@@ -7,8 +7,8 @@ use super::*;
 use crate::query::ObjectFacts as _;
 use kir::control;
 use mtg_contracts::kir::{
-    CounterKind, DistinctCharacteristic, Domain, Extremum, HistoryQuery, HistoryWindow, Past,
-    SetExpr, SharedCharacteristic, StepRole,
+    CounterKind, CounterPick, DistinctCharacteristic, Domain, Extremum, HistoryQuery,
+    HistoryWindow, Past, SetExpr, SharedCharacteristic, StepRole,
 };
 use mtg_contracts::{CastOptionKey, PaidOptions};
 use std::borrow::Cow;
@@ -148,8 +148,20 @@ impl<'a> Binder<'a> {
                 },
             )?,
             Amount::StatOf { object, stat } => return self.stat(txn, object, *stat),
-            Amount::CountersOn { object, counter } => {
-                return self.counters(txn, object, counter.as_ref());
+            Amount::CountersOn { on, counter } => {
+                let kind = self.counted_kind(counter)?;
+                let kind = kind.as_ref();
+                if let SetExpr::One { object } = on {
+                    return self.counters(txn, object, kind);
+                }
+                let mut total = Quantity::zero();
+                for member in present!(self.known_things(txn, on)?) {
+                    total.add(&match member {
+                        Found::Now(row) => row.counters_of(kind),
+                        Found::Last(facts) => facts.counter_balance(kind),
+                    });
+                }
+                total
             }
             Amount::CountPlayers { players } => return self.how_many(txn, players),
             // CR 119.1, 800.4i: a player who left had their last total.
@@ -480,6 +492,19 @@ impl<'a> Binder<'a> {
     }
 
     /// CR 122.1, 608.2h: the counters on one thing, now or as it last was.
+    /// CR 122.1, 608.2d: the kind counted; none is all of them together.
+    fn counted_kind(&self, pick: &CounterPick) -> Result<Option<CounterKind>, String> {
+        Ok(match pick {
+            CounterPick::Named(kind) => Some(kind.clone()),
+            CounterPick::Any => None,
+            CounterPick::Chosen { of } => {
+                let task = self.task.ok_or("a chosen kind outside its choice")?;
+                Some(control::chosen_kind(task, of)?)
+            }
+            CounterPick::Each => return Err("one number for each kind".into()),
+        })
+    }
+
     fn counters(&self, txn: &RulesTxn, object: &Ref, counter: Option<&CounterKind>) -> Number {
         // CR 611.2b: "for as long as it has a counter on it" ends with it.
         if self.lasting && matches!(object, Ref::Source | Ref::Recipient) {

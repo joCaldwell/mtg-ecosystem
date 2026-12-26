@@ -113,13 +113,13 @@ pub enum Amount {
     CommanderIdentityColors {
         player: PlayerExpr,
     },
-    /// CR 122.1, 608.2h: how many counters of the named kind (or of all
-    /// kinds) are on one object, using last known information if it has left.
-    /// CR 701.10e: only in AddExistingCounters, Recipient with no named
-    /// kind reads the balance of the current kind instead of the total.
+    /// CR 122.1, 608.2h: how many counters of the picked kind are on the
+    /// objects of a set together: a named or chosen one, or any of them. One
+    /// object is read as it last was if it has left. Only
+    /// AddExistingCounters reads each kind on its own.
     CountersOn {
-        object: Ref,
-        counter: Option<CounterKind>,
+        on: SetExpr,
+        counter: CounterPick,
     },
     /// CR 122.1, 608.2h: how many counters of the named kind (or of all
     /// kinds) one player has.
@@ -429,13 +429,27 @@ impl Amount {
             of: Box::new(of),
         }
     }
+    /// CR 122.1: how many `kind` counters `object` has.
+    pub fn counters_on(object: Ref, kind: CounterKind) -> Self {
+        Self::CountersOn {
+            on: SetExpr::One { object },
+            counter: CounterPick::Named(kind),
+        }
+    }
+    /// CR 122.8, 701.10e: as many of each kind as `object` has.
+    pub fn each_kind_on(object: Ref) -> Self {
+        Self::CountersOn {
+            on: SetExpr::One { object },
+            counter: CounterPick::Each,
+        }
+    }
     /// CR 122.8, 701.10e: the object whose own number of each kind is the
     /// amount inside AddExistingCounters.
     pub fn kinds_held_by(&self) -> Option<&Ref> {
         match self {
             Self::CountersOn {
-                object,
-                counter: None,
+                on: SetExpr::One { object },
+                counter: CounterPick::Each,
             } => Some(object),
             _ => None,
         }
