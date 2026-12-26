@@ -154,13 +154,13 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const triedGaps = useRef<{ scope: string | null; settled: Set<string>; aborted: Set<string> }>({ scope: null, settled: new Set(), aborted: new Set() });
   if (triedGaps.current.scope !== coinScope) triedGaps.current = { scope: coinScope, settled: new Set(), aborted: new Set() };
   const sessionOnline = snapshot.connection === 'ready' || snapshot.connection === 'ended';
-  const wasOnlineRef = useRef(false);
-  if (!sessionOnline && wasOnlineRef.current) {
-    // A session restart (e.g. bearer rotation after being passed for) or reconnect can retry
-    // any backfill that was aborted mid-transition, while settled gaps stay settled.
+  const lastConnection = useRef(snapshot.connection);
+  if (lastConnection.current !== snapshot.connection && (!sessionOnline || snapshot.connection === 'ended')) {
+    // A session restart (e.g. bearer rotation after being passed for), a reconnect or the end can
+    // retry any backfill that was aborted, while settled gaps stay settled.
     triedGaps.current.aborted.clear();
   }
-  wasOnlineRef.current = sessionOnline;
+  lastConnection.current = snapshot.connection;
   useLayoutEffect(() => {
     if (savedRecording || !recording) return;
     recording.append(snapshot.trail);
@@ -225,11 +225,13 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         let fromObs: typeof snapshot.trail[number]['observation'] | null = prevStep?.observation ?? null;
         if (load) {
           const loaded = await load(controller.signal).catch(() => null);
-          if (!active || controller.signal.aborted) return;
+          if (!active) return;
           if (loaded && loaded.recording.steps.length && (viewer === undefined || loaded.read.viewer === viewer)) {
             mergeCards(loaded.cards);
             if (recording.merge(loaded.recording.steps, loaded.recording.choiceEntries(), loaded.recording.isTrimmed)) didMerge = true;
-            const tail = loaded.recording.steps[loaded.recording.steps.length - 1]!;
+            // Up to its first gap: the host may still have what the archive missed.
+            const { steps } = loaded.recording, gap = steps.findIndex((step, i) => i > 0 && step.events === undefined);
+            const tail = steps.at(gap < 0 ? -1 : gap - 1)!;
             fromCursor = tail.cursor;
             fromObs = tail.observation;
           }

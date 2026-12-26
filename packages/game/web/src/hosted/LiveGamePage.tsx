@@ -146,7 +146,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
         if (!current || request.signal.aborted) return;
         if (game.id !== gameId) throw new ApiError(403, "Game identity differs");
         // A finished game that still answers gives its last views to whoever has no end of it yet.
-        grantAllowed = game.state === "active" || !!game.readable && !kept;
+        grantAllowed = game.state === "active" || !!game.readable;
         setSaved({ gameId, attempt, game, at: Date.now() });
         shared = game.shared;
         const own = game.shared ? game.seats[game.viewer] : undefined;
@@ -154,7 +154,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
         // bearer. From the table it comes back by itself; from a bot, once the player does something.
         const handed = own?.played_by === "passive" || !own?.played_by && changes !== undefined && (own?.changes ?? 0) !== changes;
         changes = own?.changes ?? 0;
-        if (grantAllowed && !own?.gone && (waiting || handed)) void takeSeat();
+        if (grantAllowed && !own?.gone && (waiting || handed || game.readable && bearer === undefined)) void takeSeat();
         again = statusDelay(game);
         if (initialReplay !== undefined) again = 0;
         else if (game.state === "completed" || game.state === "interrupted") {
@@ -296,8 +296,8 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const waitingStart = !!game && game.starting && !game.shared, inactive = !!game && game.state !== "active" && !waitingStart;
   const replaying = !!game && initialReplay !== undefined, endable = !!game && !ended && !replaying;
   const denied = record?.denied === true;
-  const joining = !!game?.readable && !replaying && !kept && !current;
-  const wantArchived = !current?.file && !joining && !denied && (replaying || game?.state === "completed") && !game?.practice && typeof api.getReplay === "function";
+  const seating = !!game?.readable && !replaying && !current?.file, joining = seating && !kept;
+  const wantArchived = !current?.file && !seating && !denied && (replaying || game?.state === "completed") && !game?.practice && typeof api.getReplay === "function";
   useEffect(() => {
     if (!wantArchived) { setArchived(null); return; }
     let active = true;
@@ -319,9 +319,10 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
     return () => { active = false; clearTimeout(timer); controller.abort(); };
   }, [wantArchived, gameId, attempt, api.getReplay, game?.state]);
   const stored = archived?.gameId === gameId && archived.attempt === attempt ? archived : null;
-  const archivedReplay = stored?.status === "ready" ? stored.replay : undefined;
   // Wait for an archived replay before leaving a completed game, unless this tab already holds its final board.
   const hasKept = initialReplay === undefined && kept?.read?.viewer === game?.viewer;
+  // One without the end never replaces a kept board that has it.
+  const archivedReplay = stored?.status === "ready" && (!hasKept || stored.replay?.read.outcome) ? stored.replay : undefined;
   const loadingReplay = wantArchived && !hasKept && (!stored || stored.status === "loading");
   const retry = () => setAttempt(value => value + 1);
   // Same as Resume on the Play page; a fresh attempt then reopens the table.

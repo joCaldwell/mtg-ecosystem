@@ -231,6 +231,17 @@ test("a reload of a finished game shows the final table this tab kept, read-only
   const view = r.render();
   assert.equal(elements(view).find(node => node.type === "FinalGameTable")?.props.stopped, "You win");
   r.stop(); assert.deepEqual(r.forgotten, [gameId]);
+  // Reloaded before the whole replay was saved: the kept end stands over an older archive, and the seat reads on while the host answers.
+  const early = rig(true, { read: { viewer: 0, outcome: "kept" }, cards: [] }, { getReplay: async () => ({ recording: {}, cards: [], read: { match_id: gameId, viewer: 0, outcome: null } }) });
+  const over = (readable: boolean) => { const { game } = early.status("completed", { kind: "win", winner: 0 }); return { game: { ...game, ...(readable && { readable }) } }; };
+  const shown = () => elements(early.render()).find(node => node.type === "FinalGameTable")?.props.final.read.outcome;
+  try {
+    early.reads[0]!.resolve(over(true)); await flush();
+    assert.deepEqual([shown(), early.grants.length], ["kept", 1]);
+    early.grants[0]!.reject(new Error("timeout")); await flush();
+    early.nextPoll(); early.reads[1]!.resolve(over(false)); await flush(); early.render(); await flush();
+    assert.equal(shown(), "kept");
+  } finally { early.stop(); }
 });
 test("a guest of a shared game is told who is away and whose computer is offline, may leave, comes back to a seat passed for, and has their own recap", async () => {
   const left: string[] = [], said: unknown[] = [];
@@ -307,10 +318,12 @@ test("ended games without a table lead to recap or replay, and never jump before
     const session = () => elements(l.render()).find(n => n.type === "GameSession")?.props;
     recaps.length = 0;
     l.reads[0]!.resolve(over(true)); await flush();
+    l.grants[0]!.reject(new Error("timeout")); await flush();
     assert.equal(session(), undefined);
-    l.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); await flush();
+    l.nextPoll(); l.reads[1]!.resolve(over(true)); await flush();
+    l.grants[1]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); await flush();
     assert.deepEqual([session()?.over, session()?.readable, recaps.length], [true, true, 0]);
-    l.nextPoll(); l.reads[1]!.resolve(over(false)); await flush();
+    l.nextPoll(); l.reads[2]!.resolve(over(false)); await flush();
     assert.deepEqual([session()?.readable, session()?.result.winner], [false, 0]);
   } finally { l.stop(); }
   // Ending your own solo game saves its replay, then goes to recap, also when the save hangs; practice goes to replay.

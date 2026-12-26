@@ -411,7 +411,7 @@ test('backfill pages ring entries inside the single poll loop without overlappin
   }
 
   // 2 & 3: After the game ends, a failed backfill page retries without any live poll (never leaving 'ended'),
-  // and one 10 s deadline from game end closes the session and releases its lock even if a hold/backfill still waits.
+  // for as long as the host may still answer; then the session closes and releases its lock even if a hold still waits.
   {
     const origNow = Date.now;
     let clock = 2_000_000;
@@ -429,7 +429,7 @@ test('backfill pages ring entries inside the single poll loop without overlappin
         },
       });
       const run5 = r5.controller.join('seat0'); await flush();
-      r5.controller.holdForBackfill(); // Intentionally never released: 10 s end deadline must still close & unlock.
+      r5.controller.holdForBackfill(); // Intentionally never released: the session must still close & unlock.
       endPoll.resolve({ protocol_version: 2, next: '101', has_more: false, entries: [{ cursor: '101', publication: { kind: 'outcome', result: { outcome: 'win', player: 0 } } }] });
       await flush();
       assert.equal(r5.controller.getSnapshot().connection, 'ended');
@@ -446,13 +446,14 @@ test('backfill pages ring entries inside the single poll loop without overlappin
       assert.equal(bfTries, 2);
       assert.equal(livePollsAfterEnd, 0, 'never runs a live poll after the game has ended');
       assert.equal(r5.controller.getSnapshot().connection, 'ended');
-      // Now advance past the single 10 s deadline from game end -> closes cleanly and releases lock.
-      clock += 10_000;
-      while (r5.sleeps.length) r5.sleeps.shift()!.done.resolve();
+      const next = async () => { clock += 10_000; while (r5.sleeps.length) r5.sleeps.shift()!.done.resolve(); await flush(); };
+      for (let i = 0; i < 4; i++) await next();
+      assert.deepEqual([bfTries, out5], [6, null]);
+      r5.controller.gameOver(); await next();
       await run5;
       assert.equal(out5, 'aborted');
       assert.equal(r5.controller.getSnapshot().connection, 'ended');
-      assert.equal(r5.stats().releases, 1, 'session releases its lock once the 10 s post-end deadline elapses');
+      assert.equal(r5.stats().releases, 1, 'session releases its lock once the host is gone');
     } finally { Date.now = origNow; }
   }
 });

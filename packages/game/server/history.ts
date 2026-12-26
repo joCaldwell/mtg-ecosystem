@@ -107,9 +107,9 @@ export function gameHistory(ports: ApplicationPorts, options: { rematch: (actor:
       }
       return ports.sql(() => {
         const latest = own(actor, id);
-        // A checkpoint saved while the game is still running — or without a result after a
-        // completed game the viewer stayed in — stops before the end, so recap must mark it partial.
-        const storedPartial = validated.partial || latest.done_at === null || (latest.result?.outcome != null && latest.fate === null && !validated.finished);
+        // A checkpoint saved while the game is still running — or without the result of a
+        // completed game, unless the viewer gave up their seat — stops before the end, so recap must mark it partial.
+        const storedPartial = validated.partial || latest.done_at === null || (latest.result?.outcome != null && latest.fate !== "left" && !validated.finished);
         const existing = db.prepare("SELECT schema_version,rounds,partial,step_count,last_cursor,choices_count,payload FROM game_replays WHERE user_id=? AND game_id=?").get(actor.user_id, id) as ExistingReplayMeta | undefined;
         if (!isNonLossyReplayUpdate(existing, validated, storedPartial)) return { saved: false, kept: true };
         db.prepare(`INSERT INTO game_replays(user_id,game_id,schema_version,rounds,partial,step_count,last_cursor,choices_count,byte_length,payload,updated_at)

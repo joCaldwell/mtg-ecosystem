@@ -56,6 +56,10 @@ export interface ReadSnapshot {
 }
 const empty = (): ReadSnapshot => immutable({ command: disabledCommand(), connection: 'idle', binding: null, read: null, trail: [], cards: [], retry: 0, failure: null });
 let nextIncarnation = 0;
+/** How long the end waits for a hold before the session closes. */
+const HOLD_MS = 12_000;
+/** Failures a later read may not meet again. */
+const RETRIED: readonly FailureKind[] = ['rate-limited', 'unavailable', 'disconnected'];
 const position = (read: SeatResume) => ({ revision: read.next, token: read.state.status === 'available' ? read.state.observation.decision?.token ?? null : null });
 export type BackfillOutcome = 'complete' | 'gap' | 'aborted';
 export interface BackfillRequest {
@@ -124,7 +128,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     run.release = null;
   };
   /** Keeps the poll loop open across an outcome while an async restore is still
-   * fetching a stored checkpoint before calling `backfill`, capped at 10 s. */
+   * fetching a stored checkpoint (up to 10 s) before calling `backfill`. */
   holdForBackfill = (): (() => void) => {
     const run = this.#run;
     if (!run || !this.#current(run)) return () => {};
@@ -289,30 +293,20 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
             initialized = true;
           } else {
             const current = this.#snapshot.read!;
-            if (current.outcome && endDeadline === null) endDeadline = Date.now() + 10_000;
-            const endRemaining = endDeadline !== null ? endDeadline - Date.now() : null;
-            if (endRemaining !== null && endRemaining <= 0) {
-              const pending = run.backfill;
-              if (pending && !pending.cancelled) {
-                run.backfill = null;
-                pending.cancelled = true;
-                pending.onDone('aborted');
-              }
-              return await this.#ended(run);
-            }
+            if (current.outcome && endDeadline === null) endDeadline = Date.now() + HOLD_MS;
             const bf = run.backfill;
             // After the end no command matters any more: one whose answer was lost (a concession cut off) must not hold the missed steps back.
             const commandBusy = !current.outcome && (this.#snapshot.command.phase === 'sending' || this.#snapshot.command.phase === 'unresolved');
             if (bf && !bf.cancelled && !commandBusy && Date.now() >= bf.retryAt) {
               let page: ResolvedPage | null = null;
-              let failed = false;
+              let failed = false, final = false;
               const bfCancel = this.#effects.cancellation();
-              const pageLimit = endRemaining !== null ? Math.min(3_000, endRemaining) : 3_000;
-              const bfTimer = setTimeout(() => bfCancel.abort(), pageLimit);
+              // Short while the game runs, so live reads go on. After the end a page has the time of any other read.
+              const bfTimer = current.outcome ? undefined : setTimeout(() => bfCancel.abort(), 3_000);
               run.pollCancel = bfCancel;
               run.bfInFlight = true;
               try { page = await transport.poll(bf.after, bfCancel.signal, bf.base, 0); }
-              catch { if (!this.#current(run)) return; failed = true; }
+              catch (error) { if (!this.#current(run)) return; failed = true; final = !RETRIED.includes(error instanceof SessionFailure ? error.kind : this.#effects.classify(error)); }
               finally {
                 clearTimeout(bfTimer);
                 run.bfInFlight = false;
@@ -321,10 +315,11 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
               if (!this.#current(run)) return;
               if (bf.cancelled) { if (run.backfill === bf) run.backfill = null; continue; }
               if (failed) {
-                // Retry the same page up to 3 times with 1 s between; live reads run in between only while live.
-                if (bf.retries < 3 && (endDeadline === null || Date.now() + 1_000 < endDeadline)) {
+                // Retry the same page up to 3 times, live reads in between. Once the game has ended it is
+                // retried for as long as the host may still answer.
+                if (bf.retries < 3 || current.outcome && !this.#over && !final) {
                   bf.retries += 1;
-                  bf.retryAt = Date.now() + 1_000;
+                  bf.retryAt = Date.now() + Math.max(current.outcome ? 500 * 2 ** Math.min(bf.retries, 3) : 1_000, transport.retryAfter?.() ?? 0);
                   if (current.outcome) continue;
                 } else {
                   if (run.backfill === bf) run.backfill = null;
@@ -368,10 +363,10 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
               }
             } else if (current.outcome) {
               if (bf && !bf.cancelled && Date.now() < bf.retryAt) {
-                await this.#effects.wait(Math.min(endRemaining!, Math.max(100, bf.retryAt - Date.now())), signal);
+                await this.#effects.wait(Math.max(100, bf.retryAt - Date.now()), signal);
                 continue;
               }
-              if (run.backfillHolds > 0) {
+              if (run.backfillHolds > 0 && endDeadline! > Date.now()) {
                 const holdCancel = this.#effects.cancellation();
                 await new Promise<void>(resolve => {
                   const done = () => {
@@ -381,7 +376,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
                   };
                   run.wakeHold = done;
                   signal.addEventListener('abort', done, { once: true });
-                  void this.#effects.wait(endRemaining!, holdCancel.signal).then(done, done);
+                  void this.#effects.wait(endDeadline! - Date.now(), holdCancel.signal).then(done, done);
                 });
                 if (!this.#current(run)) return;
                 continue;
@@ -426,7 +421,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
             if (cooledDown) { rateLimitFailures = 0; cooledDown = false; }
           }
           const read = this.#snapshot.read!;
-          if (read.outcome && endDeadline === null) endDeadline = Date.now() + 10_000;
+          if (read.outcome && endDeadline === null) endDeadline = Date.now() + HOLD_MS;
           this.#update({ connection: read.outcome ? 'ended' : read.state.status === 'pending' ? 'pending' : 'ready', retry: 0, failure: null });
           await run.commands?.read();
           if (!this.#current(run)) return;
@@ -440,7 +435,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
         } catch (error) {
           if (!this.#current(run)) return;
           const kind = error instanceof SessionFailure ? error.kind : this.#effects.classify(error);
-          if (!['rate-limited', 'unavailable', 'disconnected'].includes(kind)) throw error;
+          if (!RETRIED.includes(kind)) throw error;
           consecutiveFailures += 1;
           if (kind === 'rate-limited') rateLimitFailures += 1;
           const attempt = Math.max(consecutiveFailures, kind === 'rate-limited' ? rateLimitFailures : 0);
