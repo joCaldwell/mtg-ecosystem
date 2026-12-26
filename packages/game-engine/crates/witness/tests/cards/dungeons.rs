@@ -78,6 +78,13 @@ fn taking_initiative() {
             &format!("{enter}; concede 0; choice; pick 0; settle"),
             "marks 1=initiative; room 1=Secret Entrance; room 0=-",
         ),
+        (
+            "CR 726.4, 727.4 the active player takes both designations and ventures once",
+            &[cards[0], record!(witness_only "b39f228f-d146-49c6-bab4-5304e0f742d8")],
+            &format!("{board}; players=6; 0H Azure Fleet Admiral"),
+            &format!("concede 4; settle; concede 5; settle; {enter}; play 13 pay=6..=9; settle; to_main 1; pass 3; req; chk reason=0:Priority; chk stack=0; concede 0; choice; pick 0; settle"),
+            "live 0=n; marks 1=monarch,initiative; room 1=Secret Entrance; stack=0",
+        ),
     ])
 }
 
