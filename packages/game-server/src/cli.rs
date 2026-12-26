@@ -150,6 +150,7 @@ async fn serve(
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    mtg_sim::install_catalog_provider();
     mtg_core::install_build_identity(*crate::ENGINE_BUILD)?;
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     match args.first().and_then(|a| a.to_str()) {

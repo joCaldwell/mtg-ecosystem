@@ -32,10 +32,8 @@ impl Drop for Area {
     }
 }
 fn catalog() -> Catalog {
-    Catalog::read(include_str!(
-        "../../game-engine/tests/fixtures/expected-match-ir.json"
-    ))
-    .unwrap()
+    mtg_sim::install_catalog_provider();
+    mtg_core::fixture_catalog("match").clone()
 }
 fn config() -> MatchStart {
     MatchConfig::for_profile("commander-foundations-v1", [17; 32], mtg_core::PlayerId(0))

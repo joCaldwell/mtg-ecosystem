@@ -15,9 +15,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ownership/mode/ancestor checks, as do export-seat and issued-file writers.
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new().mode(0o700).create(output)?;
-    let catalog = mtg_contracts::Catalog::read(include_str!(
-        "../../game-engine/tests/fixtures/expected-match-ir.json"
-    ))?;
+    mtg_sim::install_catalog_provider();
+    let catalog = mtg_core::fixture_catalog("match").clone();
     let mut seed = [0; 32];
     getrandom::fill(&mut seed)?;
     let config: mtg_server::start::MatchStart = mtg_core::MatchConfig::for_profile(

@@ -4,10 +4,8 @@ pub(crate) fn fixture_catalog() -> mtg_contracts::Catalog {
     static CATALOG: std::sync::OnceLock<mtg_contracts::Catalog> = std::sync::OnceLock::new();
     CATALOG
         .get_or_init(|| {
-            mtg_contracts::Catalog::read(include_str!(
-                "../../../game-engine/tests/fixtures/expected-match-ir.json"
-            ))
-            .unwrap()
+            mtg_sim::install_catalog_provider();
+            mtg_core::fixture_catalog("match").clone()
         })
         .clone()
 }

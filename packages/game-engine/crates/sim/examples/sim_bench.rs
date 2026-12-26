@@ -184,6 +184,7 @@ fn run_game(
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let build = *SIM_BUILD;
+    mtg_sim::install_catalog_provider();
     mtg_core::install_build_identity(build)?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut bulk: Option<String> = None;

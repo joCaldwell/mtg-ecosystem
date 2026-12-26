@@ -39,10 +39,8 @@ impl Drop for Directory {
     }
 }
 fn catalog() -> Catalog {
-    Catalog::read(include_str!(
-        "../../../game-engine/tests/fixtures/expected-match-ir.json"
-    ))
-    .unwrap()
+    mtg_sim::install_catalog_provider();
+    mtg_core::fixture_catalog("match").clone()
 }
 fn settle(worker: &mut Worker) {
     for _ in 0..2_000 {

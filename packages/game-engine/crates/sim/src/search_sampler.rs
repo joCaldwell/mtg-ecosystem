@@ -259,6 +259,7 @@ mod tests {
                 && b.next(&mut || Err("x".into())).is_err()
         );
 
+        mtg_core::install_build_identity(*crate::BUILD).unwrap();
         let cat = mtg_compiler::catalog::embedded_catalog("match").unwrap();
         let root = |idx: u16| {
             let hex = sha256(format!("p7-independent-capture/{idx}").as_bytes());

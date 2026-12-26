@@ -173,10 +173,7 @@ fn dynamic_pairing_and_headless_tier_policy() {
         facts("Creature — Time Lord Doctor", "", &[]),
     ];
     assert!(bad.iter().all(|b| pairing(&comp, b).is_none()));
-    let cat = Catalog::read(include_str!(
-        "../../../../../tests/fixtures/expected-composition-ir.json"
-    ))
-    .unwrap();
+    let cat = mtg_core::fixture_catalog("composition").clone();
     let mut below = 0;
     for def in &cat.definitions {
         let tiers = mtg_contracts::kir::definition_tiers(def).unwrap();

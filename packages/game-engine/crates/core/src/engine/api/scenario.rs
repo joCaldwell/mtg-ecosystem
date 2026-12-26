@@ -331,50 +331,42 @@ impl Prepared {
             return Err("random discard requires a seeded match".into());
         }
         // Admission-only exact fixture/pin table. It never selects runtime rules.
-        let allowed = [
-            (
-                vec![
-                    ScenarioConfig::land_return(),
-                    ScenarioConfig::commander_foundation(),
-                    ScenarioConfig::stack_response(),
-                    ScenarioConfig::casting_reversal(),
-                    ScenarioConfig::turns_permanents(),
-                    ScenarioConfig::combat_game(),
-                    ScenarioConfig::combat_interactions(),
-                ],
-                [ALLOWED.as_slice()].concat(),
-            ),
-            (
-                vec![
-                    ScenarioConfig::command_casting(),
-                    ScenarioConfig::commander_lifecycle(),
-                    ScenarioConfig::commander_exile(),
-                    ScenarioConfig::commander_damage(),
-                    ScenarioConfig::commander_damage_borrowed(),
-                    ScenarioConfig::commander_library(),
-                    ScenarioConfig::actions(),
-                    ScenarioConfig::actions_borrowed(),
-                    ScenarioConfig::actions_empty_library(),
-                    ScenarioConfig::mixed_mana(),
-                ],
-                [
-                    ALLOWED.as_slice(),
-                    &[(PLAINS, PLAINS_DIGEST)],
-                    &[(YARGLE, YARGLE_DIGEST)],
-                    &[(TIME_EBB, TIME_EBB_DIGEST)],
-                    ACTION_EXTRA.as_slice(),
-                ]
-                .concat(),
-            ),
+        let base_ids = &[ISAMARU, ISLAND, FOREST, SPELL, BEARS];
+        let action_ids = &[
+            ISAMARU, ISLAND, FOREST, SPELL, BEARS, PLAINS, YARGLE, TIME_EBB, EDICT, SWAMP,
+        ];
+        let allowed = if [
+            ScenarioConfig::land_return(),
+            ScenarioConfig::commander_foundation(),
+            ScenarioConfig::stack_response(),
+            ScenarioConfig::casting_reversal(),
+            ScenarioConfig::turns_permanents(),
+            ScenarioConfig::combat_game(),
+            ScenarioConfig::combat_interactions(),
         ]
-        .into_iter()
-        .find_map(|(candidate, allowed)| {
-            candidate
-                .iter()
-                .any(|candidate| candidate == &config)
-                .then_some(allowed)
-        })
-        .ok_or("configuration is outside the reviewed scenarios; no match admission")?;
+        .contains(&config)
+        {
+            scenario_allowed("base", base_ids)
+        } else if [
+            ScenarioConfig::command_casting(),
+            ScenarioConfig::commander_lifecycle(),
+            ScenarioConfig::commander_exile(),
+            ScenarioConfig::commander_damage(),
+            ScenarioConfig::commander_damage_borrowed(),
+            ScenarioConfig::commander_library(),
+            ScenarioConfig::actions(),
+            ScenarioConfig::actions_borrowed(),
+            ScenarioConfig::actions_empty_library(),
+            ScenarioConfig::mixed_mana(),
+        ]
+        .contains(&config)
+        {
+            scenario_allowed("action", action_ids)
+        } else {
+            return Err(
+                "configuration is outside the reviewed scenarios; no match admission".into(),
+            );
+        };
         if catalog.definitions.len() != allowed.len() {
             return Err("definition pool is not the closed reviewed scenario pool".into());
         }
@@ -383,7 +375,8 @@ impl Prepared {
                 .iter()
                 .find(|(id, _)| *id == d.oracle_id)
                 .ok_or("definition is not admitted")?
-                .1;
+                .1
+                .as_str();
             if digest(d)? != expected {
                 return Err("definition digest is not admitted by this build/profile".into());
             }

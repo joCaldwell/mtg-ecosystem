@@ -47,6 +47,7 @@ fn submit(w: &mut Worker, n: &mut u64, answer: Answer) -> Result<(), String> {
     settle(w)
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    mtg_sim::install_catalog_provider();
     mtg_core::install_build_identity(*mtg_server::ENGINE_BUILD)?;
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.len() != 2 {
@@ -60,8 +61,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut captures = vec![];
     for (name, fixture, bytes) in [(
         "commander-foundations-v1",
-        "packages/game-engine/tests/fixtures/expected-match-ir.json",
-        include_str!("../../game-engine/tests/fixtures/expected-match-ir.json"),
+        "packages/game-engine/tests/fixtures/catalogs/match.json",
+        mtg_core::fixture_catalog_json("match"),
     )] {
         let catalog = mtg_contracts::Catalog::read(bytes)?;
         let catalog_hash = mtg_contracts::digest(&catalog)?;

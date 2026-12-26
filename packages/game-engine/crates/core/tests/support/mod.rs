@@ -5,7 +5,6 @@ use mtg_core::{
     AcceptedInput, Advance, Answer, Budget, Candidate, Decision, Flag, Game, Observation,
     PayAnswer, PlayerId, QueryResult, QueryValue, Reason, ValidatedResponse, Viewer, Zone,
 };
-use std::sync::OnceLock;
 
 /// Embedded frozen fixture catalogs for public-API tests.
 #[derive(Clone, Copy)]
@@ -15,20 +14,12 @@ pub enum Fixture {
     Match,
 }
 
-/// Borrow a lazily parsed frozen fixture catalog.
+/// Borrow a lazily loaded fixture catalog.
 pub fn fixture_catalog(kind: Fixture) -> &'static Catalog {
-    macro_rules! load {
-        ($file:literal) => {{
-            static CATALOG: OnceLock<Catalog> = OnceLock::new();
-            CATALOG.get_or_init(|| {
-                Catalog::read(include_str!(concat!("../../../../tests/fixtures/", $file))).unwrap()
-            })
-        }};
-    }
     match kind {
-        Fixture::Base => load!("expected-ir.json"),
-        Fixture::Action => load!("expected-action-ir.json"),
-        Fixture::Match => load!("expected-match-ir.json"),
+        Fixture::Base => mtg_core::fixture_catalog("base"),
+        Fixture::Action => mtg_core::fixture_catalog("action"),
+        Fixture::Match => mtg_core::fixture_catalog("match"),
     }
 }
 

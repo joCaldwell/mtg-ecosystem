@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import { commanderDevelopmentPolicy as policy } from '../src/examples/commander-development-policy.ts';
 import { runFoundationsConsumer } from '../src/examples/foundations-consumer.ts';
 import { command, stream } from '../src/validation.ts';
 
-const catalog=JSON.parse(fs.readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json',import.meta.url),'utf8'));
-const definition=name=>{const d=catalog.definitions.find(row=>row.name===name);assert(d);return d;};
+const definitions = [
+  { oracle_id: 'cfb756dd-6fe1-430a-8f04-8b10cac62a86', name: 'Isamaru, Hound of Konda', characteristics: { basic: false, color_identity: ['W'], colors: ['W'], kind: 'creature', legendary: true, mana_cost: { colored: ['W'], generic: '0' }, power: '2', subtypes: ['Dog'], toughness: '2' } },
+  { oracle_id: 'bc71ebf6-2056-41f7-be35-b2e5c34afa99', name: 'Plains', characteristics: { basic: true, color_identity: ['W'], colors: [], kind: 'land', legendary: false, mana_cost: { colored: [], generic: '0' }, no_mana_cost: true, power: null, subtypes: ['Plains'], toughness: null } },
+];
+const definition=name=>{const d=definitions.find(row=>row.name===name);assert(d);return d;};
 const commander=definition('Isamaru, Hound of Konda');
 const PROFILE='commander-foundations-v1';
 const resume=()=>({protocol_version:2,match_id:'abc',viewer:0,engine_build_id:'b'.repeat(64),server_build_id:'c'.repeat(64),profile:PROFILE,next:'0',state:{status:'pending'},lifecycle:null,outcome:null});

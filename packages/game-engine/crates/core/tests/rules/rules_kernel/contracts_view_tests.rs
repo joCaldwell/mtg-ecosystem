@@ -1,7 +1,7 @@
 //! Unit tests moved from `mtg-contracts` and `mtg-view` so those libraries
 //! compile once (`[lib] test = false`) while their tests build at opt-level 0.
 use mtg_contracts::{
-    Catalog, RULES_EDITION, RULES_SHA256, accepted_manifest, accepted_provenance, bulk_catalog::*,
+    RULES_EDITION, RULES_SHA256, accepted_manifest, accepted_provenance, bulk_catalog::*,
     canonical, sha256,
 };
 use std::sync::Arc;
@@ -72,10 +72,7 @@ fn r7_header_validates_schema_and_rejects_legacy_fields() {
 
 #[test]
 fn stage1d_streaming_bulk_catalog_matches_canonical_bytes_and_digest() {
-    let mut catalog = Catalog::read(include_str!(
-        "../../../../../tests/fixtures/expected-match-ir.json"
-    ))
-    .unwrap();
+    let mut catalog = mtg_core::fixture_catalog("match").clone();
     for count in [catalog.definitions.len(), 2, 0] {
         catalog.definitions.truncate(count);
         let expected = canonical(&catalog).unwrap();
@@ -93,10 +90,7 @@ fn stage1d_streaming_bulk_catalog_matches_canonical_bytes_and_digest() {
 
 #[test]
 fn provenance_sidecar_detaches_source_text_and_rejects_tampering() {
-    let full = Catalog::read(include_str!(
-        "../../../../../tests/fixtures/expected-match-ir.json"
-    ))
-    .unwrap();
+    let full = mtg_core::fixture_catalog("match").clone();
     let mut detached = full.clone();
     let sidecar = BulkProvenance::detach(&mut detached);
     let (mut catalog_bytes, mut sidecar_bytes) = (Vec::new(), Vec::new());

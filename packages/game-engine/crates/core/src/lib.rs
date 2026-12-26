@@ -21,6 +21,10 @@ macro_rules! testkit_fields {
 
 mod build_identity;
 pub use build_identity::{BuildIdentity, build_id, build_identity, install_build_identity};
+mod fixture_catalogs;
+pub use fixture_catalogs::{
+    CatalogProvider, fixture_catalog, fixture_catalog_json, install_catalog_provider,
+};
 mod engine;
 pub mod formats;
 pub mod mana_advice;

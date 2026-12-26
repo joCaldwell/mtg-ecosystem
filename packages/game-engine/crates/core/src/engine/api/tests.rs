@@ -2,7 +2,7 @@
 use mtg_core::testkit::*;
 
 fn prepared() -> Prepared {
-    let raw = include_str!("../../../../../tests/fixtures/expected-ir.json");
+    let raw = mtg_core::fixture_catalog_json("base");
     Prepared::admit(Catalog::read(raw).unwrap(), ScenarioConfig::land_return()).unwrap()
 }
 fn oid(card: u32) -> ObjectId {
@@ -153,7 +153,7 @@ fn player_projections_keep_private_cards_and_recovery_fields_out() {
         _ => panic!(),
     };
     let (own, other) = (obs(0), obs(1));
-    let raw = include_str!("../../../../../tests/fixtures/expected-ir.json");
+    let raw = mtg_core::fixture_catalog_json("base");
     let un = Catalog::read(raw)
         .unwrap()
         .definitions

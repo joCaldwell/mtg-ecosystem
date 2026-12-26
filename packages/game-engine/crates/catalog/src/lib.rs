@@ -18,6 +18,7 @@ pub const USAGE: &str = "usage: mtg-catalog COMMAND
   stages [PARENT]
   stages --remove STAGE
   build MANIFEST [--write]
+  build --all --out DIR
   try [--archive ARCHIVE] [--names-file FILE] [--oracle-ids FILE] [--blockers] [--all-legalities] [--limit N | --all] [NAME_OR_ID...]
   inspect [--archive ARCHIVE] [--catalog | --compact] NAME_OR_ID... | inspect --schema";
 
@@ -107,23 +108,37 @@ fn json_command(
             }
             _ => return Err(USAGE.into()),
         },
-        Some("build") if matches!(args.len(), 2 | 3) => {
-            let result = match &args[1..] {
-                [path] => mtg_compiler::generate_catalog(Path::new(path), false),
-                [path, flag] if flag == "--write" => {
-                    mtg_compiler::generate_catalog(Path::new(path), true)
+        Some("build") => match &args[1..] {
+            [flag, out_flag, dir] if flag == "--all" && out_flag == "--out" => {
+                let out_dir = Path::new(dir);
+                std::fs::create_dir_all(out_dir)?;
+                let mut written = serde_json::Map::new();
+                for name in ["base", "action", "composition", "match", "witness"] {
+                    let catalog = mtg_compiler::embedded_catalog(name)?;
+                    let bytes = format!("{}\n", canonical(&catalog)?);
+                    let target = out_dir.join(format!("{name}.json"));
+                    let tmp = out_dir.join(format!(".{name}.{}.tmp", std::process::id()));
+                    std::fs::write(&tmp, &bytes)?;
+                    std::fs::rename(&tmp, &target)?;
+                    written.insert(name.into(), catalog.definitions.len().into());
                 }
-                _ => return Err(USAGE.into()),
-            };
-            match result {
-                Ok(report) => report,
-                // The typed compiler diagnostic is the only error format.
-                Err(error) => {
-                    eprintln!("{}", canonical(&error)?);
-                    std::process::exit(1);
+                serde_json::json!({"out": out_dir, "catalogs": written})
+            }
+            [path] | [path, _] => {
+                let write = args.get(2).is_some_and(|f| f == "--write");
+                if args.len() == 3 && !write {
+                    return Err(USAGE.into());
+                }
+                match mtg_compiler::generate_catalog(Path::new(path), write) {
+                    Ok(report) => report,
+                    Err(error) => {
+                        eprintln!("{}", canonical(&error)?);
+                        std::process::exit(1);
+                    }
                 }
             }
-        }
+            _ => return Err(USAGE.into()),
+        },
         _ => return Err(USAGE.into()),
     })
 }

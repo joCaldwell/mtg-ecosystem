@@ -1,11 +1,10 @@
 /** Synthetic host and table helpers shared by live decision and payment browser specs. */
 import { type Page } from '@playwright/test';
 import { expect, gotoJoin } from './shared-page.ts';
-import { readFileSync } from 'node:fs';
 import opening from '../current-opening.ts';
 import type { Decision, SeatResume } from '@multiverse/game-server-sdk';
 
-const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
+const SAMPLE_SPELL_ID = '10c585c4-bf5b-4d8f-94a9-e9a5036a688f';
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id };
 
 /** Mana as core lists it: one entry per color. */
@@ -140,7 +139,7 @@ export async function host(page: Page, mode: HostMode, options: HostOptions = {}
     talisman.characteristics = { ...talisman.characteristics!, kind: 'artifact', basic: false, subtypes: [] };
     read.state.observation.view.players[0]!.hand_count = 0;
   }
-  if (mode === 'produce' || mode === 'board') read.state.observation.view.stack = [{ handle: 'synthetic-stack', spell: catalog.definitions[0].oracle_id, controller: 0, cast_complete: false, targets: [] }];
+  if (mode === 'produce' || mode === 'board') read.state.observation.view.stack = [{ handle: 'synthetic-stack', spell: SAMPLE_SPELL_ID, controller: 0, cast_complete: false, targets: [] }];
 
   const taps = mode === 'produce' && !options.tappers ? [{ candidate: 2, pay: { via: 'convoke', symbol: 'generic' } }] : [];
   const plan = { kind: 'plan', anchor: { anchor: 'stack', stack: 'synthetic-stack' }, taps, activations: [{ source: hand[1]!.handle, option: 0, output: 0 }, { source: hand[0]!.handle, option: 0, output: 0, color: 'C' }] };

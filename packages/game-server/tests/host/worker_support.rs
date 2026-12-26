@@ -247,7 +247,8 @@ pub(crate) fn wastes(x: i64) -> (Temp, Worker, impl Fn(&Temp) -> Result<Worker, 
         _ => board_seat(seat, FOREST, serde_json::json!({})),
     });
     let board = board_start(&seats, &[]);
-    let composed = include_str!("../../../game-engine/tests/fixtures/expected-composition-ir.json");
+    mtg_sim::install_catalog_provider();
+    let composed = mtg_core::fixture_catalog_json("composition");
     let cards = board_cards(composed, &[WASTES], &board);
     let (temp, board, seed) = (Temp::new(), Box::new(board), [3; 32]);
     let mut worker = Worker::create(

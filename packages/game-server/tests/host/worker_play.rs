@@ -430,7 +430,8 @@ fn a_board_match_plays_on_and_recovers_and_a_refused_one_leaves_nothing() {
             ],
         )
     };
-    let composed = include_str!("../../../game-engine/tests/fixtures/expected-composition-ir.json");
+    mtg_sim::install_catalog_provider();
+    let composed = mtg_core::fixture_catalog_json("composition");
     let cards = board_cards(composed, &[FOOD_MAKER], &board("1"));
     let board = |damage| {
         let (board, seed) = (Box::new(board(damage)), [3; 32]);

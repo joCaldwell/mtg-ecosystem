@@ -81,7 +81,14 @@ pub fn lower_tiers(raw: &str, expected: Tiers) -> Definition {
     definition
 }
 
+fn ensure_provider() {
+    mtg_core::install_catalog_provider(|name| {
+        mtg_compiler::embedded_catalog(name).map_err(|e| e.to_string())
+    });
+}
+
 fn merge_witness_defs(definitions: impl IntoIterator<Item = Definition>) -> Catalog {
+    ensure_provider();
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for definition in definitions {
         catalog
@@ -106,6 +113,7 @@ pub fn catalog_defs(definitions: impl IntoIterator<Item = Definition>) -> Catalo
 /// Build a validated, digested witness catalog adding frozen `raws`, memoized per process.
 #[track_caller]
 pub(crate) fn prepared_catalog(raws: &[&str], executes_only: bool) -> PreparedCatalog {
+    ensure_provider();
     type Cache = Mutex<HashMap<(bool, Vec<String>), PreparedCatalog>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
     let key = (

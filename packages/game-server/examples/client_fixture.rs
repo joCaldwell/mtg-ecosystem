@@ -7,14 +7,13 @@ use mtg_server::{
 };
 use std::{fs::OpenOptions, io::Write, path::Path, time::Instant};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    mtg_sim::install_catalog_provider();
     mtg_core::install_build_identity(*mtg_server::ENGINE_BUILD)?;
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.len() != 2 {
         return Err("usage: client_fixture NEW_SCRATCH NEW_OUTPUT".into());
     }
-    let catalog = mtg_contracts::Catalog::read(include_str!(
-        "../../game-engine/tests/fixtures/expected-match-ir.json"
-    ))?;
+    let catalog = mtg_core::fixture_catalog("match").clone();
     let config: MatchStart = mtg_core::MatchConfig::for_profile(
         "commander-foundations-v1",
         [3; 32],
