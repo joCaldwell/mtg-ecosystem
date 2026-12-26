@@ -105,7 +105,11 @@ export async function host(page: Page, mode: HostMode, options: HostOptions = {}
   }
   if (mode === 'divide') for (const object of hand.slice(0, 2)) object.zone = { zone: 'battlefield' } as never;
   if (mode === 'name') Object.assign(hand[1]!, { zone: { zone: 'battlefield' }, controller: 1 });
-  if (mode === 'replace') for (const object of hand.slice(1, 3)) Object.assign(object, { zone: { zone: 'battlefield' }, controller: 1 });
+  if (mode === 'replace') {
+    Object.assign(hand[1]!, { zone: { zone: 'graveyard', owner: 0 } });
+    read.state.observation.view.players[0]!.graveyard = [hand[1]!.handle];
+    Object.assign(hand[2]!, { zone: { zone: 'battlefield' }, controller: 1 });
+  }
 
   const name = mode === 'type' ? 'Creature type' : mode === 'search' ? 'Library' : mode === 'scry' ? 'Opt' : mode === 'put-back' ? 'Brainstorm' : 'Test';
   const submit = mode === 'attack' ? 'Attack' : mode === 'block' ? 'Block' : mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : mode === 'put-back' ? 'Set order' : mode === 'triggers' ? 'Stack' : mode === 'divide' ? 'Deal damage' : 'Pay';

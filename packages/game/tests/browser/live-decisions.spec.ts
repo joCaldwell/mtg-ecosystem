@@ -387,6 +387,9 @@ test('which replacement applies first is chosen on the stage, its words whole, w
   await page.setViewportSize({ width: 1024, height: 768 });
   const proof = await host(page, 'replace');
   await expect(page.locator('[data-stage-card]')).toHaveCount(2);
+  // A choice has its button on the stage or in the bar, never both.
+  const offered = page.locator('[data-play-prompt]').getByRole('button');
+  await expect(offered).toHaveText(['View table']);
   const cut = () => page.locator('[data-stage-card], [data-stage-card] *').evaluateAll((all) => all.filter((e) => e.getBoundingClientRect().bottom > e.closest('[data-open]')!.getBoundingClientRect().bottom + 1
     || getComputedStyle(e).overflow !== 'visible' && e.scrollHeight > e.clientHeight).length);
   await expect.poll(cut).toBe(0);
@@ -396,6 +399,7 @@ test('which replacement applies first is chosen on the stage, its words whole, w
   await page.locator('[data-stage-card] [data-face]').first().focus();
   await page.keyboard.press('Escape');
   await expect(page.locator('[data-play-prompt]').getByText('Choose', { exact: true })).toBeVisible();
+  await expect(offered).toHaveCount(3);
   await page.getByRole('button', { name: 'Show cards', exact: true }).click();
   await page.locator('[data-stage-card]').nth(1).getByRole('button', { name: /^Choose / }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
