@@ -23,8 +23,8 @@
 use super::*;
 use mtg_contracts::CardKind as Kind;
 use mtg_contracts::kir::{
-    Amount, AttackRead, Cmp, Cond, DistinctCharacteristic, HistoryAggregate, HistoryQuery,
-    HistoryWindow, PlayerExpr, Ref, Resolved, SetExpr, ZoneExpr,
+    Amount, AttackRead, Cmp, Cond, DistinctCharacteristic, HistoryQuery, HistoryWindow, PlayerExpr,
+    Ref, Resolved, SetExpr, ZoneExpr,
 };
 
 mod leaves;
@@ -439,12 +439,6 @@ impl Walk<'_, '_, '_> {
                 ) =>
             {
                 *value == self.asked.history(txn, query)?
-            }
-            // CR 800.4a: the live defender count may shrink as players leave.
-            Bound::History(query)
-                if query.aggregate == (HistoryAggregate::DistinctDefenders {}) =>
-            {
-                at_most(Quantity::from_u64(txn.seating().len() as u64))
             }
             Bound::History(query) => at_most(self.asked.history(txn, query)?),
             // CR 402.2: of one player, or of several together.
