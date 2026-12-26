@@ -1105,6 +1105,8 @@ test('replay thins quiet mana/tap steps before cutting rounds, merges checkpoint
     makeStep(4, 2, false, false, [{ kind: 'turn_began', number: 2, round: 2, player: 1 }]),
   ];
   const live = new Recording();
+  // Turning on rules from a playtest board starts in play, without opening hands.
+  assert.equal(Recording.restore([makeStep(1, 1, false, false), s2], [], false).timeline().partial, false);
   // Live tab resumed at cursor 3 (no events) then saw cursor 4 live.
   live.append([{ cursor: s3.cursor, observation: s3.observation }, s4]);
   assert.equal(live.timeline().partial, true);
