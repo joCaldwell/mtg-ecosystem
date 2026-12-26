@@ -1,8 +1,9 @@
 //! Answers a human seat asked the host to give for it, so a routine run of
 //! decisions costs the client no round trip: running a spell's payment from
-//! the client's plan or core's payment advice (auto-pay), and the passes and
-//! empty combat declarations its priority stops, yields and Always pass
-//! rules make, and the yes or no it always gives a trigger's question. This is the only place that decides them; the client sends
+//! the client's plan or core's payment advice (auto-pay), the passes its
+//! priority stops, yields and Always pass rules make, an empty combat
+//! declaration (`declare`), and the yes or no it always gives a trigger's
+//! question. This is the only place that decides them; the client sends
 //! the settings and draws `PilotStatus`. Never a pass that loses mana the
 //! seat could still use unless the seat asks (`answer`). Among people no pass
 //! depends on what a hand holds, since how fast it comes would tell (`install`).
