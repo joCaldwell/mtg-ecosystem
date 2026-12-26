@@ -1,7 +1,7 @@
 //! CR 701.19: "regenerate" and "can't be regenerated".
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::{InstallableRule, ReplacedEvent, Scope};
+use mtg_contracts::kir::{GameRule, ReplacedEvent, Rule, Scope};
 
 /// CR 701.19a, 615.11: the next time each named permanent would be destroyed
 /// this turn. A set is fixed as the instruction resolves (CR 611.2c).
@@ -37,10 +37,12 @@ pub(super) fn cant(
         None => destroyed(cx, what)?,
     };
     Ok(cx.act(Verb::InstallRule {
-        rule: InstallableRule::CantBeReplaced {
-            event: ReplacedEvent::Destroy {
-                object,
-                regeneration: true,
+        rule: Rule::Off {
+            what: GameRule::Replacement {
+                event: ReplacedEvent::Destroy {
+                    object,
+                    regeneration: true,
+                },
             },
         },
         until: kir::Until::EndOfTurn,

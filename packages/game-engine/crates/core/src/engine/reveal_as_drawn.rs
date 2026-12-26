@@ -5,7 +5,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::history_query::HistoryFact;
 use super::*;
-use mtg_contracts::kir::{StaticEffect, StaticRule};
+use mtg_contracts::kir::{Rule, StaticEffect};
 
 impl RulesTxn {
     /// CR 702.94a: offer the reveal that `actual`'s drawn card allows, and
@@ -99,7 +99,7 @@ fn reveal_ability(txn: &RulesTxn, object: ObjectId) -> Result<Option<u32>, Strin
             && matches!(
                 a.effect,
                 StaticEffect::Rule {
-                    rule: StaticRule::RevealAsDrawn,
+                    rule: Rule::RevealAsDrawn,
                     condition: None,
                 }
             )

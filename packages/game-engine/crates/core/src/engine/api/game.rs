@@ -206,7 +206,7 @@ impl RulesTxn {
                         reconfigured: false,
                         marked_damage: Quantity::zero(),
                         deathtouch_damage: false,
-                        entry_haste: false,
+                        entered_with: BTreeSet::new(),
                         attack_ready: c.zone == Zone::Battlefield,
                         id: ObjectId {
                             face: Default::default(),
@@ -273,7 +273,6 @@ impl RulesTxn {
                 next_event_sequence: 0,
                 cold: Shared::new(ColdRules {
                     turn_order: TurnOrder::from_seat(PlayerId(0)),
-                    mana_ability_uses: Shared::default(),
                     activation_uses: Shared::default(),
                     trigger_uses: Shared::default(),
                     action_uses: Shared::default(),

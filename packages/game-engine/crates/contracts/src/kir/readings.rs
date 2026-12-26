@@ -241,6 +241,8 @@ impl Pred {
 pub enum Moment {
     /// CR 613.8: among the type changes, after those applied so far.
     InLayer4,
+    /// CR 613.8: after every ability change that isn't given by abilities.
+    AfterAbilities,
     /// Before a layer begins, with every earlier one done.
     Below(Layer),
     /// All layers done.
@@ -258,12 +260,13 @@ impl Moment {
     }
 
     /// CR 613.8a: a fact of the same layer would want an order among the
-    /// effects that change it; only layer 4 has one.
+    /// effects that change it.
     pub(in crate::kir) fn supplies(self, settled: Option<Layer>) -> bool {
         match self {
             Self::Now => true,
             Self::Below(layer) => settled < Some(layer),
             Self::InLayer4 => settled <= Some(Layer::Type),
+            Self::AfterAbilities => settled <= Some(Layer::Ability),
         }
     }
 }

@@ -1,17 +1,16 @@
 //! Static and resolved game-rule queries: untap step, activation bans, player restrictions/keywords, hand size, land plays, and skips.
 use mtg_contracts::kir::{
-    ActivationBan, ActivationProhibition, Allowance, HandSizeChange, PlayedFrom, PlayerAction,
-    PlayerRestriction, Pred, StaticEffect, StaticRule, TurnPart, UntapStepRule,
+    ActivationBan, Allowance, Deed, GameRule, HandSizeChange, PlayedFrom, PlayerExpr, Pred, Rule,
+    Subject, TargeterKind, TurnPart, UntapStepRule, Whom,
 };
 use mtg_contracts::{CardKind, Characteristics, KeywordAbility, Quantity};
 
+use crate::engine::effects::{AskedObject, Facts, RuleBy, RuleNow};
 use crate::engine::{
-    CardId, EffectKey, Mark, ObjectId, PlayerId, ResolvedEffectKind, RulesTxn, UntapLimit, Zone,
-    history_query,
+    CardId, EffectKey, Mark, Object, ObjectId, PlayerId, RulesTxn, UntapLimit, Zone,
+    battlefield_entry, history_query,
 };
 use mtg_contracts::marks::MarkName;
-
-use super::live_battlefield_rules;
 
 impl RulesTxn {
     /// CR 502.3: the permanents the active player untaps in this untap
@@ -21,13 +20,14 @@ impl RulesTxn {
         untap_step_set(self)
     }
 
+    /// CR 305.2: how many more lands than one `player` may play this turn;
+    /// `None` for any number.
     #[inline]
-    pub(in crate::engine) fn static_land_allowance(
+    pub(in crate::engine) fn additional_land_plays(
         &self,
         player: PlayerId,
-        total: &mut Quantity,
-    ) -> Result<bool, String> {
-        static_land_allowance(self, player, total)
+    ) -> Result<Option<Quantity>, String> {
+        additional_land_plays(self, player)
     }
 
     #[inline]
@@ -38,14 +38,14 @@ impl RulesTxn {
         static_hand_size(self, player)
     }
 
-    /// CR 614.10: the first permanent, in table order, that makes `player`
-    /// skip this if it would begin for them now.
+    /// CR 614.10: the first permanent, in table order, or emblem (none) that
+    /// makes `player` skip this if it would begin for them now.
     #[inline]
     pub(in crate::engine) fn static_skip(
         &self,
         player: PlayerId,
         what: TurnPart,
-    ) -> Result<Option<ObjectId>, String> {
+    ) -> Result<Option<Option<ObjectId>>, String> {
         static_skip(self, player, what)
     }
 
@@ -76,8 +76,41 @@ impl RulesTxn {
         activation_forbidden(self, player, object, mana_ability)
     }
 
+    /// CR 101.2: the rules that say things can't do what `wanted` takes.
+    pub(in crate::engine) fn things_cant<'a>(
+        &'a self,
+        sources: Option<&'a [CardId]>,
+        wanted: fn(&Deed) -> bool,
+    ) -> Result<Vec<RuleNow<'a>>, String> {
+        self.rules_now(
+            sources,
+            |s| s.things_cant,
+            |rule| matches!(rule, Rule::Cant { who: Whom::Things { .. }, deed } if wanted(deed)),
+        )
+    }
+
+    /// CR 101.2: whether a rule says the permanent `object` can't do what
+    /// `wanted` takes.
+    pub(in crate::engine) fn thing_cant(
+        &self,
+        object: ObjectId,
+        wanted: fn(&Deed) -> bool,
+    ) -> Result<bool, String> {
+        let Some(object) = (self.current(object).ok()).filter(|o| o.present_on_battlefield())
+        else {
+            return Ok(false);
+        };
+        let asked = &mut AskedObject::now(object, None);
+        for now in self.things_cant(None, wanted)? {
+            if now.reaches(self, asked)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// CR 101.2: the actions `player` can't take now, each once, in
-    /// `PlayerAction` order. "Can't" beats any permission or instruction
+    /// `Deed` order. "Can't" beats any permission or instruction
     /// to take the action. `sources` limits the statics read as in the
     /// other `*_with_sources` queries.
     #[inline]
@@ -85,8 +118,60 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         sources: Option<&[CardId]>,
-    ) -> Result<Vec<PlayerAction>, String> {
+    ) -> Result<Vec<Deed>, String> {
         player_restrictions(self, player, sources)
+    }
+
+    /// CR 702.16b-e: use the same live grant for targets, Auras and damage.
+    /// During prevention only the named effect is being applied.
+    pub(in crate::engine) fn player_protected_from(
+        &self,
+        player: PlayerId,
+        source: &Characteristics,
+        controller: PlayerId,
+        effect: Option<EffectKey>,
+    ) -> Result<bool, String> {
+        use mtg_contracts::kir::ProtectionFrom;
+        let wanted = |r: &Rule| {
+            matches!(
+                r,
+                Rule::PlayerKeywords {
+                    protection: Some(_),
+                    ..
+                }
+            )
+        };
+        for now in self.rules_now(None, |s| s.player_keywords, wanted)? {
+            if effect.is_some_and(|k| now.effect() != k) || !now.is_about(self, player) {
+                continue;
+            }
+            let Rule::PlayerKeywords {
+                protection: Some(from),
+                ..
+            } = now.rule
+            else {
+                continue;
+            };
+            if match from {
+                ProtectionFrom::Everything => true,
+                ProtectionFrom::Player(who) => now.names(self, who, controller),
+                ProtectionFrom::Qualities(q) => q.iter().any(|q| {
+                    if let RuleBy::Static(held) = now.by
+                        && q.reads_kept_answer()
+                    {
+                        q.with_kept(&|id| self.kept(held.maker).value(id).cloned())
+                            .matches_characteristics(source)
+                            == Some(true)
+                    } else {
+                        q.matches_characteristics(source) == Some(true)
+                    }
+                }),
+                _ => false,
+            } {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// CR 702.11c, 702.18a: the keywords statics give `player` now.
@@ -105,7 +190,7 @@ impl RulesTxn {
     pub(in crate::engine) fn player_restricted(
         &self,
         player: PlayerId,
-        action: PlayerAction,
+        action: Deed,
     ) -> Result<bool, String> {
         player_restricted(self, player, action)
     }
@@ -129,6 +214,65 @@ impl RulesTxn {
         cast_prohibited(self, (player, from), names, spell)
     }
 
+    /// CR 115.4, 601.2c, 608.2b: whether a rule keeps what `by` describes
+    /// from having the permanent `object` as a target.
+    pub(in crate::engine) fn targeting_forbidden(
+        &self,
+        object: ObjectId,
+        by: &TargetedBy<'_>,
+    ) -> Result<bool, String> {
+        targeting_forbidden(self, object, by)
+    }
+
+    /// CR 121.2b, 121.3, 614.17: how many cards `player` may still draw this
+    /// turn; `None` for any number.
+    pub(in crate::engine) fn draws_left(
+        &self,
+        player: PlayerId,
+    ) -> Result<Option<Quantity>, String> {
+        draws_left(self, player)
+    }
+
+    /// CR 614.17c-d: whether a rule keeps `entrant`, as it would enter from
+    /// `from`, off the battlefield.
+    pub(in crate::engine) fn entry_forbidden(
+        &self,
+        from: Zone,
+        entrant: &Object,
+    ) -> Result<bool, String> {
+        entry_forbidden(self, from, entrant)
+    }
+
+    /// CR 704.5j: those of `objects` the "legend rule" doesn't apply to.
+    pub(in crate::engine) fn legend_rule_off(
+        &self,
+        objects: impl Iterator<Item = ObjectId>,
+    ) -> Result<Vec<ObjectId>, String> {
+        let rules = self.rules_now(
+            None,
+            |s| s.legend_rule_off,
+            |rule| {
+                matches!(
+                    rule,
+                    Rule::Off {
+                        what: GameRule::LegendRule { .. }
+                    }
+                )
+            },
+        )?;
+        let mut off = vec![];
+        for object in objects.filter(|_| !rules.is_empty()) {
+            let asked = &mut AskedObject::now(self.current(object)?, None);
+            for now in &rules {
+                if now.reaches(self, asked)? {
+                    off.push(object);
+                    break;
+                }
+            }
+        }
+        Ok(off)
+    }
+
     /// The rules of [`Self::player_restrictions_with_sources`], each with the
     /// effect that makes it.
     #[inline]
@@ -136,7 +280,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         sources: Option<&[CardId]>,
-    ) -> Result<Vec<(EffectKey, PlayerAction)>, String> {
+    ) -> Result<Vec<(EffectKey, Deed)>, String> {
         player_bans(self, player, sources)
     }
 
@@ -144,7 +288,7 @@ impl RulesTxn {
     pub(in crate::engine) fn forbids_cast(
         &self,
         (player, from): (PlayerId, Zone),
-        action: &PlayerAction,
+        action: &Deed,
         names: &[&str],
         spell: &Characteristics,
     ) -> Result<bool, String> {
@@ -167,11 +311,11 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn forbids_activation(
         &self,
-        action: &PlayerAction,
+        action: &Deed,
         object: ObjectId,
         sources: Option<&[CardId]>,
     ) -> Result<Option<ActivationBan>, String> {
-        let PlayerAction::Activate {
+        let Deed::Activate {
             abilities,
             sources: described,
         } = action
@@ -197,8 +341,8 @@ pub(in crate::engine) struct UntapStepSet {
     pub untaps: Vec<ObjectId>,
     /// Those of `untaps` the player may choose not to untap.
     pub optional: Vec<ObjectId>,
-    /// Each limit over `untaps` with its source.
-    pub limits: Vec<(ObjectId, UntapLimit)>,
+    /// Each limit over `untaps` with its source, unless an emblem's.
+    pub limits: Vec<(Option<ObjectId>, UntapLimit)>,
 }
 
 fn untap_step_set(txn: &RulesTxn) -> Result<Option<UntapStepSet>, String> {
@@ -220,30 +364,26 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Option<UntapStepSet>, String> {
             limits: vec![],
         }));
     }
-    let rules = txn.live_static_rules(txn.battlefield_statics(None)?, |r| {
-        matches!(r, StaticRule::UntapStep { .. })
-    })?;
-    // CR 502.3, 611.2a: a resolved skip names the incarnation it bound.
-    let skipped = |object: ObjectId| {
-        txn.state.rules.effects.iter().any(|effect| {
-            matches!(effect.kind, ResolvedEffectKind::UntapSkip { target, of, .. }
-                if target == object && of.is_none_or(|player| player == active))
-        })
-    };
+    let rules = txn.static_rules(None, |r| matches!(r, Rule::UntapStep { .. }))?;
+    let rules: Vec<_> = rules
+        .into_iter()
+        .map(|held| (held.maker, held.rule))
+        .collect();
+    // CR 502.3: every permanent here is the active player's, so this is its
+    // controller's untap step.
+    let stays = txn.things_cant(None, |deed| matches!(deed, Deed::UntapInStep { .. }))?;
     let mut set = Vec::new();
-    // CR 502.3: a Skip names the controller's own untap step, and every
-    // permanent here is the active player's.
     'base: for object in tapped().filter(|o| o.controller == active) {
         // CR 701.43a: "your next untap step" is the exerting player's.
-        if skipped(object.id) || (object.marks).contains(&Mark::by(MarkName::Exerted, active)) {
+        if (object.marks).contains(&Mark::by(MarkName::Exerted, active)) {
             continue;
         }
-        for (source, rule) in &rules {
-            if let StaticRule::UntapStep {
-                step: UntapStepRule::Skip { affects },
-            } = rule
-                && txn.declaration_scope(affects, source, object.id)?
-            {
+        let asked = &mut AskedObject::now(object, None);
+        for now in &stays {
+            let theirs = matches!(now.rule, Rule::Cant {
+                deed: Deed::UntapInStep { of: Some(_), .. }, ..
+            } if !now.is_about(txn, active));
+            if !theirs && now.reaches(txn, asked)? {
                 continue 'base;
             }
         }
@@ -256,18 +396,18 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Option<UntapStepSet>, String> {
         .copied()
         .filter(|object| {
             rules.iter().any(|(source, rule)| {
-                let StaticRule::UntapStep { step } = rule else {
+                let Rule::UntapStep { step } = rule else {
                     return false;
                 };
-                source.id == *object && *step == UntapStepRule::Optional
+                source.is(*object) && *step == UntapStepRule::Optional
             })
         })
         .collect();
     // CR 502.3, 101.2: a limit counts the active player's own permanents
-    // left after Skip; a Join addition below is outside every limit.
+    // left; a Join addition below is outside every limit.
     let mut limits = vec![];
     for (source, rule) in &rules {
-        if let StaticRule::UntapStep {
+        if let Rule::UntapStep {
             step:
                 UntapStepRule::Limit {
                     players,
@@ -275,33 +415,33 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Option<UntapStepSet>, String> {
                     maximum,
                 },
         } = rule
-            && txn.static_player(players, txn.seats(source), active)
+            && txn.static_player(players, txn.seats(*source), active)
         {
             let mut members = vec![];
             for object in &set {
-                if txn.declaration_matches(filter, source, *object)? {
+                if txn.declaration_matches(filter, *source, *object)? {
                     members.push(*object);
                 }
             }
             let maximum = maximum.clone();
-            limits.push((source.id, UntapLimit { members, maximum }));
+            limits.push((source.id(), UntapLimit { members, maximum }));
         }
     }
     // CR 502.3: a Join untaps its permanents in the active player's step
     // too, whoever controls them; that step is not their controller's, so
-    // no Skip applies.
+    // no such rule stops it.
     let joins = rules
         .iter()
         .filter_map(|(source, rule)| match rule {
-            StaticRule::UntapStep {
+            Rule::UntapStep {
                 step: UntapStepRule::Join { affects, players },
-            } if txn.static_player(players, txn.seats(source), active) => Some((source, affects)),
+            } if txn.static_player(players, txn.seats(*source), active) => Some((*source, affects)),
             _ => None,
         })
         .collect::<Vec<_>>();
     for object in tapped().filter(|o| o.controller != active) {
         for (source, affects) in &joins {
-            if txn.declaration_scope(affects, source, object.id)? {
+            if txn.declaration_scope(affects, *source, object.id)? {
                 set.push(object.id);
                 break;
             }
@@ -313,6 +453,110 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Option<UntapStepSet>, String> {
         optional,
         limits,
     }))
+}
+
+/// CR 109.5, 113.7-8: a spell or ability that has, or would have, a target.
+pub(in crate::engine) struct TargetedBy<'a> {
+    pub spell: bool,
+    pub controller: PlayerId,
+    /// The spell's characteristics, or the ability's source's.
+    pub source: &'a Characteristics,
+    /// Who controls the ability's source, if it is still a permanent.
+    pub source_controller: Option<PlayerId>,
+}
+
+fn targeting_forbidden(
+    txn: &RulesTxn,
+    object: ObjectId,
+    by: &TargetedBy<'_>,
+) -> Result<bool, String> {
+    let rules = txn.things_cant(None, |deed| matches!(deed, Deed::BeTargeted { .. }))?;
+    if rules.is_empty() {
+        return Ok(false);
+    }
+    let asked = &mut AskedObject::now(txn.current(object)?, None);
+    for now in rules {
+        let Rule::Cant {
+            deed: Deed::BeTargeted { by: kinds },
+            ..
+        } = now.rule
+        else {
+            continue;
+        };
+        let is = |who: &Option<PlayerExpr>, player| {
+            (who.as_ref()).is_none_or(|who| now.names(txn, who, player))
+        };
+        let meant = kinds.iter().any(|kind| {
+            (kind.kind == TargeterKind::Spell) == by.spell
+                && is(&kind.of, by.controller)
+                && is(
+                    &kind.source_of,
+                    by.source_controller.unwrap_or(by.controller),
+                )
+                && kind.is.matches_characteristics(by.source) == Some(true)
+        });
+        if meant && now.reaches(txn, asked)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn draws_left(txn: &RulesTxn, player: PlayerId) -> Result<Option<Quantity>, String> {
+    use history_query::HistoryContext;
+    use mtg_contracts::kir::{HistoryEvent, HistoryPlayer, HistoryQuery, HistoryWindow};
+    let bans = player_restrictions(txn, player, None)?;
+    let least = (bans.iter())
+        .filter_map(|deed| match deed {
+            Deed::Draw { after } => Some(*after),
+            _ => None,
+        })
+        .min();
+    let Some(most) = least else {
+        return Ok(None);
+    };
+    let query = HistoryQuery::count(
+        HistoryWindow::Turn,
+        HistoryEvent::Draw {},
+        HistoryPlayer::Controller,
+    );
+    let mut left = Quantity::from(i64::from(most));
+    left.subtract(&txn.read_history(&query, HistoryContext::for_controller(player))?);
+    Ok(Some(left.max(Quantity::zero())))
+}
+
+fn entry_forbidden(txn: &RulesTxn, from: Zone, entrant: &Object) -> Result<bool, String> {
+    let mut preview = None;
+    for now in txn.things_cant(None, |deed| matches!(deed, Deed::Enter { .. }))? {
+        let (
+            Rule::Cant {
+                deed: Deed::Enter { from: zones },
+                ..
+            },
+            Some(Subject::Live { scope, .. }),
+            RuleBy::Static(held),
+        ) = (now.rule, now.rule.subject(), now.by)
+        else {
+            continue;
+        };
+        let there = |zone: &_| history_query::zone_matches(*zone, Some(from), entrant.controller);
+        if !zones.iter().any(there) {
+            continue;
+        }
+        let (view, characteristics) = match &mut preview {
+            Some(preview) => preview,
+            None => {
+                let view = battlefield_entry::entry_preview(txn, entrant, None)?;
+                let characteristics = view.color_layer(entrant.id)?.into_owned();
+                preview.insert((view, characteristics))
+            }
+        };
+        let entering = Facts::draft(entrant, characteristics, mtg_contracts::kir::Layer::Color);
+        if view.static_matches(scope, held.maker, &entering)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn activation_forbidden(
@@ -367,45 +611,19 @@ fn object_activation_bans(
     if !target.present_on_battlefield() {
         return Ok(vec![]);
     }
-    // CR 611.2c, 701.35a, 400.7: a resolved ban stays on the incarnation it
-    // was installed on, whoever controls it. It is not a static ability, so
-    // `sources` (which limits the statics read) does not filter it.
-    let mut bans: Vec<_> = (txn.state.rules.effects.iter())
-        .filter_map(|effect| match effect.kind {
-            ResolvedEffectKind::ActivationProhibition { target, abilities } if target == object => {
-                Some((EffectKey::Resolved { id: effect.id }, abilities))
-            }
-            _ => None,
-        })
-        .collect();
-    debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
-    let wanted = |r: &StaticRule| matches!(r, StaticRule::ActivationProhibition(_));
-    let summary = txn.static_summary();
-    if !summary.unresolved && !summary.activation_prohibitions
-        || !(txn.indexed_battlefield_statics(sources))
-            .any(|(_, _, effect)| matches!(effect, StaticEffect::Rule { rule, .. } if wanted(rule)))
-    {
-        return Ok(bans);
-    }
     // CR 602.5: read as an activation begins, on the object's values then.
-    let mut facts = None;
-    for (source, key, effect) in txn.battlefield_statics_keyed(sources)? {
-        let Some(StaticRule::ActivationProhibition(ActivationProhibition { affects, abilities })) =
-            txn.unpack_static_rule(source, effect, wanted)?
-        else {
-            continue;
-        };
-        if facts.is_none() {
-            facts = Some(txn.facts_now(target, sources)?);
-        }
-        if let Some(facts) = &facts
-            && txn.action_scope_matches(affects, source, facts, None)?
+    // CR 611.2c, 701.35a, 400.7: a resolved ban stays on the incarnation it
+    // was made for, whoever controls it.
+    let asked = &mut AskedObject::now(target, sources);
+    let mut bans = vec![];
+    for now in txn.things_cant(sources, |deed| matches!(deed, Deed::Activate { .. }))? {
+        if let Rule::Cant {
+            deed: Deed::Activate { abilities, .. },
+            ..
+        } = now.rule
+            && now.reaches(txn, asked)?
         {
-            let effect = EffectKey::StaticAbility {
-                source: source.id,
-                ability: key.index,
-            };
-            bans.push((effect, *abilities));
+            bans.push((now.effect(), *abilities));
         }
     }
     Ok(bans)
@@ -415,7 +633,7 @@ fn player_restrictions(
     txn: &RulesTxn,
     player: PlayerId,
     sources: Option<&[CardId]>,
-) -> Result<Vec<PlayerAction>, String> {
+) -> Result<Vec<Deed>, String> {
     let mut actions: Vec<_> = (player_bans(txn, player, sources)?.into_iter())
         .map(|(_, action)| action)
         .collect();
@@ -430,42 +648,31 @@ fn player_bans(
     txn: &RulesTxn,
     player: PlayerId,
     sources: Option<&[CardId]>,
-) -> Result<Vec<(EffectKey, PlayerAction)>, String> {
-    debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
-    let wanted = |r: &StaticRule| matches!(r, StaticRule::PlayerRestriction(_));
-    let summary = txn.static_summary();
-    let mut bans = vec![];
-    if (summary.unresolved || summary.player_restrictions)
-        && (txn.indexed_battlefield_statics(sources))
-            .any(|(_, _, effect)| matches!(effect, StaticEffect::Rule { rule, .. } if wanted(rule)))
-    {
-        for (source, key, effect) in txn.battlefield_statics_keyed(sources)? {
-            if let Some(StaticRule::PlayerRestriction(PlayerRestriction {
-                player: who,
-                action,
-            })) = txn.unpack_static_rule(source, effect, wanted)?
-                && txn.static_player(who, txn.seats(source), player)
-            {
-                let effect = EffectKey::StaticAbility {
-                    source: source.id,
-                    ability: key.index,
-                };
-                let kept = txn.kept(source);
-                bans.push((effect, action.with_kept(&|link| kept.value(link).cloned())));
+) -> Result<Vec<(EffectKey, Deed)>, String> {
+    let wanted = |r: &Rule| {
+        matches!(
+            r,
+            Rule::Cant {
+                who: Whom::Players { .. },
+                ..
             }
+        )
+    };
+    let mut bans = vec![];
+    for now in txn.rules_now(sources, |s| s.players_cant, wanted)? {
+        if let Rule::Cant { deed, .. } = now.rule
+            && now.is_about(txn, player)
+        {
+            let deed = match now.by {
+                RuleBy::Static(held) => {
+                    let kept = txn.kept(held.maker);
+                    deed.with_kept(&|link| kept.value(link).cloned())
+                }
+                RuleBy::Effect(..) => deed.clone(),
+            };
+            bans.push((now.effect(), deed));
         }
     }
-    // CR 608.2h: an installed rule names the players read as it resolved.
-    bans.extend(
-        (txn.state.rules.effects.iter()).filter_map(|effect| match &effect.kind {
-            ResolvedEffectKind::PlayerRestriction { players, action }
-                if players.contains(&player) =>
-            {
-                Some((EffectKey::Resolved { id: effect.id }, action.clone()))
-            }
-            _ => None,
-        }),
-    );
     Ok(bans)
 }
 
@@ -474,39 +681,19 @@ fn player_keywords(
     player: PlayerId,
     sources: Option<&[CardId]>,
 ) -> Result<Vec<KeywordAbility>, String> {
-    debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
-    let summary = txn.static_summary();
-    let mut abilities = Vec::new();
-    for effect in txn.state.rules.effects.iter() {
-        if let ResolvedEffectKind::PlayerKeywords { players, keywords } = &effect.kind
-            && players.contains(&player)
+    let wanted = |r: &Rule| matches!(r, Rule::PlayerKeywords { .. });
+    let mut abilities = vec![];
+    for now in txn.rules_now(sources, |s| s.player_keywords, wanted)? {
+        if let Rule::PlayerKeywords {
+            keywords,
+            protection,
+            ..
+        } = now.rule
+            && now.is_about(txn, player)
         {
             abilities.extend_from_slice(keywords);
-        }
-    }
-    if summary.unresolved || summary.player_keywords {
-        let objects = live_battlefield_rules(txn, sources, |r| {
-            matches!(r, StaticRule::PlayerKeywords { .. })
-        })?
-        .into_iter()
-        .map(|(source, rule)| (source.controller, rule));
-        // CR 114.4: an emblem's rule applies with no condition
-        // (`kir::emblem_static_supported`); its owner is "you".
-        let emblems = txn
-            .emblem_statics()?
-            .into_iter()
-            .filter_map(|(emblem, _, effect)| match effect {
-                StaticEffect::Rule { rule, .. } => Some((emblem.owner, rule)),
-                _ => None,
-            });
-        for (you, rule) in objects.chain(emblems) {
-            if let StaticRule::PlayerKeywords {
-                player: who,
-                keywords,
-            } = rule
-                && txn.static_player(who, you, player)
-            {
-                abilities.extend_from_slice(keywords);
+            if let Some(from) = protection {
+                abilities.extend(from.clone().grant().possible_keywords());
             }
         }
     }
@@ -515,11 +702,7 @@ fn player_keywords(
     Ok(abilities)
 }
 
-fn player_restricted(
-    txn: &RulesTxn,
-    player: PlayerId,
-    action: PlayerAction,
-) -> Result<bool, String> {
+fn player_restricted(txn: &RulesTxn, player: PlayerId, action: Deed) -> Result<bool, String> {
     Ok(player_restrictions(txn, player, None)?.contains(&action))
 }
 
@@ -544,7 +727,7 @@ fn land_play_prohibited(txn: &RulesTxn, player: PlayerId, from: Zone) -> Result<
     Ok(player_restrictions(txn, player, None)?
         .iter()
         .any(|action| {
-            matches!(action, PlayerAction::PlayLand { from: zones }
+            matches!(action, Deed::PlayLand { from: zones }
             if plays_from(zones.as_ref(), from, player))
         }))
 }
@@ -561,11 +744,11 @@ fn plays_from(zones: Option<&PlayedFrom>, at: Zone, player: PlayerId) -> bool {
 fn forbids_cast(
     txn: &RulesTxn,
     (player, at): (PlayerId, Zone),
-    action: &PlayerAction,
+    action: &Deed,
     names: &[&str],
     spell: &Characteristics,
 ) -> Result<bool, String> {
-    let PlayerAction::Cast {
+    let Deed::Cast {
         spells,
         from,
         after,
@@ -617,79 +800,52 @@ fn controls_legend_to_cast(txn: &RulesTxn, player: PlayerId) -> Result<bool, Str
     Ok(false)
 }
 
-fn static_land_allowance(
-    txn: &RulesTxn,
-    player: PlayerId,
-    total: &mut Quantity,
-) -> Result<bool, String> {
-    let summary = txn.static_summary();
-    if !summary.unresolved && !summary.additional_land_plays {
-        return Ok(false);
-    }
-    for (source, effect) in txn.battlefield_statics(None)? {
-        if let Some(StaticRule::AdditionalLandPlays {
-            player: who,
-            allowance,
-        }) = txn.unpack_static_rule(source, effect, |r| {
-            matches!(r, StaticRule::AdditionalLandPlays { .. })
-        })? && txn.static_player(who, txn.seats(source), player)
+fn additional_land_plays(txn: &RulesTxn, player: PlayerId) -> Result<Option<Quantity>, String> {
+    let wanted = |r: &Rule| matches!(r, Rule::AdditionalLandPlays { .. });
+    let mut total = Quantity::zero();
+    for now in txn.rules_now(None, |s| s.additional_land_plays, wanted)? {
+        if let Rule::AdditionalLandPlays { allowance, .. } = now.rule
+            && now.is_about(txn, player)
         {
             match allowance {
-                Allowance::Unlimited => return Ok(true),
+                Allowance::Unlimited => return Ok(None),
                 Allowance::Additional { count } => total.add(count),
             }
         }
     }
-    Ok(false)
+    Ok(Some(total))
 }
 
 fn static_skip(
     txn: &RulesTxn,
     player: PlayerId,
     what: TurnPart,
-) -> Result<Option<ObjectId>, String> {
+) -> Result<Option<Option<ObjectId>>, String> {
     let summary = txn.static_summary();
     if !summary.unresolved && !summary.skips {
         return Ok(None);
     }
-    let rules = txn.live_static_rules(txn.battlefield_statics(None)?, |r| {
-        matches!(r, StaticRule::Skip { .. })
-    })?;
-    let mut found = rules.into_iter().filter(|(source, rule)| {
-        matches!(rule, StaticRule::Skip { player: who, what: skipped }
-            if *skipped == what && txn.static_player(who, txn.seats(source), player))
+    let rules = txn.static_rules(None, |r| matches!(r, Rule::Skip { .. }))?;
+    let found = rules.into_iter().find(|held| {
+        matches!(held.rule, Rule::Skip { player: who, what: skipped }
+            if *skipped == what && txn.static_player(who, txn.seats(held.maker), player))
     });
-    Ok(found.next().map(|(source, _)| source.id))
+    Ok(found.map(|held| held.maker.id()))
 }
 
 fn static_hand_size(txn: &RulesTxn, player: PlayerId) -> Result<Option<Quantity>, String> {
-    let mut changes: Vec<_> = txn
-        .live_static_rules(txn.battlefield_statics(None)?, |r| {
-            matches!(r, StaticRule::MaximumHandSize { .. })
-        })?
-        .into_iter()
-        .filter_map(|(source, rule)| {
-            let StaticRule::MaximumHandSize {
-                player: who,
-                change,
-            } = rule
-            else {
-                return None;
-            };
-            txn.static_player(who, txn.seats(source), player)
-                .then_some((
-                    (source.keyword_timestamp.unwrap_or(0), source.keyword_rank),
-                    change,
-                ))
+    let rules = txn.rules_now(
+        None,
+        |s| s.hand_sizes,
+        |r| matches!(r, Rule::MaximumHandSize { .. }),
+    )?;
+    let mut changes: Vec<_> = (rules.iter())
+        .filter(|now| now.is_about(txn, player))
+        .filter_map(|now| match now.rule {
+            Rule::MaximumHandSize { change, .. } => Some((now.time(), change)),
+            _ => None,
         })
         .collect();
-    for effect in txn.state.rules.effects.iter() {
-        if let ResolvedEffectKind::MaximumHandSize { players, change } = &effect.kind
-            && players.contains(&player)
-        {
-            changes.push(((effect.timestamp, 0), change));
-        }
-    }
     // CR 613.7m: one controller's ties stay in object-table order, as in the
     // layers.
     changes.sort_by_key(|(timestamp, _)| *timestamp);

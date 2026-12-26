@@ -153,6 +153,16 @@ fn denoted_player_is(
             vec![facts.controller]
         }
         Ref::Past {
+            of: Past::Linked { link },
+            ..
+        } => {
+            let players = txn.linked_players(entry.source_id()?, *link);
+            if players.is_empty() {
+                return Ok(Resolved::Absent(AbsentReason::NotPerformed));
+            }
+            players
+        }
+        Ref::Past {
             of: Past::Step { id },
             ..
         } => {

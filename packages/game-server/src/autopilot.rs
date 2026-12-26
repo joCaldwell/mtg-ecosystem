@@ -941,7 +941,25 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
                 oracle: card(member)?,
                 index: *index,
             },
-            BorrowedPosition::Mana { .. } | BorrowedPosition::Intrinsic { .. } => return None,
+            BorrowedPosition::Given {
+                place,
+                change,
+                inner: None,
+            } => match place {
+                mtg_core::GivenPlace::Static(index) => AbilityKey::Granted {
+                    oracle: card(member)?,
+                    static_ability: *index,
+                    change: *change,
+                },
+                mtg_core::GivenPlace::Effect(step) => AbilityKey::Effect {
+                    oracle: card(member)?,
+                    step: *step,
+                    change: *change,
+                },
+            },
+            BorrowedPosition::Given { inner: Some(_), .. }
+            | BorrowedPosition::Mana { .. }
+            | BorrowedPosition::Intrinsic { .. } => return None,
         },
         ActivatedAbilityIdentity::Granted {
             grant:
@@ -949,6 +967,7 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
                     grantor,
                     static_ability,
                     change,
+                    inner: None,
                 },
         } => AbilityKey::Granted {
             oracle: card(grantor)?,
@@ -961,6 +980,7 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
                     effect,
                     step,
                     change,
+                    inner: None,
                 },
         } => AbilityKey::Effect {
             oracle: view.effects.iter().find_map(|e| {
@@ -970,6 +990,8 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
             step: *step,
             change: *change,
         },
+        // A quote inside a quote has no key of its own.
+        ActivatedAbilityIdentity::Granted { .. } => return None,
     };
     let (AbilityKey::Printed { oracle, .. }
     | AbilityKey::Granted { oracle, .. }
@@ -1143,7 +1165,13 @@ fn trigger_key(entry: &VisibleStackEntry, view: &PermittedView) -> Option<Trigge
             label: label.clone(),
         }),
         VisibleTriggerAbility::Granted {
-            grant: GrantedAbilityId::Effect { step, change, .. },
+            grant:
+                GrantedAbilityId::Effect {
+                    step,
+                    change,
+                    inner: None,
+                    ..
+                },
             installer,
         } => Some(TriggerKey::Effect {
             oracle: oracle_of(installer.as_ref()?)?,
@@ -1156,6 +1184,7 @@ fn trigger_key(entry: &VisibleStackEntry, view: &PermittedView) -> Option<Trigge
                     grantor,
                     static_ability,
                     change,
+                    inner: None,
                 },
             ..
         } => Some(TriggerKey::Granted {
@@ -1163,11 +1192,9 @@ fn trigger_key(entry: &VisibleStackEntry, view: &PermittedView) -> Option<Trigge
             static_ability: *static_ability,
             change: *change,
         }),
-        // Only activated abilities are borrowed.
-        VisibleTriggerAbility::Granted {
-            grant: GrantedAbilityId::Borrowed { .. },
-            ..
-        } => None,
+        // Only activated abilities are borrowed, and a quote inside a quote
+        // has no key of its own.
+        VisibleTriggerAbility::Granted { .. } => None,
         // The public label identifies the creating line, not a unique
         // trigger on it: no pass key.
         VisibleTriggerAbility::Followup { .. }

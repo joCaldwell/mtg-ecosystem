@@ -756,7 +756,7 @@ fn effect_words(program: &SpellProgram, limit: usize) -> String {
             .unwrap_or_else(|| "Use effect".into());
     };
     // A combat rule's words leave out whom it binds, so nothing follows them.
-    let bare = |step: &Node| matches!(step.verb(), Some(Verb::SetCombatRules { .. }));
+    let bare = |step: &Node| step.verb().is_some_and(offers::is_combat_rule);
     let [_, then] = steps[..] else {
         return says;
     };

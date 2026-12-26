@@ -6,6 +6,7 @@ use mtg_view::{Answer, RevealedChoice, Shape, VisibleAnswer, VisibleChoice};
 use serde::{Deserialize, Serialize};
 
 use super::PendingInput;
+use super::ability_layers::Maker;
 use super::board::BoardAsk;
 use super::kir::{Asked, ChoiceAnswer, Picked};
 use super::naming::Nameable;
@@ -268,7 +269,11 @@ impl ObjectBefore {
 }
 
 impl RulesTxn {
-    pub(in crate::engine) fn kept<'a>(&self, object: &'a Object) -> Kept<'a> {
+    pub(in crate::engine) fn kept<'a>(&self, holder: impl Into<Maker<'a>>) -> Kept<'a> {
+        // An emblem asks nobody for a choice.
+        let Some(object) = holder.into().object() else {
+            return Kept::default();
+        };
         match object.choices.is_empty() {
             true => Kept::default(),
             false => Kept {
@@ -280,10 +285,12 @@ impl RulesTxn {
 
     /// Whom the words of `source` mean by "you", "enchanted player" and "the
     /// chosen player".
-    pub(in crate::engine) fn seats(&self, source: &Object) -> PlayerView {
+    pub(in crate::engine) fn seats<'a>(&self, source: impl Into<Maker<'a>>) -> PlayerView {
+        let source = source.into();
+        let attached = source.object().and_then(|object| object.attached_to);
         PlayerView {
-            you: source.controller,
-            enchanted_player: source.attached_to.and_then(AttachmentHost::player),
+            you: source.you(),
+            enchanted_player: attached.and_then(AttachmentHost::player),
             chosen: self.kept(source).players(),
         }
     }

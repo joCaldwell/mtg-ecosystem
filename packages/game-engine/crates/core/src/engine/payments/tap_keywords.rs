@@ -176,9 +176,9 @@ pub(in crate::engine) fn proposed_tap_keywords(
 }
 
 fn granted(txn: &RulesTxn, cast: &SpellCast<'_>, keywords: &mut TapKeywords) -> Result<(), String> {
-    for (_, gives) in cast.rules(txn) {
-        if let SpellGift::TapPayment { keyword } = gives {
-            keywords.add(*keyword);
+    for (_, rule, _) in cast.rules(txn) {
+        if let SpellRuleGift::TapPayment { keyword } = rule.gives {
+            keywords.add(keyword);
         }
     }
     let tap = |gift: &SpellRuleGift| matches!(gift, SpellRuleGift::TapPayment { .. });

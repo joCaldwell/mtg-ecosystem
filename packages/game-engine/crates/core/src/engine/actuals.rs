@@ -115,26 +115,25 @@ pub struct Origin {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReplacementKey {
-    /// A printed static ability or an effect an instruction installed.
+    /// A static ability or an effect an instruction installed.
     Effect { effect: EffectKey },
     /// A game rule about a zone change.
     Rule { rule: MoveRule },
 }
 
 impl ReplacementKey {
-    pub fn static_ability(source: ObjectId, ability: u32) -> Self {
+    pub fn static_ability(ability: StaticKey) -> Self {
         Self::Effect {
-            effect: EffectKey::StaticAbility { source, ability },
+            effect: EffectKey::StaticAbility { ability },
         }
     }
 
-    /// The permanent or card whose static ability this is, and its index
-    /// among that object's current static abilities.
-    pub fn as_static(&self) -> Option<(ObjectId, u32)> {
+    /// The static ability this is.
+    pub fn as_static(&self) -> Option<StaticKey> {
         match self {
             Self::Effect {
-                effect: EffectKey::StaticAbility { source, ability },
-            } => Some((*source, *ability)),
+                effect: EffectKey::StaticAbility { ability },
+            } => Some(*ability),
             _ => None,
         }
     }
@@ -268,6 +267,7 @@ impl LifeChange {
 pub enum DrawStatus {
     Completed,
     Replaced,
+    /// The library was empty, or a rule says the player can't draw.
     Failed,
 }
 

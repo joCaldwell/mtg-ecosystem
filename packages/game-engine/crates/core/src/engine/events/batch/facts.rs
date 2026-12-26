@@ -731,19 +731,22 @@ fn facts(
         txn.state.rules.effects.to_vec()
     } else {
         txn.state
-                .rules
-                .effects
-                .iter()
-                .filter(|effect| {
-                    events.iter().any(|event| {
-                            destruction::destruction_object(event).is_some_and(|object|
-                                effect.kind.shields() == Some(object)) ||
-                            matches!(event, ProposedEvent::LandPlayed { player }
-                                if effect.additional_land_plays(*player, txn.state.rules.turn.number).is_some())
-                        })
+            .rules
+            .effects
+            .iter()
+            .filter(|effect| {
+                events.iter().any(|event| {
+                    destruction::destruction_object(event)
+                        .is_some_and(|object| effect.kind.shields() == Some(object))
+                        || matches!(event, ProposedEvent::LandPlayed { player }
+                                if matches!(effect.rule(), Some((
+                                    mtg_contracts::kir::Rule::AdditionalLandPlays { .. },
+                                    bound,
+                                )) if bound.players.contains(player)))
                 })
-                .cloned()
-                .collect()
+            })
+            .cloned()
+            .collect()
     };
     let turn = (effects_event
         || events

@@ -141,7 +141,8 @@ pub(super) fn as_turned_up(
             kind: kind.clone(),
             amount: amount.clone(),
             condition: None,
-            otherwise: None,
+            keywords: vec![],
+            instead: false,
         }));
     }
     abilities.push(own(StaticEffect::TurnsUpWithCounters { kind, amount }));
@@ -238,7 +239,8 @@ pub(super) fn counters_chosen(
                 kind: object_counter_kind(&option.counter.r#type)?,
                 amount: Amount::fixed(1),
                 condition: crate::operands::kept_word(word),
-                otherwise: None,
+                keywords: vec![],
+                instead: false,
             }));
         }
     }
@@ -309,6 +311,43 @@ pub(super) fn entry_payment_choice(
         FunctioningZone::Battlefield,
         StaticEffect::PayLifeOrEnterTapped { amount },
     ))
+}
+
+/// CR 614.1c: "it enters with two +1/+1 counters on it and with flying".
+pub(super) fn enters_with(
+    effects: &[ast::StaticEffect],
+    only_if: Option<&ast::Condition>,
+) -> Result<Vec<StaticAbility>, Failure> {
+    let mut abilities: Vec<StaticAbility> = vec![];
+    for effect in effects {
+        match effect {
+            ast::StaticEffect::EntersWithCounters(counters) => {
+                abilities.push(enters_with_counters((&**counters).into(), only_if)?);
+            }
+            ast::StaticEffect::EntersWithAbilities(x) => {
+                // The same sentence's counters carry them.
+                let Some(StaticEffect::EntersWithCounters {
+                    affects: Scope::Source,
+                    keywords,
+                    ..
+                }) = abilities.last_mut().map(|ability| &mut ability.effect)
+                else {
+                    return Err(gap("enters-with-abilities:alone"));
+                };
+                if scope(&x.what, false)? != Scope::Source {
+                    return Err(gap("enters-with-abilities:what"));
+                }
+                for ability in &x.abilities {
+                    let ast::GainedAbility::Keyword(k) = ability else {
+                        return Err(gap("enters-with-abilities:quoted"));
+                    };
+                    keywords.push(super::modify::bare_keyword_ability(&k.keyword)?.into());
+                }
+            }
+            _ => return Err(gap("enters-with")),
+        }
+    }
+    Ok(abilities)
 }
 
 /// CR 614.1c, 122.6: "[this permanent / permanents] enters with [N / X] counters".
@@ -390,7 +429,8 @@ pub(super) fn enters_with_counters(
             kind,
             amount,
             condition,
-            otherwise: None,
+            keywords: vec![],
+            instead: false,
         },
     ))
 }

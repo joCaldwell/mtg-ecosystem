@@ -10,7 +10,7 @@ use crate::engine::{
 };
 use mtg_contracts::QuantityModification;
 use mtg_contracts::kir::{
-    EventChange, EventPlayerRole, PlayerAction, ReplacedEvent, ReplacedKind, ReplacementOrigin,
+    Deed, EventChange, EventPlayerRole, ReplacedEvent, ReplacedKind, ReplacementOrigin,
     ReplacementUses,
 };
 use std::collections::BTreeSet;
@@ -490,7 +490,7 @@ pub(super) fn replace_life_gain(
     // CR 119.7: a gain the player can't make doesn't happen and isn't an
     // event, so no replacement applies to it (CR 614.1) and nothing
     // triggers; the total stays as it was.
-    if txn.player_restricted(player, PlayerAction::GainLife)? {
+    if txn.player_restricted(player, Deed::GainLife)? {
         return Ok(QuantitySettlement {
             application: QuantityApplication {
                 holder: source,
@@ -531,7 +531,7 @@ pub(super) fn replace_life_loss(
 ) -> Result<QuantityApplication, RuleError> {
     // CR 119.8: a loss the player can't take doesn't happen, so nothing
     // replaces it.
-    if txn.player_restricted(player, PlayerAction::LoseLife)? {
+    if txn.player_restricted(player, Deed::LoseLife)? {
         return Ok(QuantityApplication {
             holder: None,
             player: Some(player),

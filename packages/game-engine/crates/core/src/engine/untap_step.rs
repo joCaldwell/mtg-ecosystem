@@ -8,6 +8,7 @@
 //! most N", so any pick that fits still extends to a full set.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_contracts::kir::{Deed, Rule};
 
 /// One limit: the candidates it counts and how many of them may untap.
 #[mtg_de::via_value]
@@ -84,9 +85,9 @@ fn within(limits: &[UntapLimit], untaps: impl Fn(&ObjectId) -> bool) -> bool {
 /// can't bind goes, and so does one implied by another still kept, so equal
 /// limits leave the first.
 fn kept_limits(
-    mut limits: Vec<(ObjectId, UntapLimit)>,
+    mut limits: Vec<(Option<ObjectId>, UntapLimit)>,
     stays: &[ObjectId],
-) -> Vec<(ObjectId, UntapLimit)> {
+) -> Vec<(Option<ObjectId>, UntapLimit)> {
     for (_, limit) in &mut limits {
         limit.members.retain(|m| !stays.contains(m));
     }
@@ -116,7 +117,7 @@ pub(super) fn question_source(txn: &RulesTxn, choice: &UntapChoice) -> Option<Ob
         UntapQuestion::Limits(limited) => {
             let limits = txn.untap_step_set().ok()??.limits;
             match kept_limits(limits, &limited.stays).as_slice() {
-                [(source, _)] => Some(*source),
+                [(source, _)] => *source,
                 _ => None,
             }
         }
@@ -269,17 +270,18 @@ fn commit(txn: &mut RulesTxn, set: Vec<ObjectId>) -> Result<(), String> {
         .rules
         .effects
         .iter()
-        .filter(|effect| match effect.kind {
-            ResolvedEffectKind::UntapSkip {
-                next: true,
-                of: Some(player),
-                ..
-            } => Some(player) == active,
-            ResolvedEffectKind::UntapSkip {
-                target, next: true, ..
-            } => txn
-                .current(target)
-                .is_ok_and(|o| Some(o.controller) == active),
+        .filter(|effect| match effect.rule() {
+            Some((
+                Rule::Cant {
+                    deed: Deed::UntapInStep { next: true, of },
+                    ..
+                },
+                bound,
+            )) => match bound.object {
+                _ if of.is_some() => active.is_some_and(|it| bound.players.contains(&it)),
+                Some(object) => (txn.current(object)).is_ok_and(|o| Some(o.controller) == active),
+                None => false,
+            },
             _ => false,
         })
         .map(|effect| effect.id)

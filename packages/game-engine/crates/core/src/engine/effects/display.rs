@@ -8,8 +8,8 @@
 //! `rules` (replacements, conditions, player actions, delayed triggers).
 use super::*;
 use mtg_contracts::kir::{
-    ActivationBan, CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays, CombatScope,
-    DamageAssignment, EventPattern, ReplacedEvent, SubtypeFamily, Waits,
+    CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays, DamageAssignment, EventPattern,
+    ReplacedEvent, SubtypeFamily, Waits,
 };
 use mtg_view::{
     EffectMark, EffectMarkIcon, EffectMarkTone, VisibleEffect, VisibleEffectKind,
@@ -38,9 +38,8 @@ use phrases::{
     article, damage_kind_prefix, fallback, list, player_inside, player_name, possessive,
 };
 use resolved::{
-    ResolvedBody, ResolvedCtx, combat_effect, continuous_effect, copy_effect, max_hand_size_effect,
-    permit_effect, player_keywords_effect, player_restriction_effect, replacement_effect,
-    spell_rule_effect,
+    ResolvedBody, ResolvedCtx, continuous_effect, copy_effect, permit_effect, replacement_effect,
+    rule_effect,
 };
 use rules::delayed_event_text;
 pub(in crate::engine) use rules::{affected_players, format_condition};
@@ -163,16 +162,10 @@ where
                 _ => None,
             }
         }
-        ResolvedEffectKind::CantBeReplaced { bound, .. } => match bound.objects().as_slice() {
+        ResolvedEffectKind::Rule { bound, .. } => match &*bound.objects() {
             [target] => Some(*target),
             _ => None,
         },
-        ResolvedEffectKind::ActivationProhibition { target, .. }
-        | ResolvedEffectKind::UntapSkip { target, .. } => Some(*target),
-        ResolvedEffectKind::Combat {
-            affects: CombatScope::Target { target },
-            ..
-        } => Some(*target),
         _ => None,
     };
     let recipient_name = recipient_obj.and_then(|id| viewer_object_name(txn, viewer, id));
@@ -222,102 +215,17 @@ where
             target_view,
             set_views,
         )?,
-        ResolvedEffectKind::ActivationProhibition { target, abilities } => {
-            out.mark = EffectMark::new(EffectMarkIcon::Lock, EffectMarkTone::Bad);
-            out.text = match abilities {
-                ActivationBan::All => "Activated abilities can\u{2019}t be activated".into(),
-                ActivationBan::NonMana => {
-                    "Non-mana activated abilities can\u{2019}t be activated".into()
-                }
-            };
-            (out.cards, out.affects) = ctx.one_target(*target, target_view)?;
-        }
-        ResolvedEffectKind::CantBeReplaced { event, bound } => {
-            out.mark = EffectMark::new(EffectMarkIcon::Lock, EffectMarkTone::Bad);
-            out.text = match event {
-                ReplacedEvent::Destroy {
-                    regeneration: true, ..
-                } => "Can\u{2019}t be regenerated".into(),
-                _ => fallback("Restriction", &source_name),
-            };
-            for (_, current, handle) in set_views(&bound.objects())? {
-                out.cards.extend(current.map(|_| handle));
-            }
-            out.affects = recipient_name.clone();
-        }
-        ResolvedEffectKind::UntapSkip { target, next, of } => {
-            if *next {
-                out.kind = VisibleEffectKind::UntapSkipNext;
-            }
-            out.mark = EffectMark::new(EffectMarkIcon::Lock, EffectMarkTone::Bad);
-            let step = if *next {
-                "next untap step"
-            } else {
-                "untap step"
-            };
-            let whose = match of {
-                Some(player) => possessive(viewer, *player),
-                None => "its controller\u{2019}s".into(),
-            };
-            out.text = format!("Doesn\u{2019}t untap during {whose} {step}");
-            (out.cards, out.affects) = ctx.one_target(*target, target_view)?;
+        ResolvedEffectKind::Rule { rule, bound, .. } => {
+            rule_effect(&ctx, &mut out, rule, bound, target_view, set_views)?;
         }
         ResolvedEffectKind::Copy { targets, values } => {
             copy_effect(&ctx, &mut out, targets, values, target_view, set_views)?;
-        }
-        ResolvedEffectKind::Combat {
-            affects: scope,
-            rules,
-        } => {
-            combat_effect(&ctx, &mut out, scope, rules, target_view)?;
         }
         ResolvedEffectKind::Continuous {
             targets, changes, ..
         } => {
             continuous_effect(&ctx, &mut out, targets, changes, set_views)?;
         }
-        ResolvedEffectKind::AdditionalLandPlays { count } => {
-            out.kind = VisibleEffectKind::AdditionalLandPlays;
-            out.additional_land_plays = Some(count.clone());
-            out.mark = EffectMark::new(EffectMarkIcon::Plus, EffectMarkTone::Good);
-            let who = controller;
-            let what = if *count == Quantity::from(1) {
-                "an additional land".into()
-            } else {
-                format!("{count} additional lands")
-            };
-            out.text = format!("{} may play {what}", player_name(viewer, who));
-            out.players = vec![who];
-        }
-        ResolvedEffectKind::PlayerKeywords {
-            players: ps,
-            keywords,
-        } => player_keywords_effect(&ctx, &mut out, ps, keywords),
-        ResolvedEffectKind::MaximumHandSize {
-            players: ps,
-            change,
-        } => max_hand_size_effect(&ctx, &mut out, ps, change),
-        ResolvedEffectKind::PlayerRestriction {
-            players: ps,
-            action,
-        } => player_restriction_effect(&ctx, &mut out, ps, action),
-        ResolvedEffectKind::DamageCantBePrevented { kind: dk } => {
-            out.mark = EffectMark::new(EffectMarkIcon::Bolt, EffectMarkTone::Bad);
-            out.text = capital(&format!(
-                "{}damage can\u{2019}t be prevented",
-                damage_kind_prefix(*dk)
-            ));
-            out.affects = Some("everyone".into());
-            out.table = true;
-        }
-        ResolvedEffectKind::SpellRule {
-            caster,
-            spells,
-            from,
-            next,
-            gives,
-            ..
-        } => spell_rule_effect(&ctx, &mut out, *caster, spells, *from, *next, gives),
         ResolvedEffectKind::Permit {
             permit,
             players,

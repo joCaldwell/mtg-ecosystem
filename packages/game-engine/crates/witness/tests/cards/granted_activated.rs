@@ -23,7 +23,10 @@ const TORCH_COURIER: &str = record!("34e2d6eb-aad4-4776-872e-cebab3938aa0");
 const VAMPIRE_HOUNDS: &str = record!("0184d74b-e9aa-4b5a-8db0-b15cecbc17fb");
 
 /// Identify the first quoted ability granted by a static on this card.
-pub(super) fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId, mtg_core::EffectKey> {
+pub(super) fn grant_of(
+    g: &Game,
+    grantor: u32,
+) -> GrantedAbilityId<ObjectId, mtg_core::GrantEffect> {
     let (s, c) = g
         .definition(CardId(grantor))
         .unwrap()
@@ -42,12 +45,13 @@ pub(super) fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId, mtg
         grantor: g.obj(grantor),
         static_ability: s,
         change: c,
+        inner: None,
     }
 }
 
 pub(super) fn act_grant(
     object: ObjectId,
-    grant: GrantedAbilityId<ObjectId, mtg_core::EffectKey>,
+    grant: GrantedAbilityId<ObjectId, mtg_core::GrantEffect>,
 ) -> Action<Rules> {
     Action::ActivateAbility {
         object,
@@ -197,8 +201,70 @@ fn granted_activated_abilities_aura_static_and_resolved_effects() {
 }
 
 #[test]
-fn abilities_of_the_cards_exiled_with_a_permanent() {
+fn abilities_of_public_objects() {
+    const KRAJ: &str = record!(witness_only "93cfa771-067f-44ed-9e29-6caf698ee9aa");
+    const MERCENARIES: &str = record!(witness_only "1d8c8c71-d569-450d-adc1-1a1b9aea0123");
+    const ELVES: &str = record!("68954295-54e3-4303-a6bc-fc4547a4e3a3");
+    const OOZE: &str = record!(witness_only "2fdeb920-2e48-4308-9517-743eec219c04");
     run_cases(&[
+        (
+            "CR 613.8b: Kraj applies first in the loop, then the Mercenaries copy its borrowed mana ability",
+            &[KRAJ, MERCENARIES, ELVES],
+            "any; 0B Experiment Kraj; 0B Robaran Mercenaries; 0B Llanowar Elves; libs Forest*8",
+            "use 0 t=2; act_grant 1; t 1; settle; to_turn 1; to_main 0; restore; mana 1; req",
+            "mana 0=G:1; tap 1=y",
+        ),
+        (
+            "CR 613.8b: the older Mercenaries wait for the two Krajs in a loop",
+            &[MERCENARIES, KRAJ, ELVES],
+            "any; 0B Robaran Mercenaries; 0B Experiment Kraj; 1B Experiment Kraj; 0B Llanowar Elves; libs Forest*12",
+            "use 1 t=1; settle; to_main 0; use 1 t=2; settle; to_main 0; use 1 t=3; settle; mana 0; req",
+            "mana 0=G:1",
+        ),
+        (
+            "CR 113.7a: a borrowed quote can be activated and survives recovery",
+            &[KRAJ, HERMETIC_STUDY],
+            "any; 0B Experiment Kraj; 0B Grizzly Bears; 0H Hermetic Study; 0B Island*2; libs Forest*8",
+            "use 0 t=1; settle; play 2 t=1 pay=3,4; to_main 0; act_grant 0; t p1; recover; settle",
+            "life 1=39; tap 0=y",
+        ),
+        (
+            "CR 707.2: the mana receipt keeps the copied Elves' ability through recovery",
+            &[KRAJ, ELVES, record!("42226b87-0746-4ebf-9fd0-108d508462af")],
+            "any; 0B Experiment Kraj; 0B Llanowar Elves; 0H Clone; 0H Grizzly Bears; 0B Island*4; libs Forest*8",
+            "play 2 pay=4..=7 prio; choice; pickc 1; settle; use 0 t=2; settle; to_main 0; cast 3; mana 0; req; restore; pay 4; settle",
+            "zone 3=B; tap 0=y",
+        ),
+        (
+            "CR 602.5c, 702.177a: a copied Engineer lends Kraj a separate exhaust ability",
+            &[
+                KRAJ,
+                record!(witness_only "2f920bf2-6a49-47c2-be3c-9787c377673b"),
+                record!("42226b87-0746-4ebf-9fd0-108d508462af"),
+            ],
+            "any; 0B Experiment Kraj; 0B Skystreak Engineer; 0H Clone; 0B Island*10; libs Forest*12",
+            "play 2 pay=3..=6 prio; choice; pickc 1; settle; use 0 t=1; settle; to_main 0; use 0 t=2; settle; act_grant 0; pay 3..=7; settle; recover; chk limited 0=used,ready; act_grant 0; pay 8..=12; settle",
+            "limited 0=used,used; can_act_grant 0=n",
+        ),
+        (
+            "CR 602.5c: two Oozes lend separate uses to Kraj and on to the Mercenaries",
+            &[
+                OOZE,
+                KRAJ,
+                MERCENARIES,
+                record!("0452be2a-e97a-4269-a9e3-b616265ecb2e"),
+            ],
+            "any; 0B Necrotic Ooze*2; 0B Experiment Kraj; 0B Robaran Mercenaries; 1G Vivi Ornitier; libs Forest*12",
+            "use 2 t=0; settle; to_main 0; use 2 t=1; settle; mana 2; pick 0; cols U,U,U,U; req; recover; mana 2; pick 0; cols R,R,R,R; req; chk can_mana 2=n; mana 3; pick 0; cols U,U,U; req; recover; mana 3; pick 0; cols R,R,R; req",
+            "mana 0=U:7,R:7; can_mana 3=n",
+        ),
+        (
+            "CR 113.10: the graveyard card lends its ability, the borrower gains the bonus",
+            &[OOZE, VAMPIRE_HOUNDS],
+            "any; 0B Necrotic Ooze; 1G Vampire Hounds; 0H Grizzly Bears; libs Island*6",
+            "act_grant 0; pickc 2; recover; settle",
+            "zone 2=G0; pt 0=6/5",
+        ),
         (
             "dark impostor activates an exiled creature's ability as its own until the card leaves with its owner (CR 607.2a, 113.10, 800.4a)",
             &[DARK_IMPOSTOR, VAMPIRE_HOUNDS],

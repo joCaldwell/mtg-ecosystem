@@ -26,8 +26,9 @@ impl RulesTxn {
     pub(in crate::engine::kir::control) fn optional_draw_count(
         &self,
         task: &Task,
+        player: PlayerId,
     ) -> Result<Quantity, String> {
-        optional_draw_count(self, task)
+        optional_draw_count(self, task, player)
     }
 
     #[inline]
@@ -111,15 +112,20 @@ fn begin_draw_sequence(
 }
 
 /// CR 107.1c, 608.2d: the cards an optional draw's chooser may take, read
-/// as the choices are made. `task` is the `Optional` node's.
-fn optional_draw_count(txn: &RulesTxn, task: &Task) -> Result<Quantity, String> {
+/// as the choices are made. `task` is the `Optional` node's. CR 121.2b,
+/// 121.3: never more than `player` can still draw.
+fn optional_draw_count(txn: &RulesTxn, task: &Task, player: PlayerId) -> Result<Quantity, String> {
     let draw = task.child(0);
     let Node::Do(Verb::Draw { amount, .. }) = txn.node_at(&draw)?.0 else {
         return Err("optional draw has no draw body".into());
     };
-    Ok(match txn.number(&draw, amount)? {
-        Resolved::Present(amount) => amount.max(Quantity::zero()),
-        _ => Quantity::zero(),
+    let Resolved::Present(amount) = txn.number(&draw, amount)? else {
+        return Ok(Quantity::zero());
+    };
+    let amount = amount.max(Quantity::zero());
+    Ok(match txn.draws_left(player)? {
+        Some(left) => amount.min(left),
+        None => amount,
     })
 }
 

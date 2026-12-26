@@ -62,7 +62,7 @@ pub(super) fn step_chooser_answer(
             let Answer::Number { value } = &input.answer else {
                 return Err("expected a draw count".into());
             };
-            if value.is_negative() || *value > txn.optional_draw_count(&task)? {
+            if value.is_negative() || *value > txn.optional_draw_count(&task, player)? {
                 return Err("draw count out of range".into());
             }
             count = value.clone();
@@ -234,15 +234,19 @@ pub(super) fn step_optional_node(
     child: &Node,
 ) -> Result<(), String> {
     if up_to {
-        if !txn.performable(&task.child(0), child)? {
-            return txn.return_kernel(task.resume);
-        }
-        let remaining = if chooser.is_group() {
+        let mut remaining: Vec<_> = if chooser.is_group() {
             txn.control_players(&task, chooser)?
         } else {
             // CR 800.4a: a departed chooser draws nothing.
             txn.chooser(&task, chooser)?.into_iter().collect()
         };
+        // CR 121.3: who can't draw isn't asked.
+        let mut most = Vec::new();
+        for player in &remaining {
+            most.push(txn.optional_draw_count(&task, *player)?);
+        }
+        let mut most = most.into_iter();
+        remaining.retain(|_| most.next() > Some(Quantity::zero()));
         if remaining.is_empty() {
             return txn.return_kernel(task.resume);
         }

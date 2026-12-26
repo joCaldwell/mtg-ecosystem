@@ -397,7 +397,7 @@ fn zones_of_named(
 /// CR 607.2a, 404.1: the cards a static ability's words describe: the ones
 /// its pair exiled, or some in the graveyards.
 fn pool(cards: &ast::ObjectRef) -> Option<Result<SetExpr, Failure>> {
-    if let Some(rest) = crate::compose::linked_exile::cards(cards) {
+    if let Some(rest) = crate::compose::links::cards(cards) {
         return Some(statics::spells(&rest, false).map(SetExpr::linked));
     }
     let ast::ObjectRef::Each(each) = cards else {
@@ -745,11 +745,11 @@ pub(super) fn rider_then(
                 // CR 611.2a: the effect of the play grants it, as a
                 // resolving effect would, not the permission itself.
                 ast::GainedAbility::Quoted(quote) => {
-                    match crate::references::resolving_quoted(|| (site.quoted)(&quote.ability))? {
-                        QuotedAbility::Triggered(ability) => Change::GrantAbility {
-                            ability: kir::GrantedAbility::Triggered(ability),
-                        },
-                        _ => return Err(refuse("abilities")),
+                    let given =
+                        crate::references::resolving_quoted(|| (site.quoted)(&quote.ability))?;
+                    match <[_; 1]>::try_from(given) {
+                        Ok([ability]) => Change::GrantAbility { ability },
+                        Err(_) => return Err(refuse("abilities")),
                     }
                 }
                 other => Change::AddKeywords {

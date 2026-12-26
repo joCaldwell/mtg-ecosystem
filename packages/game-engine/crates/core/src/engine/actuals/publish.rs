@@ -381,6 +381,9 @@ fn publish_actuals(
             }
         }
     }
+    for occurrence in occurrences {
+        txn.keep_moved_cards(before, occurrence)?;
+    }
     let delta = record_settlement_history(txn, before, occurrences, &actuals)?;
     // 3. CR 611.2b: "as long as" durations end or start, read from the
     // committed group. CR 110.2, 800.4a: control follows both.

@@ -298,7 +298,7 @@ fn settle_creator(
         let key = chosen.live.key;
         // CR 614.6: whose instructions the new tokens' recipe comes from.
         let printed = || match (applied_replacement(txn, &key)?, key.as_static()) {
-            (_, Some((source, ability))) => Ok(Some(txn.static_origin(source, ability)?.0)),
+            (_, Some(ability)) => Ok(Some(txn.static_origin(ability)?.key)),
             (Some(applied), None) => Ok(applied.values),
             (None, None) => Err(String::from("a token replacement is an effect")),
         };

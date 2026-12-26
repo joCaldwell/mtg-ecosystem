@@ -646,8 +646,7 @@ fn beginning_candidates(
     let lasting_permits = (txn.state.rules.effects.iter())
         .any(|effect| matches!(effect.kind, ResolvedEffectKind::Permit { .. }));
     let others_graveyards = priority && casting::others_graveyards_open(txn);
-    let has_granted_abilities =
-        summary.unresolved || summary.grant_ability || !txn.state.rules.effects.is_empty();
+    let has_granted_abilities = summary.unresolved || summary.gives_activated;
     let has_type_changes =
         summary.unresolved || summary.layer_type || !txn.state.rules.effects.is_empty();
     let has_copy_effects = !txn.state.rules.copy_effects().is_empty();
@@ -720,7 +719,7 @@ fn beginning_candidates(
                         ) && matches!(
                             a.effect,
                             mtg_contracts::kir::StaticEffect::Rule {
-                                rule: mtg_contracts::kir::StaticRule::Permit(_),
+                                rule: mtg_contracts::kir::Rule::Permit(_),
                                 ..
                             }
                         )

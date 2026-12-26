@@ -89,7 +89,7 @@ fn collect_state_triggers_impl(txn: &mut RulesTxn) -> Result<(), String> {
                     continue;
                 };
                 if !instance_exists(txn, source, &held)
-                    && txn.rule_holds(object, Some(condition))?
+                    && txn.rule_holds(object.into(), Some(condition))?
                 {
                     triggered.push((held.ability, held.key));
                 }

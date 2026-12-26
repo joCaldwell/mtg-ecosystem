@@ -30,6 +30,7 @@ use super::*;
 
 mod activated;
 mod affinity;
+pub(crate) use affinity::{affinity_count, generic_reduction};
 mod cast_costs;
 mod catalog;
 mod enchant;
@@ -55,7 +56,7 @@ pub(super) use cast_costs::{
     harmonize, keyword_mana, land_mayhem, later_cost, mode_cost, mode_cost_instance,
     numbered_alternative, optional_cost, permanent_cost, plot, suspend,
 };
-pub(crate) use cast_costs::{given_option, printed_mana};
+pub(crate) use cast_costs::{escape_exile, given_option, printed_mana};
 use catalog::amount;
 pub(crate) use catalog::parameters;
 pub(super) use catalog::{
@@ -68,7 +69,7 @@ pub(super) use printed::{LineToken, lex_line, printed};
 pub(crate) use protection::protection;
 use recipes::Piece;
 pub(crate) use recipes::{Instance, Recipe, alone, expand, named};
-pub(super) use recipes::{casts, links_exile, once_each_turn, quality_phrase};
+pub(super) use recipes::{casts, once_each_turn, quality_phrase};
 pub(crate) use triggered_cast::cast_keyword_trigger;
 pub(super) use triggered_cast::paid_copies;
 use triggered_cast::{cast_trigger, own_cast_trigger};

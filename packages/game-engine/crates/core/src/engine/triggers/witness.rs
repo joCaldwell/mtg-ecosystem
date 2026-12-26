@@ -311,8 +311,7 @@ fn collect_pass(
         Watching::Held => (&[][..], true),
     };
     let summary = observers.static_summary();
-    let may_have_granted_triggers =
-        summary.unresolved || summary.grant_ability || !observers.state.rules.effects.is_empty();
+    let may_have_granted_triggers = summary.unresolved || summary.gives_triggers;
     let use_intrinsic_cache = !may_have_granted_triggers
         && !status_change
         && !matches!(&witness, TriggerEventWitness::MarkGained { .. })

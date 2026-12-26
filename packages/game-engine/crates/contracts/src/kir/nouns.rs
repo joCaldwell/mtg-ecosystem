@@ -238,6 +238,10 @@ pub fn object_noun(filter: &Pred, base: &'static str) -> Option<Noun> {
 /// CR 702.11d, 702.16a: the quality after "from", as printed and shown:
 /// "red", "multicolored", "Demons", "nonlegendary creatures".
 pub fn quality(is: &Pred) -> Option<String> {
+    if let [Atom::ManaValue { cmp, value }] = is.0.as_slice() {
+        return compared("mana value", *cmp, value)
+            .map(|s| s.trim_start_matches("with ").to_owned());
+    }
     let characteristic = |atom: &Atom| match atom.stripped() {
         Atom::Type { .. } | Atom::Subtype { .. } | Atom::Supertype { .. } => true,
         Atom::Color { .. } => is.0.len() == 1 || atom.denied().is_some(),

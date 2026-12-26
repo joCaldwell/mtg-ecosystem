@@ -270,7 +270,6 @@ impl Walk<'_, '_> {
         if let Node::Do(Verb::Move { what, to }) = body
             && *what == SetExpr::shown(var, Pred::default())
             && match to {
-                Destination::ExileLinkedToSource { face_down } => *face_down,
                 Destination::Exile {
                     counters,
                     face_down,

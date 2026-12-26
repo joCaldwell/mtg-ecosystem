@@ -3,13 +3,21 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::{EntryQuestion, EntryReveals};
-use mtg_contracts::kir::{StaticEffect, StaticRule};
+use mtg_contracts::kir::{Rule, StaticEffect};
+
+/// CR 607.1: the affected object or player, kept on one incarnation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum Kept {
+    Exiled(ObjectId),
+    Player(PlayerId),
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LinkRow {
+    link: u32,
     source: ObjectId,
-    exiled: ObjectId,
+    kept: Kept,
     /// `None`: the board the game started from says so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     movement: Option<OccurrenceId>,
@@ -33,9 +41,96 @@ pub struct PendingReturn {
 }
 
 impl RulesTxn {
-    /// CR 607.2a, 610.3: each card in exile a permanent is linked to, after
-    /// that permanent, and whether it returns when that leaves.
-    #[inline]
+    pub(in crate::engine) fn keep_player(
+        &mut self,
+        link: u32,
+        player: PlayerId,
+    ) -> Result<(), String> {
+        let source = self.entry(self.kernel_root()?.stack_id)?.source_id()?;
+        let copied = self
+            .running_as_copy(source)
+            .unwrap_or_else(|| self.current(source).is_ok_and(|o| self.as_copy(o)));
+        let row = LinkRow {
+            link,
+            source,
+            kept: Kept::Player(player),
+            copied,
+            movement: None,
+            until_leaves: false,
+        };
+        if !self.state.rules.linked_exile.contains(&row) {
+            self.rules_mut().linked_exile.push(row);
+        }
+        Ok(())
+    }
+
+    pub(in crate::engine) fn linked_players(&self, source: ObjectId, link: u32) -> Vec<PlayerId> {
+        let copied = self
+            .running_as_copy(source)
+            .or_else(|| self.current(source).ok().map(|o| self.as_copy(o)));
+        self.state
+            .rules
+            .linked_exile
+            .iter()
+            .filter_map(|row| {
+                let Kept::Player(player) = row.kept else {
+                    return None;
+                };
+                (row.link == link && row.read_by(source, copied) && self.is_live(player))
+                    .then_some(player)
+            })
+            .collect()
+    }
+
+    /// CR 607.2b, 607.2q: keep the actual payment or replacement result.
+    pub(in crate::engine) fn keep_moved_cards(
+        &mut self,
+        before: &RulesTxn,
+        occurrence: &OccurrenceResult,
+    ) -> Result<(), String> {
+        let Some(moved) = &occurrence.actual.movement else {
+            return Ok(());
+        };
+        // CR 607.2q, 400.7: a countered spell leaves no permanent to
+        // read its payment. A returned card is a different incarnation.
+        if moved.from == Zone::Stack
+            && moved.destination == Zone::Battlefield
+            && let Some(spell) = before
+                .state
+                .rules
+                .stack
+                .iter()
+                .find(|s| s.source == Some(moved.previous) && s.kind.is_spell())
+            && let Some(receipt) = &spell.payment.receipt
+            && !receipt.exiles.is_empty()
+            && let Some(link) = before.stack_definition(spell)?.payment_link
+        {
+            for (card, event) in &receipt.exiles {
+                self.link_exile_return(moved.successor, link, *card, Some(event.clone()), false);
+            }
+        }
+        // CR 607.2b, 614.16: only the replacement that sent it to exile.
+        if moved.destination == Zone::Exile
+            && let Some(key) = moved
+                .redirect
+                .as_ref()
+                .and_then(|r| r.applied.last())
+                .and_then(ReplacementKey::as_static)
+            && let Some(source) = key.source.object()
+            && let Some(held) = before.held_static(key)?
+            && let StaticEffect::Rule {
+                rule: Rule::Replacement { replacement },
+                ..
+            } = held.effect()
+            && let Some(link) = replacement.link
+        {
+            for id in moved.landed() {
+                self.link_exile_return(source, link, id, Some(occurrence.id.clone()), false);
+            }
+        }
+        Ok(())
+    }
+
     pub(in crate::engine) fn exile_links(
         &self,
     ) -> impl Iterator<Item = (ObjectId, ObjectId, bool)> {
@@ -58,11 +153,12 @@ impl RulesTxn {
     pub fn link_exile_return(
         &mut self,
         source: ObjectId,
+        link: u32,
         exiled: ObjectId,
         movement: Option<OccurrenceId>,
         until_leaves: bool,
     ) {
-        link_exile_return(self, source, exiled, movement, until_leaves)
+        link_exile_return(self, source, link, exiled, movement, until_leaves)
     }
 
     /// CR 607.2a, 608.2c: each card `batch` actually put into exile is
@@ -72,11 +168,12 @@ impl RulesTxn {
     pub(in crate::engine) fn link_exiled_batch(
         &mut self,
         batch: &CommittedBatch,
+        link: u32,
     ) -> Result<(), String> {
-        link_exiled_batch(self, batch)
+        link_exiled_batch(self, batch, link)
     }
 
-    /// CR 406.3, 607.2a: see [`StaticRule::LinkedExileLook`].
+    /// CR 406.3, 607.2a: see [`Rule::LinkedExileLook`].
     #[inline]
     pub(super) fn grant_linked_looks(
         &mut self,
@@ -136,7 +233,7 @@ impl RulesTxn {
 
 fn exile_links(txn: &RulesTxn) -> impl Iterator<Item = (ObjectId, ObjectId, bool)> {
     let links = txn.state.rules.linked_exile.iter();
-    links.map(|link| (link.source, link.exiled, link.until_leaves))
+    links.filter_map(|link| Some((link.source, link.exiled()?, link.until_leaves)))
 }
 
 impl RulesTxn {
@@ -168,7 +265,7 @@ fn linked_card_present(txn: &RulesTxn, exiled: ObjectId) -> bool {
                 .is_some_and(|t| t.is_token(o))
     })
 }
-fn link_exiled_batch(txn: &mut RulesTxn, batch: &CommittedBatch) -> Result<(), String> {
+fn link_exiled_batch(txn: &mut RulesTxn, batch: &CommittedBatch, link: u32) -> Result<(), String> {
     let source = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
     let exiles = (batch
         .occurrences
@@ -187,7 +284,7 @@ fn link_exiled_batch(txn: &mut RulesTxn, batch: &CommittedBatch) -> Result<(), S
         for movement in occurrence.actual.movement.iter() {
             if movement.destination == Zone::Exile {
                 let moved = Some(occurrence.id.clone());
-                txn.link_exile_return(source, movement.successor, moved, false);
+                txn.link_exile_return(source, link, movement.successor, moved, false);
             }
         }
     }
@@ -196,6 +293,7 @@ fn link_exiled_batch(txn: &mut RulesTxn, batch: &CommittedBatch) -> Result<(), S
 fn link_exile_return(
     txn: &mut RulesTxn,
     source: ObjectId,
+    link: u32,
     exiled: ObjectId,
     movement: Option<OccurrenceId>,
     until_leaves: bool,
@@ -204,8 +302,9 @@ fn link_exile_return(
         return;
     }
     let link = LinkRow {
+        link,
         source,
-        exiled,
+        kept: Kept::Exiled(exiled),
         movement,
         copied: (txn.current(source)).is_ok_and(|object| txn.as_copy(object)),
         until_leaves,
@@ -223,18 +322,18 @@ fn link_exile_return(
     }
 }
 /// CR 406.3, 607.2a: the live controller of `source` on the battlefield,
-/// when a [`StaticRule::LinkedExileLook`] of it lets them look at the cards
+/// when a [`Rule::LinkedExileLook`] of it lets them look at the cards
 /// exiled face down with it.
 fn linked_looker(txn: &RulesTxn, source: ObjectId) -> Option<PlayerId> {
     let object = txn.current(source).ok()?;
     (object.zone == Zone::Battlefield && txn.is_live(object.controller)).then_some(object)?;
-    txn.static_abilities_in(object, FunctioningZone::Battlefield)
+    txn.statics_in(object, FunctioningZone::Battlefield)
         .ok()?
         .any(|effect| {
             matches!(
                 effect,
                 StaticEffect::Rule {
-                    rule: StaticRule::LinkedExileLook,
+                    rule: Rule::LinkedExileLook,
                     condition: None,
                 }
             )
@@ -264,13 +363,14 @@ fn grant_linked_looks(
         .rules
         .linked_exile
         .iter()
-        .filter(|link| {
-            !link.until_leaves
+        .filter_map(|link| {
+            let exiled = link.exiled()?;
+            (!link.until_leaves
                 && txn
-                    .current(link.exiled)
-                    .is_ok_and(|o| o.exiled_face_down.is_some())
+                    .current(exiled)
+                    .is_ok_and(|o| o.exiled_face_down.is_some()))
+            .then_some((link.source, exiled))
         })
-        .map(|link| (link.source, link.exiled))
         .collect();
     for (source, exiled) in face_down {
         if linked_looker(txn, source).is_some()
@@ -332,7 +432,10 @@ fn collect_linked_returns(txn: &mut RulesTxn) {
     let mut retained = Vec::new();
     let mut returning = Vec::new();
     for link in &txn.state.rules.linked_exile {
-        if txn.linked_card_present(link.exiled) {
+        if link
+            .exiled()
+            .is_none_or(|exiled| txn.linked_card_present(exiled))
+        {
             if !link.until_leaves {
                 if linked_source_readable(txn, link.source) {
                     retained.push(link.clone());
@@ -418,13 +521,16 @@ fn valid_mana_sacrifice_links(
     let mut exiled = BTreeSet::new();
     pending.iter().all(|link| links.contains(link))
         && links.iter().all(|link| {
+            let Some(card) = link.exiled() else {
+                return false;
+            };
             link.belongs_to(member)
                 && link.until_leaves
-                && link.exiled != member
+                && card != member
                 && link.recorded(txn, event.occurrence.batch)
-                && exiled.insert(link.exiled)
+                && exiled.insert(card)
                 && !txn.state.rules.linked_exile.contains(link)
-                && (!txn.linked_card_present(link.exiled) || pending.contains(&link))
+                && (!txn.linked_card_present(card) || pending.contains(&link))
         })
 }
 
@@ -432,7 +538,7 @@ fn valid_mana_sacrifice_links(
 pub(super) fn links_to(txn: &RulesTxn, exiled: ObjectId) -> Vec<LinkRow> {
     let links = txn.state.rules.linked_exile.iter();
     links
-        .filter(|link| link.exiled == exiled)
+        .filter(|link| link.exiled() == Some(exiled))
         .cloned()
         .collect()
 }
@@ -441,7 +547,10 @@ pub(super) fn links_to(txn: &RulesTxn, exiled: ObjectId) -> Vec<LinkRow> {
 /// left meanwhile returns it (CR 610.3) or is read by nothing.
 pub(super) fn relink(txn: &mut RulesTxn, links: Vec<LinkRow>) {
     for link in links {
-        let (source, exiled) = (link.source, link.exiled);
+        let Some(exiled) = link.exiled() else {
+            continue;
+        };
+        let source = link.source;
         txn.rules_mut().linked_exile.push(link);
         // CR 406.3: the source may have changed control meanwhile.
         if let Some(player) = linked_looker(txn, source) {
@@ -456,15 +565,24 @@ pub(super) fn valid_links_to(txn: &RulesTxn, links: &[LinkRow], exiled: ObjectId
     links.len() <= 1
         && links
             .iter()
-            .all(|link| link.exiled == exiled && link.known(txn))
+            .all(|link| link.exiled() == Some(exiled) && link.known(txn))
 }
 
 impl LinkRow {
+    fn exiled(&self) -> Option<ObjectId> {
+        match self.kept {
+            Kept::Exiled(card) => Some(card),
+            Kept::Player(_) => None,
+        }
+    }
+
     /// It names two of the game's cards and a move already made.
     fn known(&self, txn: &RulesTxn) -> bool {
         let cards = &txn.state.rules.cards;
         cards.contains_key(&self.source.card)
-            && cards.contains_key(&self.exiled.card)
+            && self
+                .exiled()
+                .is_some_and(|card| cards.contains_key(&card.card))
             && self.recorded(txn, txn.state.rules.next_batch_id)
     }
 
@@ -472,10 +590,13 @@ impl LinkRow {
     /// exile, or it was there with this source on the board the game started
     /// from. The source may be gone since.
     fn recorded(&self, txn: &RulesTxn, before: u64) -> bool {
+        let Some(exiled) = self.exiled() else {
+            return false;
+        };
         match &self.movement {
-            Some(movement) => self.exiled.incarnation > 0 && movement.batch < before,
+            Some(movement) => exiled.incarnation > 0 && movement.batch < before,
             None => (txn.prepared.loaded_board())
-                .is_some_and(|board| board.links(self.source, self.exiled, self.until_leaves)),
+                .is_some_and(|board| board.links(self.source, exiled, self.until_leaves)),
         }
     }
 
@@ -550,8 +671,9 @@ fn linked_cards(txn: &RulesTxn, source: ObjectId) -> Vec<ObjectId> {
         .rules
         .linked_exile
         .iter()
-        .filter(|link| link.read_by(source, copied) && txn.linked_card_present(link.exiled))
-        .map(|link| link.exiled)
+        .filter(|link| link.link == 0 && link.read_by(source, copied))
+        .filter_map(LinkRow::exiled)
+        .filter(|card| txn.linked_card_present(*card))
         .collect()
 }
 fn exile_link_source(txn: &RulesTxn, exiled: ObjectId) -> Option<(ObjectId, bool)> {
@@ -560,7 +682,7 @@ fn exile_link_source(txn: &RulesTxn, exiled: ObjectId) -> Option<(ObjectId, bool
         .linked_exile
         .iter()
         .find(|link| {
-            link.exiled == exiled
+            link.exiled() == Some(exiled)
                 && link_source_on_battlefield(txn, link.source)
                 && txn.linked_card_present(exiled)
         })
@@ -570,7 +692,7 @@ fn exile_link_source(txn: &RulesTxn, exiled: ObjectId) -> Option<(ObjectId, bool
 fn release_linked_exile(txn: &mut RulesTxn, source: ObjectId) {
     let mut returning = Vec::new();
     txn.rules_mut().linked_exile.retain(|link| {
-        if link.belongs_to(source) {
+        if link.exiled().is_some() && link.belongs_to(source) {
             returning.push(link.clone());
             false
         } else {
@@ -614,7 +736,7 @@ fn next_linked_entry_question(
         let found: Vec<_> = group
             .links
             .iter()
-            .map(|link| link.exiled)
+            .filter_map(LinkRow::exiled)
             .filter(|object| owner(*object) == player && txn.linked_card_present(*object))
             .collect();
         let hosts: Vec<_> = group
@@ -681,7 +803,7 @@ fn linked_return_step(txn: &mut RulesTxn, mut group: PendingReturn) -> Result<()
     let found: Vec<_> = group
         .links
         .iter()
-        .map(|link| link.exiled)
+        .filter_map(LinkRow::exiled)
         .filter(|object| txn.linked_card_present(*object))
         .collect();
     let terms = kir::EntryTerms::default();
@@ -705,16 +827,28 @@ fn validate_linked_returns(txn: &RulesTxn) -> Result<(), String> {
     let mut validate = |links: &[LinkRow], waiting: bool| -> Result<(), String> {
         if links.is_empty()
             || links.iter().any(|link| {
-                !exiled.insert(link.exiled)
+                let card = match link.kept {
+                    Kept::Exiled(card) => card,
+                    Kept::Player(player) => {
+                        return waiting
+                            || link.link != 1
+                            || link.until_leaves
+                            || link.movement.is_some()
+                            || !txn.seating().has(player)
+                            || !txn.state.rules.cards.contains_key(&link.source.card);
+                    }
+                };
+                link.link != 0
+                    || !exiled.insert(card)
                     || !link.known(txn)
                     || (link.until_leaves && txn.link_source_on_battlefield(link.source) == waiting)
                     || (!link.until_leaves
                         && waiting
                         && txn.link_source_on_battlefield(link.source))
-                    || (!waiting && !txn.linked_card_present(link.exiled))
+                    || (!waiting && !txn.linked_card_present(card))
                     || (!waiting
                         && linked_looker(txn, link.source).is_some_and(|player| {
-                            txn.current(link.exiled)
+                            txn.current(card)
                                 .ok()
                                 .and_then(|o| o.exiled_face_down)
                                 .is_some_and(|face_down| !face_down.may_look(player))
@@ -735,7 +869,7 @@ fn validate_linked_returns(txn: &RulesTxn) -> Result<(), String> {
     for frame in txn.state.rules.all_frames() {
         if let Frame::LinkedReturn { group } = frame {
             validate(&group.links, true)?;
-            let found: BTreeSet<_> = group.links.iter().map(|link| link.exiled).collect();
+            let found: BTreeSet<_> = group.links.iter().filter_map(LinkRow::exiled).collect();
             if group
                 .hosts
                 .iter()

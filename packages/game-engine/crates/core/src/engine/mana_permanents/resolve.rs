@@ -11,7 +11,7 @@ impl RulesTxn {
         cause: BatchCause,
         units: ManaUnits,
         activation: Option<(
-            ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+            ManaAbilityIdentity<ObjectId, crate::GrantEffect>,
             Option<&ManaActivationReceipt>,
         )>,
     ) -> Result<Option<OccurrenceResult>, String> {
@@ -153,7 +153,7 @@ fn credit_mana_production(
     cause: BatchCause,
     units: ManaUnits,
     activation: Option<(
-        ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+        ManaAbilityIdentity<ObjectId, crate::GrantEffect>,
         Option<&ManaActivationReceipt>,
     )>,
 ) -> Result<Option<OccurrenceResult>, String> {
@@ -256,7 +256,9 @@ fn produce_mana_units(
         return txn.finish_mana_ability(a);
     };
     let last = &a.paid.as_deref().ok_or("unpaid mana ability")?.source;
-    let origin = query::mana_origin(txn, last, a.slot)?;
+    let origin = a
+        .printed_origin(txn)?
+        .ok_or("a quoted mana ability has no steps")?;
     let body = replacement::body::of_mana_ability(txn, a.player, source, origin, then, last)?;
     replacement::body::queue(txn, [body])?;
     a.stage = ManaStage::Steps;
@@ -596,8 +598,8 @@ fn apply_mana_reversal(
     }
     // The ledger inverse was checked by validate_mana_condition_receipt.
     r.ledger.revert(&mut txn.rules_mut().history)?;
-    if let Some(k) = r.ability_use {
-        txn.rules_mut().mana_ability_uses.remove(&k);
+    if let Some(k) = &r.ability_use {
+        txn.rules_mut().activation_uses.remove(k);
     }
     // A reversed cost's triggers never triggered, so their once-each-turn
     // uses are released with them (CR 734.1). Undo synthesizes nothing.
@@ -847,12 +849,7 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
             {
                 return Err("snapshot mana tap evidence invariant".into());
             }
-            if a.ability.condition.is_some()
-                != paid
-                    .condition
-                    .as_ref()
-                    .is_some_and(|e| Some(e.index) == a.printed_index())
-            {
+            if a.ability.condition.is_some() != paid.condition.is_some() {
                 return Err("snapshot activation condition evidence invariant".into());
             }
             txn.validate_mana_condition_receipt(a.player, a.source, paid)?;

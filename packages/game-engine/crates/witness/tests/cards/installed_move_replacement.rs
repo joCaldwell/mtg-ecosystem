@@ -153,6 +153,17 @@ fn move_filters_and_private_library_top_permissions() {
             "zone 2=B; zone 3=G0; can_land 3=y; can_land 4=n",
         ),
         (
+            "CR 401.2, 613.1f: removing the reveal ability hides the next top after a draw",
+            &[
+                record!("2ac4aca3-d5d6-4027-9f09-8b5f20e2438b"),
+                record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67"),
+                record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4"),
+            ],
+            "any; 1B Wizened Snitches; 0H Turn to Frog; 0H Think Twice; 0B Island*4; 0L Forest; 0L Mountain; 1L Island",
+            "chk known 1=0/0:1,1:1,2:1,3:1; play 1 t=0 pay=3,4; play 2 pay=5,6; recover",
+            "zone 7=H0; lib_order 0=8; known 1=0/",
+        ),
+        (
             "CR 401.5: only the changed top stays hidden through payment and restore",
             &[
                 FUTURE_SIGHT,

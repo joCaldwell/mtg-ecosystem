@@ -281,7 +281,9 @@ impl<'a> Reader<'a> {
         let mut later = vec![];
         for I::Kernel { node, .. } in &self.program.instructions {
             walk(node, &mut |node| match node {
-                Node::Keep { id, node } if std::ptr::eq(node.unnamed(), question.node) => {
+                Node::Keep {
+                    id: Some(id), node, ..
+                } if std::ptr::eq(node.unnamed(), question.node) => {
                     name = Some(*id);
                 }
                 Node::If { .. } | Node::Reflexive { .. } => later.push(node),
@@ -395,7 +397,10 @@ impl<'a> Reader<'a> {
                 }
             }
             Verb::GainLife { player, .. }
-            | Verb::AdditionalLandPlays { player, .. }
+            | Verb::InstallRule {
+                rule: mtg_contracts::kir::Rule::AdditionalLandPlays { player, .. },
+                ..
+            }
             | Verb::GiveCounters {
                 player,
                 counter: PlayerCounterKind::Energy | PlayerCounterKind::Experience,

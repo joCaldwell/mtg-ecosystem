@@ -53,7 +53,7 @@ fn redirection_shields_ordering_and_equipment_detachment() {
         );
         let n = attack_to_main2(&mut g, &[(7, 0)], |g, d| {
             let aura = g.obj(0);
-            d.candidates.iter().position(|c| matches!(c, Candidate::Replacement { choice: ReplacementOption::Damage { effect: EffectKey::StaticAbility { source, .. }, .. } } if *source == aura) == redir_first).unwrap()
+            d.candidates.iter().position(|c| matches!(c, Candidate::Replacement { choice: ReplacementOption::Damage { effect: EffectKey::StaticAbility { ability }, .. } } if ability.source.object() == Some(aura)) == redir_first).unwrap()
         });
         assert_eq!(n, usize::from(!unprev));
         check(

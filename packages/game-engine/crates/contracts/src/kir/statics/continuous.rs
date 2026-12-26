@@ -49,9 +49,6 @@ pub(super) fn validate_continuous(
     on_battlefield: bool,
 ) -> Result<(), String> {
     let invalid = |reason| Err(format!("cell:static:{reason}"));
-    if counts_all_counter_kinds(None, condition) {
-        return invalid("all-kinds-counter-count");
-    }
     let Some(first_layer) = changes.iter().map(Change::layer).min() else {
         return invalid("empty-continuous");
     };
@@ -77,7 +74,15 @@ pub(super) fn validate_continuous(
     let scope_ok = if replaces || removes {
         removal_scope(affects, definition, changes)
     } else {
-        scope_told(affects, definition, Moment::of_effect(first_layer))
+        // CR 613.8b: quotes given by keyword wait for every other ability
+        // change, and change no keyword themselves.
+        let quotes =
+            |c: &Change| c.layer() != Layer::Ability || matches!(c, Change::GrantAbility { .. });
+        let moment = match first_layer {
+            Layer::Ability if changes.iter().all(quotes) => Moment::AfterAbilities,
+            first => Moment::of_effect(first),
+        };
+        scope_told(affects, definition, moment)
     };
     if condition.is_some_and(|c| {
         c.any_cond(&mut |c| {
@@ -92,7 +97,7 @@ pub(super) fn validate_continuous(
     let condition_ok =
         |c: &Cond| !removes && condition_supported(c, Moment::of_effect(first_layer));
     let from_graveyard = functioning_zone == crate::FunctioningZone::Graveyard
-        && graveyard_grant(affects, condition);
+        && reached_from_graveyard(affects, condition);
     if !(on_battlefield || from_graveyard)
         || !scope_ok
         || condition.is_some_and(|c| !condition_ok(c))
@@ -141,6 +146,12 @@ pub(super) fn validate_continuous(
         return invalid("member-unread");
     }
     if !admitted {
+        // A quote says what it can't be given for.
+        for change in changes {
+            if let Change::GrantAbility { ability } = change {
+                super::super::given::given(ability, &to)?;
+            }
+        }
         return invalid("continuous-change");
     }
     Ok(())
@@ -183,4 +194,28 @@ pub(super) fn validate_define_power_toughness(
     } else {
         Err("cell:static:characteristic-power-toughness".into())
     }
+}
+
+/// CR 113.6b, 611.3, 613.1f: the owner binds "you". Only read
+/// battlefield facts settled before the ability layer.
+fn reached_from_graveyard(affects: &Scope, condition: Option<&Cond>) -> bool {
+    fn guard(c: &Cond) -> bool {
+        match c {
+            Cond::All { conditions } => !conditions.is_empty() && conditions.iter().all(guard),
+            Cond::Exists {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    },
+            } => Site::permanents(Moment::Below(Layer::Color)).answers(filter),
+            _ => false,
+        }
+    }
+    matches!(affects, Scope::Matching { zone: ZoneExpr::Battlefield, member: None, filter }
+        if Site::permanents(Moment::Below(Layer::Ability)).answers(filter)
+            && filter.0.contains(&Atom::ControlledBy { player: PlayerExpr::static_controller() }))
+        && condition.is_none_or(guard)
+        // CR 702.178b: a max speed ability of the card there.
+        || *affects == Scope::Source && matches!(condition, Some(Cond::CompletedDungeon{..} | Cond::Marked { .. }))
 }

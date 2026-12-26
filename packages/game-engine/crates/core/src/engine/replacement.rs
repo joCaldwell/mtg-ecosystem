@@ -45,7 +45,7 @@ pub use bound::{Bindings, Bound};
 pub(super) use bound::{bind, installed};
 use invariants::validate_replacement_order;
 pub(super) use matching::{
-    ActiveReplacement, LiveRule, Reader, active_replacements, applied_replacement, binds_permanent,
+    ActiveReplacement, Reader, active_replacements, applied_replacement, binds_permanent,
     installed_replacements, live_replacements, live_rule, live_rules, unnamed_rest,
     watches_permanent,
 };

@@ -120,6 +120,9 @@ impl<'a> Board<'a> {
         let rows = self.problem.rows.len();
         let mut sets = vec![];
         for (at, limit) in (0..).zip(&self.problem.limits) {
+            if !limit.subjects.is_empty() {
+                continue;
+            }
             let most = limit.most.map_or(rows, |m| rows.min(m as usize));
             let wants = i64::from(limit.wants);
             match &limit.candidates {
@@ -267,7 +270,19 @@ impl<'a> Board<'a> {
             obey(Limit(group.limit), if n > 0 { group.wants } else { 0 });
         }
         for (at, limit) in (0..).zip(&self.problem.limits) {
-            if limit.candidates.is_none() && !chosen.iter().all(|n| *n == 0) {
+            if !limit.subjects.is_empty() {
+                if picks.iter().zip(&self.problem.rows).any(|(picked, row)| {
+                    limit.subjects.contains(&row.subject)
+                        && picked.iter().any(|c| {
+                            limit
+                                .candidates
+                                .as_ref()
+                                .is_some_and(|cs| cs.contains(&self.candidates[*c]))
+                        })
+                }) {
+                    obey(Limit(at), i64::from(limit.wants));
+                }
+            } else if limit.candidates.is_none() && !chosen.iter().all(|n| *n == 0) {
                 obey(Limit(at), i64::from(limit.wants));
             }
         }

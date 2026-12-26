@@ -320,9 +320,6 @@ fn lower_casting_keyword(
             if !spell_kind || text != "Rebound" {
                 return Err(unsupported("keyword", "keyword:rebound:source"));
             }
-            definition
-                .rebound
-                .get_or_insert_with(|| kir::Node::rebound(label));
         }
         // CR 702.35a, 702.94a: madness and miracle are a
         // hand static and the trigger linked to it.

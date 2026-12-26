@@ -5,8 +5,8 @@ use mtg_contracts::Quantity;
 
 use crate::engine::{
     BatchCause, CompletedAction, CounterCost, DamageKind, DamageRecipient, DamageSettlement,
-    EventFacts, ManaChange, ObjectId, OccurrenceResult, PlayerId, PrintedStatic, ProposedEvent,
-    RulesTxn, Zone,
+    EventFacts, ManaChange, ObjectId, OccurrenceResult, PlayerId, ProposedEvent, RulesTxn,
+    StaticAt, Zone,
 };
 
 use super::counters::counter_placement_route;
@@ -130,7 +130,7 @@ fn movement_and_creation_members(
             }
             // CR 603.11, 607.2a: the moved object's own static replaced
             // the move (CR 702.35a); the event names its new object.
-            if let Some(PrintedStatic { ability, .. }) = m
+            if let Some(StaticAt::Printed { index }) = m
                 .redirect
                 .as_ref()
                 .filter(|redirect| {
@@ -138,13 +138,13 @@ fn movement_and_creation_members(
                         .applied
                         .iter()
                         .filter_map(ReplacementKey::as_static)
-                        .any(|(source, _)| source == m.previous)
+                        .any(|key| key.source.object() == Some(m.previous))
                 })
-                .and_then(|redirect| redirect.printed)
+                .and_then(|redirect| Some(redirect.printed?.at))
             {
                 facets.push(Facet::StaticApplied {
                     object: m.successor,
-                    ability,
+                    ability: index,
                 });
             }
             members.push(facets);

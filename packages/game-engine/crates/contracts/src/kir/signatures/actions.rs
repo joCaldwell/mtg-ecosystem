@@ -78,7 +78,7 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                         Some(AttackEntry::Chosen { player: Some(Ref::BoundVar { id }) }) if *id == var)),
                 // Only source copies report separate object sets by member.
                 // The ordinary projection walk also requires dominance.
-                Verb::SetCombatRules { .. } | Verb::Continuous(_) =>
+                Verb::InstallRule { .. } | Verb::Continuous(_) =>
                     verb.member_result().and_then(|id| kept_step(steps, id)).is_some_and(|step|
                         matches!(step.verb(), Some(Verb::CreateTokens { parts, .. }) if TokenPart::sole_copy(parts).is_some())),
                 // CR 702.144a, 707.10: the member copies the spell.

@@ -1,8 +1,8 @@
 //! Evaluated verb operand views, slot classification (`classes`).
 use crate::kir::{
-    Amount, AttackEntry, Change, ClearedStatus, CombatScope, CounterPart, DamageHit, Destination,
-    EntryCounter, FaceTurn, Fixed, Lasting, LibraryPartitionDestination, Permit, PlayerExpr, Pred,
-    Ref, SetExpr, TokenPart, Until, Verb,
+    Amount, AttackEntry, Change, ClearedStatus, CounterPart, DamageHit, Destination, EntryCounter,
+    FaceTurn, Fixed, Lasting, LibraryPartitionDestination, Permit, PlayerExpr, Pred, Ref, Rule,
+    SetExpr, Subject, TokenPart, Until, Verb,
 };
 
 use super::{OperandClass, OperandSlot, VerbSignature};
@@ -290,8 +290,12 @@ impl Verb {
                 hold: Fixed { what, .. },
                 ..
             })
-            | Self::SetCombatRules {
-                affects: CombatScope::Target { target: what },
+            | Self::InstallRule {
+                rule:
+                    Rule::Combat {
+                        affects: Subject::Held { what },
+                        ..
+                    },
                 ..
             } => what.kept_id(),
             _ => None,

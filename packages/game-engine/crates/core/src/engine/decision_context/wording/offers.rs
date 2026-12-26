@@ -13,13 +13,14 @@ use crate::engine::{
     ObjectHandle, ObjectId, PlayerId, Quantity, RulesTxn, Shape, TargetUse, Viewer, Zone,
     battlefield_entry, frame, kir, replacement::ReplacementChoice,
 };
+use mtg_contracts::kir::{Rule, Subject};
 use mtg_contracts::{
     Keyword,
     kir::{
         Amount, Atom, AttackEntry, ChoiceBy, ChoiceDomain, CombatAct, CombatOther, CombatRule,
-        CombatSays, CombatScope, CostN, Destination, EntryFace, FaceDownEntry, FaceTurn,
-        KeywordAction, LibraryPlace, MarkName, Node, Past, Pay, PlayerExpr, Ref, SetExpr,
-        TokenSpec, Verb, ZoneExpr,
+        CombatSays, CostN, Destination, EntryFace, FaceDownEntry, FaceTurn, KeywordAction,
+        LibraryPlace, MarkName, Node, Past, Pay, PlayerExpr, Ref, SetExpr, TokenSpec, Verb,
+        ZoneExpr,
     },
 };
 
@@ -280,17 +281,14 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
                 "Put none into play",
             )
         }
-        Some(
-            ExileLinkedToSource { face_down: true }
-            | Exile {
-                face_down: true, ..
-            },
-        ) => (
+        Some(Exile {
+            face_down: true, ..
+        }) => (
             "Choose what to exile face down",
             "Exile face down",
             "Exile none",
         ),
-        Some(Exile { .. } | ExileUntilSourceLeaves | ExileLinkedToSource { .. }) => {
+        Some(Exile { .. } | ExileUntilSourceLeaves) => {
             // CR 608.2d: the instructed player acts on their own objects,
             // even while another player's spell or ability is resolving.
             let other = matches!(node, Some(Node::Choose {
@@ -442,9 +440,7 @@ fn plain_words(step: &Node) -> Option<Selection> {
     };
     let move_words = |to: &Destination| {
         let prompt = match to {
-            Destination::Exile { .. }
-            | Destination::ExileUntilSourceLeaves
-            | Destination::ExileLinkedToSource { .. } => "Exile?",
+            Destination::Exile { .. } | Destination::ExileUntilSourceLeaves => "Exile?",
             Destination::OwnerHand => "Put into hand?",
             Destination::OwnerGraveyard => "Put into the graveyard?",
             Destination::Battlefield { .. } => "Put into play?",
@@ -474,17 +470,19 @@ fn plain_words(step: &Node) -> Option<Selection> {
         Some(Sacrifice { .. }) => ("Sacrifice a permanent?", "Sacrifice", "Skip sacrifice"),
         Some(Untap { .. }) => ("Untap?", "Untap", "Leave tapped"),
         // CR 509.1c, 702.39a: the target must block the source if able.
-        Some(SetCombatRules { rules, .. })
-            if matches!(
-                rules.as_slice(),
-                [CombatRule::Declare {
-                    act: CombatAct::Block,
-                    other: CombatOther::Creature {
-                        object: Ref::Source
-                    },
-                    says: CombatSays::Must { .. },
-                }]
-            ) =>
+        Some(InstallRule {
+            rule: Rule::Combat { rules, .. },
+            ..
+        }) if matches!(
+            rules.as_slice(),
+            [CombatRule::Declare {
+                act: CombatAct::Block,
+                other: CombatOther::Creature {
+                    object: Ref::Source
+                },
+                says: CombatSays::Must { .. },
+            }]
+        ) =>
         {
             ("Make it block?", "Force block", "Skip block")
         }
@@ -912,10 +910,7 @@ fn gives_up(step: &Node, chooser: Option<&PlayerExpr>) -> bool {
             | ExileLibraryTop { player, .. } => chooser.is_none_or(|who| who == player),
             Tap { .. } | RemoveCounters { .. } => true,
             Move {
-                to:
-                    Destination::Exile { .. }
-                    | Destination::ExileUntilSourceLeaves
-                    | Destination::ExileLinkedToSource { .. },
+                to: Destination::Exile { .. } | Destination::ExileUntilSourceLeaves,
                 ..
             } => true,
             Move {
@@ -946,8 +941,7 @@ fn named_prompt(
     let step = optional_step(node)?;
     // Two joined steps may each mean another object.
     let verb = step.verb().filter(|verb| {
-        matches!(verb, Verb::SetCombatRules { .. })
-            || action_words(step).is_some_and(|words| words.0 == prompt)
+        is_combat_rule(verb) || action_words(step).is_some_and(|words| words.0 == prompt)
     })?;
     if let Verb::Move { what, to } = verb {
         // Two joined moves can share these words.
@@ -1014,10 +1008,14 @@ fn named_prompt(
             },
             _ => return None,
         },
-        Verb::SetCombatRules {
-            affects: CombatScope::Target { target },
+        Verb::InstallRule {
+            rule:
+                Rule::Combat {
+                    affects: Subject::Held { what },
+                    ..
+                },
             ..
-        } => target_slot(target)?,
+        } => target_slot(what)?,
         Verb::PutCounters { .. } => target_slot(&verb.sole_counter_part()?.on)?,
         Verb::Attach {
             what: SetExpr::One {
@@ -1454,4 +1452,15 @@ pub(super) fn optional(
         }
     }
     (prompt, yes)
+}
+
+/// Whether the words of `verb` leave out whom its rule binds.
+pub(super) fn is_combat_rule(verb: &Verb) -> bool {
+    matches!(
+        verb,
+        Verb::InstallRule {
+            rule: Rule::Combat { .. },
+            ..
+        }
+    )
 }

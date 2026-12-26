@@ -94,7 +94,7 @@ impl Walk<'_, '_> {
                 scope("linked exile read inside a delayed or reflexive ability")
             }
             SetExpr::Past {
-                of: Past::Linked { .. },
+                of: Past::Linked { link: 0 },
                 filter,
                 ..
             } if self.scan

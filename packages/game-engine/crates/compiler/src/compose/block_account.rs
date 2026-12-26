@@ -271,7 +271,7 @@ fn face_account(
         turned_up: keyword_x(&["morph", "megamorph", "disguise"]),
     };
     let linked_reads: Vec<_> = (0..typed.len())
-        .map(|block| linked_exile::read_operands(&typed, block))
+        .map(|block| links::read_operands(&typed, block))
         .collect();
     let mut blocks = Vec::with_capacity(typed.len());
     let typed_blocks = &typed;

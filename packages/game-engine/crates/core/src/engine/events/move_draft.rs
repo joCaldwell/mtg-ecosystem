@@ -48,9 +48,11 @@ pub(super) fn move_draft(
     if destination == Zone::Battlefield
         && let Some(spell) = modifiers.resolving_spell
     {
-        draft.entry_haste = prior
-            .paid_permanent_completion(prior.entry(spell)?)?
-            .is_some_and(|completion| completion.grant_haste);
+        let completion = prior.paid_permanent_completion(prior.entry(spell)?)?;
+        let hasty = completion.is_some_and(|completion| completion.grant_haste);
+        draft
+            .entered_with
+            .extend(hasty.then_some(KeywordAbility::Haste));
     }
     Ok(draft)
 }

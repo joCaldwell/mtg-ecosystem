@@ -2,7 +2,7 @@
 //! toughness each become the other's previous value, or nothing changes.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
-use mtg_contracts::kir::{PlayerAction, Ref, Stat, Until};
+use mtg_contracts::kir::{Deed, Ref, Stat, Until};
 
 impl RulesTxn {
     #[inline]
@@ -51,10 +51,8 @@ pub(in crate::engine) fn exchanged(
     let life = txn.state.rules.players[usize::from(player.0)].life.clone();
     let change = life_change(player, &life, &value);
     let barred = match &change {
-        Some(ProposedEvent::GainLife { .. }) => {
-            txn.player_restricted(player, PlayerAction::GainLife)?
-        }
-        Some(_) => txn.player_restricted(player, PlayerAction::LoseLife)?,
+        Some(ProposedEvent::GainLife { .. }) => txn.player_restricted(player, Deed::GainLife)?,
+        Some(_) => txn.player_restricted(player, Deed::LoseLife)?,
         None => false,
     };
     if barred {

@@ -173,7 +173,7 @@ keywords! {
     Mountainwalk "mountainwalk" whole(Creature, BasicLandwalkV1);
     Forestwalk "forestwalk" whole(Creature, BasicLandwalkV1);
     /// CR 702.16a,g: one colour each; given only as
-    /// [`crate::kir::Change::ColorProtection`].
+    /// [`crate::kir::Change::Protection`].
     ProtectionFromWhite "protection_from_white" printed(Creature, FixedColorProtectionV1);
     ProtectionFromBlue "protection_from_blue" printed(Creature, FixedColorProtectionV1);
     ProtectionFromBlack "protection_from_black" printed(Creature, FixedColorProtectionV1);

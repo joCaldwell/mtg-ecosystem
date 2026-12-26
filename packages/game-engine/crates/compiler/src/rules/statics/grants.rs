@@ -22,28 +22,45 @@ pub(in crate::rules) fn hand_size(
     Ok(change)
 }
 
-/// CR 702.11c, 702.16j, 702.18a. Only a resolving grant reads this scope.
-pub(in crate::rules) fn player_grant(
-    grant: &ast::GainedAbility,
-) -> Result<KeywordAbility, Failure> {
-    if let ast::GainedAbility::Keyword(g) = grant {
-        if g.cost_definition.is_some() || g.protection_attachment_exception.is_some() {
-            return Err(gap("player-abilities:qualified"));
+/// CR 702.11c, 702.16, 702.18a: players receive the same protection as permanents.
+pub(in crate::rules) fn player_grants(
+    player: PlayerExpr,
+    abilities: &[ast::GainedAbility],
+    mut protection_of: impl FnMut(&[ast::ProtectionScope]) -> Result<Vec<Change>, Failure>,
+) -> Result<Rule, Failure> {
+    let mut keywords = vec![];
+    let mut protection = None;
+    for grant in abilities {
+        if let ast::GainedAbility::Keyword(g) = grant {
+            if g.cost_definition.is_some() || g.protection_attachment_exception.is_some() {
+                return Err(gap("player-abilities:qualified"));
+            }
+            if g.keyword.keyword == "protection"
+                && crate::compose::keywords::parameters(&g.keyword) == ["from"]
+                && let Some(from) = g.keyword.from.as_deref()
+            {
+                let mut changes = protection_of(from)?;
+                let Some(Change::Protection { from, .. }) = changes.pop() else {
+                    return Err(gap("player-abilities:protection"));
+                };
+                if !changes.is_empty() || protection.replace(from).is_some() {
+                    return Err(gap("player-abilities:multiple-protections"));
+                }
+                continue;
+            }
         }
-        if g.keyword.keyword == "protection"
-            && matches!(
-                g.keyword.from.as_deref(),
-                Some([ast::ProtectionScope::Everything(_)])
-            )
-            && crate::compose::keywords::parameters(&g.keyword) == ["from"]
-        {
-            return Ok(KeywordAbility::ProtectionFromEverything);
+        match keyword(grant)? {
+            k @ (KeywordAbility::Hexproof | KeywordAbility::Shroud) => keywords.push(k),
+            other => return Err(gap(&format!("player-abilities:{other:?}"))),
         }
     }
-    match keyword(grant)? {
-        k @ (KeywordAbility::Hexproof | KeywordAbility::Shroud) => Ok(k),
-        other => Err(gap(&format!("player-abilities:{other:?}"))),
-    }
+    keywords.sort_unstable();
+    keywords.dedup();
+    Ok(Rule::PlayerKeywords {
+        player,
+        keywords,
+        protection,
+    })
 }
 
 pub(in crate::rules) fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Failure> {

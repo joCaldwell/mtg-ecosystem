@@ -10,9 +10,9 @@ use crate::query::production::{
 use crate::query::{CharacteristicsFacts, Tri, matches_atom, player_in};
 use mana::{BoardProduction, EffectEnd, board_interference, effect_end, leaving_frees_mana};
 use mtg_contracts::kir::{
-    Amount, Ask, Atom, Change, Cmp, Cond, EventPattern, Lasting, Math, OfPlayer, OfThing, OfThings,
-    PlayerAction, PlayerExpr, PlayerRestriction, Pred, ProducedType, Ref, Row, SetExpr,
-    StaticEffect, StaticRule, ZoneExpr,
+    Amount, Ask, Atom, Change, Cmp, Cond, Deed, EventPattern, Lasting, Math, OfPlayer, OfThing,
+    OfThings, PlayerExpr, Pred, ProducedType, Ref, Row, Rule, SetExpr, StaticEffect, Whom,
+    ZoneExpr,
 };
 use mtg_contracts::{CostTerm, ManaColors, ManaOutput, ManaSplit};
 use payments::ManaUse;
@@ -740,21 +740,26 @@ pub(in crate::engine) fn life_ceiling(
     txn: &RulesTxn,
     player: PlayerId,
 ) -> Result<Option<Quantity>, String> {
-    let bans = effects::live_battlefield_rules(txn, None, |rule| {
-        matches!(rule, StaticRule::PlayerRestriction(_))
+    let bans = txn.static_rules(None, |rule| {
+        matches!(
+            rule,
+            Rule::Cant {
+                who: Whom::Players { .. },
+                deed: Deed::LoseLife,
+            }
+        )
     })?;
+    // An emblem never leaves to pay a cost.
     let holders: Vec<&Object> = (bans.into_iter())
-        .filter(|(source, rule)| {
-            source.controller == player
-                && matches!(rule, StaticRule::PlayerRestriction(PlayerRestriction {
-                    player: who,
-                    action: PlayerAction::LoseLife,
-                }) if txn.static_player(who, txn.seats(source), player))
+        .filter(|held| {
+            held.maker.you() == player
+                && (held.rule.player())
+                    .is_some_and(|who| txn.static_player(who, txn.seats(held.maker), player))
         })
-        .map(|(source, _)| source)
+        .filter_map(|held| held.maker.object())
         .collect();
-    let mut banned = txn.player_restricted(player, PlayerAction::LoseLife)?;
-    let gains = !txn.player_restricted(player, PlayerAction::GainLife)?;
+    let mut banned = txn.player_restricted(player, Deed::LoseLife)?;
+    let gains = !txn.player_restricted(player, Deed::GainLife)?;
     let mut most = Some(txn.state.rules.players[usize::from(player.0)].life.clone());
     for object in txn.state.rules.objects.values() {
         if !object.present_on_battlefield() || object.controller != player {
@@ -838,8 +843,8 @@ pub(in crate::engine) fn power_may_rise(
             return Ok(true);
         }
         // CR 604.3a: what defines its own size functions in every zone.
-        let statics = txn.static_abilities_in(object, FunctioningZone::Battlefield)?;
-        for effect in statics.chain(txn.static_abilities_in(object, FunctioningZone::Any)?) {
+        let statics = txn.statics_in(object, FunctioningZone::Battlefield)?;
+        for effect in statics.chain(txn.statics_in(object, FunctioningZone::Any)?) {
             let apart = !creatures.contains(&object.id)
                 && (matches!(effect, StaticEffect::DefinePowerToughness { .. })
                     || own_change(effect, true).is_some());

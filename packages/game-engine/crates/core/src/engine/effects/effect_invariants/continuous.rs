@@ -309,21 +309,19 @@ pub(super) fn valid_resolved_changes(
                     mtg_contracts::kir::colors_within(colors, minimum, maximum)
                 }),
                 (
-                    Change::QualityProtection { qualities },
-                    ResolvedChange::QualityProtection { qualities: saved },
+                    Change::Protection { from: mtg_contracts::kir::ProtectionFrom::Qualities(qualities), .. },
+                    ResolvedChange::Protection { qualities: saved },
                 ) => {
                     qualities.len() == saved.len()
                         && qualities.iter().zip(saved).all(|(q, saved)| q.answered_as(saved))
                 }
-                // CR 608.2d, 105.4: the saved keywords name the chosen colours.
+                // CR 608.2d, 105.4: the saved qualities name the chosen colors.
                 (
-                    Change::ColorProtection {
-                        colors: ColorsValue::Chosen { of },
-                    },
-                    ResolvedChange::AddKeywords { keywords },
-                ) => keywords
+                    Change::Protection { from: mtg_contracts::kir::ProtectionFrom::ChosenColors(of), .. },
+                    ResolvedChange::Protection { qualities },
+                ) => qualities
                     .iter()
-                    .map(|k| k.name.fixed_protection_color())
+                    .map(|q| mtg_contracts::kir::ProtectionFrom::keyword(q)?.fixed_protection_color())
                     .collect::<Option<Vec<_>>>()
                     .is_some_and(|colors| {
                         color_bounds(of).is_some_and(|(minimum, maximum)| {

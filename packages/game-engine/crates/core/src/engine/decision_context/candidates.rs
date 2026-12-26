@@ -12,6 +12,7 @@ use crate::engine::{
     ReplacementKey, ReplacementOption, Rules, RulesTxn, StackInstance, StackKind, Viewer,
     VisibleDamageEffectCandidate, ability_layers, face_down, replacement, rooms,
 };
+use crate::engine::{StaticKey, StaticSource};
 use mtg_contracts::kir::{Node, Ref, ReplacedEvent, SetExpr, Verb};
 
 fn stack_candidate_label(
@@ -71,7 +72,7 @@ fn activated_ability_label(
         .clone()
         .try_map_handles(
             |grantor| txn.resolve_handle(viewer, &grantor),
-            |effect| txn.resolve_effect_handle(viewer, &effect),
+            |effect| txn.resolve_effect_handle(viewer, &effect)?.try_into(),
         )
         .ok();
     let source = id.zip(key).and_then(|(id, key)| match key {
@@ -345,7 +346,15 @@ fn replacement_candidate_label(
                 source = sources::effect_candidate_source(txn, viewer, &effect);
                 "Remove a shield counter".into()
             }
-            Ok(effect @ EffectKey::StaticAbility { source: holder, .. }) => {
+            Ok(
+                effect @ EffectKey::StaticAbility {
+                    ability:
+                        StaticKey {
+                            source: StaticSource::Object(holder),
+                            ..
+                        },
+                },
+            ) => {
                 source = sources::effect_candidate_source(txn, viewer, &effect);
                 let key = ReplacementKey::Effect { effect };
                 let applied = replacement::applied_replacement(txn, &key).ok().flatten();
@@ -503,7 +512,7 @@ fn mana_ability_candidate_label(
                 .clone()
                 .try_map_handles(
                     |grantor| txn.resolve_handle(viewer, &grantor),
-                    |effect| txn.resolve_effect_handle(viewer, &effect),
+                    |effect| txn.resolve_effect_handle(viewer, &effect)?.try_into(),
                 )
                 .ok();
             let recipient = match txn.state.rules.frame {

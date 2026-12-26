@@ -84,7 +84,21 @@ impl Who {
 /// CR 102.1-102.4, 109.5: whom `who`, printed at `at`, names. The one reader
 /// of a printed player.
 pub(crate) fn players(who: &ast::PlayerRef, at: &mut dyn Place) -> Result<Who, Failure> {
+    use crate::resolution::vocabulary::Past;
     use ast::PlayerRef as P;
+    if matches!(who, P::ThatPlayer(_))
+        && let Some(named) = crate::references::player(who)
+        && let Some(Past::Linked { of, .. }) = named.past()
+        && matches!(**of, Past::Player(_))
+    {
+        return Ok(Who::One(PlayerExpr::Is {
+            who: Ref::Past {
+                of: kir::Past::Linked { link: 1 },
+                role: kir::StepRole::Player,
+                side: None,
+            },
+        }));
+    }
     if let Some(known) = at.known(who)? {
         return Ok(Who::One(known));
     }

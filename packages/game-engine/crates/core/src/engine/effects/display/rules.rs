@@ -1,9 +1,10 @@
 //! Replacement, prevention, condition, player-action, and delayed-trigger wording.
 use crate::engine::{PlayerId, RulesTxn, replacement};
 use mtg_contracts::kir::{
-    ActivationBan, Amount, Atom, Cmp, Cond, Destination, EventChange, EventObjectRole,
-    EventPattern, HistoryZone, LibraryPlace, NamedTurn, Node, PlayedFrom, PlayerAction, PlayerExpr,
-    Ref, ReplacedEvent, ReplacementUses, SetExpr, TokenChange, Verb, Waits, ZoneExpr,
+    ActivationBan, Amount, Atom, Cmp, Cond, Deed, Destination, EventChange, EventObjectRole,
+    EventPattern, HistoryZone, LibraryPlace, NamedTurn, Node, PlayedFrom, PlayerExpr, Ref,
+    ReplacedEvent, ReplacementUses, SetExpr, Targeter, TargeterKind, TokenChange, Verb, Waits,
+    ZoneExpr,
 };
 use mtg_contracts::{Quantity, QuantityModification};
 use mtg_view::beginning_step_label;
@@ -96,7 +97,7 @@ pub(in crate::engine) fn affected_players(
 
 pub(super) fn destination_text(to: &Destination, source: &str) -> Option<String> {
     Some(match to {
-        Destination::Exile { .. } | Destination::ExileLinkedToSource { .. } => "exile it".into(),
+        Destination::Exile { .. } => "exile it".into(),
         Destination::ExileUntilSourceLeaves => {
             format!("exile it until {source} leaves the battlefield")
         }
@@ -138,20 +139,86 @@ fn played_from_text(from: &PlayedFrom) -> String {
     format!(" from {except}{}", zones.join(" or "))
 }
 
+/// What a rule says of things that can't do `deed`.
+pub(super) fn thing_deed_text(
+    deed: &Deed,
+    (viewer, controller): (PlayerId, PlayerId),
+    players: &[PlayerId],
+    plural: bool,
+) -> Option<String> {
+    Some(match deed {
+        Deed::Activate { abilities, .. } => match abilities {
+            ActivationBan::All => "activated abilities can\u{2019}t be activated".into(),
+            ActivationBan::NonMana => {
+                "non-mana activated abilities can\u{2019}t be activated".into()
+            }
+        },
+        Deed::BeCountered => "can\u{2019}t be countered".into(),
+        Deed::TurnOver => "can\u{2019}t transform".into(),
+        Deed::BeTargeted { by } => {
+            let by = (by.iter())
+                .map(|by| targeter_text(by, viewer, controller))
+                .collect::<Option<Vec<_>>>()?;
+            format!("can\u{2019}t be the target of {}", by.join(" or "))
+        }
+        Deed::UntapInStep { next, .. } => {
+            let step = if *next {
+                "next untap step"
+            } else {
+                "untap step"
+            };
+            let whose = match players {
+                [player] => possessive(viewer, *player),
+                _ => "its controller\u{2019}s".into(),
+            };
+            let untap = if plural {
+                "don\u{2019}t"
+            } else {
+                "doesn\u{2019}t"
+            };
+            format!("{untap} untap during {whose} {step}")
+        }
+        _ => return None,
+    })
+}
+
+/// "blue spells your opponents control", "abilities from artifact sources".
+fn targeter_text(by: &Targeter, viewer: PlayerId, controller: PlayerId) -> Option<String> {
+    let theirs = |who: &Option<PlayerExpr>| match who {
+        None => Some(String::new()),
+        Some(who) if who.is_opponents_of_you() => Some(format!(
+            " {} opponents control",
+            possessive(viewer, controller)
+        )),
+        Some(_) => None,
+    };
+    let of = theirs(&by.of)?;
+    Some(match by.kind {
+        TargeterKind::Spell => format!("{}{of}", listed(&by.is, "spell", viewer, controller)?),
+        TargeterKind::Ability if by.is.is_empty() && by.source_of.is_none() => {
+            format!("abilities{of}")
+        }
+        TargeterKind::Ability => {
+            let sources = listed(&by.is, "source", viewer, controller)?;
+            format!("abilities from {sources}{}", theirs(&by.source_of)?)
+        }
+    })
+}
+
 pub(super) fn player_action_text(
-    action: &PlayerAction,
+    action: &Deed,
     viewer: PlayerId,
     controller: PlayerId,
 ) -> Option<String> {
     match action {
-        PlayerAction::PlayLand { from } => {
+        Deed::PlayLand { from } => {
             let from = from.as_ref().map(played_from_text);
             Some(format!(
                 "can\u{2019}t play lands{}",
                 from.unwrap_or_default()
             ))
         }
-        PlayerAction::Cast {
+        Deed::Cast {
             spells,
             from,
             after,
@@ -170,7 +237,7 @@ pub(super) fn player_action_text(
                 ),
             })
         }
-        PlayerAction::Activate { abilities, sources } => {
+        Deed::Activate { abilities, sources } => {
             let except = match abilities {
                 ActivationBan::NonMana => " that aren\u{2019}t mana abilities",
                 ActivationBan::All => "",
@@ -183,10 +250,20 @@ pub(super) fn player_action_text(
                 }
             }
         }
-        PlayerAction::GainLife => Some("can\u{2019}t gain life".into()),
-        PlayerAction::LoseLife => Some("can\u{2019}t lose life".into()),
-        PlayerAction::LoseGame => Some("can\u{2019}t lose the game".into()),
-        PlayerAction::WinGame => Some("can\u{2019}t win the game".into()),
+        Deed::Draw { after: 0 } => Some("can\u{2019}t draw cards".into()),
+        Deed::Draw { after: 1 } => Some("can\u{2019}t draw more than one card each turn".into()),
+        Deed::Draw { after } => Some(format!(
+            "can\u{2019}t draw more than {after} cards each turn"
+        )),
+        Deed::GainLife => Some("can\u{2019}t gain life".into()),
+        Deed::LoseLife => Some("can\u{2019}t lose life".into()),
+        Deed::LoseGame => Some("can\u{2019}t lose the game".into()),
+        Deed::WinGame => Some("can\u{2019}t win the game".into()),
+        Deed::BeTargeted { .. }
+        | Deed::Enter { .. }
+        | Deed::BeCountered
+        | Deed::TurnOver
+        | Deed::UntapInStep { .. } => None,
     }
 }
 

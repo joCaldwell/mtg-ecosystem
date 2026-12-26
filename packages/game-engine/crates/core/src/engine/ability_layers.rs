@@ -31,10 +31,12 @@
 //! - `removals`: layer-6 removal dependency ordering (CR 613.8), printed-ability loss, and static existence.
 //! - `abilities`: layer-6 ability rows, granted abilities, and object/spell triggered and activated abilities.
 //! - `grants`: grant identity, grantor records and validation, offer ordering, and definition lookup.
+//! - `held`: every static ability that works now, printed, given or an emblem's.
 //! - `borrowed`: CR 607.2a activated abilities borrowed from linked exiled cards.
 mod abilities;
 mod borrowed;
 mod grants;
+mod held;
 mod removals;
 mod summary;
 use super::*;
@@ -42,12 +44,14 @@ use mtg_contracts::kir::{Change, Layer};
 
 pub(in crate::engine) use crate::query::GrantedRef;
 pub(super) use abilities::suspected_cant_block;
+pub(super) use borrowed::lending_chain;
 pub use grants::granted_triggered;
 pub(super) use grants::order_grant_offers;
 pub(in crate::engine) use grants::{
     GrantedBy, capture_grant, grant_origin, grant_place, grant_source, granted_activated,
-    granted_programs, valid_grant_record,
+    granted_programs, quoted_origin, valid_grant_record,
 };
+pub(in crate::engine) use held::{GivenStatics, HeldRule, HeldStatic, Maker};
 pub(in crate::engine) use removals::{Removal, first_layer};
 pub(super) use summary::graveyard_grantor;
 pub(in crate::engine) use summary::is_self_pt_only_continuous;
@@ -55,47 +59,116 @@ pub(in crate::engine) use summary::is_self_pt_only_continuous;
 /// One static ability of one functioning object incarnation, or of one
 /// emblem in the command zone (CR 114.4).
 #[mtg_de::via_value]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(in crate::engine) struct StaticKey {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StaticKey {
     pub source: StaticSource,
-    pub index: u32,
+    pub at: StaticAt,
 }
 
 /// What has a static ability: a battlefield incarnation, or the emblem
 /// its timestamp names (CR 114.4, 613.7a).
 #[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub(in crate::engine) enum StaticSource {
+#[serde(rename_all = "snake_case")]
+pub enum StaticSource {
     Object(ObjectId),
     Emblem(u64),
 }
+
+/// Whether a static ability is its source's own, by its place in the list,
+/// or one that something gave it (CR 113.10a), by that grant.
+#[mtg_de::via_value]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "from", rename_all = "snake_case", deny_unknown_fields)]
+pub enum StaticAt {
+    Printed {
+        index: u32,
+    },
+    Given {
+        grant: GrantKey,
+    },
+    /// CR 114.2: on a face, the `index`th static ability of the emblem that
+    /// its grant step `step` makes. The emblem itself has it at `index`.
+    Step {
+        step: u32,
+        index: u32,
+    },
+}
+impl StaticAt {
+    pub(in crate::engine) fn index(self) -> Option<u32> {
+        match self {
+            Self::Printed { index } => Some(index),
+            Self::Given { .. } | Self::Step { .. } => None,
+        }
+    }
+}
+
+/// CR 113.7a, 702.140e, 707.2: the face that says a static ability, and the
+/// ability's place there. What outlives the ability's holder keeps this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StaticOrigin {
+    pub key: copiable_identity::ValuesKey,
+    pub at: StaticAt,
+}
+
 impl StaticSource {
     /// The incarnation, unless the source is an emblem.
-    pub(in crate::engine) fn object(self) -> Result<ObjectId, String> {
+    pub fn object(self) -> Option<ObjectId> {
         match self {
-            Self::Object(id) => Ok(id),
-            Self::Emblem(_) => Err("emblem static read as an object's".into()),
+            Self::Object(id) => Some(id),
+            Self::Emblem(_) => None,
         }
     }
 }
 impl StaticKey {
-    /// The grant this static's `change`th change makes. An emblem grants
-    /// no quoted ability (`kir::emblem_static_supported`).
-    pub(in crate::engine) fn grant(self, change: u32) -> Result<GrantKey, String> {
-        Ok(GrantKey::Static {
-            grantor: self.source.object()?,
-            static_ability: self.index,
-            change,
-        })
+    pub fn printed(source: ObjectId, index: u32) -> Self {
+        Self {
+            source: StaticSource::Object(source),
+            at: StaticAt::Printed { index },
+        }
+    }
+
+    /// The grant this static's `change`th change makes.
+    pub(in crate::engine) fn grant(self, txn: &RulesTxn, change: u32) -> Result<GrantKey, String> {
+        grants::grant_by(txn, self, change)
+    }
+}
+
+/// CR 611.2c, 114.4: what grants an ability and is no object's static: a
+/// resolved effect, or the emblem its timestamp names.
+#[mtg_de::via_value]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "effect", rename_all = "snake_case", deny_unknown_fields)]
+pub enum GrantEffect {
+    Resolved { id: EffectId },
+    Emblem { timestamp: u64 },
+}
+impl From<GrantEffect> for EffectKey {
+    fn from(effect: GrantEffect) -> Self {
+        match effect {
+            GrantEffect::Resolved { id } => Self::Resolved { id },
+            GrantEffect::Emblem { timestamp } => Self::Emblem { timestamp },
+        }
+    }
+}
+impl TryFrom<EffectKey> for GrantEffect {
+    type Error = String;
+    fn try_from(key: EffectKey) -> Result<Self, String> {
+        match key {
+            EffectKey::Resolved { id } => Ok(Self::Resolved { id }),
+            EffectKey::Emblem { timestamp } => Ok(Self::Emblem { timestamp }),
+            _ => Err("this effect grants no ability".into()),
+        }
     }
 }
 
 /// CR 113.10a, 613.1f: a granted ability, named by its granting
-/// incarnation, static ability and change, or by the resolved effect, the
-/// grant step of its face and change (CR 611.2c), never by a position in
-/// the recipient's current list. An effect grant's key is always
-/// `EffectKey::Resolved`.
-pub(crate) type GrantKey = mtg_view::GrantedAbilityId<ObjectId, EffectKey>;
+/// incarnation, static ability and change, or by the effect, the grant step
+/// of its face and change (CR 611.2c), never by a position in the
+/// recipient's current list.
+pub(crate) type GrantKey = mtg_view::GrantedAbilityId<ObjectId, GrantEffect>;
 
 /// A triggered ability an object or emblem has, as a trigger records it.
 pub(in crate::engine) struct HeldTrigger<'a> {
@@ -110,47 +183,33 @@ pub(in crate::engine) struct HeldTrigger<'a> {
 
 /// CR 602.1, 113.10a: an activated ability of an object, printed or
 /// granted, with the grantor named by its incarnation.
-pub(crate) type ActivatedKey = mtg_view::ActivatedAbilityIdentity<ObjectId, EffectKey>;
+pub(crate) type ActivatedKey = mtg_view::ActivatedAbilityIdentity<ObjectId, GrantEffect>;
 
 /// One layer-6 change to an object's abilities (CR 613.1f).
 pub(in crate::engine) enum AbilityRow<'a> {
     Grant(&'a [Keyword]),
     /// A keyword that is whole by its name.
     GrantName(KeywordAbility),
-    Qualities(std::borrow::Cow<'a, [mtg_contracts::kir::Pred]>),
+    Protection {
+        qualities: std::borrow::Cow<'a, [mtg_contracts::kir::Pred]>,
+        keeps: mtg_contracts::kir::Keeps,
+        source: Option<ObjectId>,
+    },
     /// CR 702.16k: protection from a player.
     FromPlayer(PlayerId),
     Remove(&'a [KeywordAbility]),
     RemoveAll,
     /// A quoted or borrowed ability and its grant (CR 113.10a, 607.2a).
     GrantAbility(GrantKey, GrantedRef<'a>),
+    Borrow(StaticKey, u32, &'a mtg_contracts::kir::SetExpr),
     /// CR 701.60c: "This creature can't block".
     CantBlock,
 }
 
 impl RulesTxn {
     #[inline]
-    pub(in crate::engine) fn static_summary(&self) -> state::StaticSummary {
+    pub(in crate::engine) fn static_summary(&self) -> &state::StaticSummary {
         summary::static_summary(self)
-    }
-
-    #[inline]
-    pub(in crate::engine) fn indexed_statics<'a>(
-        &'a self,
-        sources: Option<&'a [CardId]>,
-        include_graveyard: bool,
-    ) -> impl Iterator<Item = (&'a Object, StaticKey, &'a StaticEffect)> + 'a {
-        summary::indexed_statics(self, sources, include_graveyard)
-    }
-
-    /// Every battlefield-functioning static of every battlefield source, with
-    /// its index, before any existence check.
-    #[inline]
-    pub(in crate::engine) fn indexed_battlefield_statics<'a>(
-        &'a self,
-        sources: Option<&'a [CardId]>,
-    ) -> impl Iterator<Item = (&'a Object, StaticKey, &'a StaticEffect)> + 'a {
-        summary::indexed_statics(self, sources, false)
     }
 
     #[inline]
@@ -299,17 +358,16 @@ impl RulesTxn {
         abilities::granted_abilities(self, object, sources)
     }
 
-    /// Whether the static `key` of `source`, whose effect starts in `first`
+    /// Whether the static ability `held`, whose effect starts in `first`
     /// (`None` for a rule), still exists (CR 305.7, 613.6, 613.8a).
     #[inline]
     pub(in crate::engine) fn static_exists(
         &self,
-        source: &Object,
-        key: StaticKey,
+        held: &HeldStatic<'_>,
         first: Option<Layer>,
         alive: &[Removal<'_>],
         setters: bool,
     ) -> Result<bool, String> {
-        removals::static_exists(self, source, key, first, alive, setters)
+        removals::static_exists(self, held, first, alive, setters)
     }
 }

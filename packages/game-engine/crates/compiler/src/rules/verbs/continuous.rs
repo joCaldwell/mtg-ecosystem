@@ -520,9 +520,9 @@ pub(super) fn modify(
                 let mut granted = vec![];
                 for ability in &m.abilities {
                     match ability {
-                        ast::GainedAbility::Quoted(grant) => quoted.push(
-                            gain_abilities::quoted_grant(&grant.ability, "modify-characteristics")?,
-                        ),
+                        ast::GainedAbility::Quoted(grant) => {
+                            quoted.extend(gain_abilities::quoted_grant(&grant.ability)?)
+                        }
                         _ => {
                             let recipe = gain_abilities::keyword(ability, cx.source_block)?;
                             let (names, abilities) = recipe.given()?;
@@ -596,16 +596,21 @@ pub(super) fn on_entry(
     else {
         return Err(gap());
     };
-    let Some(Instruction::Kernel {
-        node: moved,
-        source_block: block,
-    }) = (program.instructions.last_mut())
-        .filter(|Instruction::Kernel { node, .. }| node.kept() == Some(id))
+    // CR 611.2e: a sentence between the move and this statement
+    // can still read the successor, so preserve its binding in that case.
+    let Some(index) = program
+        .instructions
+        .iter()
+        .rposition(|Instruction::Kernel { node, .. }| node.kept() == Some(id))
     else {
         return Err(gap());
     };
-    // This one reader becomes part of the Move, so its name goes.
-    if let kir::Node::Keep { node, .. } = moved {
+    let last = index + 1 == program.instructions.len();
+    let Instruction::Kernel {
+        node: moved,
+        source_block: block,
+    } = &mut program.instructions[index];
+    if last && let kir::Node::Keep { node, .. } = moved {
         *moved = std::mem::replace(&mut **node, kir::Node::Seq(Vec::new()));
     }
     if *block != source_block {
@@ -638,7 +643,8 @@ pub(crate) fn same_but_entry(step: &kir::Node, whole: &kir::Node) -> bool {
 fn entering(node: &mut kir::Node) -> Option<&mut kir::Destination> {
     match node {
         kir::Node::Do(Verb::Move { to, .. }) => Some(to),
-        kir::Node::Optional { node, .. }
+        kir::Node::Keep { node, .. }
+        | kir::Node::Optional { node, .. }
         | kir::Node::Choose { body: node, .. }
         | kir::Node::ForEach { body: node, .. } => entering(node),
         _ => None,
@@ -845,9 +851,14 @@ pub(super) fn land_plays(
     if count.value <= 0 {
         return Err(operand("land_play_allowance", "nonpositive"));
     }
-    Ok(cx.act(Verb::AdditionalLandPlays {
-        player: PlayerExpr::you(cx.context),
-        amount: Amount::fixed(count.value),
+    Ok(cx.act(Verb::InstallRule {
+        rule: kir::Rule::AdditionalLandPlays {
+            player: PlayerExpr::you(cx.context),
+            allowance: kir::Allowance::Additional {
+                count: count.value.into(),
+            },
+        },
+        until: kir::Until::EndOfTurn,
     }))
 }
 

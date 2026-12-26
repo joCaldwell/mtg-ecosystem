@@ -175,8 +175,6 @@ struct Row {
     /// It changes how its card is cast, or its characteristics: the printed
     /// block lowers it (`face::keywords_block`).
     casting: bool,
-    /// CR 607.2a: its own exile is linked to its source.
-    exiles: bool,
 }
 
 const NONE: &[&[&str]] = &[&[]];
@@ -194,7 +192,6 @@ const NAME: Row = Row {
     holder: KeywordHolder::Any,
     build: None,
     casting: false,
-    exiles: false,
 };
 
 /// A keyword the printed block lowers.
@@ -316,18 +313,12 @@ fn row(name: K) -> Option<Row> {
         ),
         K::Amplify => permanent(NUMBER, amplify),
         K::Backup => creature(NUMBER, backup),
-        K::Champion => Row {
-            exiles: true,
-            ..permanent(FILTER, champion)
-        },
+        K::Champion => permanent(FILTER, champion),
         K::Riot | K::Unleash => permanent(NONE, counters_or),
         K::Tribute => permanent(NUMBER, tribute),
         K::Evolve | K::Exploit | K::Ravenous => permanent(NONE, entry_trigger),
         K::ForMirrodin | K::JobSelect | K::LivingWeapon => permanent(NONE, token_equipment),
-        K::Hideaway => Row {
-            exiles: true,
-            ..permanent(NUMBER, entry_trigger)
-        },
+        K::Hideaway => permanent(NUMBER, entry_trigger),
         K::Sunburst => permanent(NONE, sunburst),
         K::UmbraArmor => permanent(NONE, umbra_armor),
         K::Vanishing => permanent(NUMBER, vanishing),
@@ -539,12 +530,6 @@ pub(crate) fn alone(keyword: &ast::KeywordInstance) -> Option<K> {
 /// Whether the printed block of `keyword` lowers it.
 pub(in crate::compose) fn casts(keyword: &ast::KeywordInstance) -> bool {
     named(keyword).and_then(row).is_some_and(|row| row.casting)
-}
-
-/// CR 607.2a: whether the exile of the keyword's own ability is the one "the
-/// exiled card" reads.
-pub(in crate::compose) fn links_exile(keyword: &ast::KeywordInstance) -> bool {
-    named(keyword).and_then(row).is_some_and(|row| row.exiles)
 }
 
 /// What an object with this keyword has. Every site calls this, and nothing

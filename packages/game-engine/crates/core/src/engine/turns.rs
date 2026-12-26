@@ -281,16 +281,10 @@ fn main_phase_action_in_frame(txn: &RulesTxn, player: PlayerId, frame: &Frame) -
 }
 fn has_land_play_allowance(txn: &RulesTxn, player: PlayerId) -> Result<bool, String> {
     let turn = &txn.state.rules.turn;
-    let mut allowance = Quantity::from(1);
-    if txn.static_land_allowance(player, &mut allowance)? {
-        return Ok(true);
-    }
-    for effect in &txn.state.rules.effects {
-        if let Some(count) = effect.additional_land_plays(player, turn.number) {
-            allowance.add(count);
-        }
-    }
-    Ok(allowance > Quantity::from(i64::from(turn.lands_played)))
+    Ok(match txn.additional_land_plays(player)? {
+        None => true,
+        Some(more) => more >= Quantity::from(i64::from(turn.lands_played)),
+    })
 }
 fn validate_land_face(
     txn: &RulesTxn,

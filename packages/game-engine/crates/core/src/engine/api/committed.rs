@@ -226,7 +226,7 @@ pub struct ManaChange {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManaActivationEvidence {
-    pub ability: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+    pub ability: ManaAbilityIdentity<ObjectId, crate::GrantEffect>,
     pub source: ObjectId,
     pub activator: PlayerId,
     #[serde(default, skip_serializing_if = "Option::is_none")]

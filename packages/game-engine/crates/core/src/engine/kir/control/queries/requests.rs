@@ -141,7 +141,7 @@ fn optional_draws_request(
         vec![],
         Shape::Number {
             min: Quantity::zero(),
-            max: Some(txn.optional_draw_count(task)?),
+            max: Some(txn.optional_draw_count(task, player)?),
         },
     )))
 }

@@ -333,6 +333,21 @@ impl<'a, 'e> Walk<'a, 'e> {
                 RefKind::Player
             }
             Ref::Past {
+                of: Past::Linked { link: 1 },
+                role: StepRole::Player,
+                ..
+            } => {
+                self.reads_links = true;
+                if !self.scan
+                    && (!self.env.links.affected_player
+                        || self.env.context != Context::Triggered
+                        || self.env.granted)
+                {
+                    return scope("no linked player on this permanent");
+                }
+                RefKind::Player
+            }
+            Ref::Past {
                 of: Past::Step { id },
                 role,
                 ..

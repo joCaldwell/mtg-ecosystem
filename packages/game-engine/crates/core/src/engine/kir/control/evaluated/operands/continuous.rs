@@ -1,6 +1,5 @@
 //! Nested continuous effects, play permissions, and nested resolution effects.
 
-use mtg_contracts::Keyword;
 use mtg_contracts::kir::{
     Change, ChangeOp, ColorsValue, Fixed, Lasting, Past, Permit, PermitHolder, PickedValue,
     PlayerExpr, Ref, Resolved, SetExpr, SubtypeFamily, SubtypesValue, Until, Verb,
@@ -320,32 +319,31 @@ fn resolve_nested_change(
                 },
             }
         }
-        // CR 608.2d, 105.4: the colour the enclosing choice named, saved
-        // as its protection keyword.
-        Change::ColorProtection {
-            colors: ColorsValue::Chosen { of },
+        // CR 608.2d, 105.4: keep the colors named by this choice.
+        Change::Protection {
+            from: mtg_contracts::kir::ProtectionFrom::ChosenColors(of),
+            ..
         } => {
             let Some(PickedValue::Colors { colors }) = task.answer(of) else {
                 return Err("missing chosen colors".into());
             };
-            ResolvedChange::AddKeywords {
-                keywords: colors
+            ResolvedChange::Protection {
+                qualities: colors
                     .iter()
-                    .map(|c| {
-                        mtg_contracts::fixed_color_protection::keyword_for_color(*c)
-                            .map(|keyword| Keyword::from(*keyword))
-                            .ok_or("protection colour")
+                    .map(|&color| {
+                        mtg_contracts::kir::Pred(vec![mtg_contracts::kir::Atom::Color { color }])
                     })
-                    .collect::<Result<_, _>>()?,
+                    .collect(),
             }
         }
-        Change::QualityProtection { qualities }
-            if qualities.iter().any(mtg_contracts::kir::Pred::reads_answer) =>
-        {
+        Change::Protection {
+            from: mtg_contracts::kir::ProtectionFrom::Qualities(qualities),
+            ..
+        } if qualities.iter().any(mtg_contracts::kir::Pred::reads_answer) => {
             let told = |q: &mtg_contracts::kir::Pred| {
                 q.answered(&mut |of| Ok::<_, String>(Some(task.answer(of).cloned())))
             };
-            ResolvedChange::QualityProtection {
+            ResolvedChange::Protection {
                 qualities: qualities.iter().map(told).collect::<Result<_, _>>()?,
             }
         }
@@ -460,23 +458,13 @@ fn nested_continuous(
     )
 }
 
-/// CR 506.4, 611.2, 614.1: a combat restriction, a resolving replacement or
-/// an installed rule at a nested address, read as at top level from the instruction's
+/// CR 506.4, 611.2, 614.1: a resolving replacement or an
+/// installed rule at a nested address, read as at top level from the instruction's
 /// resolving frame. Its origin records the task's address; the checker
 /// admits it only where each enclosing node performs it at most once.
 fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Result<(), String> {
     let frame = txn.kernel_root()?.clone();
     let (kinds, until) = match verb {
-        // CR 608.2b, 611.2c: one restriction per legal member of a target
-        // set, as at top level.
-        Verb::SetCombatRules {
-            affects,
-            rules,
-            until,
-        } => (
-            txn.combat_rule_kinds(&frame, Some(&task), affects, rules)?,
-            until,
-        ),
         Verb::InstallReplacement {
             replacement: rule,
             until,

@@ -216,7 +216,7 @@ fn intrinsic_protection_keys(
         player,
     };
     keys.extend(held.players.into_iter().map(from));
-    if txn.printed_protection_from_everything(object)? {
+    if txn.has_keyword(object, KeywordAbility::ProtectionFromEverything)? {
         keys.push(EffectKey::IntrinsicProtectionFromEverything { source: object });
     }
     if txn.current(object)?.counter_count(&CounterKind::Shield) > Quantity::zero() {
@@ -227,6 +227,23 @@ fn intrinsic_protection_keys(
 
 /// What `pair`'s effect makes of its hit; None when it doesn't apply. A
 /// matching effect this engine cannot carry out is an error, never skipped.
+pub(super) fn protects_hit(
+    txn: &RulesTxn,
+    d: &PreparedDamage,
+    key: EffectKey,
+) -> Result<bool, String> {
+    let DamageRecipient::Player { player } = d.recipient else {
+        return Ok(false);
+    };
+    let source = txn.damage_source_appearance(d)?;
+    txn.player_protected_from(
+        player,
+        &source.characteristics,
+        source.controller,
+        Some(key),
+    )
+}
+
 fn damage_application(
     txn: &RulesTxn,
     tx: &DamageGroup,
@@ -246,13 +263,15 @@ fn damage_application(
     let mut qualification = None;
     let mut recipient_after = None;
     let (after, prevented) = match &pair.effect {
-        EffectKey::Delayed { .. } => return Err("non-damage effect in choice".into()),
+        EffectKey::Delayed { .. } | EffectKey::Emblem { .. } => {
+            return Err("non-damage effect in choice".into());
+        }
         EffectKey::IntrinsicProtectionFromEverything { source } => {
             if d.recipient != (DamageRecipient::Permanent { object: *source })
                 || !txn
                     .current(*source)
                     .is_ok_and(|o| o.present_on_battlefield())
-                || !txn.printed_protection_from_everything(*source)?
+                || !txn.has_keyword(*source, KeywordAbility::ProtectionFromEverything)?
             {
                 return Ok(None);
             }
@@ -262,6 +281,7 @@ fn damage_application(
                 quality: None,
                 effect_source: txn.object_before(*source)?,
                 damage_source: txn.damage_source_appearance(d)?,
+                given: None,
             }));
             (Quantity::zero(), d.amount.clone())
         }
@@ -289,6 +309,7 @@ fn damage_application(
                 quality: Some(quality),
                 effect_source: txn.object_before(*source)?,
                 damage_source,
+                given: None,
             }));
             (Quantity::zero(), d.amount.clone())
         }
@@ -309,6 +330,7 @@ fn damage_application(
                 quality: None,
                 effect_source: txn.object_before(*source)?,
                 damage_source,
+                given: None,
             }));
             (Quantity::zero(), d.amount.clone())
         }
@@ -331,6 +353,7 @@ fn damage_application(
                 quality: None,
                 effect_source: txn.object_before(*source)?,
                 damage_source,
+                given: None,
             }));
             (Quantity::zero(), d.amount.clone())
         }
@@ -353,7 +376,9 @@ fn damage_application(
                     (after, prevented)
                 }
 
-                kind if kind.protects_player(&d.recipient) => (Quantity::zero(), d.amount.clone()),
+                ResolvedEffectKind::Rule { .. } if protects_hit(txn, d, pair.effect)? => {
+                    (Quantity::zero(), d.amount.clone())
+                }
                 _ => return Ok(None),
             }
         }
@@ -370,6 +395,7 @@ fn damage_application(
                 quality: None,
                 effect_source: txn.object_before(*object)?,
                 damage_source: txn.damage_source_appearance(d)?,
+                given: None,
             }));
             // CR 615.12: unpreventable damage still applies the effect,
             // which prevents nothing but still removes its counter.
@@ -379,19 +405,31 @@ fn damage_application(
                 (Quantity::zero(), d.amount.clone())
             }
         }
-        EffectKey::StaticAbility { source, ability } => {
+        EffectKey::StaticAbility { ability } => {
+            let source = (ability.source.object()).ok_or("an emblem replaces no damage")?;
             qualification = Some(Box::new(DamageReplacementQualification {
                 quality: None,
-                effect_source: txn.object_before(*source)?,
+                effect_source: txn.object_before(source)?,
                 damage_source: txn.damage_source_appearance(d)?,
+                given: match ability.at {
+                    StaticAt::Given { .. } => Some(txn.static_origin(*ability)?),
+                    _ => None,
+                },
             }));
-            let Some((after, prevented, recipient)) =
-                txn.static_damage_application(tx.kind, d, *source, *ability)?
-            else {
-                return Ok(None);
-            };
-            recipient_after = recipient;
-            (after, prevented)
+            if matches!(d.recipient, DamageRecipient::Player { .. })
+                && txn.static_summary().player_keywords
+                && protects_hit(txn, d, pair.effect)?
+            {
+                (Quantity::zero(), d.amount.clone())
+            } else {
+                let Some((after, prevented, recipient)) =
+                    txn.static_damage_application(tx.kind, d, *ability)?
+                else {
+                    return Ok(None);
+                };
+                recipient_after = recipient;
+                (after, prevented)
+            }
         }
     };
     // CR 615.12: no prevention effect, protection included, prevents
@@ -537,7 +575,7 @@ fn automatic_damage_pair(
             .rules
             .effects
             .iter()
-            .any(|e| e.id == id && matches!(e.kind, ResolvedEffectKind::PlayerKeywords { .. })),
+            .any(|e| e.id == id && matches!(e.rule(), Some((Rule::PlayerKeywords { .. }, _)))),
         _ => false,
     };
     if pairs.iter().all(protection) {

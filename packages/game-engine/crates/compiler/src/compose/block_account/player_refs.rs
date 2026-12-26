@@ -165,6 +165,25 @@ impl Walker<'_> {
             {
                 self.refer(path.to_owned(), bound_var(&format!("{step}/for")));
             }
+            P::ThatPlayer(_)
+                if self.left
+                    && self.source_event
+                    && path == "/effects/0/steps/0/who"
+                    && let [choice] = self
+                        .linked
+                        .iter()
+                        .filter(|c| c.category == "affected-player")
+                        .collect::<Vec<_>>()
+                        .as_slice() =>
+            {
+                self.refer(
+                    path.to_owned(),
+                    ResolvedRef::Past(Past::Linked {
+                        block: choice.block,
+                        of: Box::new(Past::Player(choice.step.clone())),
+                    }),
+                );
+            }
             P::ThatPlayer(_) | P::ThePlayer(_) => {
                 self.player_anaphor(path, Pronoun::Demonstrative);
             }

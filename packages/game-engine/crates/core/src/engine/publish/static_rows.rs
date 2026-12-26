@@ -94,7 +94,9 @@ fn applies(
     effect: &StaticEffect,
 ) -> Result<bool, String> {
     let lasting = match effect {
-        StaticEffect::Rule { condition, .. } => return txn.rule_holds(object, condition.as_ref()),
+        StaticEffect::Rule { condition, .. } => {
+            return txn.rule_holds(object.into(), condition.as_ref());
+        }
         StaticEffect::Continuous(lasting) => lasting,
         _ => return Ok(true),
     };
@@ -103,10 +105,7 @@ fn applies(
         // CR 613.8: read amid the type changes. With nothing for it to
         // change, those that it waited for are done.
         Some(Layer::Type) => {
-            let key = ability_layers::StaticKey {
-                source: ability_layers::StaticSource::Object(object.id),
-                index,
-            };
+            let key = ability_layers::StaticKey::printed(object.id, index);
             if txn.global_types()?.applied(key) {
                 return Ok(true);
             }
@@ -118,7 +117,7 @@ fn applies(
         Some(first) => effects::ReadAt::Below(first),
         None => effects::ReadAt::Now,
     };
-    txn.condition_holds(object, condition.as_ref(), at)
+    txn.condition_holds(object.into(), condition.as_ref(), at)
 }
 
 /// Whether what `object`'s rows say can change with anything in the game.
@@ -180,7 +179,7 @@ pub(super) fn project(
             continue;
         }
         let shown = match gate {
-            Some(gate) => txn.static_condition(object, gate, effects::ReadAt::Now)?,
+            Some(gate) => txn.static_condition(object.into(), gate, effects::ReadAt::Now)?,
             None => true,
         };
         seen.push((block, shown.then_some(rows.len()), asked));

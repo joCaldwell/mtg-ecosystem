@@ -2,7 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::rules::{Declaring, attack_defenders, creatures_of, declared, declared_by_players};
-use kir::{CombatAct, CombatRule, CombatSays, CombatScope};
+use kir::{CombatAct, CombatRule, CombatSays, Rule, Scope, Subject};
 
 /// CR 508.4, 608.2c: "that player" is the current player-group member
 /// or the attacked player. A printed alternative restricts the controller's
@@ -72,13 +72,10 @@ pub(super) fn lower(
 /// CR 611.2a,c: whom a restriction affects. A named permanent is affected
 /// whenever it is a creature that could be declared (CR 508.1a, 509.1a), so
 /// a target need only be a permanent.
-fn affected(
-    cx: &mut StepCx<'_>,
-    what: &ast::ObjectRef,
-) -> Result<CombatScope<kir::SetExpr>, Failure> {
+pub(super) fn affected(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Subject, Failure> {
     // CR 608.2c: the permanents of an earlier step.
     if let Some(target) = named::live(cx, what)? {
-        return Ok(CombatScope::Target { target });
+        return Ok(Subject::Held { what: target });
     }
     // CR 611.2c, 109.5: a class is read at each declaration with "you" as
     // the spell or ability's controller, as a combat filter is.
@@ -86,11 +83,7 @@ fn affected(
         ast::ObjectRef::Each(set) => &set.filter,
         ast::ObjectRef::All(set) => &set.filter,
         one => {
-            return Ok(CombatScope::Target {
-                target: kir::SetExpr::One {
-                    object: permanent(cx, one)?,
-                },
-            });
+            return Ok(Subject::held(permanent(cx, one)?));
         }
     };
     // CR 608.2c: whose creatures they are, and which one they are not.
@@ -112,10 +105,11 @@ fn affected(
     if crate::operands::ambiguous_nouns(&filter) {
         return Err(operand("describe", "postmodified_alternatives"));
     }
-    Ok(CombatScope::Matching {
-        filter: Printed::rule()
-            .lasting_if(false)
-            .describe(&filter, Thing::Permanent)?,
+    let filter = Printed::rule()
+        .lasting_if(false)
+        .describe(&filter, Thing::Permanent)?;
+    Ok(Subject::Live {
+        scope: Scope::matching(filter),
         of,
         except,
     })
@@ -141,8 +135,8 @@ pub(super) fn player_rule(
     } else {
         (kir::Pred::creature(), Some(who))
     };
-    let affects = CombatScope::Matching {
-        filter,
+    let affects = Subject::Live {
+        scope: Scope::matching(filter),
         of,
         except: None,
     };
@@ -190,17 +184,17 @@ fn next_turn_of(
 /// turn of `turn` is only about that one player's creatures.
 fn lasting(
     cx: &mut StepCx<'_>,
-    affects: CombatScope<kir::SetExpr>,
+    affects: Subject,
     rules: Vec<CombatRule>,
     duration: &ast::Duration,
     turn: Option<PlayerExpr>,
 ) -> Result<Instruction, Failure> {
     let named = match &affects {
-        CombatScope::Target { target } => Some(target),
-        CombatScope::Matching { .. } => None,
+        Subject::Held { what } => Some(what),
+        Subject::Live { .. } => None,
     };
     let until = match (&turn, &affects) {
-        (Some(turn), CombatScope::Matching { of: Some(of), .. })
+        (Some(turn), Subject::Live { of: Some(of), .. })
             if of == turn
                 && matches!(of, PlayerExpr::Is { .. })
                 && *of != PlayerExpr::you(cx.context) =>
@@ -210,21 +204,17 @@ fn lasting(
         (Some(_), _) => None,
         (None, _) => super::continuous::until(cx, Some(duration), named),
     };
+    let rule = Rule::Combat { affects, rules };
     let until = until
-        .filter(|until| until.admits(&kir::Lasts::Combat(affects.hold())))
+        .filter(|until| rule.admits(until))
         .ok_or_else(|| operand("duration", variant(duration)))?;
-    Ok(cx.act(Verb::SetCombatRules {
-        affects,
-        rules,
-        until,
-    }))
+    Ok(cx.act(Verb::InstallRule { rule, until }))
 }
 
 /// CR 701.35a: "detain target permanent": until the detaining ability's
 /// controller's next turn, that permanent can't attack or block and its
-/// activated abilities can't be activated. Detain is two rule changes on
-/// one announced permanent, so it lowers to a combat restriction and an
-/// installed activation ban that name the same slot and duration; each
+/// activated abilities can't be activated. Detain is two rules about
+/// one announced permanent, which name the same slot and duration; each
 /// stands alone (CR 611.2c). Every announced member of a counted
 /// occurrence is lowered here once (`target_group`).
 pub(super) fn detain(
@@ -237,21 +227,26 @@ pub(super) fn detain(
     };
     let until = kir::Until::ControllerNextTurn;
     let target = permanent(cx, what)?;
-    let combat = cx.act(Verb::SetCombatRules {
-        affects: CombatScope::Target {
-            target: kir::SetExpr::One { object: target },
+    let combat = cx.act(Verb::InstallRule {
+        rule: Rule::Combat {
+            affects: Subject::held(target),
+            rules: vec![
+                CombatRule::cant(CombatAct::Attack),
+                CombatRule::cant(CombatAct::Block),
+            ],
         },
-        rules: vec![
-            CombatRule::cant(CombatAct::Attack),
-            CombatRule::cant(CombatAct::Block),
-        ],
         until: until.clone(),
     });
     let ban = cx.act(Verb::InstallRule {
-        rule: kir::InstallableRule::Activation(kir::ActivationProhibition {
-            affects: target,
-            abilities: kir::ActivationBan::All,
-        }),
+        rule: Rule::Cant {
+            who: kir::Whom::Things {
+                things: Subject::held(target),
+            },
+            deed: kir::Deed::Activate {
+                abilities: kir::ActivationBan::All,
+                sources: None,
+            },
+        },
         until,
     });
     Ok(vec![combat, ban])
@@ -309,13 +304,12 @@ pub(super) fn cant_attack_you(
         other,
         says: CombatSays::Cant,
     };
-    let affects = CombatScope::Target { target };
-    if !until.admits(&kir::Lasts::Combat(affects.hold())) {
+    let rule = Rule::Combat {
+        affects: Subject::Held { what: target },
+        rules: vec![rule],
+    };
+    if !rule.admits(&until) {
         return Err(reject("duration"));
     }
-    Ok(cx.act(Verb::SetCombatRules {
-        affects,
-        rules: vec![rule],
-        until,
-    }))
+    Ok(cx.act(Verb::InstallRule { rule, until }))
 }

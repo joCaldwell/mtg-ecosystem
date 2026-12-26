@@ -111,8 +111,8 @@ pub(in crate::engine) fn reserve_battlefield_arrivals(
                         txn.current(id)?,
                         Some(&index),
                         Some(&cores),
-                        (handle, |key: EffectKey| {
-                            txn.effect_handle_id(viewer, &key).cloned()
+                        (handle, |key: GrantEffect| {
+                            txn.effect_handle_id(viewer, &key.into()).cloned()
                         }),
                     )?;
                     let key = mtg_contracts::compact_json_vec(&row)?;
@@ -159,7 +159,7 @@ where
         cores,
         (
             |id| txn.object_handle_id(viewer, id).map(H::from),
-            |key: EffectKey| txn.effect_handle_id(viewer, &key).map(E::from),
+            |key: GrantEffect| txn.effect_handle_id(viewer, &key.into()).map(E::from),
         ),
     )
 }
@@ -272,6 +272,10 @@ pub(super) fn project_or_reuse_stored_object(
         && *merged == object_core::visible_components(txn, viewer, object)?
         && *mana_ability_used == core.mana_ability_used
         && *limited_abilities == core.limited_abilities
+        && !core
+            .granted
+            .iter()
+            .any(|(_, grant)| grant.limited.is_some())
         && *keywords == core.keywords
         && *face_down_abilities == core.face_down_abilities
         && *protection_qualities == core.protection_qualities
@@ -336,7 +340,8 @@ pub(super) fn project_or_reuse_stored_object(
         } else {
             granted_abilities.len() == core.granted.len() && {
                 let handle = |id| txn.object_handle_id(viewer, id).cloned();
-                let effect_handle = |key: EffectKey| txn.effect_handle_id(viewer, &key).cloned();
+                let effect_handle =
+                    |key: GrantEffect| txn.effect_handle_id(viewer, &key.into()).cloned();
                 let mut offered = core
                     .granted
                     .iter()
@@ -460,7 +465,7 @@ fn project_visible_object<H: Clone + Ord, E>(
     cores: Option<&ObjectCores>,
     (handle, effect_handle): (
         impl Fn(ObjectId) -> Result<H, String>,
-        impl Fn(EffectKey) -> Result<E, String>,
+        impl Fn(GrantEffect) -> Result<E, String>,
     ),
 ) -> Result<VisibleObject<H, E>, String> {
     let physical = txn
@@ -548,6 +553,17 @@ fn project_visible_object<H: Clone + Ord, E>(
         Some((*grant, id.grantor().cloned()))
     });
     let identified = txn.object_identity_visible(viewer, object);
+    // CR 602.5c: indices must follow the order in this viewer's list.
+    let mut limited_abilities = limited_abilities;
+    limited_abilities.extend((0..).zip(&offered).filter_map(|(index, (_, _, grant))| {
+        let (once, used) = grant.limited?;
+        Some(mtg_view::VisibleLimitedAbility {
+            ability: mtg_view::LimitedAbilityId::Granted { index },
+            text: grant.text.clone(),
+            once,
+            used,
+        })
+    }));
     // CR 607.2a, 610.3, 406.3: a face-up exiled card names the permanent it is
     // linked to; a face-down or unidentified row leaks nothing.
     let link = (object.zone == Zone::Exile && object.face_down.is_none() && identified)

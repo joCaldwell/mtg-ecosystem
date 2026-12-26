@@ -149,7 +149,7 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
   assert.deepEqual(offers.control.options.map((o) => o.label), ['Cast Aura {1}{B} · Pay 3 life, Discard a card', 'Flashback (Wizard) {1}{U}']);
   // CR 607.2a: a borrowed ability names the card it is printed on.
   const lent = decisionSurface({ ...backFace, candidates: [{ candidate: 'action', action: { action: 'activate_ability', object: 'i', ability: { ability: 'granted',
-    grant: { grant: 'borrowed', grantor: 'i', member: 'x', change: 0, static_ability: 0, position: { kind: 'activated', index: 0 } } } } }],
+    grant: { grant: 'borrowed', grantor: 'i', via: 'x', member: 'x', effect: null, change: 0, static_ability: 0, position: { kind: 'activated', index: 0 } } } } }],
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0], min: 1, max: 1, repeat: false }], rules: [] } },
   [{ handle: 'x', name: 'Hounds' }], { ...words, candidates: [{ text: 'Give +2/+2' }] });
   assert.ok(lent.status === 'supported' && lent.control.kind === 'choice');

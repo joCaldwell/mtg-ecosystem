@@ -4,7 +4,7 @@
 //! what to act on ([`acts_on`]), and refuses only what a rule forbids it.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::compose::linked_exile;
+use crate::compose::links;
 use crate::compose::takes::Source;
 use crate::references::{self, Resolved};
 use crate::resolution::vocabulary::{Past, RefEntry, ResolvedRef};
@@ -403,7 +403,7 @@ pub(super) fn name(
         return name(cx, all, want);
     }
     let group = |set| Ok(Some(Referent::Group(set)));
-    if let Some(cards) = linked_exile::cards(object) {
+    if let Some(cards) = links::cards(object) {
         return group(linked(cx, cards)?);
     }
     if is_set(object) {

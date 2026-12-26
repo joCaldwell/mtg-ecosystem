@@ -71,13 +71,13 @@ pub(in crate::rules) fn offered_cards(
         }
         // CR 607.2a: "[any number of] [filter] cards exiled with this".
         (ast::ObjectRef::Filter(chosen), None)
-            if let Some(cards) = crate::compose::linked_exile::matching(&chosen.filter) =>
+            if let Some(cards) = crate::compose::links::matching(&chosen.filter) =>
         {
             let any_number = chosen_count(chosen)?;
             (named::linked(cx, cards)?, any(), any_number)
         }
         // CR 607.2a: "the exiled card" a linked ability reads.
-        (exiled, None) if crate::compose::linked_exile::read(exiled) => {
+        (exiled, None) if crate::compose::links::read(exiled) => {
             if !matches!(exiled, ast::ObjectRef::Related(related)
                 if related.number == ast::ObjectRefCopyResultNumber::Singular)
             {
