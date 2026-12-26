@@ -46,9 +46,10 @@ const TENS: Record<string, number> = { twenty: 20, thirty: 30, forty: 40, fifty:
 export function wordNumber(word: string): number | undefined {
   const direct = WORD_NUMBERS[word];
   if (direct !== undefined) return direct;
-  const [tens, units, extra] = word.split("-");
+  const [tens = "", units, extra] = word.split("-");
   const unit = units === undefined ? undefined : WORD_NUMBERS[units];
-  return extra === undefined && TENS[tens] !== undefined && unit !== undefined && unit < 10 ? TENS[tens] + unit : undefined;
+  const tensValue = TENS[tens];
+  return extra === undefined && tensValue !== undefined && unit !== undefined && unit < 10 ? tensValue + unit : undefined;
 }
 
 // CR 205.3g–m,p,q enumerates the nonplanar subtypes. Capitalization alone

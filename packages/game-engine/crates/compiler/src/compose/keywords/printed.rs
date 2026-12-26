@@ -34,11 +34,12 @@ impl Evidence {
 
     /// Only a successfully lowered block supplies evidence. Level bands
     /// are already split into their own printed blocks (CR 711.2).
-    pub(in crate::compose) fn block(&mut self, ability: &ast::Ability) {
+    pub(in crate::compose) fn block(&mut self, ability: &ast::Ability, indexed: bool) {
         use ast::AbilityNode as N;
-        ability.visit_tree(|path, event| match event {
+        ability.visit_tree(|_, event| match event {
             ast::TreeEvent::Node(N::Keyword(keyword)) => {
-                let intrinsic = matches!(ability, ast::Ability::Keywords(row)
+                let intrinsic = indexed
+                    && matches!(ability, ast::Ability::Keywords(row)
                     if row.keywords.iter().any(|one| std::ptr::eq(one, keyword)));
                 if keyword.keyword == "protection" {
                     self.mentioned.insert("protection");
@@ -76,7 +77,7 @@ impl Evidence {
                 }
             }
             // CR 122.1b: a keyword counter mentions the ability it gives.
-            ast::TreeEvent::Scalar(word, _) if path.ends_with("/counter/type") => self.word(word),
+            ast::TreeEvent::Node(N::Counter(counter)) => self.word(&counter.r#type),
             _ => {}
         });
     }

@@ -78,7 +78,7 @@ export function lex(line: string, sourceId?: string, catalog?: CardNameCatalog, 
 
   while (i < line.length) {
     settle();
-    const c = line[i];
+    const c = line.charAt(i);
 
     if (c === " " || c === "\t") {
       i++;
@@ -130,7 +130,7 @@ export function lex(line: string, sourceId?: string, catalog?: CardNameCatalog, 
 
     if (/[0-9]/.test(c)) {
       let j = i;
-      while (j < line.length && /[0-9]/.test(line[j])) j++;
+      while (j < line.length && /[0-9]/.test(line.charAt(j))) j++;
       const raw = line.slice(i, j);
       tokens.push({ kind: "number", value: parseInt(raw, 10), raw });
       i = j;
@@ -141,10 +141,10 @@ export function lex(line: string, sourceId?: string, catalog?: CardNameCatalog, 
       // Read a word: letters, plus internal hyphens/apostrophes followed by a letter.
       let j = i;
       while (j < line.length) {
-        const d = line[j];
+        const d = line.charAt(j);
         if (isLetter(d)) {
           j++;
-        } else if ((d === "'" || d === "-") && j + 1 < line.length && isLetter(line[j + 1])) {
+        } else if ((d === "'" || d === "-") && j + 1 < line.length && isLetter(line.charAt(j + 1))) {
           j++;
         } else {
           break;
@@ -204,11 +204,11 @@ export function lex(line: string, sourceId?: string, catalog?: CardNameCatalog, 
   if (offsets.length !== tokens.length) throw new Error("lexer emitted more than one token in one step");
   settleQuotedPunctuation(tokens, offsets);
   const result = sourceId === undefined ? tokens : tokens.map((token, index) => ({
-    ...token, provenance: { sourceId, index, start: offsets[index][0], end: offsets[index][1] },
+    ...token, provenance: { sourceId, index, start: offsets[index]![0], end: offsets[index]![1] },
   }));
   if ((retainSpans || sourceId !== undefined) && /[!?]/.test(line) && line.includes("—")) {
     result.forEach((token, index) => {
-      const [start, end] = offsets[index];
+      const [start, end] = offsets[index]!;
       markedLineSpans.set(token, { line, start, end });
     });
   }
@@ -224,14 +224,14 @@ export function lex(line: string, sourceId?: string, catalog?: CardNameCatalog, 
  * effect grammar already reads as a continuation of the quoted instruction.
  * Literal names are card-name tokens, so ability quotation marks alternate. */
 function settleQuotedPunctuation(tokens: Token[], offsets: [number, number][]): void {
-  const swap = (a: number, b: number) => { [offsets[a], offsets[b]] = [offsets[b], offsets[a]]; };
+  const swap = (a: number, b: number) => { [offsets[a], offsets[b]] = [offsets[b]!, offsets[a]!]; };
   let open = false;
   for (let index = 0; index < tokens.length; index++) {
-    const token = tokens[index];
+    const token = tokens[index]!;
     if (token.kind !== "punct" || token.value !== '"') continue;
     const previous = tokens[index - 1];
     const next = tokens[index + 1];
-    const continues = next?.kind === "word" ? next.raw[0] === next.raw[0].toLowerCase() || next.value === "then"
+    const continues = next?.kind === "word" ? next.raw.charAt(0) === next.raw.charAt(0).toLowerCase() || next.value === "then"
       : next?.kind === "punct" && next.value !== '"';
     if (open && previous?.kind === "punct" && (previous.value === "," || (previous.value === "." && !continues))) {
       tokens[index - 1] = token;

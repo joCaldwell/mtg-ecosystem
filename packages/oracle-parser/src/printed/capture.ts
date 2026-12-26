@@ -39,9 +39,9 @@ interface Entry {
   node: object;
   origin: Origin;
   identity: object;
-  fields?: OwnFields;
+  fields: OwnFields | undefined;
   active: boolean;
-  previous?: Entry;
+  previous: Entry | undefined;
 }
 
 const sources = new WeakMap<Token, { capture: PrintedCapture; occurrence: Occurrence }>();
@@ -111,7 +111,7 @@ export class PrintedCapture {
 
   rewind(start: number, end = this.checkpoint()): void {
     for (let i = end - 1; i >= start; i--) {
-      const entry = this.journal[i];
+      const entry = this.journal[i]!;
       if (!entry.active) continue;
       entry.active = false;
       if (this.entries.get(entry.node) !== entry) continue;
