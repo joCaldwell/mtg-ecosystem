@@ -212,15 +212,12 @@ pub(super) fn designation(
     path: &str,
     held: &ast::ConditionDesignation,
 ) -> Result<Cond, Failure> {
-    let reject = |what: &str| (site.reject)(what);
     let ast::ConditionDesignation { who, designation } = held;
     let name = match designation {
         ast::PlayerDesignation::Monarch => kir::MarkName::Monarch,
         ast::PlayerDesignation::CitySBlessing => kir::MarkName::CitysBlessing,
         ast::PlayerDesignation::EnduringStory => kir::MarkName::EnduringStory,
-        other @ ast::PlayerDesignation::Initiative => {
-            return Err(reject(&format!("designation:{}", other.as_str())));
-        }
+        ast::PlayerDesignation::Initiative => kir::MarkName::Initiative,
     };
     let of = one_of(site, &format!("{path}/who"), who)?;
     those(site, of, &|players| {

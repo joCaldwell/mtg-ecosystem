@@ -185,7 +185,7 @@ impl VerbDesc for Player {
                     // CR 702.131a, 726.2: only an instruction to one player.
                     Verb::Mark {
                         on: MarkHolder::Player(holder),
-                        name: MarkName::Monarch | MarkName::CitysBlessing,
+                        name: MarkName::Monarch | MarkName::Initiative | MarkName::CitysBlessing,
                         change: MarkChange::Give,
                     } if !holder.is_group() => walk.names(holder),
                     // CR 702.179d.

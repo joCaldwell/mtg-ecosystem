@@ -606,6 +606,11 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         }
         Verb::Mark {
             on: MarkHolder::Player(player),
+            name: MarkName::Initiative,
+            ..
+        } if player.is_you() => "Take the initiative".into(),
+        Verb::Mark {
+            on: MarkHolder::Player(player),
             name: MarkName::Monarch,
             ..
         } if player.is_you() => "Become the monarch".into(),

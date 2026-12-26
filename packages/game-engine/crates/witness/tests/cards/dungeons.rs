@@ -37,3 +37,33 @@ fn bottom_room() {
         ),
     ]);
 }
+
+#[test]
+fn taking_initiative() {
+    let cards = &[record!("c1882cb4-f69e-441e-8871-743ed636cad0")];
+    let board = "any; 0H Aarakocra Sneak*2; 0B Island*8; 1B Grizzly Bears*3; libs Forest*6";
+    let enter = "play 0 pay=2..=5 prio; choice; pick 0; settle; chk room 0=Secret Entrance; chk marks 0=initiative";
+    run_cases(&[
+        (
+            "CR 727.2 three creatures of one player, one transfer",
+            cards,
+            board,
+            &format!("{enter}; to_main 1; atk 10->0,11->0,12->0; blk -; choice; pick 0; settle"),
+            "life 0=34; room 1=Secret Entrance; marks 1=initiative; marks 0=-",
+        ),
+        (
+            "CR 727.5 the holder ventures again",
+            cards,
+            board,
+            &format!("{enter}; play 1 pay=6..=9 prio; choice; recover; inst 0; choice; t 1; settle"),
+            "room 0=Forge; ctr 1:+1=2; marks 0=initiative",
+        ),
+        (
+            "CR 727.4 the next player takes it and ventures",
+            cards,
+            board,
+            &format!("{enter}; concede 0; choice; pick 0; settle"),
+            "marks 1=initiative; room 1=Secret Entrance; room 0=-",
+        ),
+    ])
+}

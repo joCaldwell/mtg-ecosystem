@@ -868,13 +868,15 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
             {
                 return Ok(emblem::tempt(cx));
             }
-            if e.effect != ast::EffectVariant53Effect::BecomeMonarch {
-                return Err(step(name, "designation_holder"));
-            }
+            let name = match e.effect {
+                ast::EffectVariant53Effect::BecomeMonarch => kir::MarkName::Monarch,
+                ast::EffectVariant53Effect::TakeInitiative => kir::MarkName::Initiative,
+                _ => return Err(step(name, "designation_holder")),
+            };
             let holder = cx.doer(&e.who)?;
             Ok(cx.act(Verb::Mark {
                 on: kir::MarkHolder::Player(holder),
-                name: kir::MarkName::Monarch,
+                name,
                 change: kir::MarkChange::Give,
             }))
         }
