@@ -4,8 +4,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Atom, Cmp, Context, EventObjectRole, MarkChange, MarkHolder, Node, Past,
-    PlayerCounterKind, PlayerExpr, Pred, Ref, SetExpr, StaticRule, Verb,
+    Amount, Atom, Cmp, Context, EventObjectRole, EventPlayerRole, MarkChange, MarkHolder, Node,
+    Past, PlayerCounterKind, PlayerExpr, Pred, Ref, SetExpr, StaticRule, Verb,
 };
 use mtg_contracts::marks::{MAX_SPEED, MarkShare};
 use std::sync::LazyLock;
@@ -49,31 +49,52 @@ impl RuleTriggeredAbility {
     }
 
     pub(super) fn program(self) -> &'static SpellProgram {
+        // CR 707.10, 726.2, 727.2: "that player" comes from the event,
+        // including when another player controls a copy of the trigger.
         static DRAW: LazyLock<SpellProgram> = LazyLock::new(|| {
             program(Node::Do(Verb::Draw {
-                player: PlayerExpr::you(Context::Triggered),
+                player: PlayerExpr::event(EventPlayerRole::ActivePlayer),
                 amount: Amount::fixed(1),
             }))
         });
-        fn transfer(name: MarkName) -> SpellProgram {
+        fn transfer(name: MarkName, recipient: PlayerExpr) -> SpellProgram {
             program(Node::Do(Verb::Mark {
-                on: MarkHolder::Player(PlayerExpr::ControllerOf {
-                    object: Ref::EventObject {
-                        role: EventObjectRole::DealtDamage,
-                    },
-                }),
+                on: MarkHolder::Player(recipient),
                 name,
                 change: MarkChange::Give,
             }))
         }
-        static CROWN: LazyLock<SpellProgram> = LazyLock::new(|| transfer(MarkName::Monarch));
-        static FLAG: LazyLock<SpellProgram> = LazyLock::new(|| transfer(MarkName::Initiative));
-        static VENTURE: LazyLock<SpellProgram> = LazyLock::new(|| {
+        // CR 608.2h, 726.2: the monarch trigger asks for the one
+        // creature's controller as it resolves.
+        static CROWN: LazyLock<SpellProgram> = LazyLock::new(|| {
+            transfer(
+                MarkName::Monarch,
+                PlayerExpr::ControllerOf {
+                    object: Ref::EventObject {
+                        role: EventObjectRole::DealtDamage,
+                    },
+                },
+            )
+        });
+        // CR 510.2, 603.2c, 608.2i, 727.2: the common controller at
+        // damage time defines the group. The effect acts on that player,
+        // even if the creatures now have different controllers.
+        static FLAG: LazyLock<SpellProgram> = LazyLock::new(|| {
+            transfer(
+                MarkName::Initiative,
+                PlayerExpr::event(EventPlayerRole::ControllerOfEventObject),
+            )
+        });
+        fn venture(role: EventPlayerRole) -> SpellProgram {
             program(Node::Do(Verb::Venture {
-                player: PlayerExpr::you(Context::Triggered),
+                player: PlayerExpr::event(role),
                 into: Some(mtg_contracts::dungeons::DungeonName::Undercity),
             }))
-        });
+        }
+        static UPKEEP: LazyLock<SpellProgram> =
+            LazyLock::new(|| venture(EventPlayerRole::ActivePlayer));
+        static TAKEN: LazyLock<SpellProgram> =
+            LazyLock::new(|| venture(EventPlayerRole::ActingPlayer));
         // CR 603.4, 608.2h, 729.1: without rad counters as it resolves, the
         // player mills nothing and every later number is zero.
         static RADIATION: LazyLock<SpellProgram> = LazyLock::new(|| {
@@ -131,7 +152,8 @@ impl RuleTriggeredAbility {
             Self::MonarchDraws => &DRAW,
             Self::MonarchIsDealtDamage => &CROWN,
             Self::InitiativeIsDealtDamage => &FLAG,
-            Self::InitiativeUpkeep | Self::InitiativeTaken => &VENTURE,
+            Self::InitiativeUpkeep => &UPKEEP,
+            Self::InitiativeTaken => &TAKEN,
             Self::Radiation => &RADIATION,
             Self::SpeedRises => &SPEED,
         }
