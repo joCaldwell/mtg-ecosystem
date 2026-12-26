@@ -342,3 +342,44 @@ fn measured_descriptions() {
         ),
     ]);
 }
+
+/// CR 122.1: counters over a set of permanents, added up wherever a number
+/// is read.
+#[test]
+fn counters_are_counted_over_many_permanents() {
+    const BALLISTA: &str = super::entry_x::WALKING_BALLISTA;
+    run_cases(&[
+        (
+            "Ferrafor adds up every kind on one player's creatures",
+            &[
+                record!("a46f9136-b904-403e-b263-e99c9a2fe2ec"),
+                record!("04da8c46-9703-47f2-974b-c144464ec380"),
+                BALLISTA,
+            ],
+            "any; 0H Ferrafor, Young Yew; 0H Walking Ballista*2; 0H Spontaneous Flight; 0B Plains*14; 0B Forest*4",
+            "play 1 x=2 pay=4..=7 check; play 2 x=1 pay=8,9 check; play 3 t=1 pay=10..=12 check; cast 0; pay 13..=17,18,19; pass 4; t p0; settle_stack",
+            "tok 0=4",
+        ),
+        (
+            "Deepwood Denizen's price counts +1/+1 counters on your creatures alone",
+            &[record!("4a6887e3-7a65-4f24-be71-183b00a0ad56"), BALLISTA],
+            "any; 0B Deepwood Denizen; 0H Walking Ballista; 1H Walking Ballista; 0B Forest*8; 1B Forest*2; libs Forest*9",
+            "play 1 x=2 pay=3..=6 check; act 0; req; chk cost=3+G; cancel",
+            "ctr 1:+1=2",
+        ),
+        (
+            "Gleam of Authority leaves out the enchanted creature's own counters",
+            &[record!("68a91b87-1845-419b-aae7-ee1237554946"), BALLISTA],
+            "any; 0H Gleam of Authority; 0H Walking Ballista*2; 0B Plains*8",
+            "play 1 x=2 pay=3..=6 check; play 2 x=1 pay=7,8 check; play 0 t=1 pay=9,10 check",
+            "pt 1=3/3; pt 2=1/1",
+        ),
+        (
+            "Ascendant Acolyte enters with a counter for each one there",
+            &[record!("8b9918c3-1135-4c63-991f-f0a38340a33b"), BALLISTA],
+            "any; 0H Ascendant Acolyte; 0H Walking Ballista*2; 0B Forest*11; libs Forest*9",
+            "play 1 x=2 pay=3..=6 check; play 2 x=1 pay=7,8 check; play 0 pay=9..=13 check; chk ctr 0:+1=3; to_turn 1; to_turn 0; settle_stack",
+            "ctr 0:+1=6",
+        ),
+    ]);
+}

@@ -114,10 +114,7 @@ impl<T> Copied<T> {
                 let Some(held) = table.held(*from) else {
                     return;
                 };
-                // CR 608.2d: "it" stands for the tied object chosen.
-                let tied = matches!(from, Node::Object(ast::ObjectRef::Extremum(_)))
-                    && matches!(at, Node::Object(ast::ObjectRef::It(_)));
-                let unchanged = tied || from.equals(at);
+                let unchanged = from.equals(at);
                 let held = Held {
                     node: at.owned(),
                     path: held.path.clone(),
@@ -125,7 +122,7 @@ impl<T> Copied<T> {
                     zone_owner: held.zone_owner.clone().filter(|_| unchanged),
                     distinct_target: held.distinct_target.filter(|_| unchanged),
                     // Nor does what "this way" names.
-                    paid: held.paid.filter(
+                    this_way: held.this_way.clone().filter(
                         |_| matches!(at, Node::Filter(filter) if filter.relation.is_some()),
                     ),
                     // What "other" excludes does not hang on the other words.

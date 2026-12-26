@@ -92,6 +92,15 @@ pub(super) fn excluded_other(
     super::card_result::excluded_result(cx, past).map(Some)
 }
 
+/// Whether `printed`'s "other" means other than what this step's own operand
+/// picked.
+pub(super) fn other_than_picked(printed: &ast::ObjectFilter) -> Result<bool, Failure> {
+    let Some(resolved) = references::other(printed) else {
+        return Ok(false);
+    };
+    Ok(matches!(referent(&resolved)?.past(), Some(Past::Picked(_))))
+}
+
 /// CR 608.2h: the object `object` names, for a step that only reads it.
 pub(super) fn resolve(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
     match named::name(cx, object, named::Want::Measure)? {
@@ -131,6 +140,14 @@ pub(super) fn on_battlefield(cx: &StepCx<'_>, named: &named::Referent) -> Result
         _ => return Ok(()),
     };
     Err(operand("object", refused))
+}
+
+/// The target an earlier instruction announced that `object` names.
+pub(super) fn earlier_target(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<u32> {
+    match referent(&references::object(object)?).ok()? {
+        ResolvedRef::Target(target) => slot(cx, target.slot).ok(),
+        _ => None,
+    }
 }
 
 /// The one permanent `object` names when a step acts on it.
@@ -395,14 +412,18 @@ pub(super) fn live(
     if let Ref::Target { slot, .. } = one
         && several
         && (named::plural(object) == Some(true)
-            || matches!(object, O::ChoiceResult(choice) if card_result::bare_card_filter(&choice.filter)))
+            || matches!(object, O::ChoiceResult(choice)
+                if choice.number == ast::ObjectRefCopyResultNumber::Plural))
     {
         if named::mover(cx, one, cx.program.instructions.len())?.is_some() {
             return Err(operand("object", "CR 400.7:moved"));
         }
         return Ok(Some(Referent::Group(SetExpr::group(slot))));
     }
-    if several {
+    // While one instruction is written for each pick, "it" is that pick.
+    let each = matches!((one, &cx.group), (Ref::Target { slot, .. }, Some((group, _)))
+        if cx.slots.get(group) == Some(&slot));
+    if several && !each {
         return Err(operand("object", "singular_group"));
     }
     found_now(cx, object, one).map(Some)

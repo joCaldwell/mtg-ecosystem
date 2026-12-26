@@ -135,9 +135,10 @@ function nextMember(c: Cursor, members: Member[], site: NounSite): Reach {
   }
   // Players are no objects, so one beside object nouns is an alternative of
   // its own; "a permanent or player" alone names two recipients, which event
-  // readers keep apart. "An artifact, enchantment, or token" ends in a class.
+  // readers keep apart, while "target permanent or player" is one target (CR
+  // 115.1). "An artifact, enchantment, or token" ends in a class.
   const player = [noun, ...members.map(member => member.noun)].some(noun => noun.cls === "player");
-  const apart = (player && !(members.length === 1 && first.noun.word === "permanent")) || (either && noun.word === "token" && !tail.length);
+  const apart = (player && !(members.length === 1 && first.noun.word === "permanent" && !(site.before?.kind === "word" && site.before.value === "target"))) || (either && noun.word === "token" && !tail.length);
   if (!apart && (first.noun.cls === "class") !== (noun.cls === "class")) {
     const pair = either && site.plain && members.length === 1 && !tail.length && !c.isWord("or", "and")
       && (isSpell(first.noun) && isPermanentType(noun) || isPermanentType(first.noun) && isSpell(noun));

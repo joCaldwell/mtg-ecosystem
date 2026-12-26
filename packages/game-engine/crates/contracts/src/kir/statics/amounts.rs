@@ -181,7 +181,7 @@ impl<'a> Counting<'a> {
     }
 
     /// CR 208.1, 202.3, 205.2a: one number over the things of a public set.
-    fn over(&self, set: &SetExpr, fact: OfThings) -> bool {
+    fn over(&self, set: &SetExpr, fact: OfThings<'_>) -> bool {
         if let SetExpr::Union { parts } = set {
             return parts.iter().all(|set| self.over(set, fact));
         }
@@ -241,6 +241,8 @@ impl<'a> Counting<'a> {
             (Read::Define | Read::Set(_) | Read::Modify(_), OfThings::Total(Stat::ManaValue)) => {
                 true
             }
+            // CR 122.1: counters are public and wait for no layer.
+            (_, OfThings::Counters(kind)) => board && kind.counts(),
             (Read::Condition, OfThings::Alike(_)) => board,
             (Read::Cost | Read::Entry(_) | Read::Give, OfThings::Total(Stat::ManaValue)) => true,
             (Read::Cost | Read::Entry(_) | Read::Give, OfThings::Total(_)) => board,
@@ -261,7 +263,9 @@ impl<'a> Counting<'a> {
         let member = matches!(object, Ref::BoundVar { id } if Some(*id) == member);
         match fact {
             // CR 122.1: every kind is public, independent of layer 7.
-            OfThing::Counters(_) => member || *object == Ref::Source && !self.site.entering,
+            OfThing::Counters(kind) => {
+                kind.counts() && (member || *object == Ref::Source && !self.site.entering)
+            }
             // CR 202.3b: settled before any effect in layer 7.
             OfThing::Stat(stat) => match self.read {
                 Read::Give => *object == Ref::Source,

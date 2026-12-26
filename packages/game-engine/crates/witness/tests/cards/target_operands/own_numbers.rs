@@ -186,6 +186,17 @@ fn a_target_player_owns_the_target_cards() {
             "zone 6=G1; shuffles 1=0",
         ),
         (
+            "an illegal player's permanents are still tapped",
+            &[
+                record!("5c2d0ead-8bfc-4ca7-9b38-2fc07af1c1d5"),
+                record!("938b4e2c-88d9-4637-bc00-e228920c9a78"),
+                BLOSSOMING_CALM,
+            ],
+            "any; 0B Yosei, the Morning Star; 0H Murder; 0B Swamp*3; 1H Blossoming Calm; 1B Plains; 1B Grizzly Bears*2; libs Island*6",
+            "cast 1; t 0; pay 2..=4; to_pending; t p1 | 7,8; pass; cast 5; pay 6; settle",
+            "tap 7=y; tap 8=y",
+        ),
+        (
             "you order the cards, and their owner isn't shown it",
             &[DRAFNAS_RESTORATION],
             "any; 0H Drafna's Restoration; 0B Island; 1G Sol Ring*2; libs Island*6",

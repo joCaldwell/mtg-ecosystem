@@ -13,7 +13,7 @@ pub(in crate::engine) use operands::{
     denoted_players_in_frame, kept_members, measured_object, result_zone,
 };
 mod hidden;
-use hidden::{departed_facts, hidden_zone};
+use hidden::{PlayerCounts, departed_facts, hidden_zone};
 mod movement;
 mod partition;
 use partition::CapturedPartition;
@@ -261,7 +261,8 @@ pub(super) enum StepProgress {
     Collect {
         remaining: Vec<PlayerId>,
         chosen: Vec<(PlayerId, ObjectId)>,
-        count: Quantity,
+        /// CR 608.2h: how many each player was asked for, read once.
+        counts: PlayerCounts,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         shown: Option<mtg_contracts::PickFate>,
     },
@@ -270,7 +271,7 @@ pub(super) enum StepProgress {
     Sample {
         remaining: Vec<PlayerId>,
         chosen: Vec<(PlayerId, ObjectId)>,
-        count: Quantity,
+        counts: PlayerCounts,
         sampling: Option<crate::engine::seat_sample::SeatSampleProgress>,
     },
     /// CR 608.2d, 706.1: a random choice's bounded draws on the chooser's

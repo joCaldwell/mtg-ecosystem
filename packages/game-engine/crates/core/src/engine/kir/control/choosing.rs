@@ -99,8 +99,8 @@ fn offer(txn: &RulesTxn, task: &Task, choice: &Choice<'_>, asked: Asked) -> Resu
     let ask = |possible| if possible { Offer::Ask } else { Offer::Skip };
     Ok(match choice.domain {
         ChoiceDomain::Value {
-            kind: ValueDomain::CounterKind,
-        } => ask(!task.movable_kinds(txn)?.is_empty()),
+            kind: ValueDomain::CounterKind { on },
+        } => ask(!task.offered_kinds(txn, on)?.is_empty()),
         ChoiceDomain::Value { .. } | ChoiceDomain::Words { .. } => Offer::Ask,
         ChoiceDomain::Instructions { .. } => ask(!txn
             .possible_options(task, choice.domain, Some(asked.by))?
@@ -752,8 +752,9 @@ fn picked_value(
     input: &PendingInput,
 ) -> Result<PickedValue, String> {
     let value = kept::picked_value(input)?;
-    if let PickedValue::CounterKind { counter } = &value
-        && !task.movable_kinds(txn)?.contains(counter)
+    if let (PickedValue::CounterKind { counter }, ValueDomain::CounterKind { on }) =
+        (&value, domain)
+        && !task.offered_kinds(txn, on)?.contains(counter)
     {
         return Err("expected a chosen value".into());
     }

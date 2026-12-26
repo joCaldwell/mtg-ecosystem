@@ -56,8 +56,8 @@ pub(crate) mod vars;
 
 pub(crate) use abilities::graveyard_source;
 use abilities::{
-    activation, activation_header, finish_printed_trigger, spend_trigger_rider, trigger,
-    trigger_limit, trigger_zones,
+    activation, activation_header, finish_printed_trigger, loyalty_header, spend_trigger_rider,
+    trigger, trigger_limit, trigger_zones,
 };
 pub(crate) use events::leaves_to;
 use face::compose_face;

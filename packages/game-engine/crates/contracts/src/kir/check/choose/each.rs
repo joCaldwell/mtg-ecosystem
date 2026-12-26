@@ -34,7 +34,7 @@ impl Walk<'_, '_> {
         if !value.offers() {
             return kind("a value choice offers distinct values");
         }
-        if matches!(value, ValueDomain::CounterKind) {
+        if matches!(value, ValueDomain::CounterKind { .. }) {
             return unaudited("counter kind for each player");
         }
         let Some(named) = value.kind() else {
@@ -80,7 +80,6 @@ impl Walk<'_, '_> {
         players: &PlayerExpr,
         decider: Option<&PlayerExpr>,
         domain: &ChoiceDomain,
-        vote: bool,
         body: &Node,
     ) -> Result<(), KirError> {
         self.control_player(players, false)?;
@@ -122,39 +121,16 @@ impl Walk<'_, '_> {
         };
         let mut cards = None;
         let result = match set {
-            // CR 701.38a: every voter picks among the same public objects.
+            // CR 608.2d, 701.38a: every member picks among public objects,
+            // the same ones or those they control, read as each choice is made.
             SetExpr::Matching {
                 zone: zone @ (ZoneExpr::Battlefield | ZoneExpr::Graveyard { .. }),
                 filter,
-            } if vote => {
+            } => {
                 cards = (*zone != ZoneExpr::Battlefield).then_some(false);
                 (self.set(set)).and_then(|()| match self.scan {
                     true => Ok(()),
                     false => self.reads(zone, filter),
-                })
-            }
-            SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
-                filter,
-            } if filter.0.iter().any(|atom| {
-                matches!(
-                    atom,
-                    Atom::ControlledBy {
-                        player: PlayerExpr::Is {
-                            who: Ref::BoundVar { id }
-                        }
-                    } if *id == member
-                )
-            }) =>
-            {
-                // CR 608.2d: each member's choice is among the
-                // permanents that member controls, read as it is made.
-                self.set(set).and_then(|()| {
-                    if self.scan {
-                        Ok(())
-                    } else {
-                        self.reads(&ZoneExpr::Battlefield, filter)
-                    }
                 })
             }
             // CR 404.1, 608.2d: or among the cards in that member's
@@ -217,7 +193,7 @@ impl Walk<'_, '_> {
                 self.set(set)
             }
             _ => Err(KirError::Unaudited(
-                "a choice for each player is among that player's own objects".into(),
+                "a choice for each player is among public objects or their own".into(),
             )),
         };
         self.bound.pop();

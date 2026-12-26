@@ -45,7 +45,7 @@ export function liftCardExileCounters(what: ObjectRef[]): { what: ObjectRef[]; c
   if (filter.cls !== "card" || !counterConstraints || counterConstraints.length !== 1) return null;
   if (filter.zone && (filter.zone.zone === "battlefield" || filter.zone.zone === "exile")) return null;
   const [{ counter, comparison }] = counterConstraints;
-  if (counter === "any" || comparison.op !== "eq") return null;
+  if (typeof counter === "string" || comparison.op !== "eq") return null;
   return { what: [{ ...ref, filter }], counters: [{ counter, count: comparison.value }] };
 }
 

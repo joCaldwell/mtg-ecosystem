@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::kir::*;
 use crate::{
-    CardKind, Chooser, Color, EvaluationStage, FunctioningZone, Instruction, KeywordAbility,
+    CardKind, Color, EvaluationStage, FunctioningZone, Instruction, KeywordAbility,
     PredefinedToken, PrintedAbilities, SpellProgram, SpellTiming, TargetSpec, TokenRecipe,
     TriggerCondition, TriggeredAbility,
 };
@@ -84,7 +84,7 @@ fn room(
         slot: 0,
         selection_id: "line:0:0".into(),
         mode: None,
-        chooser: Chooser::Controller,
+        picker: Default::default(),
         stage: EvaluationStage::Announcement,
         things: vec![kind],
         number: Default::default(),

@@ -120,6 +120,13 @@ impl<'a> StepRow<'a> {
         }
     }
 
+    fn takes_any(self, what: Option<&'a SetExpr>) -> Self {
+        match what {
+            Some(what) => self.takes(what),
+            None => self,
+        }
+    }
+
     /// It takes `what` and leaves it at `home`.
     fn puts(self, what: &'a SetExpr, home: Home) -> Self {
         let row = self.takes(what);
@@ -392,17 +399,19 @@ impl Verb {
             Self::AddExistingCounters {
                 on,
                 players,
-                amount,
+                number,
+                proliferate,
             } => Row::by(
                 You,
                 &EXISTING_COUNTERS,
                 Evaluated::ExistingCounters {
-                    on,
+                    on: on.as_ref(),
                     players: players.as_ref(),
-                    amount,
+                    number,
+                    proliferate: *proliferate,
                 },
             )
-            .takes(on),
+            .takes_any(on.as_ref()),
             Self::Mark { on, .. } => match on {
                 MarkHolder::Objects(on) => Row::own(You)
                     .named(EvaluatedVerb::Mark)

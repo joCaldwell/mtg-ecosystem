@@ -434,20 +434,32 @@ fn distinct<'a>(mut indices: impl Iterator<Item = &'a u32>) -> bool {
 }
 
 impl JointRule {
-    /// The most of `allowed` that could be picked together while a shared key
-    /// is asked for (CR 601.2c); all of them under any other rule.
-    pub fn shared_by(&self, allowed: &[u32]) -> usize {
-        let Self::Keys {
-            keys, same: true, ..
-        } = self
-        else {
+    /// No more than this many of `allowed` could be in one slot beside `picks`
+    /// while the picks share a key, or none do (CR 601.2c); all of them under
+    /// any other rule.
+    pub(crate) fn most(&self, allowed: &[u32], picks: &[Vec<u32>]) -> usize {
+        let Self::Keys { slots, keys, same } = self else {
             return allowed.len();
         };
+        let own = |pick: &u32| keys.get(*pick as usize).map_or(&[][..], Vec::as_slice);
+        let picked: Vec<_> = (slots.iter())
+            .filter_map(|slot| picks.get(*slot as usize))
+            .flatten()
+            .collect();
         let mut counts = BTreeMap::new();
+        let mut keyless = 0;
         for pick in allowed {
-            *counts.entry(keys.get(*pick as usize)).or_insert(0) += 1;
+            keyless += usize::from(own(pick).is_empty());
+            for key in own(pick) {
+                *counts.entry(key).or_insert(0) += 1;
+            }
         }
-        counts.into_values().max().unwrap_or(0)
+        if !same {
+            return keyless + counts.len();
+        }
+        counts.retain(|key, _| picked.iter().all(|pick| own(pick).contains(key)));
+        let alone = usize::from(picked.len() <= 1).min(allowed.len());
+        counts.into_values().max().unwrap_or(0).max(alone)
     }
 
     /// Whether these picks, one list per slot, satisfy the rule.
@@ -476,20 +488,30 @@ impl JointRule {
                 *max,
             ),
             Self::Keys { slots, keys, same } => {
-                let picked: Vec<_> = (slots.iter())
+                let picked = (slots.iter())
                     .filter_map(|slot| picks.get(*slot as usize))
-                    .flatten()
-                    .map(|pick| keys.get(*pick as usize))
-                    .collect();
-                let kinds: BTreeSet<_> = picked.iter().collect();
-                if *same {
-                    kinds.len() <= 1
-                } else {
-                    kinds.len() == picked.len()
-                }
+                    .flatten();
+                keys_hold(keys, picked, *same)
             }
         }
     }
+}
+
+/// Whether `picked` all share one of their `keys`, or no two of them do.
+pub(crate) fn keys_hold<'a>(
+    keys: &[Vec<u32>],
+    picked: impl Iterator<Item = &'a u32>,
+    same: bool,
+) -> bool {
+    let mut picked = picked.map(|pick| keys.get(*pick as usize).map_or(&[][..], Vec::as_slice));
+    if !same {
+        return distinct(picked.flatten());
+    }
+    let Some(first) = picked.next() else {
+        return true;
+    };
+    let others: Vec<_> = picked.collect();
+    others.is_empty() || (first.iter()).any(|key| others.iter().all(|other| other.contains(key)))
 }
 
 fn check_picks(slots: &[Slot], rules: &[JointRule], picks: &[Vec<u32>]) -> Result<(), String> {

@@ -422,14 +422,13 @@ fn target_amount(amount: &ast::Amount) -> Option<Amount> {
                 characteristic: kir::DistinctCharacteristic::Color,
             })
         }
-        ast::Amount::CounterCount(x) => match (x.counter.as_ref(), x.on.as_ref()) {
-            (
-                ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter),
-                ast::ConditionTargetsTarget::ObjectRef(on),
-            ) if one(on) => Some(Amount::CountersOn {
-                object: Ref::Recipient,
-                counter: Some(crate::operands::object_counter_kind(&counter.r#type).ok()?),
-            }),
+        ast::Amount::CounterCount(x) => match x.on.as_ref() {
+            ast::ConditionTargetsTarget::ObjectRef(on) if one(on) => {
+                crate::operands::lower_counter_amount(x, |_| {
+                    Ok(crate::operands::CounterHolder::Objects(set))
+                })
+                .ok()
+            }
             _ => None,
         },
         _ => None,

@@ -143,7 +143,7 @@ fn set_size(
         SetExpr::One {
             object: Ref::Target { slot, .. },
         } => {
-            let named = nouns::target_noun(targets.get(*slot as usize)?)
+            let named = nouns::target_noun(targets.get(*slot as usize)?, &nouns::asked)
                 .map(|noun| title(&format!("{} becomes {becomes}", noun.target())));
             let short = format!("Make it {becomes}");
             named.into_iter().chain([short]).find(fits)
@@ -200,7 +200,7 @@ fn player_action(
             if !target.number.is_one() || !target.is_player() {
                 return None;
             }
-            let noun = nouns::target_noun(target)?;
+            let noun = nouns::target_noun(target, &nouns::asked)?;
             return Some(title(&format!("{} {verb}", noun.target())));
         }
         _ => return None,
@@ -290,7 +290,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         let spec = targets.get(slot as usize)?;
         [nouns::target_noun, nouns::target_short, nouns::target_type]
             .into_iter()
-            .filter_map(|noun| Some(format!("{action} {}", noun(spec)?.target())))
+            .filter_map(|noun| Some(format!("{action} {}", noun(spec, &nouns::asked)?.target())))
             .find(fits)
     };
     let named = |action: &str, what: &SetExpr| match what {
@@ -414,8 +414,12 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             format!("Remove {} counters", counter.name())
         }
         Verb::PutCounters { parts } => match parts.as_slice() {
-            [part] if one(&part.amount) => format!("Put a {} counter", counter_name(&part.counter)),
-            [part] => format!("Put {} counters", counter_name(&part.counter)),
+            [part] => match (part.counter.named(), one(&part.amount)) {
+                (Some(kind), true) => format!("Put a {} counter", counter_name(kind)),
+                (Some(kind), false) => format!("Put {} counters", counter_name(kind)),
+                (None, true) => "Put a counter".into(),
+                (None, false) => "Put counters".into(),
+            },
             _ => "Put counters".into(),
         },
         Verb::AddExistingCounters { .. } => "Add counters".into(),
@@ -712,8 +716,11 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
                 Cond::Compare {
                     left:
                         Amount::CountersOn {
-                            object: Ref::Source,
-                            counter: Some(CounterKind::PlusOnePlusOne),
+                            on:
+                                SetExpr::One {
+                                    object: Ref::Source,
+                                },
+                            counter: CounterPick::Named(CounterKind::PlusOnePlusOne),
                         },
                     cmp: Cmp::AtMost,
                     right,
@@ -723,7 +730,7 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
         } if right.as_fixed() == Some(&Quantity::from(0i64))
             && let Some(Verb::PutCounters { parts }) = then.verb()
             && let [part] = parts.as_slice()
-            && part.counter == CounterKind::PlusOnePlusOne =>
+            && part.counter.named() == Some(&CounterKind::PlusOnePlusOne) =>
         {
             format!("Adapt {}", part.amount.as_fixed()?)
         }
@@ -862,7 +869,7 @@ pub(super) fn counted_words(verb: &Verb, targets: &[TargetSpec]) -> Option<Strin
         Verb::PutCounters { parts } => {
             let kinds = parts.iter().map(|part| {
                 Some(counters(
-                    &counter_name(&part.counter),
+                    &counter_name(part.counter.named()?),
                     number(&part.amount)?,
                 ))
             });
