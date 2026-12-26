@@ -2,6 +2,8 @@ import type { Observation, PrintedCard, RulesResult, VisibleTableEvent } from "@
 
 /** Archived replay payload version. Breaking observation/envelope changes bump this. */
 export const REPLAY_SCHEMA_VERSION = 2;
+/** The first publication can already be in play when rules start from a playtest board. */
+export const FIRST_REPLAY_CURSOR = '1';
 /** Compressed payload cap (768 KiB), safely under deck-builder's 1 MiB request body cap. */
 export const MAX_REPLAY_COMPRESSED_BYTES = 768 * 1024;
 /** Expanded pooled JSON cap (20 MiB), sized to fit MAX_REPLAY_WEIGHT (~24-26x gzip)
