@@ -130,16 +130,18 @@ export function ChangeReview({ heading = "h1", header }: { heading?: "h1" | "h2"
   const hint = single && !decided ? `Keep or skip this ${swap ? "swap" : "change"} before applying.`
     : !decided ? "Nothing changes until you apply."
     : count.open ? `${count.open} ${count.open === 1 ? "stays" : "stay"} open · ${count.after} cards` : size;
-  const who = [...new Set(proposals.map((p) => proposer(p).name))];
+  const keepAll = !single && count.open > 0 && (
+    <Button size="sm" disabled={busy} onClick={() => decide(open(changes), "keep")}>
+      {decided ? "Keep the rest" : "Keep all"} ({count.open})
+    </Button>
+  );
   const top = <div className={styles.top}><a href={href({ page: "deck", deckId })}>{state.deck.name}</a></div>;
 
   return (
     <div className={embedded ? `${styles.review} ${styles.embedded}` : styles.review} data-change-review>
       {header && createPortal(<>
         <H>{swap ? "Review swap" : "Review changes"}</H>
-        {!single && count.open > 0 && <Button size="sm" disabled={busy} onClick={() => decide(open(changes), "keep")}>
-          {decided ? "Keep the rest" : "Keep all"} ({count.open})
-        </Button>}
+        {keepAll}
       </>, header)}
       {!embedded && top}
       {changes.length === 0 ? <>
@@ -148,8 +150,10 @@ export function ChangeReview({ heading = "h1", header }: { heading?: "h1" | "h2"
           ? <>You {receipt.kept ? "applied" : "skipped"} <b>{plural(receipt.kept || receipt.skipped, "change")}</b> {receipt.kept ? "to" : "on"} {state.deck.name}. It has <b>{plural(before, "card")}</b>.</>
           : archived ? "This deck is archived, so it takes no changes." : `${state.deck.name} has ${plural(before, "card")}.`}</p>
       </> : !embedded && <>
-        <H className={styles.title}>{plural(changes.length, "change")} waiting</H>
-        <p className={styles.lede}>From {who.map((name, i) => <span key={name}>{i > 0 && (i === who.length - 1 ? " and " : ", ")}<b>{name}</b></span>)}. Nothing changes until you apply.</p>
+        <div className={styles.heading}>
+          <H className={styles.title}>{plural(changes.length, "change")} waiting</H>
+          {keepAll}
+        </div>
       </>}
 
       {receipt && <ReceiptView receipt={receipt} busy={busy} onUndo={() => void undo(receipt)} />}
@@ -164,13 +168,13 @@ export function ChangeReview({ heading = "h1", header }: { heading?: "h1" | "h2"
             {p.stale && <p className={styles.stale}>{staleWords(p)}</p>}
             {list.map((change) => (
               <ChangeRow key={change.key} change={change} author={proposer(p)}
-                compact={embedded && !single && expanded !== change.key && verdicts.has(change.key)}
+                compact={!single && expanded !== change.key && verdicts.has(change.key)}
                 onExpand={() => setExpanded(change.key)} verdict={verdicts.get(change.key)} busy={busy}
                 reason={reasons.get(change.key) ?? ""}
                 onReason={(text) => setReasons((old) => new Map(old).set(change.key, text))}
                 onVerdict={(v) => decide([change.key], verdicts.get(change.key) === v ? null : v)} />
             ))}
-            {rest.length > 1 && (!embedded || proposals.length > 1) && (
+            {rest.length > 1 && proposals.length > 1 && (
               <div className={styles.foot}>
                 <Button variant="ghost" size="sm" disabled={busy} onClick={() => decide(rest, "keep")}>Keep the rest</Button>
               </div>
@@ -181,28 +185,14 @@ export function ChangeReview({ heading = "h1", header }: { heading?: "h1" | "h2"
 
       {changes.length > 0 && (
         <div className={styles.bar} role="region" aria-label="Apply">
-          {embedded ? <>
-            <div className={styles.count} aria-live="polite">
-              {!single && <b>{totals || plural(count.open, "change") + " to review"}</b>}
-              {hint}
-              {note && <span className={note.warn ? styles.warn : undefined}> {note.text}</span>}
-            </div>
-            <Button variant="primary" disabled={busy || !decided} onClick={() => void apply()}>
-              {action}
-            </Button>
-          </> : <>
-            <p className={styles.count} aria-live="polite">
-              <b>Deck {before} → {count.after}</b>
-              {note && <span className={note.warn ? styles.warn : undefined}> {note.text}</span>}
-              <br />
-              {count.kept} kept, {count.skipped} skipped, {count.open} open
-            </p>
-            {count.open > 0 && <Button disabled={busy} onClick={() => decide(open(changes), "keep")}>Keep all open</Button>}
-            <Button variant="primary" disabled={busy || count.kept + count.skipped === 0} onClick={() => void apply()}>
-              {count.kept > 0 && count.skipped > 0 ? `Apply ${count.kept} kept, skip ${count.skipped}`
-                : count.kept > 0 ? `Apply ${plural(count.kept, "change")}` : count.skipped > 0 ? `Skip ${plural(count.skipped, "change")}` : "Apply"}
-            </Button>
-          </>}
+          <div className={styles.count} aria-live="polite">
+            {!single && <b>{totals || plural(count.open, "change") + " to review"}</b>}
+            {hint}
+            {note && <span className={note.warn ? styles.warn : undefined}> {note.text}</span>}
+          </div>
+          <Button variant="primary" disabled={busy || !decided} onClick={() => void apply()}>
+            {action}
+          </Button>
         </div>
       )}
     </div>

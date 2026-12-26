@@ -29,10 +29,15 @@
   color: var(--muted);
 }
 
-.lede b {
-  color: var(--text);
-  font-weight: 600;
+.heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s-4);
+  margin: var(--s-4) 0 var(--s-6);
 }
+.heading .title { margin: 0; }
 
 .proposal {
   padding: calc(var(--s-6) + var(--s-3)) 0 var(--s-4);
@@ -168,32 +173,24 @@
 /* The apply bar stays in view while the list scrolls. */
 .bar {
   position: sticky;
-  bottom: var(--s-6);
+  bottom: 0;
   z-index: var(--z-sticky);
   display: flex;
   align-items: center;
-  gap: var(--s-6);
-  margin: var(--s-6) 0 var(--s-6);
-  padding: var(--s-6) calc(var(--s-6) + var(--s-2));
-  border-radius: var(--r-xl);
-  background: var(--glass-solid);
-  backdrop-filter: var(--glass-filter);
-  box-shadow: var(--elevation-1);
+  gap: var(--s-4);
+  margin: 0 calc(-1 * var(--s-6));
+  padding: var(--s-5) var(--s-6);
+  border-top: 1px solid var(--line-strong);
+  background: var(--surface);
 }
-
+.bar button { font-weight: 700; min-height: calc(var(--h-button) + var(--s-1)); border-radius: var(--r-md); }
 .count {
   flex: 1;
-  margin: 0;
   color: var(--muted);
-  font-size: var(--text-md);
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
-
-.count b {
-  color: var(--text);
-  font-size: var(--text-xl);
-  font-weight: 600;
-}
+.count b { display: block; color: var(--text); font-weight: 700; font-size: var(--text-md); }
 
 .warn {
   color: var(--warn);
@@ -249,12 +246,8 @@
   }
 
   .bar {
-    bottom: 0;
     flex-wrap: wrap;
-    gap: var(--s-4);
-    margin: var(--s-6) calc(var(--s-6) * -1) 0;
-    padding: var(--s-5) var(--s-6) calc(var(--s-5) + env(safe-area-inset-bottom));
-    border-radius: 0;
+    padding-bottom: calc(var(--s-5) + env(safe-area-inset-bottom));
   }
 
   /* Above the phone's bottom tabs, as the toasts sit. */
@@ -289,17 +282,4 @@
 .embedded .summary { font-size: var(--text-md); text-wrap: pretty; }
 .embedded .summary, .embedded .stale { margin-bottom: var(--s-6); }
 .embedded .who + .change { margin-top: var(--s-6); }
-.embedded .bar {
-  bottom: 0;
-  gap: var(--s-4);
-  margin: auto calc(-1 * var(--s-6)) 0;
-  padding: var(--s-5) var(--s-6);
-  border-top: 1px solid var(--line-strong);
-  border-radius: 0;
-  background: var(--surface);
-  backdrop-filter: none;
-  box-shadow: none;
-}
-.embedded .count { font-size: var(--text-sm); }
-.embedded .count b { display: block; font-weight: 700; font-size: var(--text-md); }
-.embedded .bar button { font-weight: 700; min-height: calc(var(--h-button) + var(--s-1)); border-radius: var(--r-md); }
+.embedded .bar { margin-top: auto; }

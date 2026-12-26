@@ -122,23 +122,24 @@ try {
   await page.getByRole("main").getByRole("link").filter({ hasText: "Najeela Warriors" }).filter({ hasText: "5 changes waiting" }).first().click();
   await settle(page, watch);
   await page.getByRole("heading", { name: "5 changes waiting" }).waitFor();
-  await bar.getByText("0 kept, 0 skipped, 5 open").waitFor();
+  await bar.getByText("5 changes to review").waitFor();
   if (out) await shoot(page, join(out, "inbox-review-1280.png"), { full: false });
 
   // Keep some, skip some, Keep the rest; the bar warns at 101 before Apply.
   await row("Pyroblast").getByRole("button", { name: "Keep" }).click();
   await row("Mockingbird").getByRole("button", { name: "Skip" }).click();
   await row("Mockingbird").getByRole("textbox").fill("It is the only flyer that copies Najeela.");
-  // Sam's two changes: Keep the rest, then Skip the cut; the last open change from the bar.
+  // Sam's two changes: Keep the rest, then Skip the cut; the last open change from the heading.
   await page.getByRole("group", { name: "Changes from sam" }).getByRole("button", { name: "Keep the rest" }).click();
+  await row("Dark Ritual").getByRole("button", { name: /^Kept/ }).click();
   await row("Dark Ritual").getByRole("button", { name: "Skip" }).click();
-  await bar.getByRole("button", { name: "Keep all open" }).click();
+  await page.getByRole("button", { name: "Keep the rest (1)" }).click();
   await bar.getByText("Deck 100 → 101").waitFor();
   await bar.getByText(/One over/).waitFor();
-  await bar.getByText("3 kept, 2 skipped, 0 open").waitFor();
+  await bar.getByText("3 kept · 2 skipped").waitFor();
   if (out) await shoot(page, join(out, "review-warning-1280.png"), { full: false });
   assert.deepEqual(await axe(page), []);
-  await bar.getByRole("button", { name: "Apply 3 kept, skip 2" }).click();
+  await bar.getByRole("button", { name: "Apply 5 decisions" }).click();
   await settle(page, watch);
   assert.equal((await deck()).computed.card_count, 101);
   const receipt = page.getByLabel("What you applied");
@@ -152,7 +153,7 @@ try {
   assert.equal(undone.computed.card_count, 100);
   assert.equal(undone.proposals.flatMap((p) => p.items).filter((i) => i.status === "pending").length, 7);
   await page.getByRole("heading", { name: "5 changes waiting" }).waitFor();
-  await bar.getByText("0 kept, 0 skipped, 5 open").waitFor();
+  await bar.getByText("5 changes to review").waitFor();
 
   // Apply the second pass inside the deck editor.
   await page.goto(`${origin}/deck/2`);
@@ -217,8 +218,8 @@ try {
   await pp.getByRole("heading", { name: /changes? waiting/ }).waitFor();
   await pp.getByRole("region", { name: "Apply" }).waitFor();
   assert.equal(await pp.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, "long card names wrap or clip at 390");
-  const keepAll = pp.getByRole("region", { name: "Apply" }).getByRole("button", { name: "Keep all open" });
-  assert(await keepAll.evaluate((b) => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), "the bottom tabs do not cover the Apply bar");
+  const apply = pp.getByRole("region", { name: "Apply" }).getByRole("button", { name: "Apply" });
+  assert(await apply.evaluate((b) => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), "the bottom tabs do not cover the Apply bar");
   if (out) await shoot(pp, join(out, "review-390.png"), { full: true });
   assert.deepEqual(pw.errors, []);
   await phone.close();
