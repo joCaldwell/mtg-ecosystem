@@ -114,7 +114,7 @@ pub(in crate::rules) fn offered_target(
     cx: &mut StepCx<'_>,
     printed: &ast::ObjectRef,
     chosen: &ast::ObjectRefTarget,
-    owner: Option<&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner>,
+    owner: Option<&ast::ZoneRefOwner>,
 ) -> Result<SetExpr, Failure> {
     // CR 601.2c, 115.6: a per-player pick's "up to one" is the
     // announcement's; no other cast target is optional.

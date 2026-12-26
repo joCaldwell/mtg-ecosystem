@@ -1,24 +1,23 @@
 // Postfix filter qualifiers, attachment qualifiers, and counter/ability/property constraints.
 
+import { parsePrintedName } from "./token-names.ts";
 import type { Amount, Comparison, ObjectFilter, ObjectRef, PlayerRef, PropertyConstraint, ZoneRef } from "../ast.ts";
 import { wordNumber } from "../vocab.ts";
 import { Cursor } from "./cursor.ts";
-import { parseCharacteristicRelationQualifier } from "./characteristic-relations.ts";
+import { parseComparedQualifier } from "./compared.ts";
 import { parseBaseStatQualifier } from "./base-stats.ts";
-import { parseBlockHistoryQualifier, parseCombatActionHistoryPredicate, parseDamageHistoryPredicate } from "./history-filters.ts";
+import { parseHappenedObjectQualifier } from "./happened.ts";
+import { CONDITION_GRAMMAR } from "./ref-conditions.ts";
 import { parseCountersPutRelation, parseDevouredRelation } from "./history-units.ts";
-import { parsePastControlQualifier } from "./past-control.ts";
 import { parseOtherThanDescriptions } from "./filter-exceptions.ts";
 import { parseKeywordName, parseLandwalkName } from "./keywords.ts";
 import { parseNegatedPredicate } from "./negated-predicates.ts";
 import { parseChosenNameQualifier, parseThatChoiceQualifier, parseValueOfChoiceQualifier } from "./choices.ts";
 import { parseColorSetPredicate } from "./color-predicates.ts";
-import { parseComparativeAttribute, parseSameController } from "./implicit-comparisons.ts";
-import { parseZoneChangeRelation } from "./zone-history.ts";
+import { parseStepResultQualifier } from "./event-outcomes.ts";
 import { parseCostTapperQualifier } from "./cost-tappers.ts";
 import { parseParityQualifier } from "./parity.ts";
 import { parsePileRef } from "./piles.ts";
-import { parseZoneChangeHistoryQualifier } from "./zone-history-filters.ts";
 import { parseStickerKind } from "./stickers.ts";
 import { PLURAL_PERSONAL_ZONES, parseCounterSpec, parseZoneRef } from "./refs.ts";
 import { parseAttributeExtremum, parseComparison, parsePossessiveObject } from "./ref-amounts.ts";
@@ -50,21 +49,15 @@ function parseHasAttachedQualifier(c: Cursor): ObjectFilter | null {
 }
 
 function parseHistoryAndPredicateQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | null {
-    const characteristicRelation = parseCharacteristicRelationQualifier(c, { parseObjectRef });
-    if (characteristicRelation) return characteristicRelation;
-    const combatHistory = parseCombatActionHistoryPredicate(c);
-    if (combatHistory) return head.combatHistory ? null : { combatHistory };
-    const blockHistory = parseBlockHistoryQualifier(c, { parseRelationObject, parsePlayerRef });
-    if (blockHistory) return head.combatHistory ? null : blockHistory;
-    const damageHistory = parseDamageHistoryPredicate(c, { parseRelationObject, parsePlayerRef });
-    if (damageHistory) return { damageHistory };
+    const compared = parseComparedQualifier(c, { parseObjectRef });
+    if (compared) return compared;
+    const happened = parseHappenedObjectQualifier(c, head, CONDITION_GRAMMAR);
+    if (happened) return happened;
     const controllerMatches = head.controllerMatches || head.control || head.controlledBy ? null
       : parseWhoseControllerQualifier(c) ?? parseControlledByChoosers(c);
     if (controllerMatches) return { controllerMatches };
-    const zoneHistory = parseZoneChangeHistoryQualifier(c, head, { parseZoneRef, parsePossessivePlayer });
-    if (zoneHistory) return zoneHistory;
-    const pastControl = parsePastControlQualifier(c, head, { parsePlayerRef, parseQualifier: parseFilterQualifier });
-    if (pastControl) return pastControl;
+    const result = parseStepResultQualifier(c, head, { parsePlayerRef, parseZoneRef });
+    if (result) return result;
     const costTapper = parseCostTapperQualifier(c, parseObjectRef);
     if (costTapper) return head.relation ? null : costTapper;
     const parity = parseParityQualifier(c);
@@ -80,13 +73,13 @@ function parseHistoryAndPredicateQualifier(c: Cursor, head: ObjectFilter): Objec
       if (c.word("that's") === null && !c.words("that", "is") && !c.words("that", "are")) return null;
       if (c.word("both") !== null) {
         // "both red and white" states the conjunction of exactly two colors.
-        const both = parseFilterExpression(c, true);
+        const both = parseFilterExpression(c, { predicate: true });
         return both && Object.keys(both).length === 1 && both.colors?.length === 2 ? both : null;
       }
       const colorSet = parseColorSetPredicate(c);
       if (colorSet) return colorSet;
       c.word("a", "an");
-      return parseObjectRelationPredicate(c) ?? parseFilterExpression(c, true);
+      return parseObjectRelationPredicate(c) ?? parseFilterExpression(c, { predicate: true });
     });
     if (predicate) {
       // "that's an artifact or that has mana value 3 or less": two relative
@@ -94,7 +87,7 @@ function parseHistoryAndPredicateQualifier(c: Cursor, head: ObjectFilter): Objec
       const alternative = c.attempt(c => c.word("or") !== null && c.isWord("that") ? parseFilterQualifier(c, head) : null);
       return alternative ? { anyOf: [predicate, alternative] } : predicate;
     }
-    const negatedPredicate = parseNegatedPredicate(c, c => parseFilterExpression(c, true));
+    const negatedPredicate = parseNegatedPredicate(c, c => parseFilterExpression(c, { predicate: true }));
     if (negatedPredicate) return negatedPredicate;
     const relation = parseObjectRelationPredicate(c);
     if (relation) return relation;
@@ -219,7 +212,14 @@ function parseAbilityChoiceAndTargetQualifier(c: Cursor, head: ObjectFilter): Ob
       const name = c.peek();
       if (name?.kind !== "card-name") return null;
       c.pos++;
-      return { name: c.mark({ name: "literal", value: name.value }, c.pos - 1) };
+      const first = { name: c.mark({ name: "literal" as const, value: name.value }, c.pos - 1) };
+      // "a card named Festering Newt or Bubbling Cauldron".
+      const second = c.attempt(c => {
+        const start = c.pos + 1;
+        const value = c.word("or") !== null ? parsePrintedName(c) : null;
+        return value && { name: c.mark({ name: "literal" as const, value }, start) };
+      });
+      return second ? { anyOf: [first, second] } : first;
     }
     return null;
 }
@@ -243,6 +243,8 @@ function parseControlOwnershipAndZoneQualifier(c: Cursor): ObjectFilter | null {
     if (c.words("you", "don't", "control")) return { control: "not-you" };
     if (c.words("an", "opponent", "controls") || c.words("your", "opponents", "control")) return { control: "opponent" };
     if (c.words("that", "player", "controls") || c.words("that", "opponent", "controls")) return { control: "that-player" };
+    if (c.words("you", "own", "or", "control") || c.words("you", "control", "or", "own")) return { anyOf: [{ own: "you" }, { control: "you" }] };
+    if (c.words("you", "neither", "own", "nor", "control")) return { own: "not-you", control: "not-you" };
     if (c.words("you", "own")) return { own: "you" };
     if (c.words("you", "don't", "own")) return { own: "not-you" };
     // CR 123.4: "with a sticker on it" is a stickered object; a named kind
@@ -305,35 +307,24 @@ function parseControlOwnershipAndZoneQualifier(c: Cursor): ObjectFilter | null {
       return !total || zone?.owner === "all-players" || zone?.owner === "all-opponents" ? zone : null;
     });
     if (zone) {
-      // "from your hand or graveyard": the candidate is in either of that
-      // player's zones; the shared possessive covers the bare second zone.
-      const alternative = c.attempt((c): ZoneRef | null => {
-        if (zone.position || !zone.owner || !["hand", "graveyard", "library"].includes(zone.zone)) return null;
-        const join = parseLogicalJoin(c);
-        if (join !== "or" && join !== "and-or") return null;
-        const second = c.word("hand", "graveyard", "library") as "hand" | "graveyard" | "library" | null;
-        // A following "and"/"or" that adds a third zone is not a two-zone
-        // union; one that starts the next verb ("… or graveyard and exile it")
-        // ends the zone phrase.
+      // "from your hand or graveyard", "from target player's hand and
+      // graveyard", "in graveyards and libraries": the candidate is in either
+      // zone, and the owner covers the bare second one (CR 400.1).
+      const second = c.attempt((c): ZoneRef | null => {
+        const previous = c.tokens[c.pos - 1];
+        if (zone.position || previous?.kind !== "word" || previous.possessive) return null;
+        const plural = previous.value === PLURAL_PERSONAL_ZONES[zone.zone];
+        if ((!plural && previous.value !== zone.zone) || (plural ? preposition !== "in" && !zone.owner : !zone.owner)) return null;
+        if (!parseLogicalJoin(c)) return null;
+        const next = (Object.keys(PLURAL_PERSONAL_ZONES) as ZoneRef["zone"][]).find(name =>
+          name !== zone.zone && c.word(plural ? PLURAL_PERSONAL_ZONES[name] : name) !== null);
+        // A third zone is not a two-zone union; a following verb ("… or
+        // graveyard and exile it") ends the zone phrase.
         const after = c.peek(1);
         const more = c.isWord("or", "and") && after?.kind === "word" && PERSONAL_ZONE_WORDS.has(after.value);
-        if (!second || second === zone.zone || more || c.isPunct("/")) return null;
-        return { zone: second, owner: zone.owner };
+        return next && !more && !c.isPunct("/") ? { zone: next, ...(zone.owner ? { owner: zone.owner } : {}) } : null;
       });
-      if (alternative) return { anyOf: [{ zone }, { zone: alternative }] };
-      // "in graveyards and libraries": ownerless plural zones joined by and/or
-      // (members of either zone, whoever owns them; CR 400.1).
-      const pooled = c.attempt((c): ZoneRef | null => {
-        if (preposition !== "in") return null;
-        const previous = c.tokens[c.pos - 1];
-        if (zone.owner || zone.position || previous?.kind !== "word" || previous.value !== PLURAL_PERSONAL_ZONES[zone.zone]) return null;
-        if (c.word("and", "or") === null) return null;
-        const word = c.word(...Object.values(PLURAL_PERSONAL_ZONES));
-        const second = Object.keys(PLURAL_PERSONAL_ZONES).find(key => PLURAL_PERSONAL_ZONES[key] === word);
-        if (!second || second === zone.zone || c.isWord("and", "or") || c.isPunct("/")) return null;
-        return { zone: second as ZoneRef["zone"] };
-      });
-      return pooled ? { anyOf: [{ zone }, { zone: pooled }] } : { zone };
+      return second ? { anyOf: [{ zone }, { zone: second }] } : { zone };
     }
     const fromPool = c.attempt(c => {
       if (c.word("from") === null) return null;
@@ -374,10 +365,6 @@ function parseStatAndRelationQualifier(c: Cursor, head: ObjectFilter): ObjectFil
     // CR 716.1: an Adventurer card has an Adventure (a second set of
     // characteristics); "has an Adventure" tests for that.
     if (c.words("that", "has", "an", "adventure") || c.words("that", "have", "an", "adventure") || c.words("with", "an", "adventure")) return { adventure: true };
-    const comparative = parseComparativeAttribute(c, { parseObjectRef });
-    if (comparative) return comparative;
-    const sameController = parseSameController(c);
-    if (sameController) return sameController;
     const tied = parseTiedExtremum(c, head);
     if (tied) return tied;
     const property = parsePropertyConstraint(c);
@@ -401,18 +388,12 @@ function parseStatAndRelationQualifier(c: Cursor, head: ObjectFilter): ObjectFil
       ] }] };
       return { properties: [property] };
     }
-    // "cards exiled this way that weren't cast" leaves "this way" to the
-    // preceding participle; the cast meant is the same one.
-    if (c.words("not", "cast", "this", "way") || c.words("that", "weren't", "cast", "this", "way")
-      || c.words("that", "wasn't", "cast", "this", "way") || c.words("that", "weren't", "cast")) return { notCastThisWay: true };
     // CR 305.6: a "basic land type" is one of these subtypes, regardless
     // of whether the land has the basic supertype.
     if (head.cls === "card" && head.types?.length === 1 && head.types[0] === "land" &&
         c.words("with", "a", "basic", "land", "type")) return {
       anyOf: ["Plains", "Island", "Swamp", "Mountain", "Forest"].map(type => ({ subtypes: [type] })),
     };
-    const zoneChange = parseZoneChangeRelation(c, parseZoneRef);
-    if (zoneChange) return { relation: zoneChange };
     const eventRelation = parseObjectRelation(c) ?? parseDevouredRelation(c, parseObjectRef) ?? parseCountersPutRelation(c, parseCounterSpec);
     if (eventRelation) return { relation: eventRelation };
     return parseCounterConstraint(c) ?? parseAbilityConstraint(c);

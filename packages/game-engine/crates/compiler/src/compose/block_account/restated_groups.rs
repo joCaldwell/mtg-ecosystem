@@ -20,18 +20,21 @@ pub(super) fn describe_restated_groups(abilities: &mut [ast::Ability]) {
 }
 
 fn describe_the_one(conditional: &mut ast::StaticEffectConditional) {
-    let ast::Condition::ControlCount(count) = &*conditional.condition else {
+    let ast::Condition::Compare(compare) = &*conditional.condition else {
         return;
     };
-    let one = matches!(&*count.comparison.value, ast::Amount::Fixed(n) if n.value == 1);
+    let ast::Amount::Count(count) = &*compare.value else {
+        return;
+    };
+    let one = matches!(&*compare.comparison.value, ast::Amount::Fixed(n) if n.value == 1);
     if let ast::StaticEffect::Modify(modify) = &mut *conditional.effect
         && let ast::ObjectRef::That(that) = &*modify.what
         && that.plural.is_none()
         && crate::operands::present_fields(&that.filter) == ["types"]
         && that.filter.types == count.of.types
-        && count.comparison.op == ast::ComparisonOp::Eq
+        && compare.comparison.op == ast::ComparisonOp::Eq
         && one
-        && matches!(&*count.who, ast::PlayerRef::You(_))
+        && matches!(count.who.as_deref(), Some(ast::PlayerRef::You(_)))
         && count.of.control.is_none()
     {
         let mut filter = count.of.clone();

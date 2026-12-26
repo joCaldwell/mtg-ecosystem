@@ -86,7 +86,7 @@ pub(crate) fn chosen_domain<'a>(
             (&choice.who, read, ValueDomain::CardName { filter })
         }
         ast::Effect::ChooseObject(choice) => {
-            let ast::AmountCounterCountOn::PlayerRef(player) = choice.what.as_ref() else {
+            let ast::ConditionTargetsTarget::PlayerRef(player) = choice.what.as_ref() else {
                 return Ok(None);
             };
             let players = match player.as_ref() {

@@ -88,13 +88,12 @@ function parseDungeonOrParty(c: Cursor, g: ConditionGrammar): Condition | null {
     }
     if (c.words("completed", "a", "dungeon")) return negated({ condition: "completed-dungeon", who }, negate);
     // "Have" is possession here, not a perfect auxiliary.
-    if (!perfect && c.words("a", "full", "party")) return { condition: "full-party", who };
+    if (!perfect && c.words("a", "full", "party")) return { condition: "compare", value: { amount: "party-size", who }, comparison: { op: "ge", value: { amount: "fixed", value: 4 } } };
     return null;
   });
 }
 
-/** "It's not their turn" names the active player through a possessive. The
- * controller's own turn keeps its established your-turn nodes. */
+/** "It's not their turn" names the active player through a possessive. */
 function parseTurnOf(c: Cursor, g: ConditionGrammar): Condition | null {
   return c.attempt((c): Condition | null => {
     let negate = false;
@@ -103,8 +102,8 @@ function parseTurnOf(c: Cursor, g: ConditionGrammar): Condition | null {
     else if (c.words("it", "is")) negate = c.word("not") !== null;
     else return null;
     const who = g.parsePossessivePlayer?.(c) ?? null;
-    if (!who || who.player === "you" || c.word("turn") === null) return null;
-    return negated({ condition: "turn-of", who }, negate);
+    if (!who || c.word("turn") === null) return null;
+    return negated({ condition: "turn", who }, negate);
   });
 }
 

@@ -123,12 +123,13 @@
 }
 .track i {
   position: absolute;
-  width: .4rem;
-  height: .4rem;
+  width: .3125rem;
+  height: .3125rem;
   top: 50%;
   transform: translate(-50%, -50%) rotate(45deg);
-  background: var(--brand, var(--game-warn));
+  background: var(--game-muted);
 }
+.track i[data-played] { background: var(--brand, var(--game-warn)); }
 .scrubber input {
   position: relative;
   display: block;

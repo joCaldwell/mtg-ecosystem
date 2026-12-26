@@ -263,3 +263,189 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
     assert.equal(seen.filter(p => p.endsWith('/resume')).length, 2);
   } finally { session.stop(); restore429(); globalThis.setTimeout = origTimeout; }
 });
+
+test('backfill pages ring entries inside the single poll loop without overlapping or starving live updates, and stops cleanly on eviction', async () => {
+  if (original.state.status !== 'available') throw new Error('opening fixture has a view');
+  const obs = original.state.observation;
+  const viewEntry = (c: string, withEvents = true) => ({ cursor: c, publication: { kind: 'view_replaced' as const, observation: obs }, ...(withEvents ? { events: [] } : {}) });
+  let inFlight = 0, maxInFlight = 0, livePollCalls = 0;
+  const pollLog: { after: string; waitMs?: number }[] = [];
+  const r = rig({
+    async resume() { return { ...structuredClone(original), next: '5' }; },
+    async poll(after, signal, _base, waitMs) {
+      inFlight++; maxInFlight = Math.max(maxInFlight, inFlight);
+      pollLog.push({ after, ...(waitMs !== undefined ? { waitMs } : {}) });
+      try {
+        // First live long-poll hangs until preempted by backfill.
+        if (after === '5' && waitMs === undefined) {
+          return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
+        }
+        // Simulate 400 ms ring/live delay only on backfill pages if needed; keep unit test instant while verifying interleaving.
+        if (after === '1') return { protocol_version: 2, next: '3', has_more: true, entries: [viewEntry('2'), viewEntry('3')] };
+        if (after === '3') return { protocol_version: 2, next: '5', has_more: false, entries: [viewEntry('4'), viewEntry('5')] };
+        if (after === '5' && waitMs === 0) {
+          livePollCalls++;
+          return { protocol_version: 2, next: '6', has_more: false, entries: [viewEntry('6')] };
+        }
+        // Second backfill tests ring eviction (`latest()` at >= until without events).
+        if (after === '6' && waitMs === 0) return { protocol_version: 2, next: '8', has_more: false, entries: [viewEntry('8', false)] };
+        return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
+      } finally { inFlight--; }
+    },
+  });
+  const running = r.controller.join('seat0'); await flush();
+  assert.equal(r.controller.getSnapshot().connection, 'ready');
+  assert.equal(r.controller.getSnapshot().read?.next, '5');
+  const got: string[] = []; let doneResult: string | null = null;
+  r.controller.backfill({ after: '1', base: obs, until: '5', onPage(steps) { got.push(...steps.map(s => s.cursor)); }, onDone(ok) { doneResult = ok; } });
+  await flush();
+  assert.equal(maxInFlight, 1, 'never opens a second concurrent poll on the host');
+  assert.deepEqual(got, ['2', '3', '4', '5']);
+  assert.equal(doneResult, 'complete');
+  assert.equal(livePollCalls, 1, 'interleaved live poll picked up cursor 6 between backfill pages');
+  assert.equal(r.controller.getSnapshot().read?.next, '6');
+  // Evicted ring fallback stops honestly with onDone('gap').
+  let evictedResult: string | null = null;
+  const evictedGot: string[] = [];
+  r.controller.backfill({ after: '6', base: obs, until: '8', onPage(steps) { evictedGot.push(...steps.map(s => s.cursor)); }, onDone(ok) { evictedResult = ok; } });
+  await flush();
+  assert.deepEqual(evictedGot, []);
+  assert.equal(evictedResult, 'gap');
+  r.controller.stop(); await running;
+
+  // Failed backfill page retries up to 3 times with 1 s between and live reads in between, then gives up.
+  let clock = 10_000;
+  const origNow = Date.now;
+  Date.now = () => clock;
+  try {
+    let bfAttempts = 0, liveDuringRetry = 0;
+    const retryWaitMs: (number | undefined)[] = [];
+    const r2 = rig({
+      async resume() { return { ...structuredClone(original), next: '10' }; },
+      async poll(after, signal, _base, waitMs) {
+        if (after === '10' && waitMs === undefined) {
+          return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
+        }
+        if (after === '4') {
+          bfAttempts++;
+          throw new SessionFailure('rate-limited');
+        }
+        if (after === '10') {
+          liveDuringRetry++;
+          retryWaitMs.push(waitMs);
+          clock += 1_000;
+          return { protocol_version: 2, next: '10', has_more: false, entries: [] };
+        }
+        return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
+      },
+    });
+    const run2 = r2.controller.join('seat0'); await flush();
+    let outcome2: string | null = null;
+    r2.controller.backfill({ after: '4', base: obs, until: '10', onPage() {}, onDone(o) { outcome2 = o; } });
+    for (let i = 0; i < 6; i++) {
+      await flush();
+      while (r2.sleeps.length) r2.sleeps.shift()!.done.resolve();
+    }
+    await flush();
+    assert.equal(bfAttempts, 4, '1 initial attempt + 3 retries before giving up');
+    assert.equal(liveDuringRetry, 3, 'live read ran between each failed backfill retry');
+    assert.ok(retryWaitMs.every(ms => ms !== undefined && ms >= 100 && ms <= 1_000), 'live reads during backoff use bounded long poll, never 0-ms spin');
+    assert.equal(outcome2, 'aborted');
+    r2.controller.stop(); await run2;
+  } finally { Date.now = origNow; }
+
+  // C: Game ends while an async restore holds the loop -> backfill still runs before closing.
+  {
+    const endPoll = deferred<StreamPage>();
+    const r3 = rig({
+      async resume() { return { ...structuredClone(original), next: '100' }; },
+      async poll(after, signal) {
+        if (after === '100') return await endPoll.promise;
+        if (after === '50') return { protocol_version: 2, next: '100', has_more: false, entries: [viewEntry('51'), viewEntry('100')] };
+        return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
+      },
+    });
+    const run3 = r3.controller.join('seat0'); await flush();
+    const release = r3.controller.holdForBackfill();
+    endPoll.resolve({ protocol_version: 2, next: '101', has_more: false, entries: [{ cursor: '101', publication: { kind: 'outcome', result: { outcome: 'win', player: 0 } } }] });
+    await flush();
+    assert.equal(r3.controller.getSnapshot().connection, 'ended');
+    // Stored checkpoint arrives after outcome: backfill still runs and completes!
+    const got3: string[] = []; let out3: string | null = null;
+    r3.controller.backfill({ after: '50', base: obs, until: '100', onPage(s) { got3.push(...s.map(x => x.cursor)); }, onDone(o) { out3 = o; release(); } });
+    await run3;
+    assert.deepEqual(got3, ['51', '100']);
+    assert.equal(out3, 'complete');
+  }
+
+  // D: A stalled backfill page breaks off immediately when the player submits a command, letting live poll proceed.
+  {
+    let bfAborted = false;
+    const r4 = rig({
+      async resume() { return { ...structuredClone(original), next: '10' }; },
+      async poll(after, signal, _base, waitMs) {
+        if (after === '10' && waitMs === undefined) {
+          return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
+        }
+        if (after === '1') {
+          return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => { bfAborted = true; reject(new SessionFailure('disconnected')); }, { once: true }); });
+        }
+        return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
+      },
+    });
+    const run4 = r4.controller.join('seat0'); await flush();
+    r4.controller.backfill({ after: '1', base: obs, until: '10', onPage() {}, onDone() {} });
+    await flush();
+    assert.equal(bfAborted, false);
+    await r4.controller.submitIntent({} as never);
+    await flush();
+    assert.equal(bfAborted, true, 'submitting a command immediately aborts a stalled backfill page');
+    r4.controller.stop(); await run4;
+  }
+
+  // 2 & 3: After the game ends, a failed backfill page retries without any live poll (never leaving 'ended'),
+  // and one 10 s deadline from game end closes the session and releases its lock even if a hold/backfill still waits.
+  {
+    const origNow = Date.now;
+    let clock = 2_000_000;
+    Date.now = () => clock;
+    try {
+      let livePollsAfterEnd = 0, bfTries = 0;
+      const endPoll = deferred<StreamPage>();
+      const r5 = rig({
+        async resume() { return { ...structuredClone(original), next: '100' }; },
+        async poll(after) {
+          if (after === '100') return await endPoll.promise;
+          if (after === '50') { bfTries++; throw new SessionFailure('disconnected'); }
+          livePollsAfterEnd++;
+          throw new SessionFailure('disconnected');
+        },
+      });
+      const run5 = r5.controller.join('seat0'); await flush();
+      r5.controller.holdForBackfill(); // Intentionally never released: 10 s end deadline must still close & unlock.
+      endPoll.resolve({ protocol_version: 2, next: '101', has_more: false, entries: [{ cursor: '101', publication: { kind: 'outcome', result: { outcome: 'win', player: 0 } } }] });
+      await flush();
+      assert.equal(r5.controller.getSnapshot().connection, 'ended');
+      let out5: string | null = null;
+      r5.controller.backfill({ after: '50', base: obs, until: '100', onPage() {}, onDone(o) { out5 = o; } });
+      await flush();
+      // Backfill failed once -> waits 1 s and retries without any live poll; connection stays 'ended'.
+      assert.equal(bfTries, 1);
+      assert.equal(livePollsAfterEnd, 0);
+      assert.equal(r5.controller.getSnapshot().connection, 'ended');
+      clock += 1_000;
+      while (r5.sleeps.length) r5.sleeps.shift()!.done.resolve();
+      await flush();
+      assert.equal(bfTries, 2);
+      assert.equal(livePollsAfterEnd, 0, 'never runs a live poll after the game has ended');
+      assert.equal(r5.controller.getSnapshot().connection, 'ended');
+      // Now advance past the single 10 s deadline from game end -> closes cleanly and releases lock.
+      clock += 10_000;
+      while (r5.sleeps.length) r5.sleeps.shift()!.done.resolve();
+      await run5;
+      assert.equal(out5, 'aborted');
+      assert.equal(r5.controller.getSnapshot().connection, 'ended');
+      assert.equal(r5.stats().releases, 1, 'session releases its lock once the 10 s post-end deadline elapses');
+    } finally { Date.now = origNow; }
+  }
+});

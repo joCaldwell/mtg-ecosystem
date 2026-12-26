@@ -322,7 +322,7 @@ test("copies in two piles save one write at a time, keep the card's limit and lo
 
 test("proposal review counts only main-deck moves, and Recap offers Rematch after the source deck is deleted", () => {
   const moved: Change = {
-    key: "1:g", proposalId: 1, kind: "swap", why: [],
+    key: "1:g", proposalId: 1, kind: "swap",
     cuts: [{ id: 1, action: "cut", oracle_id: "elf", card_name: "Llanowar Elves", side: 0, to_maybe: 0 } as any],
     adds: [{ id: 2, action: "add", oracle_id: "elf", card_name: "Llanowar Elves", side: 1, to_maybe: 0 } as any],
     items: [],

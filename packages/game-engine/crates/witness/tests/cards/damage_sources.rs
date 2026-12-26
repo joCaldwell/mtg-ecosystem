@@ -60,6 +60,16 @@ fn damage_source_operands_and_goblin_tinkerer_last_known_or_gone_target() {
 fn each_creature_deals_its_own_damage_in_one_event() {
     run_cases(&[
         (
+            "CR 509.3d: the attacker deals damage to its lifelink blocker",
+            &[
+                r7!(witness_only "35bf67e0-8141-4664-b762-2c613353e1eb"),
+                VAULT_SKIRGE,
+            ],
+            "any; 0B Acolyte of the Inferno; 1B Vault Skirge; libs Forest*8",
+            "atk 0->1; blk 1->0; settle_stack",
+            "zone 1=G1; life 1=40",
+        ),
+        (
             // CR 120.3, 608.2h: each member is a source with its own power,
             // deathtouch and lifelink; a 0-power member deals nothing.
             "wave of reckoning",

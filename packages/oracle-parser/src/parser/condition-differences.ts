@@ -58,15 +58,16 @@ function handOwner(who: PlayerRef): ZoneRef["owner"] | null {
 /** The quantity measured for the condition's referent. */
 function measured(condition: Condition): Amount | null {
   switch (condition.condition) {
-    case "cards-in-hand": {
-      const owner = handOwner(condition.who);
-      return owner ? { amount: "count", of: { cls: "card", zone: { zone: "hand", owner } } } : null;
-    }
     case "count": return { amount: "count", of: condition.of };
     case "life-total": return { amount: "life-total", of: condition.who };
     case "player-counters": return !isPluralPlayerRef(condition.who)
       ? { amount: "counter-count", counter: condition.counter, on: condition.who } : null;
-    case "compare": return condition.value;
+    case "compare": {
+      const { value } = condition;
+      if (value.amount !== "count" || !value.who) return value;
+      const owner = value.of.zone?.zone === "hand" ? handOwner(value.who) : null;
+      return owner ? { amount: "count", of: { cls: "card", zone: { zone: "hand", owner } } } : null;
+    }
     case "is-filter": {
       const keys = Object.keys(condition.filter);
       const property = condition.filter.properties;

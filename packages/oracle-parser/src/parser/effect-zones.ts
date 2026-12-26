@@ -10,7 +10,7 @@ import { parseOnePile } from "./piles.ts";
 import { parseSearchZones } from "./search.ts";
 import { parseContextualLibraryPlacement, parseLibraryDepth, parseSameLibraryPlacement, parseSplitPairMember } from "./library-placement.ts";
 import { parseCounterChoice } from "./counter-choices.ts";
-import { disjointPools } from "./pooled-counts.ts";
+import { disjointPools } from "./filter-lists.ts";
 import { parseRemoveCountedCounters } from "./counter-anaphora.ts";
 import { parsePlacementChoice } from "./placement-choices.ts";
 import { parseExceptFor } from "./filter-exceptions.ts";

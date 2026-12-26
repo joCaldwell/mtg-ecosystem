@@ -204,8 +204,7 @@ impl Walker<'_> {
             Reference::Object(ObjectRef::That(_)) if let Some(role) = self.host_opponent(path) => {
                 self.refer(path.to_owned(), event_object(role));
             }
-            Reference::Object(ObjectRef::It(_) | ObjectRef::That(_) | ObjectRef::Them(_))
-            | Reference::EntryObject => {
+            Reference::Object(ObjectRef::It(_) | ObjectRef::That(_) | ObjectRef::Them(_)) => {
                 let (it, one, description) = match reference {
                     Reference::Object(ObjectRef::That(that)) => {
                         (false, that.plural.is_none(), Some(that.filter.as_ref()))

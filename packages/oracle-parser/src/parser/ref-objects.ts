@@ -1,11 +1,12 @@
 // Object references, selections, targets, and related/chosen object refs.
 
+import { parseResultParticiple, type StepResult } from "./happened.ts";
 import { parseDefiniteDescription, parseDefiniteExtremum } from "./definite-refs.ts";
-import type { Amount, GroupConstraint, ObjectFilter, ObjectRef, ObjectRelation, PlayerRef } from "../ast.ts";
+import type { Amount, Compared, ObjectFilter, ObjectRef, ObjectRelation, PlayerRef } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { COLORS, STATUS_WORDS, SUPERTYPES, canonicalSubtypeName, singularize } from "../vocab.ts";
 import { Cursor } from "./cursor.ts";
-import { parseGroupConstraint, validSelectionCount } from "./selection-constraints.ts";
+import { liftGroup, parseGroupConstraint, validSelectionCount } from "./compared.ts";
 import { parseCardExtraction as parseCardExtractionReference } from "./card-selections.ts";
 import { isPluralObjectRef, parseBareTargets, parseEachOf, parseTheOther } from "./quantified-selections.ts";
 import { parseExceptFor } from "./filter-exceptions.ts";
@@ -14,12 +15,11 @@ import { deferredHalf } from "./half-amounts.ts";
 import { insideEmblem } from "./emblem-scope.ts";
 import { parseNumberOfSelection } from "./counted-selections.ts";
 import { parseGraveyardTopCards } from "./graveyard-order.ts";
-import { parseAllZoneUnion } from "./zone-unions.ts";
 import { parsePileRef } from "./piles.ts";
 import { parseZoneRef, targetSelectionProvenance } from "./refs.ts";
 import { parseAmount, parseComparison, parseCount, parseEqualTo } from "./ref-amounts.ts";
-import { classifyNominal, nominalAt } from "./ref-filter-heads.ts";
-import { parseEachFilter, parseFilter } from "./ref-filters.ts";
+import { classifyNominal } from "./ref-filter-heads.ts";
+import { parseFilter } from "./ref-filters.ts";
 import { parseFilterQualifier, parsePropertyConstraint } from "./ref-filter-qualifiers.ts";
 import { parsePlayerRef, parsePossessivePlayer } from "./ref-players.ts";
 
@@ -51,52 +51,24 @@ export function parseObjectRef(c: Cursor): ObjectRef | null {
   return parseObjectRefInternal(c, false);
 }
 
-/** CR 109.2, 109.2b: a bare type beside a bare spell names a permanent
- * on the battlefield. A subsequent head ("creature or sorcery spell")
- * or qualifier belongs to the ordinary filter grammar.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
-function parseBareSpellOrPermanent(c: Cursor): ObjectFilter | null {
-  const start = c.pos;
-  const connector = c.peek(1);
-  if (connector?.kind !== "word" || connector.value !== "or" || connector.possessive) return null;
-  // Keep speculative expectations and captures off the ordinary filter cursor.
-  const probe = new Cursor(c.tokens.slice(start));
-  const first = nominalAt(probe);
-  probe.pos = 2;
-  const second = nominalAt(probe);
-  if (first?.width !== 1 || second?.width !== 1) return null;
-  const spell = (n: typeof first) => n.cls === "class" && n.word === "spell";
-  const permanent = (n: typeof first) => n.cls === "type" && n.word !== "instant" && n.word !== "sorcery";
-  if (!(spell(first) && permanent(second) || permanent(first) && spell(second))) return null;
-  probe.pos = 3;
-  if (nominalAt(probe) || probe.isWord("or", "and") || parseFilterQualifier(probe, {})) return null;
-  const branch = (n: typeof first, at: number): ObjectFilter => c.mark(
-    spell(n) ? { cls: "spell" } : { cls: "permanent", types: [n.word] }, at, at + 1,
-  );
-  c.pos += 3;
-  const filter: ObjectFilter = { anyOf: [branch(first, start), branch(second, start + 2)] };
-  return c.mark(filter, start);
-}
-
-function parseSelectionFilter(c: Cursor, enabled: boolean, singleTarget = false, target = false): { filter: ObjectFilter; groupConstraints?: GroupConstraint[] } | null {
+function parseSelectionFilter(c: Cursor, enabled: boolean, count?: Amount): { filter: ObjectFilter; groupConstraints?: Compared[] } | null {
   return c.attempt(c => {
-    const filter = (target ? parseBareSpellOrPermanent(c) : null)
-      ?? parseFilter(c) ?? (singleTarget ? parseOpponentPermanentTargetFilter(c) : null);
+    const filter = parseFilter(c);
     if (!filter) return null;
     if (!enabled) return { filter };
-    const groupConstraints: GroupConstraint[] = [];
+    const groupConstraints: Compared[] = count && (count.amount !== "fixed" || count.value !== 1) ? liftGroup(filter) : [];
     // "controlled by the same opponent": each is controlled by an opponent,
     // and one player controls them all.
     const controlAt = c.pos;
     if (!filter.control && !filter.controlledBy && c.words("controlled", "by", "the", "same", "opponent")) {
       filter.control = "opponent";
       c.fold(filter, controlAt);
-      groupConstraints.push({ constraint: "same-controller" });
+      groupConstraints.push({ compared: "shares", characteristic: "controller", with: { operand: "each-other" } });
     }
     for (;;) {
       const group = c.attempt(c => {
         c.word("and");
-        return parseGroupConstraint(c, parseComparison);
+        return parseGroupConstraint(c, { parseObjectRef, parseComparison });
       });
       if (group) { groupConstraints.push(group); continue; }
       // After a collective constraint, later qualifiers still restrict each
@@ -126,25 +98,6 @@ function parseSelectionFilter(c: Cursor, enabled: boolean, singleTarget = false,
       c.fold(filter, qualifierAt);
     }
     return { filter, ...(groupConstraints.length ? { groupConstraints } : {}) };
-  });
-}
-
-/** One target from a series of permanent kinds, with the opponent controller
- * shared by the whole series. The immediate optional search by "that player"
- * refers to the chosen target's controller, whichever kind it is (CR 109.5,
- * 115.1c, 608.2c). "Nonbasic" still qualifies only the land alternative. */
-function parseOpponentPermanentTargetFilter(c: Cursor): ObjectFilter | null {
-  return c.attempt(c => {
-    const first = c.word("artifact", "enchantment");
-    if (!first || !c.punct(",")) return null;
-    const second = c.word(first === "artifact" ? "enchantment" : "artifact");
-    if (!second || !c.punct(",") || !c.words("or", "nonbasic", "land", "an", "opponent", "controls")) return null;
-    const end = c.pos;
-    if (!c.punct(".") || !c.words("that", "player", "may", "search", "their", "library")) return null;
-    c.pos = end;
-    return { control: "opponent", anyOf: [
-      { types: [first] }, { types: [second] }, { types: ["land"], nonSupertypes: ["basic"] },
-    ] };
   });
 }
 
@@ -196,7 +149,7 @@ function parsePoolAndZoneObjectRef(c: Cursor, groups: boolean): ObjectRef | null
       if (!count || c.word("of") === null) return null;
       const pool = parseObjectRef(c);
       if (!pool || !validSelectionCount(count)) return null;
-      const constraint = groups ? parseGroupConstraint(c, parseComparison) : null;
+      const constraint = groups ? parseGroupConstraint(c, { parseObjectRef, parseComparison }) : null;
       return { ref: "from-pool", pool, count, ...(upTo ? { upTo: true } : {}), ...(constraint ? { groupConstraints: [constraint] } : {}) };
     });
     if (selection) return selection;
@@ -259,10 +212,12 @@ function parsePoolAndZoneObjectRef(c: Cursor, groups: boolean): ObjectRef | null
     // N cards of that library (CR 401.1), the amount fixed as it resolves.
     const equalCount = c.attempt((c): ObjectRef | null => {
       if (c.word("cards") === null) return null;
-      const count = parseEqualTo(c);
-      if (!count || !c.words("from", "the", "top", "of")) return null;
+      const before = parseEqualTo(c);
+      if (!c.words("from", "the", "top", "of")) return null;
       const of = parseZoneRef(c);
       if (of?.zone !== "library" || of.position) return null;
+      const count = before ?? parseEqualTo(c);
+      if (!count) return null;
       return { ref: "library-cards", position: "top", count, of };
     });
     if (equalCount) return equalCount;
@@ -304,7 +259,7 @@ function parseTargetAndDemonstrativeRef(c: Cursor, groups: boolean): ObjectRef |
       const other = c.word("other") !== null;
       const targetToken = c.peek();
       const target = c.word("target") !== null;
-      const selected = parseSelectionFilter(c, groups);
+      const selected = parseSelectionFilter(c, groups, count);
       if (!selected) return null;
       if (other) {
         selected.filter.other = true;
@@ -370,8 +325,7 @@ function parseTargetAndDemonstrativeRef(c: Cursor, groups: boolean): ObjectRef |
       const other = c.word("other") !== null;
       const token = c.peek();
       if (c.word("target") === null) return null;
-      const singleTarget = !another && !other && !upTo && count.amount === "fixed" && count.value === 1;
-      const selected = parseSelectionFilter(c, groups, singleTarget, true);
+      const selected = parseSelectionFilter(c, groups, count);
       if (!selected || !validSelectionCount(count)) return null;
       if (another || other) {
         selected.filter.other = true;
@@ -404,7 +358,7 @@ function parseTargetAndDemonstrativeRef(c: Cursor, groups: boolean): ObjectRef |
 function parseQuantifiedAndBareObjectRef(c: Cursor, groups: boolean): ObjectRef | null {
     const eachRef = c.attempt((c): ObjectRef | null => {
       if (c.word("each") === null) return null;
-      const filter = parseEachFilter(c);
+      const filter = parseFilter(c);
       if (!filter) return null;
       return { ref: "each", filter: parseExceptFor(c, filter, parseFilter) ?? filter };
     });
@@ -415,7 +369,7 @@ function parseQuantifiedAndBareObjectRef(c: Cursor, groups: boolean): ObjectRef 
       c.word("the");
       const filter = parseFilter(c);
       if (!filter) return null;
-      return { ref: "all", filter: parseAllZoneUnion(c, filter) ?? parseExceptFor(c, filter, parseFilter) ?? filter };
+      return { ref: "all", filter: parseExceptFor(c, filter, parseFilter) ?? filter };
     });
     if (allRef) return allRef;
 
@@ -453,7 +407,7 @@ function parseQuantifiedAndBareObjectRef(c: Cursor, groups: boolean): ObjectRef 
       const another = c.word("another") !== null;
       const count: Amount | null = another ? c.mark({ amount: "fixed", value: 1 }, c.pos - 1) : parseAmount(c);
       if (!count) return null;
-      const selected = parseSelectionFilter(c, groups);
+      const selected = parseSelectionFilter(c, groups, count);
       if (!selected || !validSelectionCount(count)) return null;
       if (another) {
         selected.filter.other = true;
@@ -483,18 +437,10 @@ function parseObjectRefInternal(c: Cursor, groups: boolean): ObjectRef | null {
     ?? c.fail("object"));
 }
 
-const RESULT_EVENTS = {
-  exiled: "exile", sacrificed: "sacrifice", discarded: "discard", revealed: "reveal", destroyed: "destroy",
-} as const;
-/** Participles that name an event result only with an explicit "this way"
- * link: tapped is otherwise a status and returned/drawn have no bare
- * definite form ("the tapped creature" is a current-state description). */
-const LINKED_RESULT_EVENTS = {
-  tapped: "tap", returned: "return", countered: "counter", milled: "mill", drawn: "draw", chosen: "choose", created: "create", goaded: "goad",
-} as const;
-/** "The milled card(s)" does have a bare definite form: milled is never a
- * status, so it can only name the cards a mill just moved (CR 701.17a). */
-const DEFINITE_RESULT_EVENTS = { ...RESULT_EVENTS, milled: "mill" } as const;
+/** Participles that name a result without "this way": tapped is otherwise a
+ * status, and returned or drawn have no bare definite form. Milled is never a
+ * status, so "the milled cards" are those a mill just moved (CR 701.17a). */
+const DEFINITE: readonly (StepResult | null)[] = ["exile", "sacrifice", "discard", "reveal", "destroy", "mill"];
 
 /** CR 607.1–2: "exiled with" is an explicit link, not an arbitrary object in
  * exile. Bare definite result references can be linked or within the same
@@ -503,36 +449,22 @@ const DEFINITE_RESULT_EVENTS = { ...RESULT_EVENTS, milled: "mill" } as const;
 export function parseObjectRelation(c: Cursor): ObjectRelation | null {
   return c.attempt(c => {
     const who = parsePlayerRef(c);
-    const event = c.word("exiled", "sacrificed", "discarded", "revealed", "destroyed") as keyof typeof RESULT_EVENTS | null;
-    if (!event && !who && c.words("put", "onto", "the", "battlefield", "with")) {
+    if (!who && c.words("put", "onto", "the", "battlefield", "with")) {
       // CR 607.2a: linked to the ability of the source that put it there.
       const source = parseObjectRef(c);
       return source && (source.ref === "this" || source.ref === "self") ? { relation: "linked-entry", source } : null;
     }
-    if (!event && !who && c.words("created", "with")) {
+    if (!who && c.words("created", "with")) {
       // CR 607.2c: linked to the token-making ability printed on the source.
       const source = parseObjectRef(c);
       return source && { relation: "linked-creation", source };
     }
-    if (!event) {
-      const linked = c.word("tapped", "returned", "countered", "milled", "drawn", "chosen", "created", "goaded") as keyof typeof LINKED_RESULT_EVENTS | null;
-      if (!linked || !c.words("this", "way")) return null;
-      return { relation: "event-result", event: LINKED_RESULT_EVENTS[linked], scope: "this-way", ...(who ? { who } : {}) };
-    }
-    let relation: ObjectRelation;
-    if (c.words("this", "way")) relation = { relation: "event-result", event: RESULT_EVENTS[event], scope: "this-way" };
-    else if (event === "exiled" && c.word("with") !== null) {
-      const source = parseObjectRef(c);
-      if (!source) return null;
-      relation = { relation: "linked-exile", source };
-    } else if (event === "exiled" && c.words("used", "to", "craft")) {
-      const of = parseObjectRef(c);
-      if (!of) return null;
-      relation = { relation: "craft-material", of };
-    } else return null;
-    if (who) relation.who = who;
-    if (c.words("this", "turn")) relation.period = "this-turn";
-    return relation;
+    if (c.word("exiled") === null) return null;
+    const crafted = c.words("used", "to", "craft");
+    const source = crafted || c.word("with") !== null ? parseObjectRef(c) : null;
+    if (!source) return null;
+    return { ...(crafted ? { relation: "craft-material" as const, of: source } : { relation: "linked-exile" as const, source }), ...(who ? { who } : {}),
+      ...(c.words("this", "turn") ? { period: "this-turn" as const } : {}) };
   });
 }
 
@@ -589,8 +521,10 @@ function parseRelatedRef(c: Cursor): ObjectRef | null {
       const word = c.word("those", "that");
       return word && c.isWord("exiled", "revealed") ? word : null;
     });
-    const event = definite || all || demonstrative ? c.word("exiled", "sacrificed", "discarded", "revealed", "destroyed") as keyof typeof DEFINITE_RESULT_EVENTS | null
-      ?? (definite ? c.word("milled") as "milled" | null : null) : null;
+    const event = definite || all || demonstrative ? c.attempt(c => {
+      const result = parseResultParticiple(c);
+      return DEFINITE.includes(result) ? result : null;
+    }) : null;
     const start = c.pos;
     const parsed = parseFilter(c);
     if (!parsed) return null;
@@ -601,9 +535,9 @@ function parseRelatedRef(c: Cursor): ObjectRef | null {
       // A second explicit relation would need its own separately bound scope.
       if (parsed.relation) return null;
       // CR 702.167c: "the exiled cards used to craft it" are the craft materials.
-      const craft = event === "exiled" ? c.attempt(c => c.words("used", "to", "craft") ? parseObjectRef(c) : null) : null;
+      const craft = event === "exile" ? c.attempt(c => c.words("used", "to", "craft") ? parseObjectRef(c) : null) : null;
       if (craft) return { ref: "related", number, filter: parsed, relation: { relation: "craft-material", of: craft } };
-      return { ref: "related", number, filter: parsed, relation: { relation: "event-result", event: DEFINITE_RESULT_EVENTS[event], scope: "contextual" } };
+      return { ref: "related", number, filter: parsed, relation: { relation: "event-result", event, scope: "contextual" } };
     }
     if (!parsed.relation) return null;
     const { relation, ...filter } = parsed;

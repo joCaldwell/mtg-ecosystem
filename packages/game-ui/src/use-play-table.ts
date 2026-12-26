@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { liveSelection, type PlayMenuItem, type PlayMenuTarget, type PlaySettings } from './play-adapter.ts';
 import type { PlayTipAt } from './play-context.ts';
 import { QUIET_FROM, useDragControl } from './play-drag.tsx';
-import { markGroups, type PlayEffect } from './play-effect-model.ts';
+import { markGroups, effectSources, type PlayEffect } from './play-effect-model.ts';
 import { attachmentTree, decodeHandles } from './play-groups.ts';
 import type { PlayCard, PlaySeat, PlayTableModel } from './play-model.ts';
 import { preloadFaces } from './PlayCardFace.tsx';
@@ -254,7 +254,7 @@ export function useTableEffects({ root, model, settings, highlight }: {
   const effectLit = useMemo(() => {
     if (!lighting) return undefined;
     const roles = new Map<string, 'source' | 'target'>((lighting.cards ?? []).map((id) => [id, 'target']));
-    if (lighting.source.id) roles.set(lighting.source.id, 'source');
+    for (const id of effectSources(lighting)) roles.set(id, 'source');
     return (id: string) => roles.get(id);
   }, [lighting]);
   // Effect marks, while the host shows them: per card and per seat. A

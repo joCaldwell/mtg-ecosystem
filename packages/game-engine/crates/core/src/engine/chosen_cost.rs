@@ -60,6 +60,15 @@ fn first_group(group: &u8) -> bool {
     *group == 0
 }
 impl PaidObject {
+    /// CR 608.2h: a permanent the payment left in place still has a live identity.
+    pub(in crate::engine) fn stayed(&self) -> Option<ObjectId> {
+        matches!(
+            self.outcome,
+            CostOutcome::Tapped { .. } | CostOutcome::Stayed
+        )
+        .then_some(self.before.object)
+    }
+
     /// The payment fact alone: the stack entry keeps its display handles and name.
     pub(in crate::engine) fn without_display(self) -> Self {
         Self {

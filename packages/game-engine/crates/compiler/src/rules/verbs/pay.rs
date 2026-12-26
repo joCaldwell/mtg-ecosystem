@@ -200,7 +200,7 @@ pub(super) fn paid(
         .map(|(at, _)| at)
         .ok_or_else(refused)?;
     // What each payer paid alone is not kept.
-    if paid.who.is_some() || paid.scope != ast::AmountVariantLifeChangeScope::ThisWay {
+    if paid.who.is_some() || paid.scope != ast::ObjectRelationEventResultScope::ThisWay {
         return Err(refused());
     }
     Ok(Amount::Var {

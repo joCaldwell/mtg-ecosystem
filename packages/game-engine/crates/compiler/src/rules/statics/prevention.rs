@@ -5,7 +5,7 @@ use super::*;
 pub(super) fn damage_event(
     kind: ast::ReplacementEventDamageKind,
     by: Option<&ast::ObjectRef>,
-    to: Option<&[ast::AmountCounterCountOn]>,
+    to: Option<&[ast::ConditionTargetsTarget]>,
     involving: Option<&ast::ObjectRef>,
     mut stated: impl Replacing,
 ) -> Result<kir::DamageEvent, Failure> {
@@ -64,7 +64,7 @@ pub(super) fn static_redirect(
         Some(ast::DamagePreventionBy::ObjectRef(what)) => Some(&**what),
         Some(_) => return Err(gap("redirect-damage:source-choice")),
     };
-    let ast::AmountCounterCountOn::ObjectRef(destination) = r.redirect_to.as_ref() else {
+    let ast::ConditionTargetsTarget::ObjectRef(destination) = r.redirect_to.as_ref() else {
         return Err(gap("redirect-damage:destination"));
     };
     let to = if crate::references::names_source(destination) {

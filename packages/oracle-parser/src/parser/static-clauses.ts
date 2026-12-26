@@ -241,8 +241,8 @@ function parseStaticDelegatedBase(c: Cursor): StaticEffect | null {
     const conditioned = c.attempt((c): StaticEffect | null => {
       // "During your turn" / "During turns other than yours" state the same
       // continuously checked condition as "as long as it's [not] your turn".
-      const turn: Condition | null = c.words("during", "your", "turn") ? { condition: "your-turn" }
-        : c.words("during", "turns", "other", "than", "yours") ? { condition: "not-your-turn" } : null;
+      const turn: Condition | null = c.words("during", "your", "turn") ? { condition: "turn", who: { player: "you" } }
+        : c.words("during", "turns", "other", "than", "yours") ? { condition: "not", of: { condition: "turn", who: { player: "you" } } } : null;
       if (!turn && !c.words("as", "long", "as") && c.word("if") === null) return null;
       const condition = turn ?? parseCondition(c);
       if (!condition || !c.punct(",")) return null;

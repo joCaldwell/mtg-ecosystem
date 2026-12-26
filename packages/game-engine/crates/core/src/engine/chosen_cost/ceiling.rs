@@ -18,16 +18,25 @@ use mtg_contracts::{CostTerm, ManaColors, ManaOutput, ManaSplit};
 use payments::ManaUse;
 use std::{cell::RefCell, rc::Rc};
 
+/// Independent upper bounds for a set of mana types (CR 106.1b, 107.4a).
+/// A three-mana output of any one color adds three units but only one kind.
+/// Keep sums uncapped so reserving a tap can subtract its contribution.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Capacity {
+    units: usize,
+    kinds: usize,
+}
+
 /// The most mana that could pay for the symbols of each set of the six
 /// kinds (CR 106.1), indexed by the set's bit mask; the full set's entry
 /// also bounds the whole cost. A source counts once in a set, however many
 /// of its kinds it offers, so kinds that rely on one source are seen to.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::engine) struct Bound([usize; 1 << 6]);
+pub(in crate::engine) struct Bound([Capacity; 1 << 6]);
 
 impl Default for Bound {
     fn default() -> Self {
-        Self([0; 1 << 6])
+        Self([Capacity::default(); 1 << 6])
     }
 }
 
@@ -39,32 +48,37 @@ fn set_of(colors: &[Color]) -> usize {
 }
 
 impl Bound {
-    /// `n` mana, each of any one of `colors`.
-    fn any_of(colors: &[Color], n: usize) -> Self {
+    /// `n` mana of a single type chosen from `colors`.
+    fn one_of(colors: &[Color], n: usize) -> Self {
         let offered = set_of(colors);
         Self(std::array::from_fn(|set| {
-            n * usize::from(set & offered != 0)
+            let units = n * usize::from(set & offered != 0);
+            Capacity {
+                units,
+                kinds: units.min(1),
+            }
         }))
     }
 
     /// This output made `n` times.
     fn times(mut self, n: usize) -> Option<Self> {
         for made in &mut self.0 {
-            *made = made.checked_mul(n)?;
+            made.units = made.units.checked_mul(n)?;
+            made.kinds = made.kinds.checked_mul(n)?;
         }
         Some(self)
     }
 
     /// Whether some of it could be of `color`.
     fn makes(&self, color: Color) -> bool {
-        self.0[set_of(&[color])] > 0
+        self.0[set_of(&[color])].units > 0
     }
 
     /// What is left of the scarcest of `symbols` once they are paid.
     pub(in crate::engine) fn spare(&self, symbols: &[Color]) -> usize {
         let left = |color: &Color| {
             let asked = symbols.iter().filter(|other| *other == color).count();
-            self.0[set_of(&[*color])].saturating_sub(asked)
+            self.0[set_of(&[*color])].units.saturating_sub(asked)
         };
         symbols.iter().map(left).min().unwrap_or_default()
     }
@@ -73,7 +87,7 @@ impl Bound {
     fn fixed(symbols: &[Color], n: usize) -> Option<Self> {
         let mut bound = Self::default();
         for &color in symbols {
-            bound.add(Self::any_of(&[color], n))?;
+            bound.add(Self::one_of(&[color], n))?;
         }
         Some(bound)
     }
@@ -81,28 +95,30 @@ impl Bound {
     /// CR 702.51a, 702.126a: one tap that pays for a symbol of `colors` or
     /// for generic mana.
     pub(in crate::engine) fn tap(colors: &[Color]) -> Self {
-        let mut bound = Self::any_of(colors, 1);
-        bound.0[FULL] = 1;
+        let mut bound = Self::one_of(colors, 1);
+        bound.0[FULL].units = 1;
         bound
     }
 
     /// This output once `price` of the whole is spent on it. Only the total
     /// is net: the input can be of other colours.
     fn net_of(mut self, price: usize) -> Self {
-        self.0[FULL] = self.0[FULL].saturating_sub(price);
+        self.0[FULL].units = self.0[FULL].units.saturating_sub(price);
         self
     }
 
     /// The larger of two alternatives, per set.
     fn join(&mut self, other: Self) {
         for (max, n) in self.0.iter_mut().zip(other.0) {
-            *max = (*max).max(n);
+            max.units = max.units.max(n.units);
+            max.kinds = max.kinds.max(n.kinds);
         }
     }
 
     pub(in crate::engine) fn add(&mut self, other: Self) -> Option<()> {
         for (sum, n) in self.0.iter_mut().zip(other.0) {
-            *sum = sum.checked_add(n)?;
+            sum.units = sum.units.checked_add(n.units)?;
+            sum.kinds = sum.kinds.checked_add(n.kinds)?;
         }
         Some(())
     }
@@ -110,7 +126,8 @@ impl Bound {
     /// This sum without `part`, which was added to it.
     fn without(mut self, part: Self) -> Self {
         for (sum, n) in self.0.iter_mut().zip(part.0) {
-            *sum -= n;
+            sum.units -= n.units;
+            sum.kinds -= n.kinds;
         }
         self
     }
@@ -235,23 +252,30 @@ pub(in crate::engine) fn bound_short(
 ) -> Option<bool> {
     let grave = grave.min(cost.generic.to_usize()?);
     let needed = Bound::fixed(&cost.colored, 1)?;
-    let mut colors = set_of(&cost.colored);
+    let mut required = set_of(&cost.colored);
+    let mut colors = required;
     // CR 107.4h: what a part's source must be is the caller's question.
     let mut parts = vec![];
     for part in cost.parts.iter().filter(|part| !part.by.colors.is_empty()) {
         let set = set_of(&Vec::from(part.by.colors));
         parts.push((set, part.amount.to_usize()?));
         colors |= set;
+        // A part that accepts several types requires no particular one.
+        if set.is_power_of_two() {
+            required |= set;
+        }
     }
     let asked = |within: usize| -> usize {
         let parts = parts.iter().filter(|(set, _)| set & !within == 0);
-        needed.0[within] + parts.map(|(_, amount)| amount).sum::<usize>()
+        needed.0[within].units + parts.map(|(_, amount)| amount).sum::<usize>()
     };
     Some(
-        cost.total().to_usize()? - grave > available.0[FULL]
-            || (1..=FULL)
-                .filter(|set| set & !colors == 0)
-                .any(|set| asked(set) > available.0[set]),
+        cost.total().to_usize()? - grave > available.0[FULL].units
+            || (1..=FULL).filter(|set| set & !colors == 0).any(|set| {
+                let capacity = available.0[set];
+                asked(set) > capacity.units
+                    || (required & set).count_ones() as usize > capacity.kinds
+            }),
     )
 }
 
@@ -368,7 +392,7 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     let mut rules = vec![];
     let mut restricted_pool = vec![];
     for unit in &account.mana {
-        let output = Bound::any_of(&[unit.kind.color], unit.amount.to_usize()?);
+        let output = Bound::one_of(&[unit.kind.color], unit.amount.to_usize()?);
         startable.add(output)?;
         match &unit.kind.rule {
             None => pool.add(output)?,
@@ -456,7 +480,7 @@ fn source_ceiling_groups(
         .into_iter()
         .filter(|_| tappable)
     {
-        let mut output = Bound::any_of(&[color], 1);
+        let mut output = Bound::one_of(&[color], 1);
         output.add(triggered_bound(txn, player, id, output, true, whole)?)?;
         tap.free.include(output, None);
     }
@@ -948,9 +972,10 @@ fn output_bound(
     };
     match output.split {
         ManaSplit::Each => Bound::fixed(&colors, count),
-        ManaSplit::One | ManaSplit::Combination | ManaSplit::Different => {
-            Some(Bound::any_of(&colors, count))
-        }
+        ManaSplit::One => Some(Bound::one_of(&colors, count)),
+        // Each unit can make its own choice. Allowing repeats for Different
+        // can only overestimate what the player could produce.
+        ManaSplit::Combination | ManaSplit::Different => Bound::one_of(&colors, 1).times(count),
     }
 }
 

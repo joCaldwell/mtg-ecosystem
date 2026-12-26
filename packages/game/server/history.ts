@@ -58,7 +58,9 @@ export function gameHistory(ports: ApplicationPorts, options: { rematch: (actor:
     recap: (actor: Actor, id: string) => ports.sql((): GameRecap => {
       const record = own(actor, id), { facts, runs } = record;
       const rows = db.prepare("SELECT round,cursor,seats,final FROM game_rounds WHERE user_id=? AND game_id=? ORDER BY round").all(actor.user_id, id) as { round: number; cursor: string; final: number; seats: string }[];
-      const replay = db.prepare("SELECT rounds,partial FROM game_replays WHERE user_id=? AND game_id=? AND schema_version=?").get(actor.user_id, id, REPLAY_SCHEMA_VERSION) as { rounds: string; partial: number } | undefined;
+      const replay = record.done_at !== null
+        ? db.prepare("SELECT rounds,partial FROM game_replays WHERE user_id=? AND game_id=? AND schema_version=?").get(actor.user_id, id, REPLAY_SCHEMA_VERSION) as { rounds: string; partial: number } | undefined
+        : undefined;
       return { ...views(record, rows.at(-1)?.round ?? null), rematch: runs && !facts.shared && options.rematch(actor, id),
         rounds: rows.map(({ final, round, cursor, seats }) => ({ round, cursor, ...(final && { final: true as const }), seats: JSON.parse(seats) })),
         cards: facts.board ? [] : facts.deck.cards.map(({ oracle_id, quantity, role }) => ({ name: ports.cardName(oracle_id) ?? oracle_id, quantity, role })),
@@ -85,27 +87,38 @@ export function gameHistory(ports: ApplicationPorts, options: { rematch: (actor:
       });
       return { saved: true };
     }),
-    /** Kept once one's own part is over, and again whenever a later upload holds more of it. */
+    /** Kept during play (as an in-progress checkpoint, hidden from recap/history/export until done),
+     * once one's own part is over, and again whenever a later upload holds more of it. */
     saveReplay: async (actor: Actor, id: string, raw: Buffer, compressed: boolean) => {
-      // The viewer's event stream can see the outcome before the supervision
-      // loop polls status; refresh from the native host rather than trusting the upload.
-      const refresh = await ports.sql(() => { const { result, fate } = own(actor, id); return !result && fate !== "left" ? options.reconcile(id) : undefined; });
-      await refresh?.().catch(() => {});
-      const record = await ports.sql(() => own(actor, id));
-      if (record.done_at === null) throw new ServiceError("Only finished games can save a replay.", 409);
-      // Validate and re-compress outside the SQL reservation.
-      const validated = validateUploadedReplay(raw, compressed, record);
+      let record = await ports.sql(() => own(actor, id));
+      let validated;
+      try {
+        // Validate and re-compress synchronously outside the SQL reservation.
+        validated = validateUploadedReplay(raw, compressed, record);
+      } catch (error) {
+        // The viewer's event stream can see the outcome before the supervision
+        // loop polls status; refresh from the native host only when an upload claims an outcome.
+        if (!(error instanceof ServiceError && error.status === 409) || record.result || record.fate === "left") throw error;
+        const refresh = await ports.sql(() => options.reconcile(id));
+        if (!refresh) throw error;
+        await refresh().catch(() => {});
+        record = await ports.sql(() => own(actor, id));
+        validated = validateUploadedReplay(raw, compressed, record);
+      }
       return ports.sql(() => {
-        own(actor, id);
-        const existing = db.prepare("SELECT schema_version,partial,step_count,last_cursor,choices_count,payload FROM game_replays WHERE user_id=? AND game_id=?").get(actor.user_id, id) as ExistingReplayMeta | undefined;
-        if (!isNonLossyReplayUpdate(existing, validated)) return { saved: false, kept: true };
+        const latest = own(actor, id);
+        // A checkpoint saved while the game is still running — or without a result after a
+        // completed game the viewer stayed in — stops before the end, so recap must mark it partial.
+        const storedPartial = validated.partial || latest.done_at === null || (latest.result?.outcome != null && latest.fate === null && !validated.finished);
+        const existing = db.prepare("SELECT schema_version,rounds,partial,step_count,last_cursor,choices_count,payload FROM game_replays WHERE user_id=? AND game_id=?").get(actor.user_id, id) as ExistingReplayMeta | undefined;
+        if (!isNonLossyReplayUpdate(existing, validated, storedPartial)) return { saved: false, kept: true };
         db.prepare(`INSERT INTO game_replays(user_id,game_id,schema_version,rounds,partial,step_count,last_cursor,choices_count,byte_length,payload,updated_at)
           VALUES(?,?,?,?,?,?,?,?,?,?,?)
           ON CONFLICT(user_id,game_id) DO UPDATE SET
             schema_version=excluded.schema_version, rounds=excluded.rounds, partial=excluded.partial,
             step_count=excluded.step_count, last_cursor=excluded.last_cursor, choices_count=excluded.choices_count,
             byte_length=excluded.byte_length, payload=excluded.payload, updated_at=excluded.updated_at`)
-          .run(actor.user_id, id, validated.schemaVersion, JSON.stringify(validated.rounds), validated.partial ? 1 : 0,
+          .run(actor.user_id, id, validated.schemaVersion, JSON.stringify(validated.rounds), storedPartial ? 1 : 0,
             validated.stepCount, validated.lastCursor, validated.choicesCount, validated.payload.length, validated.payload, options.now());
         return { saved: true, kept: false };
       });

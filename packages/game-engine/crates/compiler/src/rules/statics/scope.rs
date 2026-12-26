@@ -227,7 +227,7 @@ pub(super) fn graveyard_zone(zone: &ast::ZoneRef) -> Result<ZoneExpr, Failure> {
     if zone.zone != ast::Zone::Graveyard || zone.position.is_some() || zone.depth.is_some() {
         return Err(gap("conditional:zone"));
     }
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::ZoneRefOwner as Owner;
     match zone.owner.as_deref() {
         Some(Owner::Your) => Ok(ZoneExpr::Graveyard {
             of: PlayerExpr::static_controller(),

@@ -13,7 +13,9 @@
 .navigation { flex: none; border-bottom: 1px solid var(--line); }
 .navigation[data-inspecting] { padding: var(--s-3) var(--s-4); border-bottom: 0; }
 .reviewHeader { display: flex; flex: none; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--line); }
-.reviewHeader > h2 { font-size: var(--text-md); font-weight: 600; }
+.reviewActions { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); flex: 1; }
+.reviewActions button { font-size: var(--text-sm); background: var(--raised); font-weight: 700; }
+.reviewActions h2 { font-size: var(--text-lg); font-weight: 700; }
 /* Each view's whole column of the strip is its target: full strip height and
    at least one touch target wide, with no dead gap between neighbours. */
 .links { display: flex; flex-wrap: nowrap; align-items: stretch; overflow-x: auto; }
@@ -40,7 +42,7 @@
   overflow-y: auto;
 }
 .body[hidden] { display: none; }
-.body[data-reviewing] { padding-bottom: 0; }
+.body[data-reviewing] { padding: 0; grid-template-rows: minmax(100%, auto); }
 .retained { display: contents; }
 .retained[hidden] { display: none; }
 

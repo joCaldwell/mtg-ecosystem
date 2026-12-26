@@ -7,7 +7,8 @@
 import type { Amount, CombatDefender, CombatRule, Cost, ObjectFilter, ObjectRef, PlayerRef } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseCostList } from "./costs.ts";
-import { parseAmount, parseCounterSpec, parseFilter, parseObjectRef } from "./refs.ts";
+import { parseAmount, parseFilter } from "./refs.ts";
+import { parseUnit } from "./units.ts";
 
 export type DeclarationCost = Extract<CombatRule, { rule: "declaration-cost" }>;
 
@@ -51,20 +52,6 @@ function parsePayment(c: Cursor): Cost[] | null {
     if (!costs || costs.some(cost => cost.cost === "choice" || cost.cost === "tap-self" || cost.cost === "untap-self")) return null;
     c.pos += costCursor.pos;
     return costs;
-  });
-}
-
-function parseEachAmount(c: Cursor): Amount | null {
-  return c.attempt((c): Amount | null => {
-    const counters = c.attempt((c): Amount | null => {
-      const counter = c.isWord("counter", "counters") ? "any" as const : parseCounterSpec(c);
-      if (!counter || c.word("counter", "counters") === null || c.word("on") === null) return null;
-      const on = parseObjectRef(c);
-      return on && { amount: "counter-count", counter, on };
-    });
-    if (counters) return counters;
-    const of = parseFilter(c);
-    return of && { amount: "count", of };
   });
 }
 
@@ -117,7 +104,7 @@ export function parseDeclarationCost(c: Cursor, grammar: DeclarationCostGrammar,
         // The affected creatures in this declaration, one payment for each.
         if (single) return null;
       } else {
-        const amount = parseEachAmount(c);
+        const amount = parseUnit(c, { objects: parseFilter });
         if (!amount) return null;
         if (!single) {
           // A group's printed total must count the declared creatures;

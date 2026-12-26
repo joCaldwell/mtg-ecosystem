@@ -275,7 +275,7 @@ pub(in crate::rules) fn own_hand(from: &ast::CardPlayInstructionFrom) -> bool {
     matches!(from, ast::CardPlayInstructionFrom::ZoneRef(from)
         if from.zone == ast::Zone::Hand
             && from.owner.as_deref()
-                == Some(&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your)
+                == Some(&ast::ZoneRefOwner::Your)
             && from.position.is_none()
             && from.depth.is_none())
 }

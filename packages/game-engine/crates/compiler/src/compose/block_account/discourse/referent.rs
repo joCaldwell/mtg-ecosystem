@@ -298,6 +298,23 @@ impl Walker<'_> {
         {
             return false;
         }
+        // CR 509.3, 608.2c: in "it deals ... to that creature", the
+        // demonstrative names the other combatant. The subject cannot
+        // also be that combatant ("itself" would say so).
+        if anaphor.it
+            && matches!(
+                named,
+                Named::TriggerRole {
+                    role: EventObjectRole::CombatCounterpart,
+                    ..
+                }
+            )
+            && let Some(step) = anaphor.path.strip_suffix("/source")
+            && matches!(self.paths.effect(step), Some(ast::Effect::Damage(_)))
+            && self.restates(&format!("{step}/to/ref"), at) == Some(true)
+        {
+            return false;
+        }
         // CR 115.4: "any target" may be a player, so only a noun names it.
         if matches!(named, Named::Target(_))
             && matches!(self.paths.object(at), Some(ast::ObjectRef::AnyTarget(_)))
@@ -354,6 +371,13 @@ impl Walker<'_> {
         // this way"), nor cards it milled, drew or looked at, whose types
         // the text does not fix.
         if !types.is_empty() && matches!(named, Named::Produced { .. }) {
+            // CR 111.10, 303.7: a Role is an Aura enchantment. Its
+            // creature host is a separate mention in the same action.
+            if matches!(self.paths.effect(at), Some(ast::Effect::CreateRole(_)))
+                && types.iter().any(|kind| kind != "enchantment")
+            {
+                return false;
+            }
             match self.paths.filter(&format!("{at}/what/filter")) {
                 Some(described) => {
                     let lacks = described
@@ -449,7 +473,10 @@ impl Walker<'_> {
         }
         // CR 111.1: a token is not a card.
         if matches!(named, Named::Produced { .. })
-            && matches!(self.paths.effect(at), Some(ast::Effect::CreateToken(_)))
+            && matches!(
+                self.paths.effect(at),
+                Some(ast::Effect::CreateToken(_) | ast::Effect::CreateRole(_))
+            )
         {
             return false;
         }

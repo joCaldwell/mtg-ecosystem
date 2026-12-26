@@ -1,6 +1,6 @@
 // Static subjects, multipliers, continuous modifier groups, and state-predicate/unless guards.
 
-import type { Amount, Condition, ObjectRef, StaticModifier } from "../ast.ts";
+import type { Condition, ObjectRef, StaticModifier } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseAbilityRemoval, parseBasePt, parseCantAction, parseGainedAbilities, parsePtModifier } from "./effects.ts";
 import { parseCombatEffect } from "./combat.ts";
@@ -8,11 +8,9 @@ import { parseAllCreatureTypes, parseLoseAllTypesAndAbilities } from "./type-gra
 import { hasFreshProtectionChoice } from "./protection.ts";
 import { parseCharacteristicModifiers, parseStaticBasePt } from "./characteristics.ts";
 import { parseAbilityProhibition, parseCounterProhibition } from "./ability-grants.ts";
-import { hasCombatHistory, parseAggregateCount } from "./aggregates.ts";
-import { parseOpponentUnit } from "./player-counts.ts";
-import { parsePartySize } from "./quantities.ts";
-import { parseCommanderCastUnit } from "./history-amounts.ts";
-import { parseCondition, parseDuration, isPluralPlayerRef, parseCounterSpec, parsePooledEachFilter, parseObjectRef, parsePlayerRef } from "./refs.ts";
+import { looksBackAtCombat } from "./happened.ts";
+import { parseUnit } from "./units.ts";
+import { parseCondition, parseDuration, parseCounted, parseObjectRef } from "./refs.ts";
 
 export function parseStaticSubject(c: Cursor): ObjectRef | null {
   return c.attempt((c): ObjectRef | null => {
@@ -23,28 +21,6 @@ export function parseStaticSubject(c: Cursor): ObjectRef | null {
     if (generic && what?.ref === "filter" && what.count?.amount === "fixed" && what.count.value === 1)
       return { ref: "each", filter: what.filter };
     return what;
-  });
-}
-
-function parseStaticMultiplier(c: Cursor): Amount | null {
-  return parseAggregateCount(c, { parseObjectRef }, { singular: true }) ?? parseOpponentUnit(c, { parsePlayerRef, isPluralPlayerRef })
-    ?? parsePartySize(c, "singular") ?? parseCommanderCastUnit(c) ?? c.attempt((c): Amount | null => {
-    const counter = c.isWord("counter", "counters") ? "any" : parseCounterSpec(c);
-    if (!counter || c.word("counter", "counters") === null) return null;
-    if (c.word("on") !== null) {
-      const on = parsePlayerRef(c) ?? parseObjectRef(c);
-      if (on && "ref" in on && ["each", "all", "filter", "zone-cards"].includes(on.ref)) return null;
-      if (on && "player" in on && isPluralPlayerRef(on)) return null;
-      return on ? { amount: "counter-count", counter, on } : null;
-    }
-    // Collective possession is the explicit `total` over those players.
-    if (c.words("your", "opponents", "have")) return { amount: "counter-count", counter, on: { player: "each-opponent" }, total: true };
-    const on = parsePlayerRef(c);
-    // A sum across players or objects requires an explicit aggregate. The
-    // currently singular counter-count node is not such an aggregate.
-    if (!on || !["you", "enchanted-player", "controller", "owner", "that-player"].includes(on.player)
-      || c.word("have", "has") === null) return null;
-    return { amount: "counter-count", counter, on };
   });
 }
 
@@ -153,14 +129,14 @@ function parseStaticModifierQualifiers(c: Cursor, what: ObjectRef, modifier: Sta
   let beforeCondition = c.pos;
   for (;;) {
     if (!modifier.forEach && !modifier.multiplier && c.words("for", "each")) {
-      const multiplier = modifier.modifier === "pt" ? parseStaticMultiplier(c) : null;
+      const multiplier = modifier.modifier === "pt" ? parseUnit(c) : null;
       if (multiplier) {
         modifier.multiplier = multiplier;
         modifier.valueScope = "each-affected-object";
         continue;
       }
-      const forEach = parsePooledEachFilter(c);
-      if (!forEach || hasCombatHistory(forEach)) return null;
+      const forEach = parseCounted(c);
+      if (!forEach || looksBackAtCombat(forEach)) return null;
       // "Each creature gets +1/+1 for each other creature that shares a
       // creature type with it": "it" is each affected object in turn, so
       // the count is taken per affected object (CR 611.3a).
@@ -241,8 +217,8 @@ export function parseStaticModifiers(c: Cursor, what: ObjectRef, allowFreshChoic
           if (c.word("and") === null) return null;
           const pt = parsePtModifier(c);
           if (!pt || !c.words("for", "each")) return null;
-          const forEach = parsePooledEachFilter(c);
-          return forEach && !hasCombatHistory(forEach) ? { modifier: "pt", power: pt.power, toughness: pt.toughness, forEach } : null;
+          const forEach = parseCounted(c);
+          return forEach && !looksBackAtCombat(forEach) ? { modifier: "pt", power: pt.power, toughness: pt.toughness, forEach } : null;
         });
         if (!more) break;
         modifiers.push(more);
@@ -292,9 +268,9 @@ function rebindItToAffected(node: unknown): boolean {
 /** Current-state predicates a static ability can check continuously (CR
  * 611.3a). Anything scoped to an event, a roll, a choice or a history is a
  * resolution outcome, not a state. */
-const STATE_CONDITIONS = new Set(["control", "count", "control-count", "status", "compare", "is-filter", "has-keyword",
-  "cards-in-hand", "not", "any-of", "all-of", "designation", "most-common-color", "life-total", "completed-dungeon",
-  "player-counters", "your-turn", "not-your-turn", "day-night", "full-party", "paired", "opponent-count", "current-phase"]);
+const STATE_CONDITIONS = new Set(["control", "count", "status", "compare", "is-filter", "has-keyword",
+  "not", "any-of", "all-of", "designation", "most-common-color", "life-total", "completed-dungeon",
+  "player-counters", "turn", "day-night", "paired", "current-phase"]);
 /** Quantities of the current game state, never of an event, payment, choice
  * or history (e.g. "the amount of mana spent to cast it"). */
 const STATE_AMOUNTS = new Set(["fixed", "count", "attribute", "attribute-extremum", "attribute-sum", "counter-count", "devotion",
@@ -326,5 +302,6 @@ function isAllowlistedUnlessState(condition: Condition): boolean {
     return Object.keys(condition).length === 3 && (ref === "it" || ref === "self" || ref === "this") &&
       ["attacking", "blocking", "tapped", "untapped"].includes(condition.status as string);
   }
-  return condition.condition === "current-phase" || condition.condition === "your-turn" || condition.condition === "not-your-turn";
+  const of = condition.condition === "not" ? condition.of : condition;
+  return of.condition === "turn" && of.who.player === "you" || condition.condition === "current-phase";
 }

@@ -1,7 +1,7 @@
 import { seatLines, type Company } from '../features/live/company.ts';
 import { seatName } from '../presentation/seat-names.ts';
 import { nothingToChoose } from '../features/live/live-table-model.ts';
-import { Recording } from '../presentation/replay.ts';
+import { Recording, roundOf } from '../presentation/replay.ts';
 import { ReplayTable } from '../features/live/ReplayTable.tsx';
 import { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { PlayCard, PlayEffect } from '@multiverse/game-ui';
@@ -31,12 +31,15 @@ import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadE
 import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
 import { turnOf, ZONE_NAMES } from '../presentation/live-log-drafts.ts';
 import { liveLogPanel, oracleCard } from '../presentation/live-log-panel.ts';
-import { observeLog, type LiveLog } from '../presentation/live-log.ts';
+import { observeLog, restoreSeatEntries, type LiveLog } from '../presentation/live-log.ts';
 import { isType, wonBy } from '../presentation/log-lines.ts';
 import { dismissReveal, observeReveals, revealPace, type RevealFeed } from '../presentation/reveal-feed.ts';
 
 /** Connection states worth a line on a table that is already showing. */
 const TROUBLE = new Set(['retrying', 'rate-limited', 'unavailable', 'disconnected', 'unauthorized', 'incompatible', 'blocked', 'locks-unavailable']);
+/** Periodic mid-game replay checkpoint intervals (the host's 8 MiB ring covers ~29+ min). */
+const ROUND_SAVE_INTERVAL_MS = 15 * 60_000;
+const HIDDEN_SAVE_INTERVAL_MS = 5 * 60_000;
 import styles from './LiveSessionTable.module.css';
 const NO_EFFECTS: readonly PlayEffect[] = [];
 
@@ -110,8 +113,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // A product tab keeps it, and the passes held, across a reload or Resume.
   const kept = useRef<{ readonly scope: string; readonly log: LiveLog | null; readonly passes: HeldPasses | null; readonly cards: readonly PrintedCard[] } | null>(null);
   if (!savedRecording && account && coinScope && kept.current?.scope !== coinScope) kept.current = { scope: coinScope, log: takeLog(coinScope), passes: takePasses(coinScope), cards: takeCards(coinScope) };
+  // Cards restored in the background from a saved replay or host-ring backfill.
+  const [restoredCards, setRestoredCards] = useState<{ readonly scope: string; readonly cards: readonly PrintedCard[] } | null>(null);
   // The log a reload kept can name a card that has left; its card was kept with it.
-  const cards = useMemo(() => withCards(kept.current?.cards ?? [], snapshot.cards), [coinScope, snapshot.cards]);
+  const cards = useMemo(() => withCards(withCards(restoredCards?.scope === coinScope ? restoredCards.cards : [], kept.current?.cards ?? []), snapshot.cards), [coinScope, restoredCards, snapshot.cards]);
   // Every tab keeps the order its hand was dragged into.
   const keptHand = useRef<{ readonly scope: string; readonly order: readonly string[] | null } | null>(null);
   if (!savedRecording && coinScope && keptHand.current?.scope !== coinScope) keptHand.current = { scope: coinScope, order: takeHand(coinScope) };
@@ -132,6 +137,18 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // consumes it: rejected, cancelled or abandoned moves are never marked.
   const pendingChoice = useRef<{ recording: Recording; token: string; confirm(): void } | null>(null);
   const [replaySaved, setReplaySaved] = useState(Boolean(savedRecording));
+  const [restoreTick, setRestoreTick] = useState(0);
+  const restore = useRef<{ readonly scope: string; done: boolean; readonly promise: Promise<void> } | null>(null);
+  const triedGaps = useRef<{ scope: string | null; settled: Set<string>; aborted: Set<string> }>({ scope: null, settled: new Set(), aborted: new Set() });
+  if (triedGaps.current.scope !== coinScope) triedGaps.current = { scope: coinScope, settled: new Set(), aborted: new Set() };
+  const sessionOnline = snapshot.connection === 'ready' || snapshot.connection === 'ended';
+  const wasOnlineRef = useRef(false);
+  if (!sessionOnline && wasOnlineRef.current) {
+    // A session restart (e.g. bearer rotation after being passed for) or reconnect can retry
+    // any backfill that was aborted mid-transition, while settled gaps stay settled.
+    triedGaps.current.aborted.clear();
+  }
+  wasOnlineRef.current = sessionOnline;
   useLayoutEffect(() => {
     const pending = pendingChoice.current;
     if (!savedRecording) recording?.append(snapshot.trail, pending?.token);
@@ -140,6 +157,115 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       if (pending.recording === recording && snapshot.command.disposition === 'consumed') pending.confirm();
     }
   }, [savedRecording, recording, snapshot.trail, snapshot.command]);
+  // One bridge path for both reload/new browser (index 0 with cursor > 1) and lost connection
+  // or seat handback (a resumed step after an earlier cursor, missing `events`): restore any
+  // stored checkpoint if starting mid-game, then page missed steps from the host's recent ring
+  // in the background — never blocking the live table or a decision.
+  const pendingGap = useMemo(() => {
+    if (savedRecording || !recording || !coinScope || !recording.steps.length) return null;
+    for (let i = recording.steps.length - 1; i >= 0; i--) {
+      const step = recording.steps[i]!;
+      if (step.events !== undefined || triedGaps.current.settled.has(step.cursor) || triedGaps.current.aborted.has(step.cursor)) continue;
+      if (i === 0 && BigInt(step.cursor) <= 1n) continue;
+      return { index: i, cursor: step.cursor };
+    }
+    return null;
+  }, [savedRecording, recording, coinScope, snapshot.trail, restoreTick, sessionOnline]);
+  const bridge = useRef<{ readonly scope: string; cancel(): void } | null>(null);
+  useEffect(() => () => { bridge.current?.cancel(); bridge.current = null; }, [coinScope, recording]);
+  useEffect(() => {
+    if (savedRecording || !recording || !coinScope) return;
+    if (!pendingGap) {
+      if (restore.current?.scope !== coinScope && recording.steps.length > 0) {
+        restore.current = { scope: coinScope, done: true, promise: Promise.resolve() };
+      }
+      return;
+    }
+    if (!sessionOnline || bridge.current?.scope === coinScope) return;
+    triedGaps.current.aborted.add(pendingGap.cursor);
+    let active = true;
+    let cancelBackfill: (() => void) | undefined;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    const scope = coinScope;
+    const viewer = snapshot.read?.viewer ?? observation?.view.viewer;
+    const isInitial = pendingGap.index === 0;
+    const until = pendingGap.cursor;
+    const prevStep = isInitial ? null : recording.steps[pendingGap.index - 1] ?? null;
+    const load = isInitial ? way?.loadReplay : undefined;
+    const releaseHold = session.holdForBackfill();
+    const cancel = () => {
+      active = false;
+      clearTimeout(timer);
+      controller.abort();
+      cancelBackfill?.();
+      releaseHold();
+    };
+    const job = { scope, cancel };
+    bridge.current = job;
+    const mergeCards = (added: readonly PrintedCard[]) => {
+      if (!added.length || !active) return;
+      setRestoredCards(was => ({ scope, cards: withCards(was?.scope === scope ? was.cards : [], added) }));
+    };
+    const promise = (async () => {
+      let didMerge = false;
+      try {
+        let fromCursor = prevStep?.cursor ?? '0';
+        let fromObs: typeof snapshot.trail[number]['observation'] | null = prevStep?.observation ?? null;
+        if (load) {
+          const loaded = await load(controller.signal).catch(() => null);
+          if (!active || controller.signal.aborted) return;
+          if (loaded && loaded.recording.steps.length && (viewer === undefined || loaded.read.viewer === viewer)) {
+            mergeCards(loaded.cards);
+            if (recording.merge(loaded.recording.steps, loaded.recording.choiceEntries(), loaded.recording.isTrimmed, pendingChoice.current?.token)) didMerge = true;
+            const tail = loaded.recording.steps[loaded.recording.steps.length - 1]!;
+            fromCursor = tail.cursor;
+            fromObs = tail.observation;
+          }
+        }
+        if (BigInt(fromCursor) < BigInt(until) && active) {
+          await new Promise<void>(resolve => {
+            cancelBackfill = session.backfill({
+              after: fromCursor,
+              base: fromObs,
+              until,
+              onPage(steps, pageCards) {
+                if (!active) return;
+                mergeCards(pageCards);
+                if (recording.merge(steps, [], false, pendingChoice.current?.token)) didMerge = true;
+              },
+              onDone(outcome) {
+                if (active) {
+                  if (outcome === 'complete' && recording.resolveGap(until, pendingChoice.current?.token)) didMerge = true;
+                  if (outcome !== 'aborted') {
+                    triedGaps.current.aborted.delete(until);
+                    triedGaps.current.settled.add(until);
+                  }
+                }
+                resolve();
+              },
+            });
+          });
+        }
+        if (active && didMerge && recording.steps.length) {
+          setLog(was => {
+            if (was && was.scope !== scope) return was;
+            const upTo = was?.cursor ? recording.steps.findLastIndex(s => BigInt(s.cursor) <= BigInt(was.cursor!)) : recording.steps.length - 1;
+            if (upTo < 0) return was;
+            const rebuilt = { ...recording.at(upTo).log, scope };
+            return restoreSeatEntries(rebuilt, was);
+          });
+        }
+      } finally {
+        clearTimeout(timer);
+        releaseHold();
+        if (bridge.current === job) bridge.current = null;
+        if (restore.current?.scope === scope) restore.current.done = true;
+        if (active) setRestoreTick(t => t + 1);
+      }
+    })();
+    restore.current = { scope, done: false, promise };
+  }, [savedRecording, recording, coinScope, pendingGap, sessionOnline, session, way?.loadReplay]);
   useEffect(() => { if (!savedRecording && log?.scope === coinScope) recording?.remember(log); }, [savedRecording, recording, log, coinScope]);
   function openRecap() {
     setReview(null);
@@ -323,32 +449,84 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     return true;
   }
   const archived = useRef<{ version: string; work: Promise<unknown> } | null>(null);
+  const saveTrack = useRef<{ scope: string | null; lastSavedAt: number; lastRound: number | null; wasReady: boolean; hostWasAway: boolean }>({
+    scope: null, lastSavedAt: Date.now(), lastRound: null, wasReady: false, hostWasAway: false,
+  });
+  if (saveTrack.current.scope !== coinScope) {
+    saveTrack.current = { scope: coinScope, lastSavedAt: Date.now(), lastRound: null, wasReady: false, hostWasAway: false };
+    archived.current = null;
+  }
+  useEffect(() => {
+    if (savedRecording || !coinScope) return;
+    const t = saveTrack.current;
+    if (snapshot.connection === 'ready' && stopped === undefined) t.wasReady = true;
+    else if (t.wasReady && (snapshot.connection === 'unavailable' || snapshot.connection === 'disconnected' || snapshot.connection === 'retrying' || stopped !== undefined)) {
+      t.hostWasAway = true;
+    }
+  }, [savedRecording, coinScope, snapshot.connection, stopped]);
   /** Archives the recording on the server, again whenever it holds more. */
-  function archive(): Promise<unknown> | undefined {
+  function archive(final = true): Promise<unknown> | undefined {
     const read = snapshot.read;
     if (savedRecording || !read || !recording || !way?.saveReplay || recording.steps.length < 2) return;
-    const version = `${recording.version}:${!!outcome}`;
+    if (!final && (pendingGap || (restore.current?.scope === coinScope && !restore.current.done))) return;
+    const version = `${recording.version}:${!!outcome}:${final}`;
     if (archived.current?.version === version) return archived.current.work;
-    const work = way.saveReplay((startIndex = 0) => recording.pack(read, cards, startIndex)).then((ok) => {
-      if (ok && archived.current?.version === version) setReplaySaved(true);
-    }, () => {});
+    const work = way.saveReplay((startIndex = 0) => recording.pack(read, cards, startIndex), { final }).then((ok) => {
+      if (ok) {
+        saveTrack.current.lastSavedAt = Date.now();
+        saveTrack.current.hostWasAway = false;
+        if (final && (done || outOfIt) && archived.current?.version === version) setReplaySaved(true);
+      } else if (archived.current?.version === version) {
+        archived.current = null;
+      }
+    }, () => {
+      if (archived.current?.version === version) archived.current = null;
+    });
     archived.current = { version, work };
     return work;
   }
-  // At once when the game is over, even if the recap is never opened, and when a late final decision
-  // confirms. For whoever is out, with every round they go on watching.
+  // At once when the game is over (even if recap never opens), when a late final decision confirms,
+  // for whoever is out on each round they watch, and during play at a round's end if 15 min passed
+  // or the host was away.
   useEffect(() => {
     const more = recordRounds(done);
-    if (done || (outOfIt && more)) void archive();
-  }, [savedRecording, log, coinScope, done, outOfIt, outcome, recording, snapshot.read, cards, snapshot.trail, snapshot.command, way?.record, way?.saveReplay]);
-  useEffect(() => { if (outOfIt) void archive(); }, [outOfIt]);
+    const latestStep = recording?.steps.at(-1);
+    const round = latestStep ? roundOf(latestStep) : null;
+    const roundEnded = round !== null && saveTrack.current.lastRound !== null && round > saveTrack.current.lastRound;
+    if (round !== null) saveTrack.current.lastRound = round;
+    const restoreSettled = !restore.current || restore.current.scope !== coinScope || restore.current.done;
+    if (done && restoreSettled) void archive(true);
+    else if (outOfIt && more) void archive(true);
+    else if (!done && !outOfIt && roundEnded && (saveTrack.current.hostWasAway || Date.now() - saveTrack.current.lastSavedAt >= ROUND_SAVE_INTERVAL_MS)) {
+      void archive(false);
+    }
+  }, [savedRecording, log, coinScope, done, outOfIt, outcome, recording, snapshot.read, cards, snapshot.trail, snapshot.command, restoreTick, way?.record, way?.saveReplay]);
+  useEffect(() => { if (outOfIt) void archive(true); }, [outOfIt]);
+  const onHide = useRef<() => void>(() => {});
+  onHide.current = () => {
+    if (document.visibilityState === 'hidden' && !done && !outOfIt && !savedRecording && Date.now() - saveTrack.current.lastSavedAt >= HIDDEN_SAVE_INTERVAL_MS) {
+      void archive(false);
+    }
+  };
+  useEffect(() => {
+    const listener = () => onHide.current();
+    document.addEventListener('visibilitychange', listener);
+    return () => document.removeEventListener('visibilitychange', listener);
+  }, []);
   // Closing the table keeps the rest of what they watched. The page does the same when it ends the game
   // or gives up the seat, by when the session may have dropped its view: the last one seen stands.
   useEffect(() => {
     watching.current = outOfIt;
     if (!coinScope || savedRecording) return;
-    keepOwn.current = () => { recordRounds(true); return archive(); };
-    if (way?.keep) way.keep.current = keepOwn.current;
+    keepOwn.current = () => {
+      recordRounds(true);
+      const pending = restore.current?.scope === coinScope && !restore.current.done ? restore.current.promise : null;
+      return pending ? Promise.race([pending, new Promise<void>(resolve => setTimeout(resolve, 800))]).then(() => archive(true)) : archive(true);
+    };
+    if (way?.keep) {
+      way.keep.current = keepOwn.current;
+      way.keep.restoring = restore.current?.scope === coinScope && !restore.current.done ? restore.current.promise : undefined;
+    }
   });
   // Set once shown: a kept log that cannot be drawn is not kept again.
   // It is kept whole, whatever the table still has to show.

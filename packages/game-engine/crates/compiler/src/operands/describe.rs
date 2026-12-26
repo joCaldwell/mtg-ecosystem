@@ -123,17 +123,14 @@ pub(super) fn terms(
         without_ability,
         non_token,
         properties,
-        implicit_comparison: _,
-        characteristic_relations,
+        compared,
         counter_constraints,
         status,
         non_status,
         attacking,
         ring_bearer,
         has_attached,
-        combat_history,
-        zone_change_history,
-        damage_history,
+        happened,
         commander,
         non_commander,
         control: _,
@@ -158,11 +155,9 @@ pub(super) fn terms(
         controller_matches,
         cast,
         cast_for_keyword_cost,
-        not_cast_this_way,
         outside_game,
         drafted_not_in_deck,
         outside_zone,
-        implicit_same_controller,
         single_target,
         or_player,
         or_opponent,
@@ -184,17 +179,15 @@ pub(super) fn terms(
         ("ability_keyword", ability_keyword.is_some()),
         ("sticker", sticker.is_some()),
         ("kicked", kicked.is_some() && !matches!(of, Thing::Spell)),
-        ("controller_matches", controller_matches.is_some()),
+        (
+            "controller_matches",
+            controller_matches.is_some() && !matches!(of, Thing::Permanent),
+        ),
         ("cast", cast.is_some()),
         ("cast_for_keyword_cost", cast_for_keyword_cost.is_some()),
-        ("not_cast_this_way", not_cast_this_way.is_some()),
         ("outside_game", outside_game.is_some()),
         ("drafted_not_in_deck", drafted_not_in_deck.is_some()),
         ("outside_zone", outside_zone.is_some() && !taken.first),
-        (
-            "implicit_same_controller",
-            implicit_same_controller.is_some(),
-        ),
         ("single_target", single_target.is_some() && !taken.first),
         ("or_player", or_player.is_some() && !taken.first),
         ("or_opponent", or_opponent.is_some() && !taken.first),
@@ -317,18 +310,8 @@ pub(super) fn terms(
             }
         }
     }
-    let than = at.than();
-    is.extend(implied_comparison(filter, than.as_ref())?);
-    match characteristic_relations.as_deref() {
-        None => {}
-        Some([ast::CharacteristicRelation::SharedValue(shared)]) if shared.among.is_none() => {
-            is.push(Atom::SharesValue {
-                characteristic: characteristic(shared.characteristic)
-                    .ok_or_else(|| refused("characteristic_relations"))?,
-                set: at.shared(&shared.with)?,
-            });
-        }
-        Some(_) => return Err(refused("characteristic_relations")),
+    for how in listed(compared, "compared")? {
+        is.push(comparison(how, at)?);
     }
     for constraint in listed(counter_constraints, "counter_constraints")? {
         let (counter, cmp, value) = lower_counter_comparison(constraint, "describe")?;
@@ -396,6 +379,11 @@ pub(super) fn terms(
         Some(_) => return Err(refused("has_attached")),
     }
     is.extend(related(filter, at)?);
+    if let Some(who) = controller_matches {
+        is.extend(crate::compose::turn_facts::of_controller(who, &|why| {
+            refused(why)
+        })?);
+    }
     if let Some(source) = ability_source {
         let (Thing::Ability, Some(source)) = (of, one_filter(source)) else {
             return Err(refused("ability_source"));
@@ -405,20 +393,12 @@ pub(super) fn terms(
         });
     }
 
-    if let Some(history) = combat_history {
-        is.push(declared(history, at)?);
-    }
-    if let Some(history) = zone_change_history {
+    for said in happened.iter().flatten() {
         let graveyard = match of {
             Thing::Card(zone) => zone,
             _ => None,
         };
-        is.push(moved(history, graveyard)?);
-    }
-    if let Some(history) = damage_history {
-        is.push(
-            crate::compose::dealt_or_received(history).ok_or_else(|| refused("damage_history"))?,
-        );
+        is.push(did(said, graveyard, at)?);
     }
 
     // CR 903.3d: the designation, control and ownership are independent.
@@ -596,7 +576,7 @@ fn related(filter: &ast::ObjectFilter, at: &mut dyn Place) -> Result<Vec<Atom>, 
     match filter.attached_to.as_deref() {
         None => {}
         // CR 303.4: a plural that names no other object is the enchanted player.
-        Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(host))
+        Some(ast::ObjectFilterAttachedTo::ObjectRef(host))
             if !(matches!(**host, ast::ObjectRef::Them(_))
                 && crate::references::names_source(host)) =>
         {
@@ -679,12 +659,12 @@ fn aimed(filter: &ast::ObjectFilter, at: &mut dyn Place) -> Result<Vec<Atom>, Fa
 }
 
 fn aim(
-    to: &ast::DamageHistoryPredicateSourceTo,
+    to: &ast::ObjectFilterAttachedTo,
     at: &mut dyn Place,
 ) -> Result<Vec<kir::TargetKind>, Failure> {
     use ast::{Amount, ObjectRef, PlayerRef};
     let object = match to {
-        ast::DamageHistoryPredicateSourceTo::PlayerRef(player) => {
+        ast::ObjectFilterAttachedTo::PlayerRef(player) => {
             return match &**player {
                 PlayerRef::APlayer(_) => Ok(vec![kir::TargetKind::player(PlayerExpr::EachPlayer)]),
                 PlayerRef::You(_) | PlayerRef::AnOpponent(_) => {
@@ -693,7 +673,7 @@ fn aim(
                 _ => Err(refused("targets")),
             };
         }
-        ast::DamageHistoryPredicateSourceTo::ObjectRef(object) => &**object,
+        ast::ObjectFilterAttachedTo::ObjectRef(object) => &**object,
     };
     match object {
         ObjectRef::Filter(what)

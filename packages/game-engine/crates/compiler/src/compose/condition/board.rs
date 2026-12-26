@@ -18,6 +18,17 @@ pub(super) fn compare(
     compare: &ast::ConditionCompare,
 ) -> Result<Cond, Failure> {
     let ast::ConditionCompare { value, comparison } = compare;
+    // CR 102.2-102.3: "an opponent controls two or more" is said of one.
+    if let ast::Amount::Count(count) = value.as_ref()
+        && let Some(who) = &count.who
+    {
+        let at = format!("{path}/value");
+        return if super::players::whole_hand(&count.of).is_some_and(|owner| owner.is_none()) {
+            super::players::cards_in_hand(site, &at, who, comparison)
+        } else {
+            control_count(site, &at, who, &count.of, comparison)
+        };
+    }
     let (cmp, n) = match compared(site, comparison) {
         Ok(fixed) => fixed,
         Err(refused) => return between(site, path, compare).map_err(|_| refused),
@@ -123,13 +134,13 @@ pub(super) fn controls_subset(
     those(site, controller(site, path, who)?, &|who| {
         let set = kir::SetExpr::battlefield(board_pred(site, of, Some(who))?);
         let most = match constraint {
-            ast::GroupConstraint::SharedValue(shared)
+            ast::Compared::Shares(shared)
                 if let Some(sharing) = crate::operands::characteristic(shared.characteristic) =>
             {
                 kir::Amount::MostAlike { set, sharing }
             }
-            ast::GroupConstraint::PairwiseDifferent(distinct)
-                if distinct.property == ast::GroupConstraintPairwiseDifferentProperty::Power =>
+            ast::Compared::Differs(distinct)
+                if distinct.characteristic == ast::ComparedDiffersCharacteristic::Power =>
             {
                 kir::Amount::Distinct {
                     set,
@@ -229,7 +240,7 @@ pub(super) fn is_filter(
                 }
                 // CR 301.5a: the source has a host matching the printed quality.
                 ["attached_to"]
-                    if let Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(node)) =
+                    if let Some(ast::ObjectFilterAttachedTo::ObjectRef(node)) =
                         filter.attached_to.as_deref()
                         && let Some(host) = crate::operands::one_filter(node) =>
                 {
@@ -249,8 +260,7 @@ pub(super) fn is_filter(
     // CR 608.2c: "that creature" after "if enchanted Equipment is attached to
     // a creature" is the one it is attached to, which no reference names.
     if !matches!(**what, ast::ObjectRef::Filter(_))
-        && let Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(host)) =
-            filter.attached_to.as_deref()
+        && let Some(ast::ObjectFilterAttachedTo::ObjectRef(host)) = filter.attached_to.as_deref()
         && crate::operands::one_filter(host).is_some()
     {
         return Err((site.reject)("attached_host"));
@@ -275,22 +285,26 @@ pub(super) fn is_filter(
 /// CR 201.2a, 205.2a, 205.3m, 105.2: "if it shares a creature type with this
 /// creature", "if it doesn't have the same name as another creature you
 /// control": what the thing has in common with the others, all read now.
-pub(super) fn characteristic_relation(
+pub(super) fn compared_with(
     site: &Site<'_>,
     path: &str,
-    relation: &ast::ConditionCharacteristicRelation,
+    said: &ast::ConditionCompared,
 ) -> Result<Cond, Failure> {
-    use ast::CharacteristicRelation as Relation;
-    let reject = || (site.reject)("characteristic_relation");
-    let ast::ConditionCharacteristicRelation { what, test } = relation;
-    let (at, shared, denied) = match test.as_ref() {
-        Relation::SharedValue(shared) => (format!("{path}/test"), shared, false),
-        Relation::Not(inner) if let Relation::SharedValue(shared) = inner.of.as_ref() => {
-            (format!("{path}/test/of"), shared, true)
+    use ast::Compared;
+    let reject = || (site.reject)("compared");
+    let ast::ConditionCompared { what, is } = said;
+    let (at, shared, denied) = match is.as_ref() {
+        Compared::Shares(shared) => (format!("{path}/is"), shared, false),
+        Compared::Not(inner) if let Compared::Shares(shared) = inner.of.as_ref() => {
+            (format!("{path}/is/of"), shared, true)
+        }
+        Compared::Extremum(strict) if let Some(object) = site.object => {
+            let what = object(&format!("{path}/what"), what, Read::Now)?;
+            return strict_extremum(site, what, strict);
         }
         _ => return Err(reject()),
     };
-    require(site, shared.among.is_none(), "characteristic_relation")?;
+    require(site, shared.among.is_none(), "compared")?;
     let characteristic =
         crate::operands::characteristic(shared.characteristic).ok_or_else(reject)?;
     let inspected = crate::references::shown(what);
@@ -472,17 +486,16 @@ pub(super) fn control_one(
 /// power": the object is a creature, and no other member of the printed set
 /// matches or passes its stat. The first part also answers no when the
 /// object is missing, which the negated part alone would not.
-pub(super) fn strict_extremum(
+fn strict_extremum(
     site: &Site<'_>,
     object: kir::Ref,
-    strict: &ast::ConditionStrictAttributeExtremum,
+    strict: &ast::ComparedExtremum,
 ) -> Result<Cond, Failure> {
-    use ast::ConditionStrictAttributeExtremumAttribute as Attribute;
-    let reject = || (site.reject)("strict_attribute_extremum");
-    let ast::ConditionStrictAttributeExtremum {
-        what: _,
+    use ast::ComparedRanksAttribute as Attribute;
+    let reject = || (site.reject)("compared:extremum");
+    let ast::ComparedExtremum {
         attribute,
-        extremum: ast::AmountAttributeExtremumExtremum::Maximum,
+        extremum: ast::ComparedExtremumExtremum::Maximum,
         among,
     } = strict
     else {
@@ -509,6 +522,10 @@ pub(super) fn strict_extremum(
                 cmp,
                 value: stat(kir::Stat::Toughness),
                 base: false,
+            },
+            Attribute::ManaValue => Atom::ManaValue {
+                cmp,
+                value: stat(kir::Stat::ManaValue),
             },
         },
     ]);

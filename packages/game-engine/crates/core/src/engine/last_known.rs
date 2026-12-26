@@ -29,19 +29,29 @@ fn live_witnesses(rules: &RulesTables) -> impl Iterator<Item = &TriggerEventWitn
         )
 }
 
-/// CR 707.10: the creatures that convoked each spell something can still
-/// read: a spell that hasn't finished resolving, or one an unresolved
-/// trigger may copy.
-fn convoked_lists(rules: &RulesTables) -> impl Iterator<Item = &[PaidPermanent]> {
+/// CR 608.2h, 707.10: a declaration still readable by its spell or
+/// ability, or by a trigger that might copy the spell.
+fn payments(rules: &RulesTables) -> impl Iterator<Item = ObjectId> {
     let entries = rules.stack.iter().chain(rules.detached.values());
     entries
-        .map(|entry| entry.declaration.convoked_by.as_slice())
+        .map(|entry| &entry.declaration)
         .chain(live_witnesses(rules).filter_map(|witness| match witness {
             TriggerEventWitness::SpellCast { cast } => {
-                Some((cast.announcement.as_ref()?.declaration.convoked_by).as_slice())
+                Some(&cast.announcement.as_ref()?.declaration)
             }
             _ => None,
         }))
+        .flat_map(super::cast::Declaration::paid_permanents)
+}
+
+impl super::cast::Declaration {
+    /// The battlefield incarnations a resolution can still measure.
+    pub(super) fn paid_permanents(&self) -> impl Iterator<Item = ObjectId> + '_ {
+        self.convoked_by
+            .iter()
+            .map(|row| row.object)
+            .chain(self.paid.iter().filter_map(|row| row.stayed()))
+    }
 }
 
 /// CR 508.6, 608.2h: the creatures of each attack declaration an unresolved
@@ -58,7 +68,7 @@ fn declared_attackers(rules: &RulesTables) -> impl Iterator<Item = ObjectId> {
 
 /// CR 608.2h, 113.7a: whether something on the stack comes from a permanent
 /// attached to `object`, now or as that source last was.
-pub(super) fn is_host(rules: &RulesTables, object: ObjectId) -> bool {
+fn is_host(rules: &RulesTables, object: ObjectId) -> bool {
     (rules.stack.iter().chain(rules.detached.values())).any(|entry| {
         let Ok(source) = entry.source_id() else {
             return false;
@@ -73,15 +83,18 @@ pub(super) fn is_host(rules: &RulesTables, object: ObjectId) -> bool {
     })
 }
 
-/// Whether pooled trigger mana, a convoked spell, a declaration, a named
+/// CR 702.26b: the source's host and permanents used for payment
+/// remain measurable even when phased out.
+pub(super) fn reads_phased(rules: &RulesTables, object: ObjectId) -> bool {
+    is_host(rules, object) || payments(rules).any(|id| id == object)
+}
+
+/// Whether pooled trigger mana, a payment, a declaration, a named
 /// step of an unfinished resolution, a created trigger or something from a
 /// permanent attached to it still names `object`.
 pub(super) fn is_named(rules: &RulesTables, object: ObjectId) -> bool {
     triggers::pools_mana_from(rules, object)
-        || is_host(rules, object)
-        || convoked_lists(rules)
-            .flatten()
-            .any(|row| row.object == object)
+        || reads_phased(rules, object)
         || declared_attackers(rules).any(|attacker| attacker == object)
         || (rules.frames.iter().chain([&rules.frame]))
             .any(|frame| matches!(frame, Frame::Resolve { frame } if frame.keeps(object)))
@@ -156,8 +169,10 @@ pub(super) fn known(txn: &RulesTxn, object: ObjectId) -> Option<ObjectBefore> {
 pub(super) fn validate_named_facts(txn: &RulesTxn) -> Result<(), String> {
     let rules = &txn.state.rules;
     let unknown = |object| txn.current(object).is_err() && departed(txn, object).is_none();
-    if (convoked_lists(rules).flatten()).any(|row| unknown(row.object)) {
-        return Err("a convoking creature has no facts".into());
+    if payments(rules).any(|id| {
+        !txn.current(id).is_ok_and(|o| o.present_on_battlefield()) && departed(txn, id).is_none()
+    }) {
+        return Err("a paid permanent has no facts".into());
     }
     if declared_attackers(rules).any(unknown) {
         return Err("a declared attacker has no facts".into());

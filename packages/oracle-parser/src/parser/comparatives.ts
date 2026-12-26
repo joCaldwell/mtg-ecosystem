@@ -125,6 +125,9 @@ function parsePredicate(c: Cursor, g: ComparativeGrammar, subject: PlayerRef | "
   });
 }
 
+/** CR 402.3: the cards in the hand of the player a clause is about. */
+export const handOf = (who: PlayerRef): Amount => ({ amount: "count", who, of: { cls: "card", zone: { zone: "hand" } } });
+
 /** "<player> controls more lands than you" and its life/hand analogues. A
  * quantified subject keeps its quantifier: "an opponent" is existential. */
 export function parseComparativeCondition(c: Cursor, g: ComparativeGrammar): Condition | null {
@@ -139,10 +142,10 @@ export function parseComparativeCondition(c: Cursor, g: ComparativeGrammar): Con
     const who = none ?? g.parsePlayerRef(c);
     const predicate = who && parsePredicate(c, g, who);
     if (!who || !predicate) return null;
-    const condition: Condition = predicate.measure === "controls" ? { condition: "control-count", who, of: predicate.filter, comparison: predicate.comparison }
+    const condition: Condition = predicate.measure === "controls" ? { condition: "compare", value: { amount: "count", who, of: predicate.filter }, comparison: predicate.comparison }
       : predicate.measure === "life"
       ? { condition: "life-total", who, comparison: predicate.comparison }
-      : { condition: "cards-in-hand", who, comparison: predicate.comparison };
+      : { condition: "compare", value: handOf(who), comparison: predicate.comparison };
     return none ? { condition: "not", of: condition } : condition;
   });
 }

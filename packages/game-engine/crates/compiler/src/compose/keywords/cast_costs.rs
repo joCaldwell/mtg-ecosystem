@@ -604,8 +604,8 @@ pub(in crate::compose) fn mode_cost_instance(
                 });
             };
             if cohort.group_constraints.iter().flatten().any(|constraint| {
-                matches!(constraint, ast::GroupConstraint::AttributeSum(sum)
-                    if sum.attribute == ast::ObjectFilterImplicitComparisonAttribute::Power)
+                matches!(constraint, ast::Compared::Total(sum)
+                    if sum.attribute == ast::ComparedRanksAttribute::Power)
             }) {
                 return refuse("minimum_power");
             }

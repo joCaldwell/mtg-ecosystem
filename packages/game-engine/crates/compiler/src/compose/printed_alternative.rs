@@ -224,8 +224,11 @@ pub(super) fn announced(
 /// part of it before it is cast.
 fn uncounted(clause: &ast::Condition) -> ast::Condition {
     let mut clause = clause.clone();
-    if let ast::Condition::CastCount(casts) = &mut clause {
-        casts.what.other = None;
+    if let ast::Condition::Happened(said) = &mut clause
+        && said.of.act == ast::HappenedAct::Cast
+        && let Some(ast::HappenedThing::Filter(what)) = said.of.what.as_deref_mut()
+    {
+        what.filter.other = None;
     }
     clause
 }
