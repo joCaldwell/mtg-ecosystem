@@ -257,6 +257,21 @@ fn an_order_and_a_look_reach_only_the_seat_that_may_know_them() {
         let id = |name| oracle_id(FixtureCatalog::Witness.get(), name).to_owned();
         names.iter().map(|name| id(name)).collect()
     };
+    // CR 701.22a: knowing the old top does not reveal which card was bottomed.
+    let ebb = record!("30cc8f7b-3c28-40f5-8f8f-157e8212280b");
+    let cards = [ebb, record!("ac641490-ca14-48d7-8cc4-b69ce984befa")];
+    for bottom in [6, 7] {
+        let mut g = setup(
+            &cards,
+            "any; empty; 0H Time Ebb; 0H Preordain; 0B Island*4; 0B Grizzly Bears; 0L Forest; 0L Swamp",
+        );
+        exec(&mut g, "play 0 t=6 pay=2..=4; cast 1; pay 5; choice");
+        let seats = g.capture_table_events(|g| exec(g, &format!("pickc {bottom}; settle")));
+        for (seat, events) in seats.iter().enumerate() {
+            let placed = |e: &E| matches!(e, E::LibraryPlaced { count: 1, cards, .. } if cards.len() == usize::from(seat == 0));
+            assert!(events.iter().any(placed));
+        }
+    }
     // Goblin Ringleader shows four cards to all; its controller arranges them.
     let seats = told(
         record!("4100e486-0d27-436c-8429-76bc2c1a26ab"),
@@ -285,10 +300,7 @@ fn an_order_and_a_look_reach_only_the_seat_that_may_know_them() {
         (true, "0B Grizzly Bears; 0B Colossal Dreadmaw", "p0"),
     ] {
         let mut g = setup(
-            &[
-                record!("e744dbb6-2d56-462a-8d49-d79c73944048"),
-                record!("30cc8f7b-3c28-40f5-8f8f-157e8212280b"),
-            ],
+            &[record!("e744dbb6-2d56-462a-8d49-d79c73944048"), ebb],
             &format!("any; empty; 0H Portent; 0H Time Ebb*2; 0B Island*7; {board}"),
         );
         exec(&mut g, "play 1 t=10 pay=3..=5; play 2 t=11 pay=6..=8");
