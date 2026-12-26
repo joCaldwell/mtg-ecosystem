@@ -237,7 +237,12 @@ pub(in crate::engine) fn creator_program_holds(
     let Some(origin) = origin else {
         return Ok(false);
     };
-    let face = txn.face_definition(origin.key)?;
+    let face = match origin.key {
+        crate::engine::emblems::ProgramKey::Face(key) => txn.face_definition(key)?,
+        crate::engine::emblems::ProgramKey::Emblem { grant, index } => {
+            return Ok(holds(&txn.emblem_trigger(grant, index)?.program));
+        }
+    };
     if face.face_programs().into_iter().any(&mut *holds)
         || (face.replacement_bodies().into_iter())
             .any(|body| holds(&SpellProgram::body(body.clone(), 0)))

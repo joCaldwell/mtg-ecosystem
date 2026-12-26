@@ -85,7 +85,7 @@ pub enum RuleFault {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TokenIdentity {
-    pub source: ObjectId,
+    pub source: Option<ObjectId>,
     pub spec: TokenTemplate,
     /// CR 111.1, 603.7c: the committed instruction whose result includes this token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -113,7 +113,7 @@ pub struct TokenIdentity {
 #[serde(deny_unknown_fields)]
 pub struct TokenOrigin {
     pub stack_id: StackId,
-    pub key: copiable_identity::ValuesKey,
+    pub key: emblems::ProgramKey,
     pub instruction: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<u32>,
@@ -247,7 +247,9 @@ impl TokenIdentity {
         Ok(named.then(|| definition.name.clone()))
     }
     pub(super) fn prepare_source(&self) -> Option<ObjectId> {
-        matches!(self.spec, TokenTemplate::PrepareCopy { .. }).then_some(self.source)
+        matches!(self.spec, TokenTemplate::PrepareCopy { .. })
+            .then_some(self.source)
+            .flatten()
     }
     pub(super) fn form(&self) -> IdentityForm {
         match self.spec {
@@ -552,7 +554,7 @@ pub(super) fn create_prepare_copy(
         card,
         controller,
         TokenIdentity {
-            source,
+            source: Some(source),
             spec: TokenTemplate::PrepareCopy { prepare_oracle_id },
             origin: None,
             replaced_by: None,

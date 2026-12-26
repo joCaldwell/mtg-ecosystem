@@ -111,6 +111,8 @@ pub(in crate::engine) enum Beat {
     /// CR 708.8, 701.27a.
     Face(ObjectId, mtg_view::VisibleFaceChange),
     /// CR 732.1.
+    Ventured(PlayerId, mtg_contracts::dungeons::Dungeon),
+    CompletedDungeon(PlayerId, mtg_contracts::dungeons::DungeonName),
     DayNight(mtg_contracts::kir::DayNight),
     Phased(Vec<ObjectId>, bool),
     /// CR 707.2: a resolved copy effect's recipient and the values it took.
@@ -467,6 +469,13 @@ impl TableEvents {
                 }
             }
             match facts.proposed {
+                ProposedEvent::Venture {
+                    player,
+                    destination,
+                } => push(Beat::Ventured(player, destination)),
+                ProposedEvent::CompleteDungeon { player, dungeon } => {
+                    push(Beat::CompletedDungeon(player, dungeon))
+                }
                 ProposedEvent::Mark { holder, mark, by } => {
                     push(Beat::Marked(by, holder, mark, false))
                 }
@@ -952,6 +961,11 @@ impl Beat {
                 player,
                 change: change.clone(),
             },
+            Self::Ventured(player, destination) => Event::Ventured {
+                player,
+                destination,
+            },
+            Self::CompletedDungeon(player, dungeon) => Event::CompletedDungeon { player, dungeon },
             Self::DayNight(to) => Event::DayNightChanged { to },
             Self::Push(id) => {
                 let handle = after.stack_handle_for(seat, id).ok()?;

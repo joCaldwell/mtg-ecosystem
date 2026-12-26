@@ -203,6 +203,9 @@ mod autopilot {
             let question = question.clone();
             assert_eq!(pass.unwrap().why, PilotWhy::Answer { question, accept });
             assert_eq!(pilot.answer(&ask("s3", "Gain more")), None);
+            let mut paid = ask("s4", "Gain life");
+            paid.decision_context.as_mut().unwrap().candidates[0].priced = true;
+            assert_eq!(pilot.answer(&paid), None);
         }
         pilot.stops.as_mut().unwrap().full = true;
         assert_eq!(pilot.answer(&ask("s4", "Gain life")), None);
@@ -210,10 +213,8 @@ mod autopilot {
         pilot.stops.as_mut().unwrap().answers.clear();
         assert_eq!(pilot.answer(&ask("s5", "Gain life")), None);
         pilot.asks.clear();
-        for price in ["Pay 2 life", "Mill a card"] {
-            pilot.answer(&ask("s6", price));
-        }
-        assert!(pilot.asks.is_empty());
+        pilot.answer(&ask("s6", "Return a card from your graveyard"));
+        assert_eq!(pilot.status(None).unwrap().questions.len(), 1);
     }
 
     /// Among people the same table gets the same passes whatever a hand holds:

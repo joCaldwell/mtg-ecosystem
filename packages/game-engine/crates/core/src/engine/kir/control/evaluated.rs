@@ -67,6 +67,9 @@ pub(super) struct StepResult {
     objects: Vec<ResultObject>,
     players: Vec<PlayerId>,
     amount: Option<Quantity>,
+    /// CR 120.10, 614.9: excess that stayed with the proposed recipient.
+    #[serde(default, skip_serializing_if = "Quantity::is_zero")]
+    named_excess: Quantity,
 }
 
 /// CR 608.2c: control results use the same path and iteration address as actions.

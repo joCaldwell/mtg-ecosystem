@@ -366,6 +366,7 @@ fn act(txn: &RulesTxn, task: &Task, node: &Node, verb: &Verb) -> Result<bool, St
         Verb::ReturnFromLinkedExile
         | Verb::AddPhases { .. }
         | Verb::EndTurn {}
+        | Verb::Venture { .. }
         | Verb::SetDayNight { .. }
         | Verb::InstallReplacement { .. }
         | Verb::InstallRule { .. } => true,

@@ -17,7 +17,7 @@ const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
 
 /// `seat`'s rows, each as `player: damage life poison commander totals loss`,
 /// a planeswalker's as `player's: damage loyalty 0`.
-fn told(rows: &[CombatForecast]) -> String {
+pub(super) fn told(rows: &[CombatForecast]) -> String {
     let row = |row: &CombatForecast| {
         let result = row.result.as_ref().map_or(" ?".to_owned(), |r| {
             let commanders: String = (r.commanders.iter())
@@ -203,4 +203,15 @@ fn a_forecast_says_what_the_attack_then_does() {
     );
     assert_eq!(told(&g.combat_forecasts()[0]), "1: 2 38 0");
     exec(&mut g, "pickc -; to Main2; chk life 1=38");
+    // CR 616.1, 510.4: the armor choice cannot undo first-strike deaths.
+    let g = mtg_witness::run(
+        &[
+            TRUE_CONVICTION,
+            record!("354affb3-1be7-4a9e-91da-2989eb54f62d"),
+        ],
+        "any; 0B Llanowar Elves; 0H Hyena Umbra*2; 0H Lightning Bolt; 0B Plains*2; 0B Mountain; 0B Grizzly Bears; 1B Grizzly Bears; 0B True Conviction; 1B True Conviction; libs Forest*4",
+        "play 1 t=0 pay=4; play 2 t=0 pay=5; atk 7->1; blk 8->7; play 3 t=0 pay=6 prio; to_choice",
+        "reason=0:Replacement",
+    );
+    assert_eq!(told(&g.combat_forecasts()[1]), "1: 0 42 0");
 }

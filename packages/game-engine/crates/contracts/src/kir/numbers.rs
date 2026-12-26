@@ -263,7 +263,7 @@ impl Ask<'_> {
             self,
             Self::Held(Held::Number(Ref::Past {
                 of: Past::Step { .. },
-                role: StepRole::Amount | StepRole::Excess,
+                role: StepRole::Amount | StepRole::Excess | StepRole::ExcessToNamed,
                 ..
             }))
         )

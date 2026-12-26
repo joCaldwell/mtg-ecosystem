@@ -424,7 +424,8 @@ fn collect_resolved_ability_rows<'a>(
                     step: *step,
                     change: index,
                 };
-                let face = txn.face_definition(effect.origin.face_key())?;
+                let face =
+                    txn.face_definition(effect.origin.face_key().ok_or("missing grant face")?)?;
                 rows.push((
                     order,
                     AbilityRow::GrantAbility(grant, crate::query::granted_ability(face, &grant)?),

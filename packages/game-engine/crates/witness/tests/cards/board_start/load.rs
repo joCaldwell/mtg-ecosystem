@@ -352,7 +352,7 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
     let color = Color::W;
     board.battlefield.last_mut().unwrap().remembered = vec![VisibleAnswer::Color { color }];
     board.step = TurnStep::Upkeep;
-    let fact = UnexplainedFact::Initiative;
+    let fact = UnexplainedFact::Companion;
     player(&mut board, 0).exile[0].counters = vec![("loyalty".into(), 1.into())];
     player(&mut board, 1).unexplained.push(fact);
     let name: String = "generic".into();

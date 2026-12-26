@@ -227,6 +227,7 @@ impl Walker<'_> {
             // CR 303.4m, 506.2, 726.3: a place that reads it says who that is.
             P::EnchantedPlayer(_)
             | P::AttackingPlayer(_)
+            | P::TheInitiativeHolder(_)
             | P::TheMonarch(_)
             | P::ActivePlayer(_) => {
                 self.evaluated(path.to_owned());
@@ -273,7 +274,6 @@ impl Walker<'_> {
             | P::PlayerOfChoice(_)
             | P::ReplacementEventPlayer(_)
             | P::PreventionEventPlayer(_)
-            | P::TheInitiativeHolder(_)
             | P::InDirection(_) => return Err(Decline(format!("player:{printed}"))),
             // A definite player whose tie a player breaks by choice.
             P::Definite(definite) if definite.tie_chooser.is_some() => {

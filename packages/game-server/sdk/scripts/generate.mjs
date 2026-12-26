@@ -102,6 +102,7 @@ for (const [filename, content] of [
   ['validators.js', validators.source], ['validators.d.ts', validators.declaration],
   ['protocol.ts', `/* Generated from Rust; do not edit. */\nexport const PROTOCOL_VERSION = ${protocol.protocol_version} as const;\nexport const PROTOCOL_SCHEMA_SHA256 = '${schemaSha256(bytes)}' as const;\n`],
   ['bootstrap.schema.json', bootstrapBytes],
+  ['dungeons.ts', `/* Generated from Rust dungeon cards; do not edit. */\nexport const DUNGEONS = ${JSON.stringify(protocol.dungeons, null, 2)} as const;\n`],
 ]) {
   fs.writeFileSync(path.join(pending, filename), content);
   files.push({ path: filename, sha256: createHash('sha256').update(content).digest('hex') });

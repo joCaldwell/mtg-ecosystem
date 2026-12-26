@@ -267,12 +267,13 @@ pub(super) fn read_history(
                 }
             }
             HistoryAggregate::Sum { field } => total.add(&record.field(*field)?),
+            // CR 508.6, 608.2i, 800.4i: count whom the player declared
+            // attacks against, including defenders who have since left.
             HistoryAggregate::DistinctDefenders {} => {
                 if let HistoryFact::Declared {
                     defender: Some(player),
                     ..
                 } = record.fact
-                    && txn.is_live(player)
                 {
                     defenders.insert(player);
                 }

@@ -1,1 +1,1 @@
-export { LiveGamePage, LiveGameStarting } from "./LiveGamePage.tsx";
+export { forgetRecording, LiveGamePage, LiveGameStarting } from "./LiveGamePage.tsx";

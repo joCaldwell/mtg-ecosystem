@@ -137,6 +137,8 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
     Ok(VisiblePlayer {
         marks: p.marks.clone(),
         temptations: p.temptations.clone(),
+        dungeon: p.dungeon,
+        completed: p.completed.clone(),
         counters: p.counters.clone(),
         exile: vec![],
         graveyard: txn
@@ -273,6 +275,7 @@ fn view_header_with<O: for<'a> From<&'a HandleId<b'o'>>>(
             .rules
             .emblems
             .iter()
+            .filter(|e| !matches!(e.source, emblems::EmblemSource::Dungeon(_)))
             .map(|emblem| emblems::visible(txn, emblem))
             .collect::<Result<_, String>>()?,
         combat: txn

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use mtg_contracts::kir::{CardPick, ChoiceDomain, Node, ValueDomain, ValueKind};
+use mtg_contracts::kir::{CardPick, ChoiceDomain, Node, SetExpr, ValueDomain, ValueKind};
 
 use super::super::{AskKind, Stage, StepProgress, Task, choosing, execution, finding, in_turn};
 use crate::engine::{
@@ -257,6 +257,25 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
     if !txn.still_offered(task)? {
         return Ok(None);
     }
+    if matches!(task.stage, Stage::Ask(AskKind::Route { .. })) {
+        let options = crate::engine::dungeons::destinations(txn, player, None);
+        let kind = if txn.state.rules.players[player.0 as usize].dungeon.is_some() {
+            mtg_view::ChooseValueKind::Room
+        } else {
+            mtg_view::ChooseValueKind::Dungeon
+        };
+        return Ok(Some(
+            txn.pick(
+                player,
+                Reason::ChooseValue { kind },
+                (0..options.len() as u8)
+                    .map(|index| Candidate::Instruction { index })
+                    .collect(),
+                1,
+                1,
+            ),
+        ));
+    }
     if matches!(task.stage, Stage::Ask(AskKind::Divide { .. })) {
         return txn.division_request(task, player);
     }
@@ -321,7 +340,10 @@ pub(in crate::engine::kir::control) fn offered_pick(
     let objects: Vec<_> = remaining
         .iter()
         .copied()
-        .filter(|id| txn.current(*id).is_ok() && permitted.contains(id))
+        .filter(|id| {
+            permitted.contains(id)
+                && (matches!(set, SetExpr::DamageSources { .. }) || txn.current(*id).is_ok())
+        })
         .collect();
     if let (Some(together), Some((picked, maximum))) = (node.found_together(), task.found_so_far())
     {

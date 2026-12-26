@@ -20,6 +20,7 @@ mod characteristics;
 mod color_hybrid_cost;
 mod controller_library;
 mod definition;
+pub mod dungeons;
 pub mod equipped_trigger;
 pub mod fixed_color_protection;
 pub mod format;

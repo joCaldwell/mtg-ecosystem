@@ -64,7 +64,7 @@ impl TakenEntry {
     pub(super) fn tells(&self, of: &Ref) -> bool {
         let Ref::Past {
             of: Past::Step { id },
-            role: role @ (StepRole::Amount | StepRole::Excess),
+            role: role @ (StepRole::Amount | StepRole::Excess | StepRole::ExcessToNamed),
             ..
         } = of
         else {
@@ -212,6 +212,7 @@ impl StepProducer {
         let roles = [
             StepRole::Amount,
             StepRole::Excess,
+            StepRole::ExcessToNamed,
             StepRole::Objects,
             StepRole::Player,
         ];

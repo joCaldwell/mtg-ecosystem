@@ -643,6 +643,7 @@ pub(crate) fn cond_stable(
         Cond::Compare { .. }
         | Cond::Exists { .. }
         | Cond::Satisfies { .. }
+        | Cond::CompletedDungeon { .. }
         | Cond::Marked { .. }
         | Cond::Past { .. }
         | Cond::DeclaredAttackers { .. } => false,
@@ -871,7 +872,10 @@ fn cond_reads_pt(cond: &Cond) -> bool {
         Cond::Not { condition } => cond_reads_pt(condition),
         Cond::All { conditions } => conditions.iter().any(cond_reads_pt),
         Cond::Among { player, players } => players_read_pt(player) || players_read_pt(players),
-        Cond::Marked { players, .. } => players_read_pt(players),
+        Cond::CompletedDungeon {
+            player: players, ..
+        }
+        | Cond::Marked { players, .. } => players_read_pt(players),
         Cond::Past { .. }
         | Cond::DeclaredAttackers { .. }
         | Cond::CurrentPhase { .. }

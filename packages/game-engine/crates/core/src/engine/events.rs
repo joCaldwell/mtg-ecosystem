@@ -813,6 +813,7 @@ pub enum FactKey {
     Mana(PlayerId),
     Life(PlayerId),
     PlayerCounters(PlayerId),
+    PlayerDesignation(MarkName),
     CompletedActions(PlayerId),
     CommanderDamage(PlayerId),
     Libraries,
@@ -1022,7 +1023,9 @@ fn access(
                 (keys.clone(), keys)
             }
         },
-        ProposedEvent::PlayerActed { player, .. } => {
+        ProposedEvent::Venture { player, .. }
+        | ProposedEvent::CompleteDungeon { player, .. }
+        | ProposedEvent::PlayerActed { player, .. } => {
             let keys = BTreeSet::from([FactKey::CompletedActions(*player)]);
             (keys.clone(), keys)
         }
@@ -1464,6 +1467,20 @@ fn collect<'a>(
                 });
             if !independent_footprints(occurrences.iter().map(|event| {
                 let (mut reads, mut writes) = access(event, game, entries);
+                // CR 726.4, 727.4: the same departure passes all unique
+                // designations at once. Each changes only its own holder.
+                if matches!(cause, BatchCause::Departure { .. })
+                    && let ProposedEvent::Mark {
+                        holder: AttachmentHost::Player { .. },
+                        mark,
+                        ..
+                    } = event
+                {
+                    let key = FactKey::PlayerDesignation(mark.name);
+                    reads.insert(key);
+                    writes.remove(&FactKey::Turn);
+                    writes.insert(key);
+                }
                 // CR 111.1: batch validation proves every part in order.
                 // Only this pure wave may share the allocation cursor.
                 if creation_wave {

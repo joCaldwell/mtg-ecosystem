@@ -33,7 +33,7 @@ struct TokenRule<'a> {
 struct Row {
     proposal: Option<usize>,
     controller: PlayerId,
-    source: ObjectId,
+    source: Option<ObjectId>,
     spec: TokenCreationSpec,
     original: Quantity,
     count: Quantity,

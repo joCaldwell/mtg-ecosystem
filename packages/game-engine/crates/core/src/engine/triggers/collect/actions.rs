@@ -62,10 +62,12 @@ pub(super) fn mark_witness(
     mark: Mark,
     by: PlayerId,
 ) -> Result<Option<TriggerEventWitness>, String> {
-    if !observed(
-        txn,
-        |pattern| matches!(pattern, EventPattern::MarkGained { name, is, .. } if mark.gained(*name, is.as_ref())),
-    )? {
+    if mark.name != kir::MarkName::Initiative
+        && !observed(
+            txn,
+            |pattern| matches!(pattern, EventPattern::MarkGained { name, is, .. } if mark.gained(*name, is.as_ref())),
+        )?
+    {
         return Ok(None);
     }
     let (object, player) = match holder {

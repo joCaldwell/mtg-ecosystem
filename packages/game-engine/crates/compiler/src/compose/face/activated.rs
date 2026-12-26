@@ -109,7 +109,7 @@ fn lower_spell_program(
         if !peeled.is_plain() {
             return Err(unsupported("compose.control", "conditional_count"));
         }
-        control::bind_counted(&mut program.instructions, base, path, binding.id())?;
+        control::bind_snapshot(&mut program.instructions, base, path, binding.id())?;
     }
     control::capture_scope(refs, &program.instructions, base)?;
     control::admitted(

@@ -244,6 +244,8 @@ impl RulesTxn {
                     .map(|player| Player {
                         marks: Marks::default(),
                         temptations: Quantity::zero(),
+                        dungeon: None,
+                        completed: Default::default(),
                         counters: BTreeMap::new(),
                         steps: StepCounts::default(),
                         failed_draw: false,

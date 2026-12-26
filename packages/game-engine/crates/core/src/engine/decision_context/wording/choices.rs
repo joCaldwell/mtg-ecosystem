@@ -1087,6 +1087,8 @@ pub(super) fn describe(
                     }
                     None => "Choose an outcome",
                 },
+                ChooseValueKind::Dungeon => "Choose a dungeon",
+                ChooseValueKind::Room => "Choose the next room",
                 ChooseValueKind::Word if ctx.vote.is_some() => "Vote for an outcome",
                 ChooseValueKind::Word => {
                     words = word_question(txn, viewer, ctx, node);

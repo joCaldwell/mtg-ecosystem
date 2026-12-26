@@ -97,6 +97,19 @@ pub(super) fn single_facts(
         Code::TooManyTokens,
     );
     out.unexplained(&At::Board, &board.unexplained);
+    let mut unique = BTreeSet::new();
+    for (seat, player) in board.players() {
+        out.unless(
+            marks_valid(&player.marks, true)
+                && player
+                    .marks
+                    .iter()
+                    .filter(|m| m.name.share() == mtg_contracts::marks::MarkShare::One)
+                    .all(|m| unique.insert(m.name)),
+            &At::Player(seat),
+            Code::BadValue,
+        );
+    }
 
     let mut handles = BTreeSet::new();
     let parts = board.battlefield.iter().flat_map(BoardPermanent::parts);
@@ -128,7 +141,9 @@ fn player_facts(
     let at = &At::Player(seat);
     let amounts = player.counters.values().chain(player.mana.values());
     out.unless(
-        player.starting_life > Quantity::zero()
+        player.dungeon.is_none_or(|d| d.current().is_some())
+            && player.completed.values().all(|&count| count > 0)
+            && player.starting_life > Quantity::zero()
             && !(amounts.chain([&player.ring_temptations])).any(Quantity::is_negative),
         at,
         Code::BadValue,
@@ -443,6 +458,7 @@ impl<'a> Shown<'a> {
             MarkName::CitysBlessing
             | MarkName::EnduringStory
             | MarkName::Monarch
+            | MarkName::Initiative
             | MarkName::Speed => false,
         }
     }

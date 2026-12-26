@@ -326,6 +326,9 @@ enum Stage {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "stage", rename_all = "snake_case", deny_unknown_fields)]
 enum AskKind {
+    Route {
+        chooser: PlayerId,
+    },
     Optional {
         chooser: PlayerId,
     },
@@ -713,8 +716,12 @@ impl Task {
         }
     }
 
-    /// CR 118.12: the next instruction, only if it follows this step not being accepted.
-    pub(in crate::engine) fn on_decline<'a>(&self, txn: &'a RulesTxn) -> Option<&'a Node> {
+    /// CR 118.12: the next instruction if it depends on this exact answer.
+    pub(in crate::engine) fn on_answer<'a>(
+        &self,
+        txn: &'a RulesTxn,
+        yes: bool,
+    ) -> Option<&'a Node> {
         let frame = txn.kernel_root().ok()?;
         let program = txn.program_for(txn.entry(frame.stack_id).ok()?).ok()?;
         let Instruction::Kernel { node, .. } = program.instructions.get(frame.cursor as usize)?;
@@ -733,9 +740,9 @@ impl Task {
             }
         };
         let Node::If {
-            condition: Cond::Not { condition },
+            condition,
             then,
-            otherwise: None,
+            otherwise,
         } = next.unnamed()
         else {
             return None;
@@ -744,7 +751,16 @@ impl Task {
             of: Past::Step { id },
             is: StepDecision::Accepted,
         };
-        (**condition == accepted).then_some(then.as_ref())
+        let take = match condition {
+            Cond::Not { condition } if **condition == accepted => !yes,
+            condition if *condition == accepted => yes,
+            _ => return None,
+        };
+        if take {
+            Some(then)
+        } else {
+            otherwise.as_deref()
+        }
     }
 
     /// CR 608.2c: the nearest enclosing pass, only when its total is known.
@@ -818,9 +834,14 @@ impl Task {
     /// CR 701.20e: whether `object` is one of several cards that not everyone
     /// was shown.
     pub(in crate::engine) fn looks_among(&self, object: ObjectId) -> bool {
+        self.private_subset(object, &[object])
+    }
+    /// CR 701.20e: a choice within a private look, unlike reordering the entire pool.
+    pub(in crate::engine) fn private_subset(&self, object: ObjectId, placed: &[ObjectId]) -> bool {
         self.bindings.values().any(|binding| {
             matches!(binding, Binding::Inspected { cards, shown_to, .. }
-                if *shown_to != Shown::All && cards.len() > 1 && cards.contains(&object))
+                if *shown_to != Shown::All && cards.contains(&object)
+                    && cards.iter().any(|card| !placed.contains(card)))
         })
     }
     /// The filter by which `set` finds cards among those a search shows.
@@ -1135,7 +1156,7 @@ impl Task {
             | Stage::Repeat { .. }
             // Worked out each time, from the members left (`in_turn`).
             | Stage::Order { .. } => None,
-            Stage::Ask(AskKind::Optional { chooser })
+            Stage::Ask(AskKind::Route {chooser}) | Stage::Ask(AskKind::Optional { chooser })
             | Stage::Ask(AskKind::Pick { chooser, .. })
             | Stage::Ask(AskKind::PickInspected { chooser, .. })
             | Stage::Ask(AskKind::Divide { chooser, .. })
@@ -1260,6 +1281,17 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
     let Frame::Kernel { task } = &txn.state.rules.frame else {
         return None;
     };
+    if let Stage::Ask(AskKind::Route { chooser }) = task.stage {
+        let d = *dungeons::destinations(txn, chooser, None).get(usize::from(index))?;
+        return Some(
+            if d.room == 0 {
+                d.name.title()
+            } else {
+                d.current()?.name
+            }
+            .into(),
+        );
+    }
     let (Node::Choose { domain, .. }, _) = txn.node_at(task).ok()? else {
         return None;
     };

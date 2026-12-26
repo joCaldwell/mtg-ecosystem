@@ -48,6 +48,10 @@ pub struct BoardPlayer {
     pub mana: BTreeMap<Color, Quantity>,
     pub marks: Marks,
     pub ring_temptations: Quantity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dungeon: Option<mtg_contracts::dungeons::Dungeon>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub completed: std::collections::BTreeMap<mtg_contracts::dungeons::DungeonName, u32>,
     /// At most two; a seat may have none.
     pub commanders: Vec<BoardCommander>,
     pub hand: Vec<BoardCard>,
@@ -249,8 +253,6 @@ pub enum UnexplainedFact {
     OpeningHand,
     Emblem,
     Companion,
-    Initiative,
-    Dungeon,
 }
 
 #[mtg_de::via_value]

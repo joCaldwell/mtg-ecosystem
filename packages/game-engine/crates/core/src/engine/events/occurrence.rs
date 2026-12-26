@@ -153,6 +153,25 @@ fn apply_occurrence_leaf(
                 ..Default::default()
             }
         }
+        ProposedEvent::Venture {
+            player,
+            destination,
+        } => {
+            crate::engine::dungeons::enter(_txn, *player, *destination)?;
+            EventFacts {
+                player: Some(*player),
+                keyword_action: Some(mtg_contracts::kir::KeywordAction::Venture),
+                ..Default::default()
+            }
+        }
+        ProposedEvent::CompleteDungeon { player, dungeon } => {
+            crate::engine::dungeons::complete(_txn, *player, *dungeon)?;
+            EventFacts {
+                player: Some(*player),
+                keyword_action: Some(mtg_contracts::kir::KeywordAction::CompleteDungeon),
+                ..Default::default()
+            }
+        }
         ProposedEvent::PlayerActed { player, action } => {
             if !_txn.is_live(*player) || !action.stands_alone() {
                 return Err("invalid player action".into());

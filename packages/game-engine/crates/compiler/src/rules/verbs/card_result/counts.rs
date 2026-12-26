@@ -353,9 +353,13 @@ pub(in super::super) fn damage(
         };
         return same.then_some(measured).ok_or_else(other);
     };
+    let to = match printed.to.as_deref() {
+        None => None,
+        Some(To::ObjectRef(what)) => Some(super::super::pilot_object(cx, what)?),
+        Some(To::PlayerRef(_)) => return Err(other()),
+    };
     let step = (cx.kept(id)).and_then(|Instruction::Kernel { node, .. }| kir::step_of(node));
-    let dealt = step.is_some_and(|step| dealt_by(step.verb, by.as_ref()));
-    if all || printed.to.is_some() || !dealt {
+    if all || !step.is_some_and(|step| measures_damage(step.verb, role, by.as_ref(), to.as_ref())) {
         return Err(other());
     }
     Ok(measured)
@@ -365,15 +369,24 @@ pub(in super::super) fn damage(
 pub(crate) fn damage_role(printed: &ast::AmountVariantDamage) -> kir::StepRole {
     match printed.measure {
         ast::AmountVariantDamageMeasure::Dealt => kir::StepRole::Amount,
+        ast::AmountVariantDamageMeasure::Excess if printed.to.is_some() => {
+            kir::StepRole::ExcessToNamed
+        }
         ast::AmountVariantDamageMeasure::Excess => kir::StepRole::Excess,
     }
 }
 
-/// Whether `verb` deals damage, all of it from `by` where the words name it.
-/// Words that name who is dealt it ask something else: a step holds one
-/// number, and some of its damage may be dealt to another (CR 614.9).
-pub(crate) fn dealt_by(verb: &Verb, by: Option<&Ref>) -> bool {
+/// CR 614.9: only the recipient-specific excess excludes redirected damage.
+pub(crate) fn measures_damage(
+    verb: &Verb,
+    role: kir::StepRole,
+    by: Option<&Ref>,
+    to: Option<&Ref>,
+) -> bool {
     matches!(verb, Verb::Damage { source, .. } if by.is_none_or(|by| by == source))
+        && to.is_none_or(|who| {
+            role == kir::StepRole::ExcessToNamed && verb.row().named_recipient() == Some(who)
+        })
 }
 
 /// CR 603.2, 608.2c: lower the account's quantity producer. A local step

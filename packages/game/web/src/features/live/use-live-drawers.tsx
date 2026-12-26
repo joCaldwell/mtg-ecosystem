@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { effectBoard, effectLine, focusStack, panelNames, PlayEffects, PlayLog, type PlayEffect, type PlayTableModel } from '@multiverse/game-ui';
+import { effectBoard, effectLine, focusStack, panelNames, PlayEffects, PlayLog, type PlayDungeonPanel, type PlayEffect, type PlayTableModel } from '@multiverse/game-ui';
 import type { LiveLogPanel } from '../../presentation/live-log-panel.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { effectsPanel, effectsPanelAfter } from './effects-panel.ts';
@@ -10,6 +10,7 @@ export interface LiveDrawersInput {
   readonly model: LiveTableModel;
   readonly shown: PlayTableModel;
   readonly log: LiveLogPanel;
+  readonly dungeons: PlayDungeonPanel | null;
   readonly effectsAuto: boolean;
   readonly toggleLayout: (() => void) | undefined;
   readonly focus: string | null;
@@ -28,22 +29,38 @@ export interface LiveDrawersInput {
  * shortcuts (`V` layout, `0–5` board focus, `S` stack focus, `Shift` alternate face, `?`
  * hotkeys, `Esc`/`Ctrl+Z` local step back). */
 export function useLiveDrawers({
-  scope, model, shown, log, effectsAuto, focus, setFocus, pickedHere, toggleLayout,
+  scope, model, shown, log, dungeons, effectsAuto, focus, setFocus, pickedHere, toggleLayout,
   current, paymentRunning, hasChoices, produce, undo, stepBack,
 }: LiveDrawersInput) {
   const effects = model.effects ?? [];
   // Opens by itself as effects begin when the setting is on; see effectsPanel.
   const anyEffects = effects.length > 0;
+  const choosing = !!dungeons?.choosing;
   // Log and Effects share the side panel: opening one closes the other, and
   // effects beginning never take it from a log the player opened.
-  const [logOpen, setLogOpen] = useState(false);
+  const [logWanted, setLogOpen] = useState(false);
+  // The player can still consult the log without changing the panel to
+  // restore once their choice is answered.
+  const [consulting, setConsulting] = useState(false);
+  if (!choosing && consulting) setConsulting(false);
+  const logOpen = choosing ? consulting : logWanted;
   // A log line pointed at lights its objects.
   const [logLit, setLogLit] = useState<PlayEffect | null>(null);
   const [panel, setPanel] = useState(() => effectsPanel(effectsAuto, anyEffects));
-  const nextPanel = effectsPanelAfter(panel, effectsAuto && !logOpen, anyEffects);
+  const nextPanel = effectsPanelAfter(panel, effectsAuto && !logWanted, anyEffects);
   if (nextPanel !== panel) setPanel(nextPanel);
-  const effectsOpen = nextPanel.open && !logOpen;
-  const setEffectsOpen = (open: boolean) => { setPanel({ open, any: anyEffects }); if (open) setLogOpen(false); };
+  const effectsOpen = (choosing || nextPanel.open) && !logOpen;
+  const setEffectsOpen = (open: boolean) => {
+    if (choosing) { if (open) setConsulting(false); return; }
+    setPanel({ open, any: anyEffects });
+    if (open) setLogOpen(false);
+  };
+  const toggleLog = () => {
+    setHot(null);
+    if (choosing) return setConsulting(!consulting);
+    if (!logOpen) setEffectsOpen(false);
+    setLogOpen(!logOpen);
+  };
   const logId = useId();
   const logNames = useMemo(() => panelNames(log.seats), [JSON.stringify(log.seats)]);
   const effectsId = useId();
@@ -131,19 +148,19 @@ export function useLiveDrawers({
   // The pointed-at row lights the table, its alike effects joined, as core now states them.
   const lit = useMemo(() => hot ? effectLine(effects, hot) : null, [effects, hot]);
   // The playtester's side panel: bare, filled by its feed; the bar's Effects closes it.
-  const drawer = logOpen ? { open: true, id: logId, title: 'Log', bare: true, fill: true, onClose: () => setLogOpen(false),
+  const drawer = logOpen ? { open: true, id: logId, title: 'Log', bare: true, fill: true, onClose: toggleLog,
     content: <PlayLog turns={log.turns} names={logNames} follow={log.follow} empty={log.empty} since={log.since}
       onLight={(line) => setLogLit(line?.lights ? { id: `log:${line.key}`, text: '', source: { name: '' }, ends: 'ongoing', endsLabel: '', duration: '', cards: line.lights.cards ?? [], seats: line.lights.seats ?? [] } : null)} /> }
     : { open: effectsOpen, id: effectsId, title: 'Effects', bare: true, fill: true, onClose: () => { setEffectsOpen(false); setHot(null); },
-    content: <PlayEffects effects={effects} active={lit?.id} seats={shown.opponents} onHover={(effect) => setHot(effect?.id ?? null)}
+    content: <PlayEffects dungeons={dungeons} effects={effects} active={lit?.id} seats={shown.opponents} onHover={(effect) => setHot(effect?.id ?? null)}
       onShow={(effect: PlayEffect) => { const board = effectBoard(shown, effect); if (board !== undefined) setFocus(board); }} /> };
 
   return {
-    anyEffects,
+    anyEffects: anyEffects || !!dungeons,
     drawer,
     highlight: effectsOpen ? lit : logOpen ? logLit : null,
-    logBar: { open: logOpen, id: logId, onToggle: () => { if (!logOpen) { setEffectsOpen(false); setHot(null); } setLogOpen(!logOpen); } },
-    effectsBar: { count: effects.length, open: effectsOpen, id: effectsId, onToggle: () => { setEffectsOpen(!effectsOpen); setHot(null); } },
+    logBar: { open: logOpen, id: logId, onToggle: toggleLog },
+    effectsBar: { count: effects.length + (dungeons?.players.length ?? 0), open: effectsOpen, id: effectsId, onToggle: () => { setEffectsOpen(!effectsOpen); setHot(null); } },
     openEffects: () => setEffectsOpen(true),
     keysOpen, setKeysOpen, alternate, stackSlot, setStackRoom,
   };

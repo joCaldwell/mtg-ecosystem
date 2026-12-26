@@ -183,8 +183,15 @@ impl Walk<'_, '_> {
             }
             Cond::Exists { set } => self.tested_set(set),
             // CR 726.3: "you" or a domain; the holder is read from the game state.
-            Cond::Marked { players, .. } if self.scan => self.player(players),
-            Cond::Marked { .. } => Ok(()),
+            Cond::CompletedDungeon {
+                player: players, ..
+            }
+            | Cond::Marked { players, .. }
+                if self.scan =>
+            {
+                self.player(players)
+            }
+            Cond::CompletedDungeon { .. } | Cond::Marked { .. } => Ok(()),
             Cond::Past { of, .. } => {
                 if self.scan {
                     self.past_reads.insert(*of);

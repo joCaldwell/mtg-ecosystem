@@ -232,6 +232,8 @@ impl SampleBuildWork {
                 .ok_or_else(|| invariant("public player"))?;
             p.life = row.life.clone();
             p.temptations = row.temptations.clone();
+            p.dungeon = row.dungeon;
+            p.completed = row.completed.clone();
             p.counters = row.counters.clone();
             p.steps = history.steps;
             p.mana = history.mana.clone();
@@ -560,6 +562,7 @@ impl SampleBuildWork {
                         step: *step,
                     }
                 }
+                PublicEmblemSource::Dungeon(name) => emblems::EmblemSource::Dungeon(*name),
                 PublicEmblemSource::Ring => emblems::EmblemSource::Ring,
             };
             self.game.rules_mut().emblems.push(emblems::Emblem {
@@ -574,6 +577,7 @@ impl SampleBuildWork {
             .rules
             .emblems
             .iter()
+            .filter(|e| !matches!(e.source, emblems::EmblemSource::Dungeon(_)))
             .map(|grant| emblems::visible(&self.game, grant))
             .collect::<Result<Vec<_>, _>>()
             .map_err(invariant)?;

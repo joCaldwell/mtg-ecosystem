@@ -208,10 +208,13 @@ fn maker_name(txn: &RulesTxn, effect: &EffectKey) -> Result<Option<String>, Stri
         EffectKey::Resolved { id } => {
             let (effect, _) = txn.effect_row(*id).ok_or("missing ban effect")?;
             let origin = &effect.origin;
-            if txn.is_face_down(origin.source) {
+            if origin.source.is_none_or(|s| txn.is_face_down(s)) {
                 return Ok(None);
             }
-            let key = origin.own_key.unwrap_or(origin.source_key);
+            let key = origin
+                .own_key
+                .or(origin.source_key.face())
+                .ok_or("missing ban source")?;
             Some(txn.face_definition(key)?.name.clone())
         }
         _ => None,
@@ -243,7 +246,7 @@ fn maker(txn: &RulesTxn, effect: &EffectKey) -> Option<(ObjectId, Option<(StackI
         EffectKey::Resolved { id } => {
             let effect = txn.state.rules.effects.iter().find(|e| e.id == *id)?;
             let origin = &effect.origin;
-            Some((origin.source, Some((origin.stack_id, origin.source_block))))
+            Some((origin.source?, Some((origin.stack_id, origin.source_block))))
         }
         _ => None,
     }

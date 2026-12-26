@@ -431,7 +431,10 @@ fn prepare(
     let mut tokens = vec![];
     for token in tokens::loaded(&board, &held_by(&catalog))? {
         if !token.copied {
-            cards.insert(token.handle.clone(), token.identity.source.card);
+            cards.insert(
+                token.handle.clone(),
+                token.identity.source.ok_or("missing board token")?.card,
+            );
         }
         tokens.push(token);
     }

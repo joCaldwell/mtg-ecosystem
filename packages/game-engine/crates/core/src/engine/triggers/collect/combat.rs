@@ -136,12 +136,13 @@ pub(super) fn collect_attack_declaration<'a>(
             },
             None => AttackDestination::Player {
                 player: *defender,
+                marks: txn.player(*defender).marks.clone(),
                 most_life: txn.is_live(*defender) && most_life == Some(life(*defender)),
             },
         };
         let row = DeclaredAttacker {
             attacker: current,
-            defender: destination,
+            defender: destination.clone(),
         };
         by_defender
             .entry(destination.key())
@@ -166,7 +167,7 @@ pub(super) fn collect_attack_declaration<'a>(
         }
         witnesses.push(TriggerEventWitness::CreatureAttacked {
             attacker: Box::new(before.object_before(attacker)?),
-            defender: row.defender,
+            defender: row.defender.clone(),
             alone: declared.len() == 1,
             alone_there: matches!(row.defender, AttackDestination::Player { .. })
                 && (declared
@@ -223,6 +224,7 @@ pub(super) fn collect_unblocked_attackers(
             None => AttackDestination::Player {
                 player,
                 most_life: false,
+                marks: txn.player(player).marks.clone(),
             },
         };
         by_defender
@@ -230,7 +232,7 @@ pub(super) fn collect_unblocked_attackers(
             .or_default()
             .push(DeclaredAttacker {
                 attacker: attacker.clone(),
-                defender,
+                defender: defender.clone(),
             });
         witnesses.push(TriggerEventWitness::AttackerUnblocked {
             defender,

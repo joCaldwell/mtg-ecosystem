@@ -102,7 +102,7 @@ impl<'a> Leave<'a> {
             return None;
         };
         Some(Self {
-            source: Some(effect.origin.source),
+            source: effect.origin.source,
             players: Some(players),
             of: *of,
             named: (!permit.stays_live()).then_some(objects.as_slice()),
@@ -614,7 +614,7 @@ pub(in crate::engine) fn permission_costs(
                 }
                 _ => None,
             })
-            .map(|change| LockedChange::installed(txn.seating(), origin, change))
+            .filter_map(|change| LockedChange::installed(txn.seating(), origin, change))
             .collect()
     })
 }
@@ -1106,7 +1106,7 @@ pub(in crate::engine) fn permission_oracle_id(
         // CR 113.7a: a resolved grant names the face whose program made it.
         PlayPermissionId::Resolved(id) => {
             let effect = txn.state.rules.effects.iter().find(|e| e.id == *id)?;
-            (effect.origin.source, effect.origin.face_key())
+            (effect.origin.source?, effect.origin.face_key()?)
         }
         _ => return None,
     };

@@ -184,6 +184,7 @@ pub(crate) fn append_spell_effects(
     // CR 701.20a, 701.20e: an inspection's id is held for the rest of the
     // block, whose readers fold into its body.
     let _inspections = vars.scope();
+    let base = program.instructions.len();
     let mut sentences = effects.iter().peekable();
     let mut declared = declaration::announce(
         &mut StepCx::new(program, slots, scope, context, source_block, vars),
@@ -220,6 +221,15 @@ pub(crate) fn append_spell_effects(
             context,
             vars,
         )?;
+    }
+    // CR 608.2c: scope each referenced placement group over its readers.
+    for step in effects.iter().flat_map(|s| &s.steps).rev() {
+        if let ast::Effect::PutCounters(put) = step
+            && let Some(path) = references::path(&put.on)
+            && let Some(var) = vars.named(&path)
+        {
+            crate::compose::control::bind_snapshot(&mut program.instructions, base, &path, var)?;
+        }
     }
     // A declaration no instruction announced (a measured prefix) leaves its
     // slots unbound; the target proof then rejects the block (CR 601.2c).

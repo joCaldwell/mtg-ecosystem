@@ -113,6 +113,10 @@ pub(crate) fn players(who: &ast::PlayerRef, at: &mut dyn Place) -> Result<Who, F
             who: Ref::AttachedPlayer,
         }),
         // CR 726.1, 726.3: one player at most, and maybe nobody.
+        P::TheInitiativeHolder(_) => Who::One(PlayerExpr::the_marked(
+            kir::MarkName::Initiative,
+            at.member(),
+        )),
         P::TheMonarch(_) => Who::One(PlayerExpr::the_marked(kir::MarkName::Monarch, at.member())),
         P::ActivePlayer(_) => Who::One(PlayerExpr::active()),
         P::Filtered(filtered) => qualified(filtered, at)?,

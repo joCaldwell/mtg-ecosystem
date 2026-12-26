@@ -40,6 +40,7 @@ import { useLiveAdapter } from './use-live-adapter.ts';
 import { useOutLine } from './use-out-line.ts';
 import { useLiveAutopilot } from './use-live-autopilot.ts';
 import { useLiveBar } from './use-live-bar.tsx';
+import { liveDungeons } from '../../presentation/live-dungeons.ts';
 import { useLiveDrawers } from './use-live-drawers.tsx';
 import { useLiveForm } from './use-live-form.tsx';
 import { useLivePayment } from './use-live-payment.ts';
@@ -572,6 +573,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   });
 
   const drawers = useLiveDrawers({
+    dungeons: liveDungeons(view, seatName, tones, asked, explanation, pick?.options ?? [], state.picks[0]?.[0], current,
+      (index) => draftStep({ picks: [[index]], focus: null, armed: null })),
     scope, model, shown, log, effectsAuto, focus, setFocus, pickedHere, toggleLayout: layout.available ? layout.toggle : undefined,
     current, paymentRunning: !!payment.running, hasChoices: payment.choices.length > 0,
     produce: !!payment.produce, undo: payment.undo, stepBack,
@@ -632,7 +635,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
               <TableAction tone="go" disabled={back.rematch.busy} onClick={back.rematch.join}>Rematch</TableAction>
             </> : <><TableAction tone={back.recap || (match?.sideboard && !decided) ? undefined : 'go'} onClick={back.go}>{back.label}</TableAction>{match?.sideboard && !decided ? <TableAction tone="go" onClick={match.sideboard}>Sideboard</TableAction>
               : back.recap ? <TableAction tone="go" onClick={() => back.recap?.(winner)}>View recap</TableAction> : null}</>} />
-        : band)} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} answering={answering} turn={view.turn.number} casts={replay || over === null || limit ? casts : null} onCastsDismiss={onCastsSeen}
+        : band)} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} answering={answering} turn={view.turn.number} casts={casts && (replay || over === null || limit) ? { ...casts, log: drawers.logBar } : null} onCastsDismiss={onCastsSeen}
         selected={NONE} onSelectionChange={() => {}} drawer={drawers.drawer} highlight={drawers.highlight}
         panorama={panorama} focus={focus} onFocusChange={setFocus} keepFocus={pickedHere} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
         stage={stage.buildStage(stackDecision.stage)}

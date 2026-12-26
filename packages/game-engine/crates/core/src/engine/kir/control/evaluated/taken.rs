@@ -91,12 +91,7 @@ impl Taken {
         txn: &RulesTxn,
         role: kir::StepRole,
     ) -> Option<Quantity> {
-        match role {
-            kir::StepRole::Excess => {
-                Some(txn.state.rules.history.excess_damage(&self.result.events))
-            }
-            _ => self.result.amount.clone(),
-        }
+        self.result.number(txn, role)
     }
 
     /// Whether this was `source` when it was taken. A member of `source` may

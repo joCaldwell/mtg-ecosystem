@@ -245,7 +245,7 @@ fn place_spell_copies(
                     card,
                     controller,
                     tokens::TokenIdentity {
-                        source: *original,
+                        source: Some(*original),
                         origin: None,
                         replaced_by: None,
                         spec: TokenTemplate::SpellCopy {

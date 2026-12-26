@@ -75,9 +75,9 @@ fn counts_of_attackers_and_attacked_players() {
             "life 0=38; hand 0=2",
         ),
         (
-            "attacks earlier in the turn still count",
+            "a defender eliminated in combat still counts once",
             &[MILITANT_ANGEL],
-            "any; 0H Militant Angel; 0B Plains*6; 0B Grizzly Bears*3; libs Island*8",
+            "any; life 1=2; 0H Militant Angel; 0B Plains*6; 0B Grizzly Bears*3; libs Island*8",
             "atk 7->1,8->2,9->2; to Main2; play 0 pay=1..=6; settle",
             "tok 0=2",
         ),

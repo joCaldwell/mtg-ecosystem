@@ -256,11 +256,12 @@ fn alike_from_any_source(txn: &RulesTxn, a: &PendingTrigger, b: &PendingTrigger)
             if a == b && kir::acts_without_source(&a))
 }
 
-/// CR 726.2: the player a rule trigger's program reads besides its own
-/// controller, by the reader its resolution uses: who becomes the monarch.
+/// CR 726.2, 727.2: the player a rule trigger's program reads besides its own
+/// controller, by the reader its resolution uses for a transfer.
 fn rule_reads(txn: &RulesTxn, trigger: &PendingTrigger) -> Option<PlayerId> {
     let EffectiveTriggerAbility::Rule {
-        ability: RuleTriggeredAbility::MonarchIsDealtDamage,
+        ability:
+            RuleTriggeredAbility::MonarchIsDealtDamage | RuleTriggeredAbility::InitiativeIsDealtDamage,
     } = trigger.ability
     else {
         return None;

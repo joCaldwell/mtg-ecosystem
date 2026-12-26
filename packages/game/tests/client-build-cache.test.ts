@@ -38,6 +38,7 @@ function makeSandbox() {
     'packages/game-server/sdk/schema/protocol.schema.json',
     'packages/game-server/sdk/schema/bootstrap.schema.json',
     'packages/game-server/sdk/generated/generation.json',
+    'packages/game-server/sdk/generated/dungeons.ts',
     'packages/game-server/sdk/dist/build.json',
     'packages/game-server/sdk/dist/browser.js',
     'packages/game-server/sdk/scripts/protocol-schema.mjs',
