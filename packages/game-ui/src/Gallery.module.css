@@ -92,17 +92,19 @@
 .preview { position: relative; flex: none; inline-size: 36%; background: radial-gradient(ellipse, rgb(233 189 108 / .15), transparent 70%); }
 /* The face fills its button (PlayFaceView is absolute): the button holds the card's shape, centred, at most 400px tall. */
 .gallery .preview button { position: absolute; top: 50%; left: 50%; translate: -50% -50%; block-size: min(100%, 400px); max-inline-size: 100%; aspect-ratio: 5 / 7; padding: 0; border-radius: 5.5%; overflow: hidden; box-shadow: 0 3px 10px rgb(0 0 0 / .5); cursor: zoom-in; }
-/* In a pile with links the face makes room for them: beside it, or under it in a narrow panel. */
+/* In a pile with links the face makes room for them beside it, in a narrow panel at most half of it. */
 .preview[data-linked-pile] { container-type: size; }
-.preview[data-linked-pile] > div { --game-list-card-w: min(calc(400px * 5 / 7), calc(100cqh * 5 / 7), calc(100cqw - 220px)); block-size: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.preview[data-linked-pile] > div { --game-list-card-w: min(calc(400px * 5 / 7), calc(100cqh * 5 / 7), max(calc(100cqw - 220px), calc(50cqw - 4px))); block-size: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; }
 .gallery .preview[data-linked-pile] button { position: relative; inset: auto; translate: none; flex: none; block-size: auto; inline-size: var(--game-list-card-w); }
-.links { flex: 0 1 320px; min-inline-size: 0; min-block-size: calc(var(--game-list-card-w) * 7 / 5); }
+.links { flex: 0 1 320px; min-inline-size: 0; block-size: 100%; max-block-size: 400px; }
 /* Inspect's own copy of them would cut across these. */
 [data-play-table]:has([data-play-popup] [data-links]:not([hidden])) .links { visibility: hidden; }
-@container (max-width: 339px) {
-  .preview[data-linked-pile] > div { flex-direction: column; }
-  .gallery .preview[data-linked-pile] button { flex: 0 1 400px; min-block-size: 0; inline-size: auto; }
-  .links { flex: none; inline-size: 100%; min-block-size: 124px; }
+/* Too narrow for the art and two words side by side: the place goes under the kind. */
+@container (max-width: 349px) {
+  .links > div[data-links] { padding: 0 4px; }
+  .links section > div:first-child { flex-wrap: wrap; row-gap: 0; }
+  .links section > div:first-child > span { flex: 0 0 100%; margin: 0; text-align: start; }
+  .links [data-link-row] > span { display: none; }
 }
 
 /* A search the host answers: a larger box, always outlined, and a line under a card. */
