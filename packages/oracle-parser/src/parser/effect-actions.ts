@@ -205,6 +205,18 @@ function parsePermanentOrSuspendedTarget(c: Cursor): ObjectRef | null {
   });
 }
 
+/** "… and 3 damage to each player": one more hit by `source`. */
+export function parseFurtherHit(c: Cursor, source: ObjectRef): Effect | null {
+  return c.attempt((c): Effect | null => {
+    const amount = parseAmount(c);
+    if (!amount || c.word("damage") === null) return null;
+    if (resolveRoundingHere(c, amount)) c.punct(",");
+    if (c.word("to") === null) return null;
+    const to = parseDamageTarget(c);
+    return to ? { effect: "damage", source, amount, to } : null;
+  });
+}
+
 export const parseDamage: StepParser = transactionalStep((c, ctx) => {
   const distributive = parseDistributiveDamage(c, { parseObjectRef, parseDamageTarget });
   if (distributive) return distributive;
@@ -244,15 +256,9 @@ export const parseDamage: StepParser = transactionalStep((c, ctx) => {
   // One source dealing different quantities to several recipients is one
   // simultaneous damage instruction, distinct from two sequential deals.
   for (;;) {
-    const additional = c.attempt((c): Effect | null => {
+    const additional = c.attempt(c => {
       c.punct(",");
-      if (c.word("and") === null) return null;
-      const amount = parseAmount(c);
-      if (!amount || c.word("damage") === null) return null;
-      if (resolveRoundingHere(c, amount)) c.punct(",");
-      if (c.word("to") === null) return null;
-      const to = parseDamageTarget(c);
-      return to ? { effect: "damage", source, amount, to } : null;
+      return c.word("and") === null ? null : parseFurtherHit(c, source);
     });
     if (!additional) break;
     effects.push(additional);

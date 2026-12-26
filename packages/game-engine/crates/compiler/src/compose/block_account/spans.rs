@@ -136,6 +136,30 @@ fn belongs(owner: &str, fields: &SpanFields<'_>, known: usize) -> Proof<Sentence
     Ok(Sentence::Of(format!("{sentence}{path}")))
 }
 
+/// CR 608.2c: one printed sentence that states several of the block's
+/// sentences, `known` up to the one its stop belongs to ("A, then B if X").
+/// Their recorded words must follow each other and fill `range`.
+fn parts(
+    line: &ingest::SourceLine,
+    (a, b): (usize, usize),
+    indices: std::ops::RangeInclusive<usize>,
+) -> Proof<Vec<(usize, usize, Vec<String>)>> {
+    let refused = || no("spans:sentences");
+    let mut parts: Vec<(usize, usize, Vec<String>)> = vec![];
+    for index in indices {
+        let path = format!("/effects/{index}");
+        let start = line.node_starts.get(&path).copied().flatten();
+        let (start, end) = (start.zip(line.node_ends.get(&path).copied())).ok_or_else(refused)?;
+        let before = parts.last().map_or(a, |part| part.1);
+        if start < before || start >= end || !line.text[before..start].trim().is_empty() {
+            return Err(refused());
+        }
+        parts.push((start, end, vec![path]));
+    }
+    let whole = parts.last().is_some_and(|part| part.1 == b);
+    whole.then_some(parts).ok_or_else(refused)
+}
+
 fn chapter_prefix(body: &str) -> Option<usize> {
     let (numerals, _) = body.split_once(" — ")?;
     numerals
@@ -230,7 +254,17 @@ pub(super) fn spans(
                 let (a, b) = (pos + a, pos + b);
                 // A quoted ability's full stop ends the sentence around it.
                 let stop = a + text[a..b].trim_end_matches(['"', '”', '\'', '’']).len();
-                let place = match line.stops.get(&stop) {
+                let owner = line.stops.get(&stop);
+                let split = owner.and_then(|owner| {
+                    let index = owner.strip_prefix("/effects/")?.split('/').next()?;
+                    (index.parse().ok()).filter(|&last: &usize| last > known)
+                });
+                if let Some(last) = split.filter(|_| limits.is_empty()) {
+                    segments.extend(parts(line, (a, b), known..=last)?);
+                    known = last + 1;
+                    continue;
+                }
+                let place = match owner {
                     Some(owner) => belongs(owner, fields, known)?,
                     // No stop ends the last sentence ("Choose one —").
                     None => Sentence::Next,

@@ -69,7 +69,8 @@ import { type EffectContext, type StepOptions, type StepParser, lineParser, pars
 import { parseBecome, parseCant, parseFight, parseGainControl, parseGainedAbilities, parsePlayerGainAbilities, parsePtModifier, parsePumpOrGain, parseRegenerate, parseSubjectList } from "./effect-modifiers.ts";
 import { parseCounterSpell, parseDestroy, parseDiscard, parseExile, parseLook, parseMill, parsePut, parseRemoveCounters, parseReturn, parseReveal, parseSacrifice, parseSearch, parseShuffle, parseTapUntap, parseTopOfShuffledLibrary } from "./effect-zones.ts";
 import { parseAddMana, parseChoose, parseChooseNewTargetsStep, parseCreateToken, parseDamage, parseDraw, parseGameOutcome, parseGet, parseKeywordAction, parseLifeGainLoss, parsePay, parseRoll, parseScrySurveil, parseStackCopyStep } from "./effect-actions.ts";
-import { conditionalSuffixes, parseSentence, parseSteps, singleEarlierChoice, thenPrefixes } from "./effect-sentences.ts";
+import { parseSteps } from "./effect-sentences.ts";
+import { type PrintedPart, parsePrinted } from "./printed-sentence.ts";
 
 export { type EffectContext, registerLineParser } from "./effect-core.ts";
 export { parseAbilityRemoval, parseBasePt, parseCantAction, parseGainedAbilities, parsePtModifier } from "./effect-modifiers.ts";
@@ -265,7 +266,10 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
       const ending = parseEndEffectAction(c, sentences);
       if (ending === false) return c.fail("open-ended continuous effect for 'this effect'");
       if (ending) { sentences.push({ steps: [ending] }); continue; }
-      const offered = parseOfferedDamageFallback(c, c => parseSentence(c, ctx));
+      const offered = parseOfferedDamageFallback(c, c => {
+        const parts = parsePrinted(c, ctx);
+        return parts?.length === 1 ? parts[0].sentence : null;
+      });
       if (offered) { sentences.push(offered); continue; }
       const copyContinuation = parseEachCardCopyCast(c, previousSentence) ?? parseOpponentCopyBonus(c, previousSentence);
       if (copyContinuation) { sentences.push(copyContinuation); continue; }
@@ -293,34 +297,27 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
       const tokenDefinition = containsEffect(sentences, "create-token") && hasTokenDefinitionSubject(c);
       const from = c.pos;
       const beginsThen = c.isWord("then");
-      const s = (roundingFollowsSentence(c) ? parseWithSentenceRounding(c, () => parseSentence(c, ctx)) : parseSentence(c, ctx))
-        ?? (previousSentence && sentences.length === 1 ? parseCopyPairFollowup(c, previousSentence, { parseObjectRef, parsePtModifier }) : null);
-      if (!s) break; // leave the cursor at the failed sentence; caller decides
-      if (!clashOutcomeHasClash(sentences, s, containsEffect)) return c.fail("clash before its result is tested");
-      if (!voteReferencesResolved(sentences, s)) return c.fail("vote offering the choice that its result names");
-      if (!pileReferencesResolved(sentences, s)) return c.fail("separation into piles (and a pile choice) before a pile is used");
-      const suffix = conditionalSuffixes.get(s);
-      if (suffix) {
+      const followup = (): PrintedPart[] | null => {
+        const sentence = previousSentence && sentences.length === 1 ? parseCopyPairFollowup(c, previousSentence, { parseObjectRef, parsePtModifier }) : null;
+        return sentence && [{ sentence, start: from }];
+      };
+      const parts = (roundingFollowsSentence(c) ? parseWithSentenceRounding(c, () => parsePrinted(c, ctx)) : parsePrinted(c, ctx)) ?? followup();
+      if (!parts) break; // leave the cursor at the failed sentence; caller decides
+      // Each part must have what it refers to before it, parts of its own
+      // sentence included.
+      for (const [i, { sentence }] of parts.entries()) {
+        const earlier = [...sentences, ...parts.slice(0, i).map(part => part.sentence)];
+        if (!clashOutcomeHasClash(earlier, sentence, containsEffect)) return c.fail("clash before its result is tested");
+        if (!voteReferencesResolved(earlier, sentence)) return c.fail("vote offering the choice that its result names");
+        if (!pileReferencesResolved(earlier, sentence)) return c.fail("separation into piles (and a pile choice) before a pile is used");
+      }
+      if (parts.length > 1) {
         if (tokenDefinition) return c.fail("complete copiable token definition");
-        sentences.push(s, suffix);
+        recorder.began(parts.map(part => part.start));
+        sentences.push(...parts.map(part => part.sentence));
         continue;
       }
-      const thenPrefix = thenPrefixes.get(s);
-      if (thenPrefix) {
-        if (tokenDefinition) return c.fail("complete copiable token definition");
-        // The prefix is a sentence of its own: it must pass the same
-        // antecedent checks as any other, before the conditional half does.
-        if (!clashOutcomeHasClash(sentences, thenPrefix, containsEffect) || !voteReferencesResolved(sentences, thenPrefix) ||
-          !pileReferencesResolved(sentences, thenPrefix)) return c.fail("resolved references before a conditional final instruction");
-        // "the chosen spell/permanent" needs exactly one earlier choice of one object.
-        if (JSON.stringify(s.steps).includes('"ref":"choice-result"') && !singleEarlierChoice(sentences))
-          return c.fail("one chosen object before a conditional final instruction");
-        const withPrefix = [...sentences, thenPrefix];
-        if (!clashOutcomeHasClash(withPrefix, s, containsEffect) || !voteReferencesResolved(withPrefix, s) ||
-          !pileReferencesResolved(withPrefix, s)) return c.fail("resolved references before a conditional final instruction");
-        sentences.push(thenPrefix, s);
-        continue;
-      }
+      const s = parts[0].sentence;
       if (beginsThen && previousSentence?.condition && containsEffect(previousSentence.steps, "search") &&
           s.steps[0]?.effect === "shuffle" && s.steps[0].who.player === "that-player" && !s.condition) {
         if (!foldConditionalSearchShuffle(previousSentence, s)) return c.fail("represented conditional search/shuffle continuation");

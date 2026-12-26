@@ -95,8 +95,7 @@ test("GG-cond: trailing condition after ', then' governs only the final instruct
   assert.equal(effects(image)[1].conditionPosition, "after");
 
   for (const [text, typeLine] of [
-    ["{T}: Draw a card, then sacrifice this creature if it's tapped.", "Creature — Human"],
-    ["Draw two cards, then put that card onto the battlefield if it's a creature card.", "Sorcery"],
+    ["Draw a card and sacrifice this creature if it's tapped.", "Sorcery"],
     ["Counter target activated ability from an artifact source and destroy that artifact if it's on the battlefield.", "Instant"],
     ["Each player reveals the top card of their library, then puts it onto the battlefield if it's a permanent card.", "Sorcery"],
     ["Draw X cards, then gain 2 life unless an opponent pays {X}, where X is the number of creatures you control.", "Sorcery"],
