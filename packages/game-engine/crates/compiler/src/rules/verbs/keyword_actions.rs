@@ -401,15 +401,7 @@ pub(super) fn fight(
     a: &ast::ObjectRef,
     b: &ast::ObjectRef,
 ) -> Result<Instruction, Failure> {
-    let first = match a {
-        // CR 608.2c, 701.14b: a creature named earlier; whether it still is
-        // one is checked as it fights.
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, a)?,
-        _ => match super::filters::attached_host(cx, a, TargetRequirement::Permanent)? {
-            Some(host) => host,
-            None => fighter(cx, a)?,
-        },
-    };
+    let first = fighter(cx, a)?;
     let second = fighter(cx, b)?;
     Ok(cx.act(Verb::Fight { first, second }))
 }
@@ -422,12 +414,15 @@ fn fighter(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<kir::Ref, Fai
             slot: printed_target(cx, object, TargetRequirement::Permanent)?,
             member: None,
         }),
+        // CR 608.2c: a creature named earlier.
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, object),
         ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
             if crate::references::names_source(object) && cx.context != Context::Spell =>
         {
             Ok(kir::Ref::Source)
         }
-        _ => Err(step("fight", "participant")),
+        _ => super::filters::attached_host(cx, object, TargetRequirement::Permanent)?
+            .ok_or_else(|| step("fight", "participant")),
     }
 }
 

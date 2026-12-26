@@ -235,12 +235,13 @@ impl Walk<'_, '_> {
     fn some_done(&mut self, of: Past, is: &Pred) -> Result<(), KirError> {
         let step = of.kept_id().and_then(|id| self.producer(id));
         // A tap keeps what was tapped before, too.
-        if step.is_none_or(|step| step.verb() == Some(EvaluatedVerb::TapStatus)) {
+        let Some(step) = step.filter(|step| step.verb() != Some(EvaluatedVerb::TapStatus)) else {
             return unaudited("reflexive trigger about one of several objects");
-        }
+        };
+        let reached = step.reaches().cloned();
         self.set(&SetExpr::Past {
             of,
-            reached: None,
+            reached,
             filter: is.clone(),
         })?;
         Ok(())
@@ -278,6 +279,9 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         if self.scan {
             self.past_reads.insert(when.of);
+            if let Some(condition) = &when.condition {
+                self.condition(condition)?;
+            }
             self.scan_takes(take)?;
             if self.event_subject.is_some() {
                 for program in node.created_programs() {
@@ -289,7 +293,14 @@ impl Walk<'_, '_> {
         if in_control || self.nested_trigger {
             return unaudited("reflexive trigger control scope");
         }
-        let ReflexiveWhen { of, filter } = when;
+        let ReflexiveWhen {
+            of,
+            filter,
+            condition,
+        } = when;
+        if let Some(condition) = condition {
+            self.condition(condition)?;
+        }
         // CR 603.12, 118.12: starting to pay a price is the event.
         if let Some(pay) = of.kept_id().and_then(|id| self.kept_payment(id)) {
             if !filter.is_empty() {

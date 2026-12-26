@@ -69,6 +69,9 @@ pub struct StepRow<'a> {
     pub takes: Takes<'a>,
     pub leaves: Leaves<'a>,
     pub much: &'static [Measure],
+    /// CR 603.12: its record tells only that it was done, and names no number
+    /// ("When you do" after a surveil or an attachment).
+    pub done: bool,
     pub who: Doer<'a>,
     /// Whether its record lists the players it acted on, or who acted.
     pub lists_players: bool,
@@ -91,6 +94,7 @@ impl<'a> StepRow<'a> {
             takes: Takes::Nothing,
             leaves: Leaves::Nothing,
             much: &[],
+            done: false,
             who,
             lists_players: false,
             moves: false,
@@ -131,6 +135,10 @@ impl<'a> StepRow<'a> {
 
     fn much(self, much: &'static [Measure]) -> Self {
         Self { much, ..self }
+    }
+
+    fn done(self) -> Self {
+        Self { done: true, ..self }
     }
 
     fn lists(self) -> Self {
@@ -557,7 +565,8 @@ impl Verb {
                     amount,
                     destination: *destination,
                 },
-            ),
+            )
+            .done(),
             Self::AdditionalLandPlays { player, amount } => Row::by(
                 Players(player),
                 &LAND_PLAYS,
@@ -578,7 +587,10 @@ impl Verb {
             Self::SetCombatRules { .. }
             | Self::InstallReplacement { .. }
             | Self::InstallRule { .. } => Row::own(You).lasting(),
-            Self::Attach { what, .. } => Row::own(You).takes(what),
+            Self::Attach { what, .. } => Row::own(You)
+                .named(EvaluatedVerb::Attach)
+                .takes(what)
+                .done(),
             Self::Fight { .. } | Self::AddPhases { .. } | Self::SetDayNight { .. } => Row::own(You),
             Self::CopyStackObject { copier, .. } => Row::own(Players(copier)),
             Self::AddTurns { player, .. }
@@ -880,7 +892,7 @@ pub fn you_did(node: &Node) -> Result<Step<'_>, &'static str> {
     if step.repeats || !step.loops.is_empty() {
         return Err("reflexive trigger producer");
     }
-    if row.much.is_empty() || row.kind.is_none() {
+    if (row.much.is_empty() && !row.done) || row.kind.is_none() {
         return Err("reflexive trigger performed verb");
     }
     if !step.yours || !row.who.is_you() {

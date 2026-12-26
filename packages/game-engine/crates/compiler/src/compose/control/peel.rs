@@ -1,6 +1,7 @@
 use super::super::branched::Branch;
 use super::super::resolution_triggers::{Performed, performed_by_you};
 use super::*;
+use crate::rules::card_result::Did;
 
 /// CR 608.2c: a block's closing "[if C,] repeat this process [N times]",
 /// which performs every earlier instruction of the block again.
@@ -827,27 +828,25 @@ pub(in crate::compose) fn reflexive_producer(
             let at = before.len().checked_sub(1)?;
             sole_action(before[at], governed).then_some((at, 0))
         }
-        Performed::ThisWay(verb) => action_this_way(before, verb),
+        Performed::ThisWay(did) => action_this_way(before, did),
     }
 }
 
-/// The sentence and step of the one action in `effects` that is `verb`, in
+/// The sentence and step of the one action in `effects` that is `did`, in
 /// a sentence without a condition (CR 608.2c).
-fn action_this_way(
-    effects: &[&ast::Sentence],
-    verb: ast::ObjectRelationEventResultEvent,
-) -> Option<(usize, usize)> {
+fn action_this_way(effects: &[&ast::Sentence], did: Did) -> Option<(usize, usize)> {
     use ast::ObjectRelationEventResultEvent as Event;
     let mut found = effects.iter().enumerate().flat_map(|(at, sentence)| {
         let steps = sentence.steps.iter().enumerate();
         steps.filter_map(move |(step, effect)| {
             let same = match effect {
-                ast::Effect::Discard(_) => Event::Discard,
-                ast::Effect::Exile(_) => Event::Exile,
-                ast::Effect::Mill(_) => Event::Mill,
-                ast::Effect::Sacrifice(_) => Event::Sacrifice,
+                ast::Effect::Discard(_) => Did::Event(Event::Discard),
+                ast::Effect::Exile(_) => Did::Event(Event::Exile),
+                ast::Effect::Mill(_) => Did::Event(Event::Mill),
+                ast::Effect::Sacrifice(_) => Did::Event(Event::Sacrifice),
+                ast::Effect::MoveZone(moved) => Did::Reached(moved.to.zone),
                 _ => return None,
-            } == verb;
+            } == did;
             same.then_some((at, step, sentence.condition.is_none()))
         })
     });

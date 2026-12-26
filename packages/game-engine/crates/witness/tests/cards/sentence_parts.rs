@@ -170,3 +170,19 @@ fn a_list_reads_its_verb_once() {
         ),
     ]);
 }
+
+#[test]
+fn when_you_do_follows_what_was_done() {
+    run_cases(&[(
+        "CR 603.4, 603.12, 701.25d: a surveil that moves no card was still done, and an if is tested before the trigger and as it resolves",
+        &[
+            record!(witness_only "4ec84bb3-796a-4074-ac9a-1bd277158896"),
+            record!(witness_only "ae7e14cf-a275-4260-8d78-324429a042b7"),
+            BEARS,
+            ORNITHOPTER,
+        ],
+        "any; 0H Dream Eater; 0B Sigil of Myrkul; 1B Ornithopter; 0B Island*6; 0G Grizzly Bears*2; 0L Grizzly Bears; 0L Forest; 0L Ornithopter; libs Forest*8",
+        "cast 0; pay 3..=8; to_choice; pickc -; to_choice; orderc 11,12,13,14; to_choice; t 2; restore; to_choice; opt y; settle; to BeginCombat; settle; chk zone 11=G0; to_turn 1; to_turn 0; to BeginCombat; to_choice; t 0; settle; recover",
+        "zone 2=H1; zone 13=G0; ctr 0:+1=1; pt 0=5/4",
+    )]);
+}

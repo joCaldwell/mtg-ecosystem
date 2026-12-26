@@ -108,10 +108,23 @@ export function parsePlayerActionEvent(c: Cursor, who: PlayerRef): Trigger | nul
   });
 }
 
+/** "by a red spell you control or by a red planeswalker you control". */
+function parseDamagers(c: Cursor): ObjectRef[] {
+  const sources: ObjectRef[] = [];
+  for (;;) {
+    const next = c.attempt((c): ObjectRef | null => {
+      if (sources.length && c.word("or") === null || !c.words("by", "a") && !c.words("by", "an")) return null;
+      const filter = parseFilter(c);
+      return filter && { ref: "filter", filter, count: { amount: "fixed", value: 1 } };
+    });
+    if (!next) return sources;
+    sources.push(next);
+  }
+}
+
 /** "you're dealt damage", "an opponent is dealt noncombat damage", "an
  * opponent is dealt 3 or more damage by a single source", "one or more
- * opponents are dealt combat damage". A further stated source is a
- * restriction and is left to fail. */
+ * opponents are dealt combat damage". Stated sources make it their event. */
 export function parsePlayerDamagedEvent(c: Cursor): Trigger | null {
   return c.attempt((c): Trigger | null => {
     let who: PlayerRef | null = null;
@@ -136,6 +149,13 @@ export function parsePlayerDamagedEvent(c: Cursor): Trigger | null {
     if (c.word("damage") === null) return null;
     const single = amount && c.attempt(c => c.words("by", "a", "single", "source") ? true : null);
     if (grouping && (amount || single)) return null;
+    // "by a red spell you control or by a planeswalker you control": the
+    // sources of the damage, each with its own "by".
+    const sources = grouping || amount ? [] : parseDamagers(c);
+    if (sources.length) {
+      const events = sources.map((what): Trigger => ({ trigger: "deals-damage", what, to: c.alias(who), ...(kind ? { combat: kind === "combat" } : {}) }));
+      return events.length === 1 ? events[0] : { trigger: "any-of", events };
+    }
     return { trigger: "player-dealt-damage", who, ...(kind ? { combat: kind === "combat" } : {}),
       ...(amount ? { amount } : {}), ...(single ? { singleSource: true as const } : {}), ...(grouping ? { grouping } : {}) };
   });

@@ -263,10 +263,10 @@ pub(crate) fn this_way(filter: &ast::ObjectFilter) -> Result<Option<ThisWay<'_>>
                 (ast::Zone::Exile, None) => Arrival::Exile,
                 _ => return Err(operand("this_way", "destination")),
             };
-            if change.period.is_some() || change.who.is_some() || change.from.is_some() {
+            if change.period.is_some() || change.from.is_some() {
                 return Err(operand("this_way", "zone_change"));
             }
-            (Did::Reached(to.zone), Some(reached), None)
+            (Did::Reached(to.zone), Some(reached), change.who.as_deref())
         }
         _ => return Ok(None),
     };

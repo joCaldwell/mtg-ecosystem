@@ -148,6 +148,20 @@ pub(super) fn record_removed(
     txn.record_result(task, result)
 }
 
+/// CR 603.12: that `task` was done, and in which events.
+pub(super) fn record_done(
+    txn: &mut RulesTxn,
+    task: &Task,
+    events: Vec<OccurrenceId>,
+) -> Result<(), String> {
+    let result = StepResult {
+        amount: Some(Quantity::from(events.len() as i64)),
+        events,
+        ..StepResult::default()
+    };
+    txn.record_result(task, result)
+}
+
 /// CR 608.2c, 608.2d: the players who chose to act, read by "for each
 /// [player] who does".
 pub(super) fn record_players(

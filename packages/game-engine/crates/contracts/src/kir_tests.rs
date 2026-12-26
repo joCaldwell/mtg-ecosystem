@@ -203,6 +203,7 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
     };
     let rfl = Node::Reflexive {
         when: ReflexiveWhen {
+            condition: None,
             of: Past::COST,
             filter: Pred::default(),
         },
@@ -528,6 +529,7 @@ ua|{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"create_tokens","controller":$YT
     });
     let refl = Node::Reflexive {
         when: ReflexiveWhen {
+            condition: None,
             of: Past::Step { id: 0 },
             filter: Pred::default(),
         },
