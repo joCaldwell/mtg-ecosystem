@@ -357,6 +357,12 @@ pub(super) fn live(
             Ref::Grantor
         }
         ResolvedRef::EventObject(row) => {
+            // CR 608.2c: a single event object cannot stand for "them".
+            // A group needs Past::Event or the full set of named objects,
+            // even when one of them was already tapped.
+            if named::plural(object) == Some(true) {
+                return Err(operand("object", "plural_event_object"));
+            }
             let role = accounted_event_object(cx, row)?;
             if role.departed() {
                 return became(cx, role, card).map(|card| Some(Referent::One(card)));

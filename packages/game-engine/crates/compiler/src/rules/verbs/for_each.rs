@@ -277,6 +277,16 @@ pub(super) fn members(
         1 => body.remove(0),
         _ => kir::Node::Seq(body),
     };
+    // CR 701.23h: only searches of the searcher's own library are
+    // grouped by the executor. A foreign library would be searched once
+    // per member, with the first finds moving before the last choice.
+    if body.any_along(kir::Edges::RESOLUTION, &mut |node| {
+        matches!(node, kir::Node::Inspect {
+            viewer, source: kir::InspectSource::Search { of, zones }, ..
+        } if viewer != of && zones.contains(&kir::SearchZone::Library))
+    }) {
+        return Err(step("for_each", "combined_library_search"));
+    }
     // CR 608.2f, 118.12a: what isn't paid for leaves the battlefield together,
     // after everyone has decided.
     if body.any_node(&mut |node| matches!(node, kir::Node::Pay(_)))
