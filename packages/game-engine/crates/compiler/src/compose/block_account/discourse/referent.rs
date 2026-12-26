@@ -14,6 +14,7 @@ use crate::compose::block_account::{
     target_ref,
 };
 use crate::operands::{Printed, Thing};
+use crate::resolution::printed_events;
 
 impl Walker<'_> {
     /// CR 700.2, 706.3a: whether `at` stands in a mode or a die result that
@@ -283,14 +284,9 @@ impl Walker<'_> {
         }
         // A cast's bare spell filter is available to a noun restating
         // its class. It has no standalone object pronoun in the trigger.
-        if matches!(
-            named,
-            Named::TriggerRole {
-                role: EventObjectRole::CastSpell,
-                ..
-            }
-        ) && self.paths.object(at).is_none()
-        {
+        let spell = matches!(named, Named::TriggerRole { role, .. }
+            if self.paths.happened_to(at, *role, printed_events::of_spell));
+        if spell && self.paths.object(at).is_none() {
             // CR 601.2h: only a spell has mana spent to cast it.
             let cast_with_mana = anaphor.it && self.mana_spent_on(anaphor.path);
             return cast_with_mana
@@ -314,10 +310,11 @@ impl Walker<'_> {
             && matches!(
                 named,
                 Named::TriggerRole {
-                    role: EventObjectRole::CombatCounterpart,
+                    role: EventObjectRole::Other,
                     ..
                 }
             )
+            && self.paths.event_of(at).is_some_and(printed_events::meets)
             && let Some(step) = anaphor.path.strip_suffix("/source")
             && matches!(self.paths.effect(step), Some(ast::Effect::Damage(_)))
             && self.restates(&format!("{step}/to/ref"), at) == Some(true)
@@ -345,7 +342,7 @@ impl Walker<'_> {
         if anaphor.cls == Some(ast::ObjectFilterCls::Spell) {
             let stack = match named {
                 Named::Source => self.kind == "spell",
-                Named::TriggerRole { role, .. } => *role == EventObjectRole::CastSpell,
+                Named::TriggerRole { .. } => spell,
                 Named::Target(slot) if self.permanent_targets.contains(slot) => false,
                 Named::Target(_) | Named::Selection | Named::UnprovedTriggerObject => self
                     .paths
@@ -475,7 +472,7 @@ impl Walker<'_> {
         // CR 109.2, 301.5, 303.4: nor is what an Aura or Equipment is
         // attached to, or a permanent an instruction left in place.
         if !within("/trigger", at)
-            && matches!(self.paths.object(at), Some(ast::ObjectRef::Variant29(_)))
+            && matches!(self.paths.object(at), Some(ast::ObjectRef::Variant28(_)))
             || matches!(named, Named::Selection) && self.permanent_in_place(at)
         {
             return false;

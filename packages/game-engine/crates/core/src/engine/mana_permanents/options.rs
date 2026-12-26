@@ -3,7 +3,7 @@
 use super::*;
 use crate::engine::effects::display::mana_key;
 use crate::engine::payments::ManaUse;
-use crate::engine::triggers::witness::{TapEffects, tap_effects};
+use crate::engine::triggers::observe::{TapEffects, tap_effects};
 use mtg_contracts::kir::PlayerCounterKind;
 use mtg_contracts::mana_spend::ManaUnitRule;
 use mtg_view::{ManaEffect, ManaOption, ManaSteps};

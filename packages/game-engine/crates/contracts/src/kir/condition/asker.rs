@@ -4,9 +4,10 @@
 use crate::kir::described::{Compared, Knows, Members, candidate_history, everyone};
 use crate::kir::history::Recall;
 use crate::kir::{
-    Amount, Answer, Ask, Atom, Cond, DistinctCharacteristic, EventObjectRole, EventPattern, Fact,
-    FoundOn, Held, HistoryQuery, KirError, Math, OfPlayer, OfThing, OfThings, Past, PhaseKind,
-    PlayerExpr, Ref, SetExpr, SharedCharacteristic, Stat, ZoneExpr, asked, described, numbered,
+    Amount, Answer, Ask, Atom, Cond, DistinctCharacteristic, EventAct, EventObjectRole,
+    EventPattern, Fact, FoundOn, Held, HistoryQuery, KirError, Math, OfPlayer, OfThing, OfThings,
+    Past, PhaseKind, PlayerExpr, Ref, SetExpr, SharedCharacteristic, Stat, ZoneExpr, asked,
+    described, numbered,
 };
 use crate::{Color, FunctioningZone};
 
@@ -98,9 +99,10 @@ impl<'a> Asker<'a> {
     pub fn check(&self, cond: &Cond) -> Result<(), KirError> {
         // CR 601.2c, 603.2: a targeting trigger is checked amid an
         // announcement, before the game has settled.
-        if self.event.is_some_and(|event| {
-            (event.alternatives()).any(|event| matches!(event, EventPattern::BecomesTarget { .. }))
-        }) {
+        if self
+            .event
+            .is_some_and(|event| event.any(|one| one.act == EventAct::BecomesTarget))
+        {
             return Err(unread("condition at a targeting trigger"));
         }
         asked(self, cond)
@@ -222,16 +224,18 @@ impl<'a> Asker<'a> {
 
 /// CR 603.2, 608.2h: where an event's object was as the event knew it.
 pub(in crate::kir) fn event_object(event: &EventPattern, role: EventObjectRole) -> Option<FoundOn> {
-    use EventObjectRole as Role;
     if !event.supplies_object(role) && !event.may_supply_object(role) {
         return None;
     }
+    let anywhere = || FoundOn::PERMANENT.or(FoundOn::SPELL).or(FoundOn::CARD);
     Some(match role {
-        Role::CastSpell => FoundOn::SPELL,
         // CR 400.7e: the card it became.
-        Role::ZoneChangeSuccessor => FoundOn::CARD,
+        EventObjectRole::ZoneChangeSuccessor => FoundOn::CARD,
+        _ if event.names_spell(role) => FoundOn::SPELL,
         // CR 120.1: a source of damage may be any object.
-        Role::DealtDamage => FoundOn::PERMANENT.or(FoundOn::SPELL).or(FoundOn::CARD),
+        EventObjectRole::Subject if event.any(|one| one.act == EventAct::DealsDamage) => anywhere(),
+        // CR 113.6: so may the source of an ability.
+        EventObjectRole::Other if event.any(|one| one.act == EventAct::Activates) => anywhere(),
         _ => FoundOn::PERMANENT,
     })
 }
@@ -304,7 +308,7 @@ impl Knows for Asker<'_> {
                     // CR 107.3m: the X of the spell that became the source,
                     // zero for any other entry.
                     Held::Number(Ref::AnnouncedX) => {
-                        (self.event).is_some_and(|event| *event == EventPattern::self_enters())
+                        (self.event).is_some_and(|event| event.enters_itself())
                     }
                     Held::Number(Ref::EventAmount) => (self.event).is_some_and(|event| {
                         event.supplies_amount(crate::kir::EventAmountRole::Occurrence)

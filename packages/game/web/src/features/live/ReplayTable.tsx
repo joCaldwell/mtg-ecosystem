@@ -25,7 +25,7 @@ function ReplayBar({ barRef, children }: { barRef: RefObject<HTMLElement | null>
 // Playback stays mounted as the controls move from under the opening hand
 // to above the hand in play. No live session or command callbacks reach it.
 export function ReplayTable({ endNote, recording, index, seek, exit, stackAt, playFromHere, playFromHereBusy = false, ...table }: {
-  stackAt: Parameters<typeof replayCasts>[4];
+  stackAt: Parameters<typeof replayCasts>[3];
   /** How a game without a result ended, told at its last step. */
   endNote?: string | undefined;
   recording: Recording; index: number; seek(index: number): void; exit(): void;
@@ -34,14 +34,12 @@ export function ReplayTable({ endNote, recording, index, seek, exit, stackAt, pl
 } & Pick<ComponentProps<typeof LivePlayTable>,
   'model' | 'view' | 'forecast' | 'printed' | 'log' | 'stops' | 'onStopsChange' |
   'manaWarning' | 'onManaWarningChange' | 'mats' | 'onMatsChange' | 'rows' | 'onRowsChange' |
-  'cardMarks' | 'onCardMarksChange' | 'textCards' | 'onTextCardsChange' | 'effectMarks' | 'onEffectMarksChange' |
+  'cardMarks' | 'onCardMarksChange' | 'textCards' | 'onTextCardsChange' | 'castsFolded' | 'onCastsFoldedChange' | 'effectMarks' | 'onEffectMarksChange' |
   'effectsAuto' | 'onEffectsAutoChange' | 'moveSound' | 'onMoveSoundChange' | 'gallery' | 'onGalleryChange'>) {
   const { steps } = recording, last = steps.length - 1;
   const { rounds, decisions, summaries } = useMemo(() => recording.timeline(), [recording]);
   const [playing, setPlaying] = useState(false);
-  const [dismissed, setDismissed] = useState(-1);
-  if (index < dismissed) setDismissed(-1);
-  const casts = useMemo(() => replayCasts(steps, index, decisions, dismissed, stackAt), [steps, index, decisions, dismissed, stackAt]);
+  const casts = useMemo(() => replayCasts(steps, index, decisions, stackAt), [steps, index, decisions, stackAt]);
   const [speed, setSpeed] = useState(0);
   const [only, setOnly] = useState(false);
   const [roundsWidth, setRoundsWidth] = useState(0);
@@ -205,7 +203,7 @@ export function ReplayTable({ endNote, recording, index, seek, exit, stackAt, pl
           style={{ left: roundsWidth ? center : pct(at) }} onClick={() => go(at)}>{text}</button>)}</div>
     </div>
   </ReplayBar>;
-  return <LivePlayTable {...table} casts={casts} stackFlight={playing ? arrivalMs('normal') / speeds[speed]! : 0} onCastsSeen={() => setDismissed(index)}
+  return <LivePlayTable {...table} casts={casts} stackFlight={playing ? arrivalMs('normal') / speeds[speed]! : 0}
     draft={null} request={null} enabled={false} onIntent={() => {}} checkDraft={async () => null}
     command={disabledCommand()} back={{ label: 'Back to recap', go: exit }} over="Replay" replay={controls} />;
 }

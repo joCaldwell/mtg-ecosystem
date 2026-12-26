@@ -327,6 +327,35 @@ mod autopilot {
         pilot.stops.as_mut().unwrap().full = true;
         assert_eq!(pilot.answer(&observation), None);
     }
+
+    /// With no combat stop the seat is still asked for attackers (CR 508.1);
+    /// only a turn-long yield chosen on this same turn skips the attack.
+    #[test]
+    fn a_creature_that_can_attack_always_asks() {
+        use serde_json::json;
+        let mut o = serde_json::to_value(crate::support::opening_observation()).unwrap();
+        o["view"]["turn"]["number"] = 5.into();
+        o["view"]["turn"]["step"] = "declare_attackers".into();
+        o["view"]["turn_owner"] = o["view"]["viewer"].clone();
+        o["decision"]["reason"] = json!({"reason": "attackers"});
+        o["decision"]["shape"] = json!({"shape": "declare", "act": "attack", "pairs": [],
+            "rows": [{"subject": 0, "allowed": [1], "most": 1, "wants": 0, "others": 0}], "ends": [], "limits": []});
+        let observation = serde_json::from_value(o).unwrap();
+        for (yields, skips) in [
+            (json!([]), false),
+            (json!([{"until": {"kind": "turn", "turn": 5}}]), true),
+            (json!([{"until": {"kind": "next", "turn": 5}}]), true),
+            // Chosen on the turn before: another player's, or the seat's own before an extra turn.
+            (json!([{"until": {"kind": "turn", "turn": 4}}]), false),
+            (json!([{"until": {"kind": "next", "turn": 4}}]), false),
+        ] {
+            let stops = json!({"own": ["precombat_main"], "others": [], "stack": "others",
+                "attacked": true, "idle": true, "full": false, "yields": yields});
+            let mut pilot = Autopilot::default();
+            pilot.install(serde_json::from_value(stops).unwrap(), false);
+            assert_eq!(pilot.answer(&observation).is_some(), skips, "{yields}");
+        }
+    }
 }
 
 mod policy {

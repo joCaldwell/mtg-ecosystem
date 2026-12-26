@@ -38,7 +38,7 @@ export function applyChange(s: PlaytestSession, action: PlaytestAction, tokenCar
   if (s.ui.pinned && !s.frame.objects[s.ui.pinned]) s.ui.pinned = null;
   // A kept board says itself what its cards remember; one it can't say is asked about again.
   if (action.type === "board" && s.ui.rules)
-    s.ui.rules = { ...s.ui.rules, remembered: {}, exiled_with: {}, adventure: Object.fromEntries(Object.entries(s.ui.rules.adventure).filter(([, on]) => !on)) };
+    s.ui.rules = { ...s.ui.rules, remembered: {}, exile_answers: {}, adventure: Object.fromEntries(Object.entries(s.ui.rules.adventure).filter(([, on]) => !on)) };
   setRules(s);
   bump(s);
   return true;

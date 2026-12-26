@@ -9,7 +9,8 @@ pub(super) fn lower(
 ) -> Result<Instruction, Failure> {
     // CR 113.7a, 707.10: "copy this spell" in the spell's own cast trigger
     // names the spell that event cast, even after it has left the stack.
-    let own_cast = cx.event.source_object(kir::EventObjectRole::CastSpell)
+    let own_cast = cx.event.source_object(kir::EventObjectRole::Subject)
+        && cx.event.names_spell(kir::EventObjectRole::Subject)
         && crate::references::names_source(&effect.what);
     let what = if own_cast {
         Ref::EventStackObject

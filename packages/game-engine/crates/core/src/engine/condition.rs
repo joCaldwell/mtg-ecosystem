@@ -65,7 +65,7 @@ pub(super) struct TriggerRead<'a> {
     pub key: Option<copiable_identity::ValuesKey>,
     /// The source as the event left it (CR 603.10), or as it last existed.
     pub last_known: &'a ObjectBefore,
-    pub witness: &'a TriggerEventWitness,
+    pub deed: &'a Deed,
     pub binding: &'a triggers::EventBinding,
     pub stage: TriggerStage,
 }
@@ -209,7 +209,7 @@ impl Walk<'_, '_, '_> {
             Cond::Satisfies {
                 object: object @ Ref::EventObject { role },
                 filter,
-            } if self.asked.trigger.is_some() && triggers::frozen_role(*role) => {
+            } if (self.asked.trigger).is_some_and(|read| read.deed.keeps(*role)) => {
                 let held = self.asked.satisfies(self.txn, object, filter)?;
                 self.departure_value(&Bound::Flag, held.map(flag))?;
                 held
@@ -274,15 +274,14 @@ impl Walk<'_, '_, '_> {
 
     /// CR 508.1m: the creatures of the declaration that triggered the
     /// ability, each with its destination.
-    fn declaration(&self) -> Result<&[triggers::DeclaredAttacker], String> {
-        let witness = match (self.asked.trigger, self.asked.entry) {
-            (Some(read), _) => Some(read.witness),
-            (None, entry) => entry.and_then(StackInstance::trigger_witness),
+    fn declaration(&self) -> Result<&[deeds::DeclaredAttacker], String> {
+        let deed = match (self.asked.trigger, self.asked.entry) {
+            (Some(read), _) => Some(read.deed),
+            (None, entry) => entry.and_then(StackInstance::trigger_deed),
         };
-        match witness {
-            Some(TriggerEventWitness::AttackDeclared { attackers, .. }) => Ok(attackers),
-            _ => Err("no attack declaration at this site".into()),
-        }
+        deed.map(Deed::attackers)
+            .filter(|attackers| !attackers.is_empty())
+            .ok_or_else(|| "no attack declaration at this site".into())
     }
 
     /// One recorded operand: read and recorded live, or replayed within
@@ -332,13 +331,13 @@ impl Walk<'_, '_, '_> {
                     },
                 counter,
             } = amount
-            && triggers::frozen_role(*role)
+            && read.deed.keeps(*role)
         {
             // CR 122.2, 603.10a: the binding keeps the pre-move balance;
             // the resulting incarnation cannot answer for it.
             let value = read
                 .binding
-                .departure_facts(*role)
+                .departure_facts(read.deed, *role)
                 .map(|facts| facts.counter_balance(counter.named()));
             return self.departure_value(&Bound::Count, value);
         }
@@ -346,7 +345,7 @@ impl Walk<'_, '_, '_> {
             && amount.is_announced_x()
         {
             // CR 107.3m, 603.4: both reads see the same entry's X.
-            let value = kir::entry_x(self.txn, read.source, read.witness)?;
+            let value = kir::entry_x(self.txn, read.source, read.deed)?;
             return self.departure_value(&Bound::Any, value);
         }
         let bound = Bound::of_amount(amount);
@@ -476,26 +475,15 @@ impl Walk<'_, '_, '_> {
 /// CR 400.7d: the source's entry witnessed this cast becoming a permanent;
 /// a copied spell has a stack predecessor but was never cast, and a copy
 /// event witnesses no cast (CR 707.10).
-pub(super) fn witnessed_cast(
-    txn: &RulesTxn,
-    source: ObjectId,
-    witness: &TriggerEventWitness,
-) -> Option<StackId> {
-    match witness {
-        TriggerEventWitness::SpellCast { cast } => Some(cast.stack_id),
-        TriggerEventWitness::ZoneChange { change, .. } if change.successor == source => {
-            entrant_cast(txn, witness)
-        }
-        _ => None,
+pub(super) fn witnessed_cast(txn: &RulesTxn, source: ObjectId, deed: &Deed) -> Option<StackId> {
+    match deed.cast() {
+        Some(cast) => Some(cast.stack_id),
+        None if deed.change()?.successor == source => entrant_cast(txn, deed),
+        None => None,
     }
 }
 
 /// CR 400.7d: the cast that became the permanent this event saw enter.
-pub(super) fn entrant_cast(txn: &RulesTxn, witness: &TriggerEventWitness) -> Option<StackId> {
-    let change = match witness {
-        TriggerEventWitness::ZoneChange { change, .. } => change,
-        TriggerEventWitness::Entered { movement, .. } => movement.as_ref()?,
-        _ => return None,
-    };
-    txn.state.rules.history.completed_cast(change)
+pub(super) fn entrant_cast(txn: &RulesTxn, deed: &Deed) -> Option<StackId> {
+    txn.state.rules.history.completed_cast(deed.change()?)
 }

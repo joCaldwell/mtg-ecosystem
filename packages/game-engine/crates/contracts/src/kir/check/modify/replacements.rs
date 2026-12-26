@@ -171,6 +171,7 @@ impl Walk<'_, '_> {
             given: None,
             links: crate::kir::Links::default(),
             aura: false,
+            spell_grantor: false,
             granted: false,
             announced_x: false,
             divided: false,

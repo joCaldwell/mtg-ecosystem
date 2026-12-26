@@ -138,7 +138,7 @@ fn apply_occurrence_leaf(
                 CompletedAction::Paid { action, .. } => *action,
                 CompletedAction::Player { player, action, .. } => {
                     // CR 701.54d: count the instruction, even without a creature.
-                    if *action == mtg_contracts::kir::KeywordAction::Tempt {
+                    if *action == mtg_contracts::kir::EventAct::Tempts {
                         _txn.rules_mut().players[usize::from(player.0)]
                             .temptations
                             .add(&Quantity::from(1));
@@ -160,7 +160,7 @@ fn apply_occurrence_leaf(
             crate::engine::dungeons::enter(_txn, *player, *destination)?;
             EventFacts {
                 player: Some(*player),
-                keyword_action: Some(mtg_contracts::kir::KeywordAction::Venture),
+                keyword_action: Some(mtg_contracts::kir::EventAct::Ventures),
                 ..Default::default()
             }
         }
@@ -168,7 +168,7 @@ fn apply_occurrence_leaf(
             crate::engine::dungeons::complete(_txn, *player, *dungeon)?;
             EventFacts {
                 player: Some(*player),
-                keyword_action: Some(mtg_contracts::kir::KeywordAction::CompleteDungeon),
+                keyword_action: Some(mtg_contracts::kir::EventAct::CompletesDungeon),
                 ..Default::default()
             }
         }

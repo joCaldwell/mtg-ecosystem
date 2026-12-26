@@ -1,69 +1,35 @@
 //! Trigger restore invariants, placement target binding, and effective-ability lookup.
 //!
 //! Modules:
-//! - `actions`: spell, ability, counter, mana, tap, status, turn, and keyword-action branches.
-//! - `combat`: attack declaration, attacker, and blocking trigger branches.
-//! - `damage_life`: damage dealt, prevention, and life-gain trigger branches.
 //! - `occurrences`: occurrence provenance, history-member matching, and deduplication.
 //! - `state`: pending-trigger, stack-entry, and placement-frame validation.
-//! - `zones`: zone-change, entry, discard, mill, land-play, and sacrifice trigger branches.
 use super::*;
 use crate::engine::kir::Taken;
 use mtg_contracts::kir::Past;
 
-mod actions;
-mod combat;
-mod damage_life;
 mod occurrences;
 mod state;
-mod zones;
 
-use actions::valid_cast_facts;
 use occurrences::{check_trigger_occurrence, history_member_matches};
 use state::{validate_trigger_entry, validate_trigger_state};
-use zones::valid_entry_subject;
-
-/// CR 800.4a: the frozen facts are the object's at the event, when its
-/// controller was in the game; a later departure does not undo them.
-fn branch_frozen<'a>(txn: &'a RulesTxn, facts: &'a ObjectBefore) -> Frozen<'a> {
-    Frozen {
-        live: true,
-        ..txn.frozen_event_fact(facts)
-    }
-}
-
-/// The accepted-input journal authenticates the historical attachment;
-/// an observer can move to another creature before its ability resolves,
-/// so a host is any object other than the source itself.
-fn branch_identity(
-    referents: Referents<'_>,
-    subject: ObjectId,
-) -> impl Fn(&Ref) -> Option<ObjectId> {
-    move |r: &Ref| match r {
-        Ref::AttachedTo => (referents.this)
-            .filter(|&id| id != subject)
-            .map(|_| subject),
-        r => referents.object(r),
-    }
-}
 
 /// What the event of an ability can name.
 #[derive(Clone, Copy)]
-pub(super) struct Referents<'a> {
-    pub(super) this: Option<ObjectId>,
+pub(in crate::engine) struct Referents<'a> {
+    pub(in crate::engine) this: Option<ObjectId>,
     /// CR 603.7c: what a created trigger took; none for any other ability.
-    pub(super) taken: Option<&'a [Taken]>,
+    pub(in crate::engine) taken: Option<&'a [Taken]>,
 }
 
 impl Referents<'_> {
     /// CR 603.3a, 603.7d-e: whether `controller` can control the ability as
     /// `object` was then: a source's own controller, unless a resolution
     /// created the ability.
-    fn controlled(self, object: &ObjectBefore, controller: PlayerId) -> bool {
+    pub(in crate::engine) fn controlled(self, object: &ObjectBefore, controller: PlayerId) -> bool {
         self.taken.is_some() || self.this != Some(object.object) || object.controller == controller
     }
 
-    pub(super) fn object(self, reference: &Ref) -> Option<ObjectId> {
+    pub(in crate::engine) fn object(self, reference: &Ref) -> Option<ObjectId> {
         match *reference {
             Ref::Source => self.this,
             Ref::Past {
@@ -85,49 +51,28 @@ impl TriggerInstance<'_> {
     fn validate_noncard_trigger(&self, txn: &RulesTxn) -> Result<bool, String> {
         match self.ability {
             EffectiveTriggerAbility::Rule { ability } => {
-                txn.validate_rule_trigger(ability, self.controller, self.witness)?;
+                txn.validate_rule_trigger(ability, self.controller, self.deed)?;
             }
             EffectiveTriggerAbility::Emblem { emblem, index } => {
-                let definition = txn.emblem_trigger(emblem, index)?;
                 if emblem.owner != self.controller {
                     return Err("snapshot emblem trigger invariant".into());
                 }
-                // CR 603.8: an emblem's state trigger is never admitted.
-                let Some(pattern) = definition.condition.event() else {
-                    return Err("snapshot emblem state trigger".into());
-                };
-                let referents = Referents {
-                    this: None,
-                    taken: None,
-                };
-                validate_trigger_pattern(
-                    txn,
-                    referents,
-                    self.controller.into(),
-                    None,
-                    definition,
-                    pattern,
-                    (self.witness, &self.binding.handle_roles()),
-                )?;
+                txn.emblem_trigger(emblem, index)?;
+                self.validate_sourceless(txn)?;
             }
             EffectiveTriggerAbility::Followup { .. } if self.source.is_none() => {
                 if txn.has_definition(self.ability)? {
-                    let evidence = (self.witness, &self.binding.handle_roles(), None);
-                    let controller = self.controller.into();
-                    validate_trigger_witness(
-                        txn,
-                        None,
-                        None,
-                        self.ability,
-                        controller,
-                        None,
-                        evidence,
-                    )?;
+                    self.validate_sourceless(txn)?;
                 }
             }
             _ => return Ok(false),
         }
         Ok(true)
+    }
+
+    fn validate_sourceless(&self, txn: &RulesTxn) -> Result<(), String> {
+        let evidence = (self.deed, &self.binding.handle_roles(), None);
+        txn.validate_trigger_witness(None, None, self.ability, self.controller.into(), evidence)
     }
 }
 
@@ -164,60 +109,24 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn valid_entry_subject(
-        &self,
-        entrant: &ObjectBefore,
-        movement: Option<&MoveOutcome>,
-    ) -> Result<bool, String> {
-        valid_entry_subject(self, entrant, movement)
-    }
-
-    #[inline]
-    pub(in crate::engine) fn valid_cast_facts(
-        &self,
-        cast: &CastOccurrence,
-    ) -> Result<bool, String> {
-        valid_cast_facts(self, cast)
-    }
-
-    #[inline]
     pub(super) fn validate_trigger_witness(
         &self,
         source: Option<ObjectId>,
         key: Option<copiable_identity::ValuesKey>,
         ability: EffectiveTriggerAbility,
-        controller: PlayerView,
-        death_controller: Option<PlayerId>,
-        evidence: (
-            &TriggerEventWitness,
-            &BTreeSet<EventObjectRole>,
-            Option<&ObjectBefore>,
-        ),
+        players: PlayerView,
+        evidence: (&Deed, &BTreeSet<EventObjectRole>, Option<&ObjectBefore>),
     ) -> Result<(), String> {
-        validate_trigger_witness(
-            self,
-            source,
-            key,
-            ability,
-            controller,
-            death_controller,
-            evidence,
-        )
+        validate_trigger_witness(self, source, key, ability, players, evidence)
     }
 
-    #[inline]
-    pub(super) fn validate_trigger_branch(
+    /// CR 601.2i: whether `deed` is a cast this game committed.
+    pub(in crate::engine) fn valid_cast_facts(
         &self,
-        source: Referents<'_>,
-        controller: PlayerView,
-        death_controller: Option<PlayerId>,
-        arg3: (
-            &TriggeredAbility,
-            &EventPattern,
-            (&TriggerEventWitness, &BTreeSet<EventObjectRole>),
-        ),
-    ) -> Result<(), String> {
-        validate_trigger_branch(self, source, controller, death_controller, arg3)
+        deed: &Deed,
+        cast: &CastOccurrence,
+    ) -> Result<bool, String> {
+        valid_cast_facts(self, deed, cast)
     }
 
     #[inline]
@@ -312,7 +221,7 @@ fn validate_emblem_registration(
 ) -> Result<(), String> {
     let StackKind::Triggered {
         ability,
-        witness,
+        deed,
         binding,
         match_condition,
         event,
@@ -328,7 +237,7 @@ fn validate_emblem_registration(
     let instance = TriggerInstance {
         ability: *ability,
         controller,
-        witness,
+        deed,
         binding,
         source: None,
         key: None,
@@ -342,7 +251,7 @@ fn validate_emblem_registration(
         || !source_handles.is_empty()
         || grantor.is_some()
         || trigger_id.0 >= txn.state.rules.next_trigger_id
-        || check_trigger_occurrence(txn, event, witness, None, *ability).is_none()
+        || !check_trigger_occurrence(txn, event, deed, None, *ability)
         || !instance.validate_noncard_trigger(txn)?
     {
         return Err("invalid delayed emblem invocation".into());
@@ -521,9 +430,9 @@ fn validate_trigger_grantor(
     let valid = match (ability, grantor) {
         (EffectiveTriggerAbility::Granted { grant, key }, Some(record)) => {
             ability_layers::valid_grant_record(txn, Some(grant), Some(record))
-                && record
-                    .seen()
-                    .is_none_or(|seen| seen.facts.zone == Zone::Battlefield)
+                && record.seen().is_none_or(|seen| {
+                    ability_layers::grant_zone(txn, grant, seen.facts, Some(key))
+                })
                 && txn.face_definition(key).is_ok()
         }
         (EffectiveTriggerAbility::Granted { .. }, None) | (_, Some(_)) => false,
@@ -543,14 +452,8 @@ fn validate_trigger_witness(
     key: Option<copiable_identity::ValuesKey>,
     ability: EffectiveTriggerAbility,
     players: PlayerView,
-    death_controller: Option<PlayerId>,
-    (witness, handle_roles, source_facts): (
-        &TriggerEventWitness,
-        &BTreeSet<EventObjectRole>,
-        Option<&ObjectBefore>,
-    ),
+    (deed, handle_roles, source_facts): (&Deed, &BTreeSet<EventObjectRole>, Option<&ObjectBefore>),
 ) -> Result<(), String> {
-    let evidence = (witness, handle_roles);
     let definition = txn.effective_trigger(key, ability)?;
     // CR 107.3m: a suspended entry trigger that may read the spell's X
     // keeps the exact entry row it reads; a token's entry has none.
@@ -560,567 +463,87 @@ fn validate_trigger_witness(
         .transpose()?
         .is_some_and(|face| face.entry_trigger_reads_x(&definition))
     {
-        match evidence.0 {
-            TriggerEventWitness::ZoneChange { member, change, .. }
-                if Some(change.successor) == source =>
-            {
-                txn.state.rules.history.entry_x(member, change)?;
-            }
-            TriggerEventWitness::TokenEntered { object } if Some(*object) == source => {}
-            _ => return Err("snapshot entry X trigger without its entry".into()),
+        if source.is_none() || !deed.enters() || deed.subject() != source {
+            return Err("snapshot entry X trigger without its entry".into());
+        }
+        if let (Some(member), Some(change)) = (&deed.member, deed.change()) {
+            txn.state.rules.history.entry_x(member, change)?;
         }
     }
     // CR 603.8: a state trigger has no event to witness, and an event
-    // trigger never carries a state witness.
+    // trigger always has one.
     let Some(event) = definition.condition.event() else {
-        return if matches!(witness, TriggerEventWitness::State)
-            && handle_roles.is_empty()
-            && death_controller.is_none()
-        {
+        return if *deed == Deed::default() && handle_roles.is_empty() {
             Ok(())
         } else {
             Err("snapshot state trigger witness invariant".into())
         };
     };
+    if event_object_handle_roles(&definition) != *handle_roles {
+        return Err("snapshot event object handles invariant".into());
+    }
     // CR 607.2d: what the source kept when the event triggered the ability.
     let linked = (source_facts.filter(|facts| !facts.choices.is_empty()))
         .map(|facts| event.with_kept(&|link| facts.kept().value(link).cloned()));
-    let pattern = linked.as_ref().unwrap_or(event);
+    let event = linked.as_ref().unwrap_or(event);
     let referents = Referents {
         this: source,
         taken: txn.trigger_taken(ability),
     };
-    validate_trigger_pattern(
-        txn,
-        referents,
-        players,
-        death_controller,
-        &definition,
-        pattern,
-        evidence,
-    )
-}
-
-fn validate_trigger_pattern(
-    txn: &RulesTxn,
-    source: Referents<'_>,
-    players: PlayerView,
-    death_controller: Option<PlayerId>,
-    definition: &TriggeredAbility,
-    pattern: &EventPattern,
-    evidence: (&TriggerEventWitness, &BTreeSet<EventObjectRole>),
-) -> Result<(), String> {
-    let mut alternatives = pattern.alternatives();
-    let first = alternatives.next().ok_or("missing trigger event")?;
-    let check = |pattern: &EventPattern| {
-        if (pattern.names_enchanted_player() || pattern.names_host_controller())
-            != players.enchanted_player.is_some()
-        {
-            return Err("snapshot enchanted player does not match event".into());
-        }
-        txn.validate_trigger_branch(
-            source,
-            players,
-            death_controller,
-            (definition, pattern, evidence),
-        )
-    };
-    let result = check(first);
-    if result.is_ok() || alternatives.any(|branch| check(branch).is_ok()) {
-        Ok(())
-    } else {
-        result
-    }
-}
-
-fn validate_trigger_branch(
-    txn: &RulesTxn,
-    source: Referents<'_>,
-    players: PlayerView,
-    death_controller: Option<PlayerId>,
-    (definition, pattern, (witness, handle_roles)): (
-        &TriggeredAbility,
-        &EventPattern,
-        (&TriggerEventWitness, &BTreeSet<EventObjectRole>),
-    ),
-) -> Result<(), String> {
-    let controller = players.you;
-    // CR 500.1: no turn ends while the ability waits or is on the stack, so
-    // its window still names the current turn. It reads the turn's owner,
-    // not the active player, who may have left since (CR 800.4j).
-    let owner = txn.state.rules.turn_owner;
-    if let Some(window) = definition.condition.turn()
-        && (window == mtg_contracts::TurnWindow::Controller) != (owner == controller)
-    {
-        return Err("snapshot turn-window trigger outside its window".into());
-    }
-    // CR 603.10a: exactly the reviewed opponent-death row freezes the
-    // dying creature's controller, pending or on the stack alike.
-    if event_object_handle_roles(definition, witness) != *handle_roles {
-        return Err("snapshot event object handles invariant".into());
-    }
-    let binds_object = handle_roles.contains(&EventObjectRole::Entered);
-    let binds = binds_death_controller(definition);
-    if death_controller.is_some() != binds
-        || death_controller.is_some_and(|p| !txn.seating().has(p) || p == controller)
-    {
-        return Err("snapshot X/death LKI binding invariant".into());
-    }
-    let valid = match witness {
-        // CR 603.8: an event pattern is never matched by a state witness.
-        TriggerEventWitness::State => false,
-        TriggerEventWitness::ResolutionPaid { .. }
-        | TriggerEventWitness::ResolutionPerformed { .. } => false,
-        TriggerEventWitness::Grouped { player, members } => {
-            txn.valid_grouped_match(source, players, definition, pattern, *player, members)?
-        }
-        TriggerEventWitness::CounterChanged {
-            member,
-            change,
-            holder,
-            ordinal,
-        } => actions::validate_counter_changed(
-            txn, source, players, pattern, member, change, holder, *ordinal,
-        )?,
-        TriggerEventWitness::PermanentLeftGame { object, owner } => {
-            zones::validate_permanent_left_game(txn, source, pattern, *object, *owner)
-        }
-        TriggerEventWitness::DamageDealt {
-            kind,
-            transaction,
-            damage,
-            match_source,
-            match_recipient,
-        } => damage_life::validate_damage_dealt(
-            txn,
-            source,
-            players,
-            death_controller,
-            pattern,
-            *kind,
-            *transaction,
-            damage,
-            match_source.as_deref(),
-            match_recipient.as_deref(),
-        )?,
-        TriggerEventWitness::AttackDeclared {
-            player,
-            attackers,
-            per_defender,
-            ..
-        } => combat::validate_attack_declared(
-            txn,
-            source,
-            players,
-            death_controller,
-            pattern,
-            witness,
-            *player,
-            attackers,
-            *per_defender,
-        )?,
-        TriggerEventWitness::CreatureAttacked {
-            attacker, defender, ..
-        } => combat::validate_creature_attacked(
-            txn,
-            source,
-            players,
-            death_controller,
-            pattern,
-            witness,
-            attacker,
-            defender,
-        )?,
-        TriggerEventWitness::AttachmentChanged {
-            attachment,
-            host,
-            detached,
-        } => actions::validate_attachment_changed(
-            txn,
-            source,
-            players,
-            pattern,
-            (attachment, host, *detached),
-        )?,
-        TriggerEventWitness::BecameTarget { .. }
-        | TriggerEventWitness::PlayerBecameTarget { .. } => {
-            let source = source.this.ok_or("missing target observer")?;
-            txn.valid_target_match(source, players.you, pattern, witness)?
-        }
-        TriggerEventWitness::AttackerUnblocked {
-            attacker,
-            defender,
-            controller_at_match,
-        } => combat::validate_attacker_unblocked(
-            txn,
-            source,
-            players,
-            pattern,
-            witness,
-            attacker,
-            defender,
-            *controller_at_match,
-        )?,
-        TriggerEventWitness::AbilityActivated { activation } => {
-            actions::validate_ability_activated(
-                txn,
-                source,
-                players,
-                death_controller,
-                pattern,
-                activation,
-            )?
-        }
-        TriggerEventWitness::CardDrawn {
-            player,
-            controller_at_match,
-            ..
-        } => actions::validate_card_drawn(txn, players, pattern, *player, *controller_at_match),
-        TriggerEventWitness::StaticApplied {
-            object,
-            ability,
-            controller_at_match,
-            ..
-        } => actions::validate_static_applied(
-            source,
-            players,
-            death_controller,
-            pattern,
-            *object,
-            *ability,
-            *controller_at_match,
-        ),
-        TriggerEventWitness::CoinFlip {
-            player,
-            won,
-            controller_at_match,
-        } => actions::validate_coin_flip(
-            txn,
-            players,
-            death_controller,
-            pattern,
-            *player,
-            *won,
-            *controller_at_match,
-        ),
-        TriggerEventWitness::KeywordAction {
-            player,
-            action,
-            participant,
-            looked,
-            controller_at_match,
-            ..
-        } => actions::validate_keyword_action(
-            txn,
-            source,
-            players,
-            death_controller,
-            pattern,
-            *player,
-            *action,
-            *looked,
-            participant.as_deref(),
-            *controller_at_match,
-        )?,
-        TriggerEventWitness::LifeChanged {
-            player,
-            gain,
-            amount,
-            controller_at_match,
-            ..
-        } => damage_life::validate_life_changed(
-            txn,
-            players,
-            death_controller,
-            pattern,
-            (*player, *gain),
-            amount,
-            *controller_at_match,
-        ),
-        TriggerEventWitness::DamagePrevented {
-            player,
-            amount,
-            controller_at_match,
-            ..
-        } => damage_life::validate_damage_prevented(
-            txn,
-            players,
-            death_controller,
-            pattern,
-            *player,
-            amount,
-            *controller_at_match,
-        ),
-        TriggerEventWitness::Discarded {
-            player,
-            movement,
-            controller_at_match,
-            cycled,
-            card,
-            cause,
-            ..
-        } => zones::validate_discarded(
-            txn,
-            source,
-            players,
-            death_controller,
-            pattern,
-            *player,
-            movement,
-            *controller_at_match,
-            (*cycled, *cause),
-            card.as_deref(),
-        )?,
-        TriggerEventWitness::Milled {
-            player,
-            movements,
-            controller_at_match,
-            card,
-            ..
-        } => zones::validate_milled(
-            txn,
-            source,
-            players,
-            death_controller,
-            pattern,
-            *player,
-            movements,
-            *controller_at_match,
-            card.as_deref(),
-        )?,
-        TriggerEventWitness::LandPlayed {
-            player,
-            movement,
-            controller_at_match,
-            land,
-            ..
-        } => zones::validate_land_played(
-            txn,
-            source,
-            players,
-            death_controller,
-            pattern,
-            *player,
-            movement,
-            *controller_at_match,
-            land.as_deref(),
-        )?,
-        TriggerEventWitness::BlockedCreature {
-            blocker,
-            attacker,
-            controller_at_match,
-        } => combat::validate_blocking_pair(
-            txn,
-            source,
-            players,
-            death_controller,
-            pattern,
-            blocker,
-            attacker,
-            *controller_at_match,
-            true,
-        )?,
-        TriggerEventWitness::BlockedByCreature {
-            blocker,
-            attacker,
-            controller_at_match,
-        } => combat::validate_blocking_pair(
-            txn,
-            source,
-            players,
-            death_controller,
-            pattern,
-            blocker,
-            attacker,
-            *controller_at_match,
-            false,
-        )?,
-        TriggerEventWitness::Blocked {
-            blocker,
-            attackers,
-            controller_at_match,
-        } => combat::validate_blocked(
-            txn,
-            source,
-            players,
-            death_controller,
-            pattern,
-            witness,
-            blocker,
-            attackers,
-            *controller_at_match,
-        )?,
-        TriggerEventWitness::BecameBlocked {
-            attacker,
-            blockers,
-            controller_at_match,
-            defender,
-        } => {
-            combat::validate_blocked_defender(txn, attacker, *defender)?;
-            combat::validate_blocked(
-                txn,
-                source,
-                players,
-                death_controller,
-                pattern,
-                witness,
-                attacker,
-                blockers,
-                *controller_at_match,
-            )?
-        }
-        TriggerEventWitness::PermanentDamaged {
-            kind,
-            recipient,
-            controller_at_match,
-            amount,
-        } => damage_life::validate_permanent_damaged(
-            txn,
-            source,
-            players,
-            death_controller,
-            pattern,
-            *kind,
-            recipient,
-            *controller_at_match,
-            amount,
-        )?,
-        TriggerEventWitness::Sacrificed {
-            player,
-            object,
-            during,
-            controller_at_match,
-        } => zones::validate_sacrificed(
-            txn,
-            source,
-            players,
-            death_controller,
-            pattern,
-            *player,
-            object,
-            during.as_deref(),
-            *controller_at_match,
-        )?,
-        TriggerEventWitness::SpellCast { cast } => actions::validate_spell_cast(
-            txn,
-            source,
-            players,
-            death_controller,
-            definition,
-            pattern,
-            cast,
-        )?,
-        TriggerEventWitness::SpellCopied { copy } => {
-            actions::validate_spell_copied(txn, source, players, death_controller, pattern, copy)?
-        }
-        TriggerEventWitness::StepBegan {
-            turn,
-            owner,
-            active,
-        } => actions::validate_step_began(
-            txn,
-            players,
-            death_controller,
-            pattern,
-            witness,
-            turn,
-            *owner,
-            *active,
-        ),
-        TriggerEventWitness::DayNightChanged { to } => {
-            actions::validate_day_night_changed(txn, death_controller, pattern, *to)
-        }
-        TriggerEventWitness::TokenEntered { object } => zones::validate_token_entered(
-            txn,
-            source,
-            players,
-            death_controller,
-            binds_object,
-            pattern,
-            witness,
-            *object,
-        ),
-        TriggerEventWitness::ManaProduced {
-            member,
-            recipient,
-            production,
-        } => actions::validate_mana_produced(
-            txn, source, players, pattern, member, *recipient, production,
-        )?,
-        TriggerEventWitness::Tapped {
-            object,
-            untapped,
-            payment,
-        } => actions::validate_tapped(
-            txn,
-            source,
-            players,
-            death_controller,
-            pattern,
-            object,
-            *untapped,
-            payment.as_deref(),
-        )?,
-        TriggerEventWitness::BecameStatus { status, object, .. } => {
-            actions::validate_became_status(
-                txn,
-                source,
-                players,
-                death_controller,
-                pattern,
-                *status,
-                object,
-            )?
-        }
-        TriggerEventWitness::MarkGained {
-            object,
-            player,
-            mark,
-            by,
-        } => {
-            death_controller.is_none()
-                && actions::validate_mark_gained(
-                    txn,
-                    source,
-                    players,
-                    pattern,
-                    (object.as_deref(), *player),
-                    (mark, *by),
-                )?
-        }
-        TriggerEventWitness::Entered { entrant, movement } => zones::validate_entered(
-            txn,
-            source,
-            players,
-            death_controller,
-            binds_object,
-            pattern,
-            witness,
-            entrant,
-            movement.as_ref(),
-        )?,
-        TriggerEventWitness::ZoneChange {
-            member,
-            change,
-            card,
-            part,
-        } => zones::validate_zone_change(
-            txn,
-            source,
-            players,
-            binds_object,
-            pattern,
-            witness,
-            member,
-            change,
-            card.as_deref(),
-            *part,
-        )?,
-    };
-    if !valid {
+    if !txn.valid_deed(referents, players, &definition, event, deed)? {
         return Err("snapshot trigger event witness invariant".into());
     }
     Ok(())
+}
+
+fn valid_cast_facts(txn: &RulesTxn, deed: &Deed, cast: &CastOccurrence) -> Result<bool, String> {
+    let Some(spell) = deed.facts() else {
+        return Ok(false);
+    };
+    for facts in &cast.target_facts {
+        txn.validate_fact_identity(facts)?;
+    }
+    let rules = &txn.state.rules;
+    // The recorded facts are the announced targets still on the battlefield
+    // as the spell became cast, in order (CR 115.9b).
+    let mut announced = cast.targets.iter();
+    Ok((rules.history.cast(cast.stack_id)).is_some_and(|row| {
+        *row.spell == history_query::HistoryAppearance::from(spell) && row.from == cast.cast_from
+    })
+        && cast.stack_id.0 < rules.next_stack_id
+        && Some(spell.controller) == deed.who
+        && spell.zone == Zone::Stack
+        // CR 707.12: a copy of a card is cast as a card is.
+        && (rules.tokens.get(&spell.object.card)).is_none_or(|token| {
+            matches!(
+                token.form(),
+                tokens::IdentityForm::CardCopy | tokens::IdentityForm::PrepareCopy
+            )
+        })
+        && !spell.characteristics.has_type(CardKind::Land)
+        && match cast.cast_from {
+            Zone::Hand { owner }
+            | Zone::Command { owner }
+            | Zone::Graveyard { owner }
+            | Zone::Library { owner } => owner == spell.owner,
+            Zone::Exile => true,
+            _ => false,
+        }
+        && (!cast.priority_paid_exile || cast.cast_from == Zone::Exile)
+        && cast.targets.iter().all(|target| match target {
+            Candidate::Object { object } => rules.cards.contains_key(&object.card),
+            _ => true,
+        })
+        && cast.target_facts.iter().all(|facts| {
+            facts.zone == Zone::Battlefield
+                && announced.any(|target| {
+                    *target
+                        == Candidate::Object {
+                            object: facts.object,
+                        }
+                })
+        })
+        && cast.comparison_types.iter().all(CreatureTypeSet::valid))
 }
 
 /// CR 603.3d: the trigger with its targets and division is on the stack.
@@ -1234,7 +657,7 @@ fn trigger_payload_charge(txn: &RulesTxn) -> usize {
     for t in &txn.state.rules.pending_triggers {
         charge = charge
             .saturating_add(stored_history::payload_charge(&t.binding))
-            .saturating_add(t.witness.frozen_bound_charge());
+            .saturating_add(t.deed.frozen_charge());
         if !t.order_reads.is_empty() {
             charge = charge.saturating_add(stored_history::payload_charge(&t.order_reads));
         }

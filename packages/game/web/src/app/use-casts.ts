@@ -6,7 +6,7 @@ import type { TrailStep } from '../session/read-state.ts';
 /** What the bots cast, as of the step on screen: listed until
  * the viewer's first action past the draw step of their own turn (`clear`). */
 export function useCasts(trail: readonly TrailStep[], scope: string | null, { step }: { readonly step: { readonly cursor: string } | undefined },
-  stackAt: (step: TrailStep) => readonly PlayCard[] | null, textCards: boolean): { readonly casts: PlayCasts; readonly clear: () => void } {
+  stackAt: (step: TrailStep) => readonly PlayCard[] | null, textCards: boolean): { readonly casts: Pick<PlayCasts, 'groups'>; readonly clear: () => void } {
   const [kept, setFeed] = useState<CastFeed | null>(null);
   // While rendering, so a line joins the list on the paint that shows its step.
   let feed = kept;

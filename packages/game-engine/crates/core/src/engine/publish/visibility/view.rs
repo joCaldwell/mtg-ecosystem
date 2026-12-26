@@ -278,6 +278,7 @@ fn view_header_with<O: for<'a> From<&'a HandleId<b'o'>>>(
             .filter(|e| !matches!(e.source, emblems::EmblemSource::Dungeon(_)))
             .map(|emblem| emblems::visible(txn, emblem))
             .collect::<Result<_, String>>()?,
+        links: visible_links(txn, viewer)?,
         combat: txn
             .state
             .rules
@@ -385,7 +386,6 @@ fn permitted_view(
 /// handle field must be classified before it can bypass CR 400.7 invalidation.
 fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>>) -> bool {
     let VisibleObject {
-        exiled_by,
         attached_to,
         attachments,
         granted_abilities,
@@ -393,7 +393,6 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         faces: _,
         face_down: _,
         face_down_abilities: _,
-        exiled_until_it_leaves: _,
         exile_permission: _,
         phased_out: _,
         choices: _,
@@ -431,10 +430,7 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         marks: _,
         tapped: _,
     } = row;
-    exiled_by.is_none()
-        && attached_to.is_none()
-        && attachments.is_empty()
-        && granted_abilities.is_empty()
+    attached_to.is_none() && attachments.is_empty() && granted_abilities.is_empty()
 }
 
 pub(super) struct ViewReuse<'a> {
@@ -538,11 +534,9 @@ fn stored_view(
         stored_history::StoredCommanders::Fresh(std::mem::take(&mut header.commanders))
     };
     let effects = txn.visible_effects_from(viewer, effects)?;
-    let linked_exile_empty = txn.state.rules.linked_exile.is_empty();
     let fast_objects = if let Some(dirty) = reuse.clean_except
         && !reuse.turn_changed
         && reuse.same_handles
-        && linked_exile_empty
         && let Some(last) = last_view
         && last.objects.len() == visible_len
         && last.objects.len() == knowledge.handles.entries.len()
@@ -632,7 +626,6 @@ fn stored_view(
                         && row_has_no_foreign_handles(row)
                         && object.attached_to.is_none()
                         && !index.attachments.contains_key(id)
-                        && (object.zone != Zone::Exile || linked_exile_empty)
                         && object.exiled_face_down.is_none()
                         && object.face_down.is_none() =>
                 {
@@ -696,4 +689,130 @@ fn stored_view(
     Ok(StoredPermittedView::from_rows(
         header, effects, commanders, players, objects, stack, last_view,
     ))
+}
+
+/// CR 406.3, 708.5. A look never changes the public association or its text.
+fn visible_links<O: for<'a> From<&'a HandleId<b'o'>>>(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+) -> Result<Vec<mtg_view::VisibleLink<O>>, String> {
+    use crate::engine::linked_returns::LinkRow;
+    use mtg_contracts::kir::{Atom, LinkKind};
+    use mtg_view::{LinkLine, VisibleAbilityLine, VisibleLink, VisibleLinkKind as Kind};
+    let mut links = Vec::new();
+    for link in &txn.state.rules.linked_exile {
+        let (kind, from, to) = match link {
+            LinkRow::On {
+                kind, card, host, ..
+            } => (
+                match kind {
+                    LinkKind::Encoded => Kind::Encoded,
+                    LinkKind::Paired => continue,
+                },
+                txn.linked_object(*card, Zone::Exile),
+                txn.linked_permanent(*host),
+            ),
+            LinkRow::Player { .. } => continue,
+            LinkRow::Pair { a, b, .. } => (
+                Kind::Paired,
+                txn.linked_permanent(*a),
+                txn.linked_permanent(*b),
+            ),
+            LinkRow::Exile {
+                card,
+                until_leaves,
+                group,
+                ..
+            } => (
+                if *until_leaves {
+                    Kind::UntilSourceLeaves
+                } else {
+                    Kind::LinkedExile
+                },
+                txn.linked_object(*card, Zone::Exile),
+                txn.linked_permanent(group.source),
+            ),
+        };
+        let (Some(a), Some(b)) = (from, to) else {
+            continue;
+        };
+        if !txn.visible_to(viewer, a) || !txn.visible_to(viewer, b) {
+            continue;
+        }
+        let (Ok(mut from), Ok(mut to)) = (
+            txn.object_handle_id(viewer, a.id),
+            txn.object_handle_id(viewer, b.id),
+        ) else {
+            continue;
+        };
+        let mut lines = BTreeMap::new();
+        if kind==Kind::Encoded && a.exiled_face_down.is_none() && b.face_down.is_none() && b.present_on_battlefield()
+            && txn.granted_abilities(b.id,None)?.iter().any(|(key,_)|matches!(key,ability_layers::GrantKey::Static{grantor,..} if *grantor==a.id)){
+            lines.insert((from,0),VisibleAbilityLine(mtg_contracts::kir::ENCODED_TRIGGER.into()));
+        }
+        if kind == Kind::Paired {
+            if a.face_down.is_none() && b.face_down.is_none() {
+                for held in txn.held_statics(None)? {
+                    let Some(id) = held.maker.id() else { continue };
+                    if id != a.id && id != b.id {
+                        continue;
+                    }
+                    let Some(scope) = held.lasting().and_then(|e| e.hold.scope.filter()) else {
+                        continue;
+                    };
+                    if !scope.0.iter().any(|atom| {
+                        matches!(
+                            atom,
+                            Atom::Related {
+                                kind: LinkKind::Paired,
+                                ..
+                            }
+                        )
+                    }) {
+                        continue;
+                    }
+                    let origin = txn.static_origin(held.key)?;
+                    let Some(index) = origin.at.index() else {
+                        continue;
+                    };
+                    let Some(labels) = txn.face_definition(origin.key)?.source_labels.as_ref()
+                    else {
+                        continue;
+                    };
+                    if let Some(&block) = labels.statics.get(index as usize)
+                        && let Some(text) = labels.blocks.get(block as usize)
+                    {
+                        let by = if id == a.id {
+                            from
+                        } else if id == b.id {
+                            to
+                        } else {
+                            continue;
+                        };
+                        lines.insert((by, block), VisibleAbilityLine(text.clone()));
+                    }
+                }
+            }
+            if from > to {
+                std::mem::swap(&mut from, &mut to);
+            }
+        }
+        links.push((kind, from, to, lines));
+    }
+    links.sort_by_key(|(kind, from, to, _)| (*kind, *from, *to));
+    Ok(links
+        .into_iter()
+        .map(|(kind, from, to, lines)| VisibleLink {
+            kind,
+            from: O::from(from),
+            to: O::from(to),
+            gives: lines
+                .into_iter()
+                .map(|((by, _), text)| LinkLine {
+                    by: O::from(by),
+                    text,
+                })
+                .collect(),
+        })
+        .collect())
 }

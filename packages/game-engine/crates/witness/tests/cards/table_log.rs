@@ -78,7 +78,7 @@ fn told(events: Vec<VisibleTableEvent>) -> Vec<Told> {
         )),
         E::TokenCreated { name, .. } => Some(Told::Token(name)),
         E::KeptTapped { player, objects } => Some(Told::Stayed(player.0, objects.len())),
-        E::KeywordAction {
+        E::Did {
             action: TableKeywordAction::Scry { looked },
             ..
         } => Some(Told::Scry(looked)),

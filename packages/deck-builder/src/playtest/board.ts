@@ -6,6 +6,13 @@ import {
   type CardFace, type LogDraft, type TableObject, type Zone,
 } from "./object.ts";
 
+/** CR 607, 702.99c. Forgetting exile answers doesn't detach encoded cards. */
+export function forgetExile({ links }: TableObject) {
+  if (!links) return;
+  links.known = false;
+  links.rows = links.rows.filter((l) => l.kind !== "exiled");
+}
+
 /** The cards a seat owns in one zone, in zone order. The table keeps one list
  * per zone; each player's library, hand, graveyard, exile and command zone are
  * the cards in it they own (CR 400.3). */
@@ -62,7 +69,7 @@ export function unfield(obj: TableObject) {
   delete obj.goaded;
   delete obj.monstrous;
   delete obj.remembered;
-  delete obj.exiled_with;
+  delete obj.links;
   delete obj.copied;
   obj.attached_to = null;
   delete obj.attached_player;
@@ -99,6 +106,7 @@ export function stack(f: Frame, was: TableObject, ids: readonly string[]) {
   const named = (id: string) => (id === was.id ? now.id : id);
   f.zones.battlefield = f.zones.battlefield.map(named);
   for (const obj of Object.values(f.objects)) {
+    for (const link of obj.links?.rows ?? []) if (link.kind === "paired") link.other = named(link.other);
     if (obj.attached_to === was.id) obj.attached_to = now.id;
     if (obj.blocking) obj.blocking = obj.blocking.map(named);
     if (obj.attacking_permanent?.id === was.id) obj.attacking_permanent.id = now.id;

@@ -34,6 +34,7 @@ pub struct StoredViewBody {
     pub(super) votes: Vec<Vote>,
     pub(super) emblems: Vec<VisibleEmblem>,
     pub(in crate::engine) combat: Vec<VisibleAttacker<StoredObjectHandle>>,
+    pub(in crate::engine) links: Vec<mtg_view::VisibleLink<StoredObjectHandle>>,
     pub(in crate::engine) viewer: PlayerId,
     pub(in crate::engine) active: Option<PlayerId>,
     pub(in crate::engine) turn_owner: PlayerId,
@@ -107,6 +108,8 @@ struct FlatStoredViewRef<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     emblems: &'a Vec<VisibleEmblem>,
     combat: &'a Vec<VisibleAttacker<StoredObjectHandle>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    links: &'a Vec<mtg_view::VisibleLink<StoredObjectHandle>>,
     viewer: PlayerId,
     active: Option<PlayerId>,
     turn_owner: PlayerId,
@@ -144,6 +147,8 @@ struct FlatStoredViewOwned {
     #[serde(default)]
     emblems: Vec<VisibleEmblem>,
     combat: Vec<VisibleAttacker<StoredObjectHandle>>,
+    #[serde(default)]
+    links: Vec<mtg_view::VisibleLink<StoredObjectHandle>>,
     viewer: PlayerId,
     active: Option<PlayerId>,
     turn_owner: PlayerId,
@@ -172,6 +177,7 @@ impl Serialize for StoredViewData {
             votes: &body.votes,
             emblems: &body.emblems,
             combat: &body.combat,
+            links: &body.links,
             viewer: body.viewer,
             active: body.active,
             turn_owner: body.turn_owner,
@@ -246,6 +252,7 @@ impl<'de> Deserialize<'de> for StoredPermittedView {
                     votes: flat.votes,
                     emblems: flat.emblems,
                     combat: flat.combat,
+                    links: flat.links,
                     viewer: flat.viewer,
                     active: flat.active,
                     turn_owner: flat.turn_owner,
@@ -274,6 +281,7 @@ impl From<PermittedView> for StoredPermittedView {
             setup,
             effects,
             combat,
+            links,
             viewer,
             active,
             turn_owner,
@@ -318,6 +326,7 @@ impl From<PermittedView> for StoredPermittedView {
                         .map(|e| e.map_handle(|h| HandleId::from(&h)))
                         .collect(),
                     combat: combat.into_iter().map(|a| a.convert()).collect(),
+                    links: links.into_iter().map(|a| a.convert()).collect(),
                     viewer,
                     active,
                     turn_owner,
@@ -425,6 +434,7 @@ impl StoredPermittedView {
             setup,
             effects: _,
             combat,
+            links,
             viewer,
             active,
             turn_owner,
@@ -475,6 +485,7 @@ impl StoredPermittedView {
                     && old.data.body.turn_owner == turn_owner
                     && old.data.body.live_turn_order == live_turn_order
                     && old.data.body.combat == combat
+                    && old.data.body.links == links
                     && old.data.body.effects == effects
                     && old.data.body.setup == setup
                     && old.data.body.emblems == emblems
@@ -496,6 +507,7 @@ impl StoredPermittedView {
                 setup,
                 effects,
                 combat,
+                links,
                 viewer,
                 active,
                 turn_owner,
@@ -563,6 +575,7 @@ impl StoredPermittedView {
             setup,
             effects,
             combat,
+            links,
             viewer,
             active,
             turn_owner,
@@ -587,6 +600,7 @@ impl StoredPermittedView {
                 .map(|e| e.map_handle(|h| EffectHandle::from(&h)))
                 .collect(),
             combat: combat.iter().cloned().map(|a| a.convert()).collect(),
+            links: links.iter().cloned().map(|a| a.convert()).collect(),
             viewer: *viewer,
             active: *active,
             turn_owner: *turn_owner,
@@ -624,6 +638,7 @@ impl StoredPermittedView {
             setup,
             effects,
             combat,
+            links,
             viewer,
             active,
             turn_owner,
@@ -655,6 +670,7 @@ impl StoredPermittedView {
             setup: s,
             effects: e,
             combat: c,
+            links: stored_links,
             viewer: v,
             active: a,
             turn_owner: o,
@@ -680,6 +696,11 @@ impl StoredPermittedView {
                 .cloned()
                 .map(|a| a.convert())
                 .eq(combat.iter().cloned())
+            && stored_links
+                .iter()
+                .cloned()
+                .map(|link| link.convert())
+                .eq(links.iter().cloned())
             && v == viewer
             && a == active
             && o == turn_owner

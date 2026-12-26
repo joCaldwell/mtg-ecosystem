@@ -32,72 +32,30 @@ pub enum ControllerRole {
     AbilityHolder,
 }
 
-/// The object an event reference names (CR 603.2, 603.10).
+/// The object an event reference names (CR 603.2, 603.10). How an act sees
+/// each, [`EventAct::row`] says.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum EventObjectRole {
-    Entered,
-    Died,
-    DealtDamage,
-    Damaged,
-    CastSpell,
-    /// CR 106.12: the permanent whose own mana activation tapped it.
-    ManaProducer,
-    /// CR 702.122b: the source of the ability this tap paid for.
-    AbilitySource,
-    /// CR 508.1m, 509.3c, 509.3g: the attacker declared, blocked or unblocked.
-    Attacked,
-    /// CR 509.3b, 509.3d: the other creature of a declared blocking pair.
-    CombatCounterpart,
-    /// CR 701.54d: the optional object actually chosen by an action.
-    Chosen,
-    Sacrificed,
-    LeftBattlefield,
+    /// What the event happened to, or the source that dealt the damage.
+    Subject,
+    /// The second one: the damaged permanent, the host, the creature on the
+    /// other side of a block, the source of the ability.
+    Other,
     /// CR 400.7d: the event object's exact successor in the public zone it reached.
     ZoneChangeSuccessor,
-    /// CR 708.8: the permanent turned face up, with its normal values.
-    TurnedFaceUp,
-    /// CR 701.27f: the permanent that turned over, as it was right after.
-    Transformed,
-    /// CR 614.6: the permanent an effect kept from being destroyed.
-    Spared,
-    /// CR 701.3a, d: the permanent something became attached to or
-    /// unattached from.
-    Host,
-    /// CR 603.2: the permanent the event happened to, where no other role
-    /// names it: it became tapped, untapped, a target or a blocker, got
-    /// counters, or performed a keyword action.
-    Subject,
+    /// CR 701.54d: the optional object actually chosen by an action.
+    Chosen,
 }
 
 impl EventObjectRole {
-    /// CR 603.10a: the permanent the event moved off the battlefield, as it
-    /// last existed there.
-    pub fn departed(self) -> bool {
-        matches!(self, Self::Died | Self::Sacrificed | Self::LeftBattlefield)
-    }
-
-    pub const ALL: [Self; 18] = [
-        Self::Entered,
-        Self::Died,
-        Self::DealtDamage,
-        Self::Damaged,
-        Self::CastSpell,
-        Self::ManaProducer,
-        Self::AbilitySource,
-        Self::Attacked,
-        Self::CombatCounterpart,
-        Self::Chosen,
-        Self::Sacrificed,
-        Self::LeftBattlefield,
-        Self::ZoneChangeSuccessor,
-        Self::TurnedFaceUp,
-        Self::Transformed,
-        Self::Spared,
-        Self::Host,
+    pub const ALL: [Self; 4] = [
         Self::Subject,
+        Self::Other,
+        Self::ZoneChangeSuccessor,
+        Self::Chosen,
     ];
 }
 
@@ -107,41 +65,21 @@ impl EventObjectRole {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum EventPlayerRole {
-    /// CR 601.2, 707.10: the player who cast the triggering spell, or who
-    /// put the triggering copy of a spell onto the stack.
-    Caster,
-    /// CR 602.2, 605.1: the player who activated the triggering ability.
-    ActivatingPlayer,
-    DamagedPlayer,
-    /// CR 121.1: the player who drew one card.
-    DrawingPlayer,
-    /// CR 509.3g: the player the unblocked creature is attacking.
-    DefendingPlayer,
-    /// CR 508.1: the player who declared the triggering attack.
-    AttackingPlayer,
+    /// The one who did it: cast, activated, attacked, drew or lost.
+    Actor,
+    /// The second one: dealt damage, or defending (CR 508.5).
+    Other,
     ControllerOfEventObject,
     /// CR 102.1, 500: the player whose beginning step triggered the ability.
     ActivePlayer,
-    /// CR 115.1, 603.2: the controller of the spell or ability that made the
-    /// triggering object its target.
-    TargetingPlayer,
-    /// CR 603.2: the player who discarded, milled, sacrificed, gained or
-    /// lost life, flipped the coin or performed the keyword action.
-    ActingPlayer,
 }
 
 impl EventPlayerRole {
-    pub const ALL: [Self; 10] = [
-        Self::Caster,
-        Self::ActivatingPlayer,
-        Self::DamagedPlayer,
-        Self::DrawingPlayer,
-        Self::DefendingPlayer,
-        Self::AttackingPlayer,
+    pub const ALL: [Self; 4] = [
+        Self::Actor,
+        Self::Other,
         Self::ControllerOfEventObject,
         Self::ActivePlayer,
-        Self::TargetingPlayer,
-        Self::ActingPlayer,
     ];
 }
 

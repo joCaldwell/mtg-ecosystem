@@ -38,8 +38,9 @@ pub(super) fn tapped_for(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<Set
         return None;
     };
     let entered = cx.event_is_source
+        && cx.event.enters()
         && references::object(of).and_then(|of| of.event_object_role())
-            == Some(kir::EventObjectRole::Entered);
+            == Some(kir::EventObjectRole::Subject);
     let creatures = crate::operands::present_fields(filter).len() == 2
         && filter
             .types
@@ -117,12 +118,10 @@ pub(super) fn on_battlefield(cx: &StepCx<'_>, named: &named::Referent) -> Result
     };
     let refused = match named {
         One(Ref::Source) if cx.context == Context::Spell => "pronoun:spell_source",
-        One(
-            Ref::EventStackObject
-            | Ref::EventObject {
-                role: kir::EventObjectRole::CastSpell,
-            },
-        ) => "pronoun:nonpermanent_event",
+        One(Ref::EventStackObject) => "pronoun:nonpermanent_event",
+        One(Ref::EventObject { role }) if cx.event.names_spell(*role) => {
+            "pronoun:nonpermanent_event"
+        }
         One(
             Ref::Past {
                 of: kir::Past::Next {
@@ -284,10 +283,10 @@ fn creators(cx: &StepCx<'_>, of: &ResolvedRef, card: bool) -> Option<(u32, bool)
         }
         ResolvedRef::EventObject(row) => {
             let role = crate::resolution::object_role(&row.role)?;
-            if cx.event.supplies_object(role) {
+            if cx.event.owns(&row.role) {
                 return None;
             }
-            let role = takes.event(role, role.departed(), card)?;
+            let role = takes.event(role, card)?;
             Some((takes.take(Source::Event(role)), true))
         }
         _ => None,
@@ -373,8 +372,8 @@ pub(super) fn live(
                 return Err(operand("object", "plural_event_object"));
             }
             let role = accounted_event_object(cx, row)?;
-            if role.departed() {
-                return became(cx, role, card).map(|card| Some(Referent::One(card)));
+            if cx.event.departs(role) {
+                return became(cx, card).map(|card| Some(Referent::One(card)));
             }
             Ref::EventObject { role }
         }
@@ -454,7 +453,7 @@ fn members(cx: &StepCx<'_>, role: &str) -> Result<SetExpr, Failure> {
     let role = crate::resolution::object_role(role)
         .ok_or_else(|| operand("object", "event_members:unbound"))?;
     Ok(SetExpr::event(
-        if role.departed() && cx.event.supplies_members(became) {
+        if cx.event.departs(role) && cx.event.supplies_members(became) {
             became
         } else {
             role
@@ -482,9 +481,9 @@ fn union(parts: Vec<SetExpr>) -> SetExpr {
 }
 
 /// CR 400.7e: the card an object that left the battlefield became.
-fn became(cx: &StepCx<'_>, role: kir::EventObjectRole, card: bool) -> Result<Ref, Failure> {
-    use kir::EventObjectRole::{Died, LeftBattlefield, ZoneChangeSuccessor};
-    if !matches!(role, Died | LeftBattlefield) || !cx.event.supplies_object(ZoneChangeSuccessor) {
+fn became(cx: &StepCx<'_>, card: bool) -> Result<Ref, Failure> {
+    use kir::EventObjectRole::ZoneChangeSuccessor;
+    if !cx.event.supplies_object(ZoneChangeSuccessor) {
         return Err(operand("object", "successor:event"));
     }
     if !card {
@@ -705,9 +704,8 @@ pub(in crate::rules) fn answer(
 /// CR 608.2h: `object`'s controller. CR 603.2: a spell or ability that did
 /// the targeting had the player who targeted.
 pub(super) fn controller_of(cx: &StepCx<'_>, object: Ref) -> PlayerExpr {
-    let targeting = kir::EventPlayerRole::TargetingPlayer;
-    if object == Ref::EventStackObject && cx.event.supplies(targeting) {
-        return PlayerExpr::event(targeting);
+    if object == Ref::EventStackObject && cx.event.is(kir::EventAct::BecomesTarget) {
+        return PlayerExpr::event(kir::EventPlayerRole::Actor);
     }
     PlayerExpr::ControllerOf { object }
 }
@@ -789,7 +787,7 @@ fn accounted_event_object(
     row: &crate::resolution::vocabulary::ResolvedRefEventObject,
 ) -> Result<kir::EventObjectRole, Failure> {
     crate::resolution::object_role(&row.role)
-        .filter(|&role| cx.event.supplies_object(role))
+        .filter(|_| cx.event.owns(&row.role))
         .ok_or_else(|| operand("object", "event_object:unbound"))
 }
 

@@ -49,7 +49,7 @@ pub(super) fn put_of(
         Of::ThoseCounters(_) if cx.program.instructions.is_empty() => {
             match kir::EventObjectRole::ALL
                 .into_iter()
-                .find(|role| role.departed() && cx.event.supplies_object(*role))
+                .find(|role| cx.event.departs(*role))
             {
                 Some(role) => Ref::EventObject { role },
                 None => return Err(step("put-counters-of", "those_counters")),

@@ -25,8 +25,9 @@ impl RulesTxn {
         frame: Resolving,
         source_block: u32,
         destination: &Destination,
+        host: Option<ObjectId>,
     ) -> Result<(), String> {
-        move_resolving_spell(self, frame, source_block, destination)
+        move_resolving_spell(self, frame, source_block, destination, host)
     }
 }
 
@@ -55,6 +56,7 @@ fn move_resolving_spell(
     frame: Resolving,
     source_block: u32,
     destination: &Destination,
+    host: Option<ObjectId>,
 ) -> Result<(), String> {
     let entry = txn.entry(frame.stack_id)?;
     let program = txn.program_for(entry)?;
@@ -73,7 +75,7 @@ fn move_resolving_spell(
                 counters,
                 face_down: false,
             } => {
-                commit_exile_moves(
+                let batch = commit_exile_moves(
                     txn,
                     cause,
                     EventGroup::Occurrence {
@@ -86,6 +88,21 @@ fn move_resolving_spell(
                     counters,
                     &BTreeMap::new(),
                 )?;
+                if let Some(host) = host {
+                    for row in &batch.occurrences {
+                        if let Some(moved) = &row.actual.movement
+                            && moved.previous == object
+                            && moved.destination == Zone::Exile
+                        {
+                            txn.join_exile(
+                                mtg_contracts::kir::LinkKind::Encoded,
+                                moved.successor,
+                                host,
+                                Some(row.id.clone()),
+                            );
+                        }
+                    }
+                }
             }
             to @ (Destination::OwnerHand | Destination::Library { .. }) => {
                 let moving = txn.moving_event(object, to)?;

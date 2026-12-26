@@ -318,7 +318,7 @@ pub(super) fn prevention_followup(
                     p.on,
                     SetExpr::One {
                         object: Ref::EventObject {
-                            role: EventObjectRole::Damaged
+                            role: EventObjectRole::Other
                         }
                     }
                 ) || !matches!(
@@ -422,7 +422,9 @@ pub(super) fn delayed_event_text(
     viewer: PlayerId,
     controller: PlayerId,
 ) -> String {
-    if let EventPattern::StepBegins { step, active } = event {
+    if let Some((step, active)) =
+        (event.happening()).and_then(|one| one.step().zip(one.who.as_ref()))
+    {
         let anyone = matches!(active, PlayerExpr::EachPlayer);
         let mine = controller_of(active, controller);
         let whose: Option<String> = if anyone {
@@ -443,13 +445,13 @@ pub(super) fn delayed_event_text(
             None
         };
         if let Some(whose) = whose {
-            if *step == mtg_contracts::BeginningStep::EndOfCombat {
+            if step == mtg_contracts::BeginningStep::EndOfCombat {
                 return format!("At {whose} end of combat");
             }
-            let step_str = if *step == mtg_contracts::BeginningStep::BeginningOfCombat {
+            let step_str = if step == mtg_contracts::BeginningStep::BeginningOfCombat {
                 "combat".into()
             } else {
-                beginning_step_label(*step)
+                beginning_step_label(step)
             };
             return format!("At the beginning of {whose} {step_str}");
         }

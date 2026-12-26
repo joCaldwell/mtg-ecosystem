@@ -77,7 +77,9 @@ fn reconcile_controllers(txn: &mut RulesTxn) -> Result<(), String> {
             } else {
                 txn.end_durations()?
             };
-        if !txn.reconcile_control_wave()? && !ended {
+        let moved = txn.reconcile_control_wave()?;
+        txn.settle_relations()?;
+        if !moved && !ended {
             break;
         }
     }

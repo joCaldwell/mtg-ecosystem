@@ -1,6 +1,6 @@
 //! Counter placement triggers: per-counter binding, forged pending-trigger lies, Hapatra per-holder, and Saga main-phase lore.
 use super::*;
-use mtg_contracts::kir::{EventPattern, Pred};
+use mtg_contracts::kir::{CounterPick, Detail, EventAct};
 use mtg_core::HistoryFact;
 use mtg_witness::{exec, setup};
 
@@ -50,9 +50,12 @@ fn nest_of_scarabs_and_hapatra_counter_placement_bindings() {
                 t[0]["binding"].as_object_mut().unwrap().remove("amounts");
             }
             "holder" => {
-                t[0]["witness"]["change"]["holder"] = t[1]["witness"]["change"]["holder"].clone()
+                t[0]["deed"]["proof"]["counters"]["change"]["holder"] =
+                    t[1]["deed"]["proof"]["counters"]["change"]["holder"].clone()
             }
-            "placer" => t[0]["witness"]["change"]["placed_by"] = serde_json::json!([1]),
+            "placer" => {
+                t[0]["deed"]["proof"]["counters"]["change"]["placed_by"] = serde_json::json!([1])
+            }
             "missing_receipt" => j["state"]["history"]["records"]
                 .as_array_mut()
                 .unwrap()
@@ -90,13 +93,14 @@ fn nest_of_scarabs_and_hapatra_counter_placement_bindings() {
 fn saga_main_phase_lore_uses_active_player_and_keeps_chapter_crossings() {
     let mut cat = mtg_witness::catalog(&[HISTORY_BENALIA]);
     let mut trig = mtg_witness::lower(NEST).triggered.remove(0);
-    trig.condition = TriggerCondition::on(EventPattern::CountersChanged {
-        object: Pred::default(),
-        counter: mtg_contracts::kir::CounterPick::Named(CounterKind::Lore),
-        removed: false,
-        by: Some(PlayerExpr::you(Context::Triggered)),
-        occurs: Default::default(),
-    });
+    let lore = Detail::Counter {
+        which: CounterPick::Named(CounterKind::Lore),
+        each: false,
+    };
+    let puts = (EventAct::CountersPut.of(Default::default()))
+        .who(PlayerExpr::you(Context::Triggered))
+        .detail(lore);
+    trig.condition = TriggerCondition::on(puts.into());
     let watch = cat
         .definitions
         .iter_mut()

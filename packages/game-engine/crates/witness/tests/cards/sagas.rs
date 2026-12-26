@@ -17,7 +17,7 @@ fn chapter(g: &Game, src: ObjectId, idx: u32, prev: i64, cur: i64) {
     assert_eq!(e.source, Some(src));
     assert!(matches!(&e.kind, StackKind::Triggered {
         ability: EffectiveTriggerAbility::Intrinsic { index: i },
-        witness: TriggerEventWitness::CounterChanged { change, .. },
+        deed: Deed { proof: Proof::Counters { change, .. }, .. },
         ..
     } if *i == idx
         && matches!(change.holder, CounterHolder::Object { object, .. } if object == src)

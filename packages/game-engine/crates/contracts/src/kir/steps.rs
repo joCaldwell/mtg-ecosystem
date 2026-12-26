@@ -792,7 +792,7 @@ pub fn step_of(node: &Node) -> Option<Step<'_>> {
             // CR 701.62a: "that creature" is the card manifested, not the
             // one put into the graveyard.
             Node::Perform {
-                action: KeywordAction::ManifestDread,
+                action: EventAct::ManifestsDread,
                 body,
                 ..
             } => {

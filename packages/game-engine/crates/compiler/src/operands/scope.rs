@@ -1,6 +1,6 @@
 use super::*;
 use crate::resolution::vocabulary::Past as Left;
-use mtg_contracts::kir::Past;
+use mtg_contracts::kir::{EventAct, Past};
 
 /// What an ability's resolving instructions may refer back to besides their
 /// own steps: the trigger's event roles (CR 603.2, 608.2h) and whether the
@@ -29,13 +29,21 @@ pub(crate) struct EventRoles {
     battlefield_objects: u32,
     source_objects: u32,
     members: u32,
+    /// The one act each alternative describes.
+    act: Option<EventAct>,
+    /// CR 603.10a: the objects that are gone.
+    departed: u32,
+    spell: bool,
+    /// CR 603.12: the event is the payment a created trigger is for.
+    paid: bool,
+    damaged: bool,
+    defender: bool,
     /// CR 400.3: every permanent the event sees die is a card you own.
     your_dead: bool,
     source_card: bool,
     /// CR 607.2d: the answer whose color the event's mana has.
     chosen_mana: Option<Ref>,
     amount: Option<kir::EventAmountRole>,
-    subject: Option<kir::EventObjectRole>,
 }
 
 impl EventRoles {
@@ -48,10 +56,14 @@ impl EventRoles {
         let mut battlefield_objects = 0;
         let mut source_objects = 0;
         let mut members = 0;
+        let mut departed = 0;
         for role in kir::EventObjectRole::ALL {
             let bit = 1 << role as u32;
             if pattern.supplies_members(role) {
                 members |= bit;
+            }
+            if pattern.departs(role) {
+                departed |= bit;
             }
             if pattern.supplies_battlefield_object(role) {
                 battlefield_objects |= bit;
@@ -66,42 +78,27 @@ impl EventRoles {
                 }
             }
         }
-        // An implicit comparison needs one subject, the same role on
-        // every alternative. Other roles, such as a damage source, are
-        // evidence for explicit references only.
-        let subject = |leaf: &kir::EventPattern| {
-            use kir::EventObjectRole as Role;
-            let mut roles = [
-                Role::Entered,
-                Role::Died,
-                Role::Sacrificed,
-                Role::Attacked,
-                Role::DealtDamage,
-                Role::CastSpell,
-            ]
-            .into_iter()
-            .filter(|&role| leaf.supplies_object(role));
-            roles.next().filter(|_| roles.next().is_none())
-        };
-        let first = pattern.alternatives().next().and_then(subject);
         Self {
-            subject: first.filter(|&role| {
-                pattern
-                    .alternatives()
-                    .all(|leaf| subject(leaf) == Some(role))
-            }),
             players,
             objects,
             battlefield_objects,
             source_objects,
             members,
-            your_dead: pattern.alternatives().all(|leaf| {
-                leaf.object_role_predicate(kir::EventObjectRole::Died)
-                    .is_some_and(|object| {
-                        object.0.contains(&kir::Atom::OwnedBy {
-                            player: PlayerExpr::you(Context::Triggered),
-                        })
-                    })
+            act: (pattern.happenings().next())
+                .map(|first| first.act)
+                .filter(|act| pattern.all(|one| one.act == *act)),
+            departed,
+            spell: pattern.names_spell(kir::EventObjectRole::Subject),
+            paid: false,
+            damaged: pattern.names_damaged(),
+            defender: pattern.names_defender(),
+            your_dead: pattern.all(|one| {
+                let yours = kir::Atom::OwnedBy {
+                    player: PlayerExpr::you(Context::Triggered),
+                };
+                one.act == EventAct::Dies
+                    && one.together.is_none()
+                    && one.thing().0.contains(&yours)
             }),
             source_card: pattern.puts_source_card(),
             chosen_mana: pattern.produces_chosen(),
@@ -119,9 +116,64 @@ impl EventRoles {
         self.objects & (1 << role as u32) != 0
     }
 
-    /// The one object the event is about, for "with lesser power".
+    pub(crate) fn of_payment(self) -> Self {
+        Self { paid: true, ..self }
+    }
+
+    /// Whether what the account names `label` is an object of this event, and
+    /// not of the event of the ability that created this one.
+    pub(crate) fn owns(self, label: &str) -> bool {
+        let own = !self.paid || label == crate::resolution::PAID;
+        own && crate::resolution::object_role(label).is_some_and(|role| self.supplies_object(role))
+    }
+
+    /// Whether each alternative is this act.
+    pub(crate) fn is(self, act: EventAct) -> bool {
+        self.act == Some(act)
+    }
+
+    /// CR 603.10a: whether the object is gone from the battlefield.
+    pub(crate) fn departs(self, role: kir::EventObjectRole) -> bool {
+        self.departed & (1 << role as u32) != 0
+    }
+
+    /// CR 601.2, 707.10: whether the object is a spell.
+    pub(crate) fn names_spell(self, role: kir::EventObjectRole) -> bool {
+        self.spell && role == kir::EventObjectRole::Subject
+    }
+
+    /// CR 603.6a: whether the object entered the battlefield.
+    pub(crate) fn enters(self) -> bool {
+        self.is(EventAct::Enters) || self.is(EventAct::IsCreated)
+    }
+
+    /// CR 120.3: the player dealt damage.
+    pub(crate) fn damaged_player(self) -> Option<PlayerExpr> {
+        (self.damaged).then(|| PlayerExpr::event(kir::EventPlayerRole::Other))
+    }
+
+    /// CR 508.5: whether the other player is the defending one.
+    pub(crate) fn names_defender(self) -> bool {
+        self.defender
+    }
+
+    /// CR 120.1: what dealt the damage, and the permanent dealt it.
+    pub(crate) fn damage_roles(
+        self,
+    ) -> (Option<kir::EventObjectRole>, Option<kir::EventObjectRole>) {
+        use kir::EventObjectRole::{Other, Subject};
+        match self.act {
+            Some(EventAct::DealsDamage | EventAct::DamagePrevented) => (Some(Subject), Some(Other)),
+            Some(EventAct::IsDealtDamage) => (None, Some(Subject)),
+            _ => (None, None),
+        }
+    }
+
+    /// The one object the event is about, for "with lesser power". What deals
+    /// damage is evidence for explicit references only.
     pub(crate) fn subject(self) -> Option<kir::EventObjectRole> {
-        self.subject
+        let role = kir::EventObjectRole::Subject;
+        (self.supplies_object(role) && !self.is(EventAct::DealsDamage)).then_some(role)
     }
 
     pub(crate) fn supplies_members(self, role: kir::EventObjectRole) -> bool {

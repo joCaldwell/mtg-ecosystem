@@ -202,7 +202,7 @@ pub(super) fn additional_triggers(
             matching(filter, false)?
         }
         // "of equipped creature"
-        ast::ObjectRef::Variant29(_) => scope(source, false)?,
+        ast::ObjectRef::Variant28(_) => scope(source, false)?,
         _ => return Err(gap("additional-triggers:ability-source")),
     };
     let cause = cause.as_deref().map(|cause| (site.cause)(cause));

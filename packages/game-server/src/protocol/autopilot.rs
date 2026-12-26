@@ -341,13 +341,11 @@ pub enum StopWhy {
     Stack,
     Stop,
 }
-/// An empty declaration: nothing can attack or block, no combat stop on
-/// the seat's turn, or a turn-long yield.
+/// An empty declaration: nothing can attack or block, or a turn-long yield.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DeclareWhy {
     None,
-    Stops,
     Yield,
 }
 /// What names a stack entry in the seat's view, kept by a pass as the entry

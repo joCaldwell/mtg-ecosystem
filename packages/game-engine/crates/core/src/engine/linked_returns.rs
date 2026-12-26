@@ -5,11 +5,11 @@ use super::*;
 use kir::{EntryQuestion, EntryReveals};
 use mtg_contracts::kir::{Rule, StaticEffect};
 
-/// CR 607.1: the affected object or player, kept on one incarnation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-enum Kept {
-    Exiled(ObjectId),
-    Player(PlayerId),
+use mtg_contracts::kir::{Ends, LinkKind};
+
+/// CR 400.7. Turning a permanent over changes its face, not its incarnation.
+fn same(a: ObjectId, b: ObjectId) -> bool {
+    a.card == b.card && a.incarnation == b.incarnation
 }
 
 fn running(txn: &RulesTxn) -> Option<&StackInstance> {
@@ -39,24 +39,64 @@ fn borrowed_group(
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "row", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LinkRow {
+    Player {
+        group: LinkGroup,
+        player: PlayerId,
+    },
+    Exile {
+        group: LinkGroup,
+        card: ObjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        movement: Option<OccurrenceId>,
+        until_leaves: bool,
+    },
+    On {
+        kind: LinkKind,
+        card: ObjectId,
+        host: ObjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        movement: Option<OccurrenceId>,
+    },
+    Pair {
+        a: ObjectId,
+        b: ObjectId,
+        controller: PlayerId,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct LinkRow {
+pub struct LinkGroup {
+    pub(super) source: ObjectId,
     link: u32,
-    source: ObjectId,
-    kept: Kept,
-    /// `None`: the board the game started from says so.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    movement: Option<OccurrenceId>,
-    #[serde(
-        default,
-        skip_serializing_if = "crate::engine::linked_returns::LinkOrigin::printed"
-    )]
     origin: LinkOrigin,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) lenders: Vec<ability_layers::GrantKey>,
-    /// CR 610.3: the card returns when the source leaves.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    until_leaves: bool,
+    lenders: Vec<ability_layers::GrantKey>,
+}
+
+impl LinkRow {
+    fn group(&self) -> Option<&LinkGroup> {
+        match self {
+            Self::Player { group, .. } | Self::Exile { group, .. } => Some(group),
+            _ => None,
+        }
+    }
+    pub(super) fn lenders(&self) -> &[ability_layers::GrantKey] {
+        self.group().map_or(&[], |g| &g.lenders)
+    }
+    fn returns(&self) -> bool {
+        matches!(
+            self,
+            Self::Exile {
+                until_leaves: true,
+                ..
+            }
+        )
+    }
+    fn made_by(&self, object: ObjectId) -> bool {
+        self.group().is_some_and(|g| same(g.source, object))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,14 +116,14 @@ impl RulesTxn {
         player: PlayerId,
     ) -> Result<(), String> {
         let source = self.entry(self.kernel_root()?.stack_id)?.source_id()?;
-        let row = LinkRow {
-            link,
-            source,
-            kept: Kept::Player(player),
-            origin: reader(self, source, running(self)),
-            lenders: borrowed_group(running(self), source),
-            movement: None,
-            until_leaves: false,
+        let row = LinkRow::Player {
+            player,
+            group: LinkGroup {
+                source,
+                link,
+                origin: reader(self, source, running(self)),
+                lenders: borrowed_group(running(self), source),
+            },
         };
         if !self.state.rules.linked_exile.contains(&row) {
             self.rules_mut().linked_exile.push(row);
@@ -99,11 +139,11 @@ impl RulesTxn {
             .linked_exile
             .iter()
             .filter_map(|row| {
-                let Kept::Player(player) = row.kept else {
+                let LinkRow::Player { player, group: by } = row else {
                     return None;
                 };
-                (row.link == link && row.read_by(source, group, &lenders) && self.is_live(player))
-                    .then_some(player)
+                (by.link == link && row.read_by(source, group, &lenders) && self.is_live(*player))
+                    .then_some(*player)
             })
             .collect()
     }
@@ -166,8 +206,132 @@ impl RulesTxn {
     /// A face change or phasing does not make the source leave (CR 701.27c, 701.28c,
     /// 702.26d). The physical card and incarnation identify this permanent.
     #[inline]
-    pub(in crate::engine) fn link_source_on_battlefield(&self, source: ObjectId) -> bool {
-        link_source_on_battlefield(self, source)
+    pub(in crate::engine) fn linked_object(&self, id: ObjectId, zone: Zone) -> Option<&Object> {
+        self.state
+            .rules
+            .objects
+            .get(&id.card)
+            .filter(|o| o.zone == zone && same(o.id, id))
+    }
+    pub(in crate::engine) fn linked_permanent(&self, id: ObjectId) -> Option<&Object> {
+        self.linked_object(id, Zone::Battlefield)
+    }
+
+    pub(in crate::engine) fn partner(&self, id: ObjectId) -> Option<ObjectId> {
+        self.state
+            .rules
+            .linked_exile
+            .iter()
+            .find_map(|link| match *link {
+                LinkRow::Pair { a, b, .. } if same(a, id) => Some(b),
+                LinkRow::Pair { a, b, .. } if same(b, id) => Some(a),
+                _ => None,
+            })
+    }
+
+    fn pair_live(&self, a: ObjectId, b: ObjectId, controller: PlayerId) -> Result<bool, String> {
+        if same(a, b) || !self.is_live(controller) {
+            return Ok(false);
+        }
+        for id in [a, b] {
+            let Some(object) = self.linked_permanent(id) else {
+                return Ok(false);
+            };
+            if !object.present_on_battlefield()
+                || object.controller != controller
+                || !self
+                    .type_layer(object.id)?
+                    .facts
+                    .has_type(CardKind::Creature)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    pub(in crate::engine) fn pair(
+        &mut self,
+        a: ObjectId,
+        b: ObjectId,
+        controller: PlayerId,
+    ) -> Result<bool, String> {
+        if self.partner(a).is_some()
+            || self.partner(b).is_some()
+            || !self.pair_live(a, b, controller)?
+        {
+            return Ok(false);
+        }
+        self.rules_mut()
+            .linked_exile
+            .push(LinkRow::Pair { a, b, controller });
+        Ok(true)
+    }
+
+    /// CR 702.99b-c. Install only a real face-up exile arrival, never a token.
+    pub(in crate::engine) fn join_exile(
+        &mut self,
+        kind: LinkKind,
+        card: ObjectId,
+        host: ObjectId,
+        movement: Option<OccurrenceId>,
+    ) -> bool {
+        if kind == LinkKind::Paired
+            || self.linked_permanent(host).is_none()
+            || self
+                .linked_object(card, Zone::Exile)
+                .is_none_or(|o| o.exiled_face_down.is_some())
+            || self.state.rules.tokens.contains_key(&card.card)
+            || self
+                .state
+                .rules
+                .linked_exile
+                .iter()
+                .any(|row| row.card() == Some(card))
+        {
+            return false;
+        }
+        self.rules_mut().linked_exile.push(LinkRow::On {
+            kind,
+            card,
+            host,
+            movement,
+        });
+        true
+    }
+
+    /// CR 702.95e, 702.26f. A subsequent return of control cannot restore a pair.
+    pub(super) fn settle_relations(&mut self) -> Result<(), String> {
+        for index in (0..self.state.rules.linked_exile.len()).rev() {
+            let expires = match self.state.rules.linked_exile[index] {
+                LinkRow::Pair { a, b, controller } => !self.pair_live(a, b, controller)?,
+                LinkRow::On { card, host, .. } => {
+                    self.linked_permanent(host).is_none()
+                        || self.linked_object(card, Zone::Exile).is_none()
+                }
+                _ => false,
+            };
+            if expires {
+                self.rules_mut().linked_exile.remove(index);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn related_link(
+        &self,
+        id: ObjectId,
+        kind: LinkKind,
+        ends: Ends,
+        source: ObjectId,
+    ) -> bool {
+        match kind {
+            LinkKind::Paired => self
+                .partner(source)
+                .is_some_and(|other| same(other, id) || ends == Ends::Both && same(id, source)),
+            _ => ends==Ends::Other && self.state.rules.linked_exile.iter().any(|row|matches!(row,
+                LinkRow::On{kind:held,host,card,..} if *held==kind && same(*host,id) && same(*card,source))),
+        }
     }
 
     #[inline]
@@ -256,7 +420,7 @@ impl RulesTxn {
 
 fn exile_links(txn: &RulesTxn) -> impl Iterator<Item = (ObjectId, ObjectId, bool)> {
     let links = txn.state.rules.linked_exile.iter();
-    links.filter_map(|link| Some((link.source, link.exiled()?, link.until_leaves)))
+    links.filter_map(|link| Some((link.group()?.source, link.exiled()?, link.returns())))
 }
 
 /// CR 607.5, 707.7: a fresh copy of even the same face is a new
@@ -297,13 +461,6 @@ fn reader(txn: &RulesTxn, source: ObjectId, entry: Option<&StackInstance>) -> Li
         .map_or_else(|| origin(txn, source), |entry| entry.link_origin)
 }
 
-fn link_source_on_battlefield(txn: &RulesTxn, source: ObjectId) -> bool {
-    txn.state
-        .rules
-        .objects
-        .get(&source.card)
-        .is_some_and(|o| o.id.incarnation == source.incarnation && o.zone == Zone::Battlefield)
-}
 fn linked_card_present(txn: &RulesTxn, exiled: ObjectId) -> bool {
     txn.current(exiled).is_ok_and(|o| {
         o.zone == Zone::Exile
@@ -353,16 +510,18 @@ fn link_exile_return(
         return;
     }
     let lenders = borrowed_group(running(txn), source);
-    let link = LinkRow {
-        link,
-        source,
-        kept: Kept::Exiled(exiled),
+    let link = LinkRow::Exile {
+        group: LinkGroup {
+            link,
+            source,
+            origin: reader(txn, source, running(txn)),
+            lenders,
+        },
+        card: exiled,
         movement,
-        origin: reader(txn, source, running(txn)),
-        lenders,
         until_leaves,
     };
-    if !until_leaves || txn.link_source_on_battlefield(source) {
+    if !until_leaves || txn.linked_permanent(source).is_some() {
         let looker = linked_looker(txn, &link);
         txn.rules_mut().linked_exile.push(link);
         // CR 406.3: the source's controller as the card is exiled, though
@@ -379,7 +538,7 @@ fn link_exile_return(
 /// when a [`Rule::LinkedExileLook`] of it lets them look at the cards
 /// exiled face down with it.
 fn linked_looker(txn: &RulesTxn, link: &LinkRow) -> Option<PlayerId> {
-    let source = link.source;
+    let source = txn.linked_permanent(link.group()?.source)?.id;
     txn.current(link.exiled()?).ok()?.exiled_face_down?;
     let object = txn.current(source).ok()?;
     if !link.read_by(source, origin(txn, source), &[]) {
@@ -430,14 +589,15 @@ fn grant_linked_looks(txn: &mut RulesTxn) {
 /// nothing can read again is dropped. Readers check the incarnation
 /// themselves, so this is hygiene, never correctness.
 fn linked_source_readable(txn: &RulesTxn, link: &LinkRow) -> bool {
+    let Some(link) = link.group() else {
+        return true;
+    };
     let source = link.source;
     let rules = &txn.state.rules;
-    let names = |object: Option<ObjectId>| {
-        object.is_some_and(|o| o.card == source.card && o.incarnation == source.incarnation)
-    };
+    let names = |object: Option<ObjectId>| object.is_some_and(|o| same(o, source));
     // A covered copy may resume. Once its effect ends, only readers
     // that captured its identity still have access (CR 113.7a, 607.5).
-    let present = txn.link_source_on_battlefield(source)
+    let present = txn.linked_permanent(source).is_some()
         && match link.origin {
             LinkOrigin::Effect(id) => rules.effects.iter().any(|effect| effect.id == id),
             LinkOrigin::TimedEntry => txn.current(source).is_ok_and(|o| o.copy_ends.is_some()),
@@ -464,7 +624,7 @@ fn linked_source_readable(txn: &RulesTxn, link: &LinkRow) -> bool {
 /// read by nothing once that entry leaves the stack.
 fn prune_linked_reads(txn: &mut RulesTxn) {
     let rules = &txn.state.rules;
-    let stale = |link: &LinkRow| !link.until_leaves && !linked_source_readable(txn, link);
+    let stale = |link: &LinkRow| !link.returns() && !linked_source_readable(txn, link);
     if rules.linked_exile.iter().any(stale) {
         let retained = rules
             .linked_exile
@@ -486,11 +646,14 @@ fn collect_linked_returns(txn: &mut RulesTxn) {
             .exiled()
             .is_none_or(|exiled| txn.linked_card_present(exiled))
         {
-            if !link.until_leaves {
+            if !link.returns() {
                 if linked_source_readable(txn, link) {
                     retained.push(link.clone());
                 }
-            } else if txn.link_source_on_battlefield(link.source) {
+            } else if link
+                .group()
+                .is_some_and(|g| txn.linked_permanent(g.source).is_some())
+            {
                 retained.push(link.clone());
             } else {
                 returning.push(link.clone());
@@ -535,7 +698,7 @@ fn mana_sacrifice_released_links(
         .rules
         .linked_exile
         .iter()
-        .filter(|link| link.belongs_to(member) && link.until_leaves)
+        .filter(|link| link.made_by(member) && link.returns())
         .filter(|link| !txn.state.rules.linked_exile.contains(link))
         .cloned()
         .collect::<Vec<_>>();
@@ -566,7 +729,7 @@ fn valid_mana_sacrifice_links(
             .flatten(),
     );
     let pending = pending
-        .filter(|link| link.belongs_to(member) && link.until_leaves)
+        .filter(|link| link.made_by(member) && link.returns())
         .collect::<Vec<_>>();
     let mut exiled = BTreeSet::new();
     pending.iter().all(|link| links.contains(link))
@@ -574,8 +737,8 @@ fn valid_mana_sacrifice_links(
             let Some(card) = link.exiled() else {
                 return false;
             };
-            link.belongs_to(member)
-                && link.until_leaves
+            link.made_by(member)
+                && link.returns()
                 && card != member
                 && link.recorded(txn, event.occurrence.batch)
                 && exiled.insert(card)
@@ -588,7 +751,7 @@ fn valid_mana_sacrifice_links(
 pub(super) fn links_to(txn: &RulesTxn, exiled: ObjectId) -> Vec<LinkRow> {
     let links = txn.state.rules.linked_exile.iter();
     links
-        .filter(|link| link.exiled() == Some(exiled))
+        .filter(|link| link.card() == Some(exiled))
         .cloned()
         .collect()
 }
@@ -598,6 +761,15 @@ pub(super) fn links_to(txn: &RulesTxn, exiled: ObjectId) -> Vec<LinkRow> {
 pub(super) fn relink(txn: &mut RulesTxn, links: Vec<LinkRow>) {
     for link in links {
         let Some(exiled) = link.exiled() else {
+            if let LinkRow::On {
+                kind,
+                card,
+                host,
+                movement,
+            } = link
+            {
+                txn.join_exile(kind, card, host, movement);
+            }
             continue;
         };
         let looker = linked_looker(txn, &link);
@@ -615,21 +787,48 @@ pub(super) fn valid_links_to(txn: &RulesTxn, links: &[LinkRow], exiled: ObjectId
     links.len() <= 1
         && links
             .iter()
-            .all(|link| link.exiled() == Some(exiled) && link.known(txn))
+            .all(|link| link.card() == Some(exiled) && link.known(txn))
 }
 
 impl LinkRow {
+    fn card(&self) -> Option<ObjectId> {
+        match self {
+            Self::On { card, .. } => Some(*card),
+            _ => self.exiled(),
+        }
+    }
     fn exiled(&self) -> Option<ObjectId> {
-        match self.kept {
-            Kept::Exiled(card) => Some(card),
-            Kept::Player(_) => None,
+        if let Self::Exile { card, .. } = self {
+            Some(*card)
+        } else {
+            None
         }
     }
 
     /// It names two of the game's cards and a move already made.
     fn known(&self, txn: &RulesTxn) -> bool {
+        if let Self::On {
+            kind,
+            host,
+            card,
+            movement,
+        } = self
+        {
+            return *kind != LinkKind::Paired
+                && host.card != card.card
+                && txn.state.rules.cards.contains_key(&host.card)
+                && txn.state.rules.cards.contains_key(&card.card)
+                && match movement {
+                    Some(id) => card.incarnation > 0 && id.batch < txn.state.rules.next_batch_id,
+                    None => txn
+                        .prepared
+                        .loaded_board()
+                        .is_some_and(|b| b.on(*host, *card, *kind)),
+                };
+        }
         let cards = &txn.state.rules.cards;
-        cards.contains_key(&self.source.card)
+        self.group()
+            .is_some_and(|g| cards.contains_key(&g.source.card))
             && self
                 .exiled()
                 .is_some_and(|card| cards.contains_key(&card.card))
@@ -643,15 +842,19 @@ impl LinkRow {
         let Some(exiled) = self.exiled() else {
             return false;
         };
-        match &self.movement {
+        let Self::Exile {
+            movement, group, ..
+        } = self
+        else {
+            return false;
+        };
+        match movement {
             Some(movement) => exiled.incarnation > 0 && movement.batch < before,
-            None => (txn.prepared.loaded_board())
-                .is_some_and(|board| board.links(self.source, exiled, self.until_leaves)),
+            None => txn
+                .prepared
+                .loaded_board()
+                .is_some_and(|board| board.links(group.source, exiled, self.returns())),
         }
-    }
-
-    fn belongs_to(&self, object: ObjectId) -> bool {
-        self.source.card == object.card && self.source.incarnation == object.incarnation
     }
 
     /// CR 607.2a, 607.5, 400.7: a linked ability of this incarnation reads it.
@@ -661,7 +864,8 @@ impl LinkRow {
         group: LinkOrigin,
         lenders: &[ability_layers::GrantKey],
     ) -> bool {
-        self.belongs_to(source) && lenders == self.lenders && group == self.origin
+        self.group()
+            .is_some_and(|g| same(g.source, source) && lenders == g.lenders && group == g.origin)
     }
 }
 
@@ -685,20 +889,7 @@ impl RulesTxn {
             .iter()
             .any(|exiled| exiled.card == card.card && exiled.incarnation == card.incarnation)
     }
-
-    /// CR 607.2a, 610.3, 400.7: the permanent on the battlefield that exiled
-    /// this card, if any, and whether the card returns when it leaves. Only
-    /// [`Self::linked_cards`] says what a linked ability reads.
-    #[inline]
-    pub(in crate::engine) fn exile_link_source(
-        &self,
-        exiled: ObjectId,
-    ) -> Option<(ObjectId, bool)> {
-        exile_link_source(self, exiled)
-    }
 }
-
-impl RulesTxn {}
 
 fn linked_cards(txn: &RulesTxn, source: ObjectId, entry: Option<&StackInstance>) -> Vec<ObjectId> {
     // CR 113.7a, 607.5: a waiting ability reads as the object it is from did,
@@ -709,24 +900,13 @@ fn linked_cards(txn: &RulesTxn, source: ObjectId, entry: Option<&StackInstance>)
         .rules
         .linked_exile
         .iter()
-        .filter(|link| link.link == 0 && link.read_by(source, group, &lenders))
+        .filter(|link| {
+            link.group().is_some_and(|g| g.link == 0) && link.read_by(source, group, &lenders)
+        })
         .filter_map(LinkRow::exiled)
         .filter(|card| txn.linked_card_present(*card))
         .collect()
 }
-fn exile_link_source(txn: &RulesTxn, exiled: ObjectId) -> Option<(ObjectId, bool)> {
-    txn.state
-        .rules
-        .linked_exile
-        .iter()
-        .find(|link| {
-            link.exiled() == Some(exiled)
-                && link_source_on_battlefield(txn, link.source)
-                && txn.linked_card_present(exiled)
-        })
-        .map(|link| (link.source, link.until_leaves))
-}
-
 fn release_linked_exile(txn: &mut RulesTxn, source: ObjectId) {
     // CR 607.2a, 607.5: this leaves trigger reads only its own exile ability.
     let entry = running(txn);
@@ -734,7 +914,10 @@ fn release_linked_exile(txn: &mut RulesTxn, source: ObjectId) {
     let lenders = borrowed_group(entry, source);
     let mut returning = Vec::new();
     txn.rules_mut().linked_exile.retain(|link| {
-        if link.exiled().is_some() && link.link == 0 && link.read_by(source, group, &lenders) {
+        if link.exiled().is_some()
+            && link.group().is_some_and(|g| g.link == 0)
+            && link.read_by(source, group, &lenders)
+        {
             returning.push(link.clone());
             false
         } else {
@@ -865,28 +1048,49 @@ fn linked_return_step(txn: &mut RulesTxn, mut group: PendingReturn) -> Result<()
     Ok(())
 }
 fn validate_linked_returns(txn: &RulesTxn) -> Result<(), String> {
+    let mut paired = BTreeSet::new();
     let mut exiled = BTreeSet::new();
     let mut validate = |links: &[LinkRow], waiting: bool| -> Result<(), String> {
         if links.is_empty()
             || links.iter().any(|link| {
-                let card = match link.kept {
-                    Kept::Exiled(card) => card,
-                    Kept::Player(player) => {
+                let (card, group) = match link {
+                    LinkRow::On { card, host, .. } => {
                         return waiting
-                            || link.link != 1
-                            || link.until_leaves
-                            || link.movement.is_some()
-                            || !txn.seating().has(player)
-                            || !txn.state.rules.cards.contains_key(&link.source.card);
+                            || !exiled.insert(*card)
+                            || !link.known(txn)
+                            || txn.linked_permanent(*host).is_none()
+                            || !txn.linked_card_present(*card)
+                            || txn
+                                .current(*card)
+                                .is_ok_and(|o| o.exiled_face_down.is_some());
                     }
+                    LinkRow::Pair { a, b, controller } => {
+                        return waiting
+                            || !paired.insert(a.card)
+                            || !paired.insert(b.card)
+                            || !txn.pair_live(*a, *b, *controller).unwrap_or(false);
+                    }
+                    LinkRow::Player { group, player } => {
+                        return waiting
+                            || group.link != 1
+                            || !txn.seating().has(*player)
+                            || !txn.state.rules.cards.contains_key(&group.source.card);
+                    }
+                    LinkRow::Exile { card, group, .. } => (*card, group),
                 };
-                link.link != 0
+                group.link != 0
                     || !exiled.insert(card)
                     || !link.known(txn)
-                    || (link.until_leaves && txn.link_source_on_battlefield(link.source) == waiting)
-                    || (!link.until_leaves
+                    || (link.returns()
+                        && link
+                            .group()
+                            .is_some_and(|g| txn.linked_permanent(g.source).is_some())
+                            == waiting)
+                    || (!link.returns()
                         && waiting
-                        && txn.link_source_on_battlefield(link.source))
+                        && link
+                            .group()
+                            .is_some_and(|g| txn.linked_permanent(g.source).is_some()))
                     || (!waiting && !txn.linked_card_present(card))
                     || (!waiting
                         && linked_looker(txn, link).is_some_and(|player| {

@@ -115,11 +115,10 @@ impl Knows for TargetSite<'_> {
                 fact: OfThing::Stat(stat),
             } => {
                 if self.event.is_some_and(|event| match role {
-                    EventObjectRole::CastSpell => {
-                        stat == Stat::ManaValue
-                            && event.alternatives().all(|e| {
-                                matches!(e, EventPattern::Cast { .. } | EventPattern::Copy { .. })
-                            })
+                    // CR 202.3e, 707.10: each cast or copy records the
+                    // spell's mana value; the other events that name one don't.
+                    EventObjectRole::Subject if event.names_spell(*role) => {
+                        stat == Stat::ManaValue && event.all(|one| one.act.of_spell())
                     }
                     _ => event.supplies_object(*role),
                 }) {
@@ -175,7 +174,7 @@ impl Knows for Aimed<'_> {
             (_, Ref::EventObject { role }) => self.0.event.is_some_and(|event| {
                 if card {
                     *role == EventObjectRole::ZoneChangeSuccessor
-                        && event.supplies_object(EventObjectRole::Died)
+                        && event.all(|one| one.act == EventAct::Dies)
                 } else {
                     event.supplies_battlefield_object(*role)
                 }

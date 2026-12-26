@@ -170,13 +170,13 @@ fn qualified(filtered: &ast::PlayerRefFiltered, at: &mut dyn Place) -> Result<Wh
         None => None,
         Some(attacked) => match players(attacked, at)? {
             Who::One(who)
-                if who == PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer)
+                if who == PlayerExpr::event(kir::EventPlayerRole::Other)
                     || who
                         == (PlayerExpr::Is {
                             who: Ref::AttachedPlayer,
                         }) =>
             {
-                Some(PlayerExpr::event(kir::EventPlayerRole::AttackingPlayer))
+                Some(PlayerExpr::event(kir::EventPlayerRole::Actor))
             }
             _ => return Err(operand("player", "attacking_player")),
         },

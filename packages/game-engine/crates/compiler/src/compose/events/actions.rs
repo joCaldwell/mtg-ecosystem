@@ -1,7 +1,7 @@
 //! Action, phase, status, counter, target, activation, and sacrifice trigger patterns.
 
 use crate::operands::{Printed, Thing};
-use mtg_contracts::kir;
+use mtg_contracts::kir::{self, Detail, EventAct, EventCause};
 
 use super::{group_if_needed, host_of, only, subject, tiers, unbound};
 use crate::ast;
@@ -42,14 +42,14 @@ pub(super) fn crews(
     }
     let source = one(&t.recipient).ok_or_else(|| trigger_field(name, "recipient"))?;
     let source = Printed::event().describe(source, Thing::Permanent)?;
-    Ok(EventPattern::BecomesTapped {
-        object: subject(card, &t.what)?,
-        activator: None,
-        produced: None,
-        any_ability: false,
-        untapped: false,
-        payment: Some(mtg_contracts::kir::TapPayment { keyword, source }),
-    })
+    Ok((EventAct::BecomesTapped.of(subject(card, &t.what)?))
+        .other(source)
+        .detail(Detail::Tap {
+            produced: None,
+            any_ability: false,
+            paid: Some(keyword),
+        })
+        .into())
 }
 
 pub(super) fn taps_for_mana(
@@ -76,7 +76,7 @@ pub(super) fn taps_for_mana(
     };
     let object = match tapped.what.as_ref() {
         what if crate::references::names_source(what) => Pred::source(),
-        ast::ObjectRef::Variant29(host) => attached_host(card, host)?,
+        ast::ObjectRef::Variant28(host) => attached_host(card, host)?,
         what => {
             let printed = one(what).ok_or_else(|| fail("what"))?;
             Printed::event().describe(printed, Thing::Permanent)?
@@ -86,14 +86,16 @@ pub(super) fn taps_for_mana(
         Some(who) => crate::operands::event_player(who).ok_or_else(|| fail("who"))?,
         None => PlayerExpr::EachPlayer,
     };
-    Ok(EventPattern::BecomesTapped {
-        object,
-        activator: Some(activator),
-        produced,
-        any_ability: false,
-        payment: None,
-        untapped: false,
-    })
+    let event = EventAct::TapsForMana.of(object).who(activator);
+    Ok(match produced {
+        None => event,
+        produced => event.detail(Detail::Tap {
+            produced,
+            any_ability: false,
+            paid: None,
+        }),
+    }
+    .into())
 }
 
 /// CR 605.1b: "Whenever a land's ability causes you to add one or more mana
@@ -114,14 +116,15 @@ pub(super) fn adds_mana(
         return Err(fail("quantity"));
     }
     let source = one(&added.ability_source).ok_or_else(|| fail("abilitySource"))?;
-    Ok(EventPattern::BecomesTapped {
-        object: Printed::event().describe(source, Thing::Permanent)?,
-        activator: Some(crate::operands::event_player(&added.who).ok_or_else(|| fail("who"))?),
-        produced: Some(chosen_mana().ok_or_else(|| fail("quantity"))?),
-        any_ability: true,
-        payment: None,
-        untapped: false,
-    })
+    let source = Printed::event().describe(source, Thing::Permanent)?;
+    let who = crate::operands::event_player(&added.who).ok_or_else(|| fail("who"))?;
+    Ok((EventAct::TapsForMana.of(source).who(who))
+        .detail(Detail::Tap {
+            produced: Some(chosen_mana().ok_or_else(|| fail("quantity"))?),
+            any_ability: true,
+            paid: None,
+        })
+        .into())
 }
 
 pub(super) fn counter_change(
@@ -131,7 +134,7 @@ pub(super) fn counter_change(
 ) -> Result<EventPattern, Failure> {
     use ast::ObjectRelationCountersPutCounter as Printed;
     use ast::{CounterChangeMatch as Match, CounterChangeRecipient, CounterChangeSingleRecipient};
-    use kir::{CounterOccurrence as Occurs, CounterPick};
+    use kir::{CounterPick, Much};
     let name = trigger.tag();
     let fail = |field| trigger_field(name, field);
     tiers(trigger, None, Err(unbound()), || {
@@ -139,13 +142,12 @@ pub(super) fn counter_change(
             return Ok(None);
         }
         let removed = change.direction == ast::TriggerCounterChangeDirection::Remove;
-        let occurs = match change.r#match.as_ref() {
-            Match::Each(_) => Occurs::Each,
-            Match::OneOrMore(_) => Occurs::Together,
-            Match::CrossesUpward(m) if !removed => u32::try_from(m.threshold)
-                .map(Occurs::Reaching)
-                .map_err(|_| fail("match.threshold"))?,
-            Match::LastRemoved(_) if removed => Occurs::Reaching(1),
+        let reaches = match change.r#match.as_ref() {
+            Match::Each(_) | Match::OneOrMore(_) => None,
+            Match::CrossesUpward(m) if !removed => {
+                Some(u32::try_from(m.threshold).map_err(|_| fail("match.threshold"))?)
+            }
+            Match::LastRemoved(_) if removed => Some(1),
             _ => return Err(fail("match")),
         };
         let CounterChangeRecipient::CounterChangeSingleRecipient(recipient) = &*change.on else {
@@ -170,19 +172,27 @@ pub(super) fn counter_change(
         // CR 603.2c: "one or more" recipients share one occurrence.
         let shared = matches!(change.r#match.as_ref(), Match::OneOrMore(m)
             if m.recipients != ast::CounterChangeMatchOneOrMoreRecipients::Each);
-        let pattern = EventPattern::CountersChanged {
-            object: match &*object.what {
-                ast::ObjectRef::Each(each) if shared => {
-                    crate::operands::Printed::event().describe(&each.filter, Thing::Permanent)?
-                }
-                what => subject(card, what)?,
-            },
-            counter,
-            removed,
-            by,
-            occurs,
+        let holder = match &*object.what {
+            ast::ObjectRef::Each(each) if shared => {
+                crate::operands::Printed::event().describe(&each.filter, Thing::Permanent)?
+            }
+            what => subject(card, what)?,
         };
-        Ok(Some(group_if_needed(pattern, shared)))
+        let act = match removed {
+            true => EventAct::CountersRemoved,
+            false => EventAct::CountersPut,
+        };
+        let event = kir::Happening {
+            who: by,
+            much: reaches.map(|count| Much::Reaches { count }),
+            ..act.of(holder)
+        };
+        let each = matches!(change.r#match.as_ref(), Match::Each(_));
+        let counted = event.detail(Detail::Counter {
+            which: counter,
+            each,
+        });
+        Ok(Some(group_if_needed(counted, shared)))
     })
 }
 
@@ -242,7 +252,7 @@ pub(super) fn phase_begins(
                 ));
             }
         };
-        Ok(EventPattern::StepBegins { step, active })
+        Ok(EventPattern::step(step, active))
     });
     tiers(trigger, None, typed, || Ok(None))
 }
@@ -253,30 +263,17 @@ pub(super) fn tap_change(
     trigger: &ast::Trigger,
     change: &ast::TriggerVariant25,
 ) -> Result<EventPattern, Failure> {
-    let untapped = change.trigger == ast::TriggerVariant25Trigger::BecomesUntapped;
-    let attached = match Subject::of(&change.what) {
-        Some(Subject::Source) => Some(EventPattern::BecomesTapped {
-            object: Pred::source(),
-            activator: None,
-            produced: None,
-            any_ability: false,
-            payment: None,
-            untapped,
-        }),
-        _ => None,
+    let act = match change.trigger == ast::TriggerVariant25Trigger::BecomesUntapped {
+        true => EventAct::BecomesUntapped,
+        false => EventAct::BecomesTapped,
     };
+    let attached =
+        matches!(Subject::of(&change.what), Some(Subject::Source)).then(|| act.of_source());
     tiers(trigger, attached, Err(unbound()), || {
         if !only(trigger, &["what"]) {
             return Ok(None);
         }
-        Ok(Some(EventPattern::BecomesTapped {
-            object: subject(card, &change.what)?,
-            activator: None,
-            produced: None,
-            any_ability: false,
-            payment: None,
-            untapped,
-        }))
+        Ok(Some(act.of(subject(card, &change.what)?).into()))
     })
 }
 
@@ -287,20 +284,15 @@ pub(super) fn mark_gained(
     trigger: &ast::Trigger,
 ) -> Option<Result<EventPattern, Failure>> {
     use ast::Trigger as T;
-    use kir::{ActionSubject, MarkIs, MarkName, SplitHalf};
+    use kir::{Happening, MarkIs, MarkName, SplitHalf};
     let name = trigger.tag();
-    let gained = |read: &[&str], subject: ActionSubject, mark, is, by| {
+    let gains = EventAct::GainsMark;
+    let gained = |read: &[&str], event: Happening, mark, is| {
         if let Some(field) = trigger.first_unread_field(read) {
             return Err(trigger_field(name, field));
         }
-        Ok(EventPattern::MarkGained {
-            subject,
-            name: mark,
-            is,
-            by,
-        })
+        Ok(event.detail(Detail::Mark { name: mark, is }).into())
     };
-    let source = || ActionSubject::Object(Pred::source());
     Some(match trigger {
         T::BecomesClassLevel(change) if crate::references::names_source(&change.what) => {
             gated::level(change.level).and_then(|level| {
@@ -308,29 +300,21 @@ pub(super) fn mark_gained(
                     cmp: kir::Cmp::Exactly,
                     number: level.into(),
                 };
-                gained(
-                    &["what", "level"],
-                    source(),
-                    MarkName::Level,
-                    Some(is),
-                    None,
-                )
+                let event = gains.of(Pred::source());
+                gained(&["what", "level"], event, MarkName::Level, Some(is))
             })
         }
         T::BecomesStatus(change) if let Some(mark) = became(change.status) => {
-            subject(card, &change.what).and_then(|object| {
-                let what = ActionSubject::Object(object);
-                gained(&["what", "status"], what, mark, None, None)
-            })
+            subject(card, &change.what)
+                .and_then(|object| gained(&["what", "status"], gains.of(object), mark, None))
         }
         // "When you unlock this door": this half, as the Room enters or later.
         T::UnlocksDoor(unlock) => match (card.door, crate::operands::event_player(&unlock.who)) {
             (Some(half), Some(who)) => gained(
                 &["who", "door"],
-                source(),
+                gains.of(Pred::source()).who(who),
                 MarkName::Unlocked,
                 Some(MarkIs::Half(half)),
-                Some(who),
             ),
             _ => Err(trigger_field(name, "who")),
         },
@@ -345,15 +329,12 @@ pub(super) fn mark_gained(
                         is: Some(MarkIs::Half(half)),
                     }),
                 );
-                let room = ActionSubject::Object(room);
-                gained(&["who", "what"], room, MarkName::Unlocked, None, Some(who))
+                let event = gains.of(room).who(who);
+                gained(&["who", "what"], event, MarkName::Unlocked, None)
             }),
         T::Variant59(change) if change.trigger == ast::TriggerVariant59Trigger::BecomesMonarch => {
             match crate::operands::event_player(&change.who) {
-                Some(who) => {
-                    let who = ActionSubject::Player(who);
-                    gained(&["who"], who, MarkName::Monarch, None, None)
-                }
+                Some(who) => gained(&["who"], gains.by(who), MarkName::Monarch, None),
                 None => Err(trigger_field(name, "who")),
             }
         }
@@ -377,26 +358,18 @@ pub(super) fn turned_face_up_or_mutates(
     trigger: &ast::Trigger,
     change: &ast::TriggerVariant33,
 ) -> Result<EventPattern, Failure> {
-    let status = match change.trigger {
-        ast::TriggerVariant33Trigger::TurnedFaceUp => kir::ObjectStatus::FaceUp,
+    let act = match change.trigger {
+        ast::TriggerVariant33Trigger::TurnedFaceUp => EventAct::TurnedFaceUp,
         // CR 702.140d: this creature is what a mutating spell merged with.
-        ast::TriggerVariant33Trigger::Mutates => kir::ObjectStatus::Mutated,
+        ast::TriggerVariant33Trigger::Mutates => EventAct::Mutates,
     };
-    let attached = match Subject::of(&change.what) {
-        Some(Subject::Source) => Some(EventPattern::BecomesStatus {
-            object: Pred::source(),
-            status,
-        }),
-        _ => None,
-    };
+    let attached =
+        matches!(Subject::of(&change.what), Some(Subject::Source)).then(|| act.of_source());
     tiers(trigger, attached, Err(unbound()), || {
-        if status != kir::ObjectStatus::FaceUp || !only(trigger, &["what"]) {
+        if act != EventAct::TurnedFaceUp || !only(trigger, &["what"]) {
             return Ok(None);
         }
-        Ok(Some(EventPattern::BecomesStatus {
-            object: subject(card, &change.what)?,
-            status,
-        }))
+        Ok(Some(act.of(subject(card, &change.what)?).into()))
     })
 }
 
@@ -422,10 +395,7 @@ pub(super) fn transforms(
             }
             _ => {}
         }
-        Ok(Some(EventPattern::BecomesStatus {
-            object,
-            status: kir::ObjectStatus::Transformed,
-        }))
+        Ok(Some(EventAct::Transforms.of(object).into()))
     })
 }
 
@@ -485,13 +455,9 @@ pub(super) fn becomes_target(
         let Some((by, kind, spell)) = targeting(&targeted.of)? else {
             return Ok(None);
         };
-        Ok(Some(EventPattern::BecomesTarget {
-            player: None,
-            object: subject(card, &targeted.what)?,
-            by,
-            kind,
-            spell,
-        }))
+        let event = EventAct::BecomesTarget.of(subject(card, &targeted.what)?);
+        let cause = EventCause::Targeting { kind, spell };
+        Ok(Some(event.who(by).because(cause).into()))
     })
 }
 
@@ -507,13 +473,10 @@ pub(super) fn player_becomes_target(
     let player =
         crate::operands::event_player(&targeted.who).ok_or_else(|| trigger_field(name, "who"))?;
     let (by, kind, spell) = targeting(&targeted.of)?.ok_or_else(|| trigger_field(name, "of"))?;
-    Ok(EventPattern::BecomesTarget {
-        player: Some(player),
-        object: Pred::default(),
-        by,
-        kind,
-        spell,
-    })
+    Ok((EventAct::BecomesTarget.by(by))
+        .to_player(player)
+        .because(EventCause::Targeting { kind, spell })
+        .into())
 }
 
 /// CR 701.3a, d: `what` becomes attached to or unattached from `host`.
@@ -526,11 +489,13 @@ pub(super) fn attachment(
     if let Some(field) = trigger.first_unread_field(&["what", "to", "from"]) {
         return Err(trigger_field(trigger.tag(), field));
     }
-    Ok(EventPattern::AttachmentChanges {
-        attachment: subject(card, what)?,
-        host: subject(card, host)?,
-        detached,
-    })
+    let act = match detached {
+        true => EventAct::Unattached,
+        false => EventAct::Attached,
+    };
+    Ok((act.of(subject(card, what)?))
+        .other(subject(card, host)?)
+        .into())
 }
 
 /// CR 700.14.
@@ -542,11 +507,11 @@ pub(super) fn expends(
     if let Some(field) = trigger.first_unread_field(&["who", "amount"]) {
         return Err(trigger_field(name, field));
     }
-    Ok(EventPattern::Expends {
-        player: crate::operands::event_player(&expends.who)
-            .ok_or_else(|| trigger_field(name, "who"))?,
-        amount: u32::try_from(expends.amount).map_err(|_| trigger_field(name, "amount"))?,
-    })
+    let who =
+        crate::operands::event_player(&expends.who).ok_or_else(|| trigger_field(name, "who"))?;
+    let count = u32::try_from(expends.amount).map_err(|_| trigger_field(name, "amount"))?;
+    let much = kir::Much::Reaches { count };
+    Ok(EventAct::Expends.by(who).much(much).into())
 }
 
 /// CR 602.2, 605.1a: a player activates an ability of a filtered
@@ -594,14 +559,13 @@ pub(super) fn activates(
         if what.mana_ability != sort.is_none().then_some(false) {
             return activate_reject("mana_ability");
         }
+        let event = kir::Happening {
+            detail: sort.map(|sort| Detail::Ability { sort }),
+            ..EventAct::Activates.by(player)
+        };
         let mut source = match what.ability_source.as_deref() {
             None if sort.is_some() => {
-                return Ok(Some(EventPattern::Activates {
-                    player,
-                    source: Pred::default(),
-                    from: None,
-                    sort,
-                }));
+                return Ok(Some(event.into()));
             }
             source => match source.and_then(one) {
                 Some(source) => source.clone(),
@@ -620,18 +584,12 @@ pub(super) fn activates(
             }) => Some(kir::HistoryZone::Battlefield),
             Some(_) => return activate_reject("source_zone"),
         };
-        Ok(Some(EventPattern::Activates {
-            player,
-            source: Printed::event().describe(
-                &source,
-                match from {
-                    Some(_) => Thing::Permanent,
-                    None => Thing::Source,
-                },
-            )?,
-            from,
-            sort,
-        }))
+        let thing = match from {
+            Some(_) => Thing::Permanent,
+            None => Thing::Source,
+        };
+        let source = Printed::event().describe(&source, thing)?;
+        Ok(Some(event.other(source).from(from).into()))
     })
 }
 
@@ -682,11 +640,7 @@ pub(super) fn sacrifices(
                 Printed::event().describe(&cast_object(what), Thing::Permanent)?
             }
         };
-        Ok(Some(EventPattern::Sacrifices {
-            player,
-            object,
-            during: None,
-        }))
+        Ok(Some(EventAct::Sacrifices.of(object).who(player).into()))
     })
 }
 
@@ -700,15 +654,17 @@ pub(super) fn coin_flip(
         if let Some(field) = trigger.first_unread_field(&["who", "result"]) {
             return Err(trigger_field(name, field));
         }
-        let won = flip.result == ast::TriggerCoinFlipResult::Win;
-        Ok(Some(match flip.who.as_ref() {
-            ast::PlayerRef::You(_) => EventPattern::CoinFlip { player: you, won },
-            ast::PlayerRef::APlayer(_) => EventPattern::CoinFlip {
-                player: PlayerExpr::EachPlayer,
-                won,
-            },
+        let to = match flip.result == ast::TriggerCoinFlipResult::Win {
+            true => kir::Turned::Won,
+            false => kir::Turned::Lost,
+        };
+        let who = match flip.who.as_ref() {
+            ast::PlayerRef::You(_) => you,
+            ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
             _ => return Err(trigger_field(name, "who")),
-        }))
+        };
+        let event = EventAct::FlipsCoin.by(who);
+        Ok(Some(event.detail(Detail::Turned { to }).into()))
     })
 }
 
@@ -721,15 +677,12 @@ pub(super) fn keyword_action_object(
         if !only(trigger, &["what"]) {
             return Ok(None);
         }
-        let action = match done.trigger {
-            ast::TriggerVariant34Trigger::Explores => kir::KeywordAction::Explore,
-            ast::TriggerVariant34Trigger::Connives => kir::KeywordAction::Connive,
+        let act = match done.trigger {
+            ast::TriggerVariant34Trigger::Explores => EventAct::Explores,
+            ast::TriggerVariant34Trigger::Connives => EventAct::Connives,
             _ => return Ok(None),
         };
-        Ok(Some(EventPattern::KeywordAction {
-            subject: kir::ActionSubject::Object(subject(card, &done.what)?),
-            action,
-        }))
+        Ok(Some(act.of(subject(card, &done.what)?).into()))
     })
 }
 
@@ -743,14 +696,14 @@ pub(super) fn exploits(
         if !only(trigger, &["what", "exploited"]) {
             return Ok(None);
         }
-        Ok(Some(EventPattern::Sacrifices {
-            player: PlayerExpr::EachPlayer,
-            object: subject(card, &exploit.exploited)?,
-            during: Some(Box::new(kir::ActionBy {
-                action: kir::KeywordAction::Exploit,
-                by: subject(card, &exploit.what)?,
-            })),
-        }))
+        let event = EventAct::Sacrifices.of(subject(card, &exploit.exploited)?);
+        let cause = EventCause::During {
+            act: EventAct::Exploits,
+            by: subject(card, &exploit.what)?,
+        };
+        Ok(Some(
+            (event.who(PlayerExpr::EachPlayer).because(cause)).into(),
+        ))
     })
 }
 
@@ -772,34 +725,28 @@ pub(super) fn exerts(
         exerted.0.push(Atom::ControlledBy {
             player: PlayerExpr::you(Context::Triggered),
         });
-        Ok(Some(EventPattern::KeywordAction {
-            subject: kir::ActionSubject::Object(exerted),
-            action: kir::KeywordAction::Exert,
-        }))
+        Ok(Some(EventAct::Exerts.of(exerted).into()))
     })
 }
 
 /// The action "[player] scries" and the like name.
-pub(super) fn player_action(
-    trigger: &ast::Trigger,
-) -> Option<(kir::KeywordAction, &ast::PlayerRef)> {
+pub(super) fn player_action(trigger: &ast::Trigger) -> Option<(EventAct, &ast::PlayerRef)> {
     use ast::{Trigger as T, TriggerVariant50Trigger as Looks, TriggerVariant59Trigger as Does};
-    use kir::KeywordAction as Action;
     Some(match trigger {
         T::Variant50(t) => {
             let action = match t.trigger {
-                Looks::Scries => Action::Scry,
-                Looks::Surveils => Action::Surveil,
+                Looks::Scries => EventAct::Scries,
+                Looks::Surveils => EventAct::Surveils,
             };
             (action, &t.who)
         }
         T::Variant59(t) => {
             let action = match t.trigger {
-                Does::RingTempts => Action::Tempt,
-                Does::Proliferates => Action::Proliferate,
-                Does::SearchesLibrary => Action::Search,
-                Does::ShufflesLibrary => Action::Shuffle,
-                Does::CompletesDungeon => Action::CompleteDungeon,
+                Does::RingTempts => EventAct::Tempts,
+                Does::Proliferates => EventAct::Proliferates,
+                Does::SearchesLibrary => EventAct::Searches,
+                Does::ShufflesLibrary => EventAct::Shuffles,
+                Does::CompletesDungeon => EventAct::CompletesDungeon,
                 Does::Investigates
                 | Does::LosesGame
                 | Does::BecomesMonarch
@@ -808,8 +755,8 @@ pub(super) fn player_action(
             };
             (action, &t.who)
         }
-        T::CommitsCrime(t) => (Action::CommitCrime, &t.who),
-        T::Clashes(t) if t.won.is_some() => (Action::WinClash, &t.who),
+        T::CommitsCrime(t) => (EventAct::CommitsCrime, &t.who),
+        T::Clashes(t) if t.won.is_some() => (EventAct::WinsClash, &t.who),
         _ => return None,
     })
 }
@@ -817,12 +764,12 @@ pub(super) fn player_action(
 /// CR 603.2: "[player] scries", "[player] commits a crime".
 pub(super) fn acts(
     trigger: &ast::Trigger,
-    action: kir::KeywordAction,
+    action: EventAct,
     who: &ast::PlayerRef,
 ) -> Result<EventPattern, Failure> {
     let name = trigger.tag();
     let read: &[&str] = match action {
-        kir::KeywordAction::WinClash => &["who", "won"],
+        EventAct::WinsClash => &["who", "won"],
         _ => &["who"],
     };
     if let Some(field) = trigger.first_unread_field(read) {
@@ -830,13 +777,10 @@ pub(super) fn acts(
     }
     let player = crate::operands::event_player(who).ok_or_else(|| trigger_field(name, "who"))?;
     // CR 701.54a: each player's own Ring tempts them.
-    if action == kir::KeywordAction::Tempt && !player.is_you() {
+    if action == EventAct::Tempts && !player.is_you() {
         return Err(trigger_field(name, "who"));
     }
-    Ok(EventPattern::KeywordAction {
-        subject: kir::ActionSubject::Player(player),
-        action,
-    })
+    Ok(action.by(player).into())
 }
 
 /// CR 106.12a, 607.2d: "mana of the chosen color", the one the source keeps.

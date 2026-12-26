@@ -336,8 +336,10 @@ pub fn encode(
             relative(o.controller),
             o.attached_to.as_ref().map_or(-1, object),
             // CR 607.2a: only a card a linked ability reads.
-            (o.exiled_by.as_ref())
-                .filter(|_| !o.exiled_until_it_leaves)
+            v.links
+                .iter()
+                .find(|l| l.kind == mtg_view::VisibleLinkKind::LinkedExile && l.from == o.handle)
+                .map(|l| &l.to)
                 .map_or(-1, object),
         ]);
         let n = &mut r.ent_num[i];

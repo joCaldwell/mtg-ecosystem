@@ -76,6 +76,7 @@ fn impulse_draw_permissions_land_plays_filters_and_expiry() {
 
 #[test]
 fn exiled_cards_of_any_owner_are_played_with_mana_of_any_kind() {
+    const HORN: &str = mtg_witness::record!("b8181d53-1954-4f46-8670-8696440208e8");
     const GAZE: &str = r7!("287aae84-b098-456e-b9cb-8eac51c36360");
     const BEHEMOTH: &str = r7!("fedcb737-723b-4a38-b86c-dad6ac7bec7b");
     const PILLAGER: &str = r7!("504cc26d-3fd5-4391-9d30-f0614e5c8bbc");
@@ -105,9 +106,9 @@ fn exiled_cards_of_any_owner_are_played_with_mana_of_any_kind() {
         (
             // CR 800.4a: one permitted card leaves the game with its owner.
             "Lidless Gaze plays an opponent's land and pays {C}{C} with colors",
-            &[GAZE, BEHEMOTH],
-            "0H Lidless Gaze; 0B Swamp*2; 0B Mountain*2; 1L Forest; 2L Inversion Behemoth; 3L Grizzly Bears; libs Island*6",
-            "play 0 pay=1..=4; req; chk can_land 5=y; chk can_cast 7=y; land 5; restore; concede 3; req; restore; \
+            &[GAZE, BEHEMOTH, HORN],
+            "0H Lidless Gaze; 0B Swamp*2; 0B Mountain*2; 1L Forest; 2L Inversion Behemoth; 3L Grizzly Bears; 1B Horn of Greed; libs Island*6",
+            "play 0 pay=1..=4; req; chk can_land 5=y; chk can_cast 7=y; land 5; req; chk stack=1; restore; concede 3; req; restore; \
              to_main 0; cast 6; pay 1..=4; restore; settle; recover",
             "zone 6=B; ctrl 6=0; ctrl 5=0",
         ),

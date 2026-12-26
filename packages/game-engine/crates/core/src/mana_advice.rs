@@ -254,8 +254,11 @@ fn view_condition(
                         .filter(|o| {
                             o.zone == Zone::Exile
                                 && !o.face_down
-                                && !o.exiled_until_it_leaves
-                                && o.exiled_by.as_ref() == Some(source)
+                                && view.links.iter().any(|l| {
+                                    l.kind == mtg_view::VisibleLinkKind::LinkedExile
+                                        && l.from == o.handle
+                                        && &l.to == source
+                                })
                         })
                         .count(),
                 )

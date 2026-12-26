@@ -169,11 +169,11 @@ impl RulesTxn {
                         // before any upkeep.
                         control_upkeeps: (c.zone == Zone::Battlefield).then_some(0),
                         keyword_timestamp: (c.zone == Zone::Battlefield
-                            || matches!(c.zone, Zone::Graveyard { .. })
+                            || ability_layers::public_zone(c.zone).is_some()
                                 && prepared
                                     .catalog
                                     .definition_by_oracle_id(&c.oracle_id)
-                                    .is_some_and(ability_layers::graveyard_grantor))
+                                    .is_some_and(|d| ability_layers::public_grantor(d, c.zone)))
                         .then(|| {
                             *setup_time.get_or_insert_with(|| {
                                 timestamps.allocate().expect("initial timestamp")

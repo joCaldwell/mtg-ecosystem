@@ -348,9 +348,9 @@ pub(in super::super) fn damage(
         references::object(by).is_some_and(|found| {
             matches!(found.entry, crate::resolution::RefEntry::Ref(row)
                 if matches!(&*row.r#ref, crate::resolution::ResolvedRef::Past(
-                    crate::resolution::Past::Event { role }) if role == "deals-damage"))
+                    crate::resolution::Past::Event { .. })))
         })
-    });
+    }) && cx.event.is(kir::EventAct::DealsDamage);
     let by = match printed.by.as_deref().filter(|_| !all) {
         Some(by) => Some(super::super::pilot_object(cx, by)?),
         None => None,
@@ -366,13 +366,13 @@ pub(in super::super) fn damage(
         _ => None,
     };
     let Some(id) = step else {
-        use kir::{EventObjectRole as Role, EventPlayerRole as Who};
+        let (dealer, damaged) = cx.event.damage_roles();
+        let event = cx.event;
         let dealt = |object: &Ref| {
-            *object
-                == Ref::EventObject {
-                    role: Role::DealtDamage,
-                }
-                || *object == Ref::Source && cx.event.source_object(Role::DealtDamage)
+            dealer.is_some_and(|role| {
+                *object == Ref::EventObject { role }
+                    || *object == Ref::Source && event.source_object(role)
+            })
         };
         if role != kir::StepRole::Amount || !by.as_ref().is_none_or(dealt) {
             return Err(other());
@@ -380,18 +380,12 @@ pub(in super::super) fn damage(
         let same = match printed.to.as_deref() {
             None => true,
             Some(To::PlayerRef(who)) => {
-                cx.doer(who)?
-                    == PlayerExpr::Is {
-                        who: Ref::EventPlayer {
-                            role: Who::DamagedPlayer,
-                        },
-                    }
+                let who = cx.doer(who)?;
+                event.damaged_player() == Some(who)
             }
             Some(To::ObjectRef(what)) => {
-                super::super::pilot_object(cx, what)?
-                    == Ref::EventObject {
-                        role: Role::Damaged,
-                    }
+                let what = super::super::pilot_object(cx, what)?;
+                damaged.is_some_and(|role| what == Ref::EventObject { role })
             }
         };
         return same.then_some(measured).ok_or_else(other);

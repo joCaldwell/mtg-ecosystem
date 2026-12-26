@@ -184,7 +184,7 @@ pub enum CombatSays {
     },
     /// CR 508.1g: as it is declared, its controller may choose to do this to
     /// it as an optional cost.
-    Optional { cost: KeywordAction },
+    Optional { cost: EventAct },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -494,7 +494,7 @@ impl CombatRule {
                 }
                 // CR 701.43d.
                 CombatSays::Optional { cost } => {
-                    *act == Attack && *other == Any && *cost == KeywordAction::Exert
+                    *act == Attack && *other == Any && *cost == EventAct::Exerts
                 }
             }
     }

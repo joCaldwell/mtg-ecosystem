@@ -31,7 +31,7 @@
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::{CounterKind, EntryChoice, EventChange, ReplacedEvent, ReplacedKind};
+use mtg_contracts::kir::{CounterKind, EntryChoice, EventAct, EventChange, ReplacedEvent};
 pub mod body;
 mod bound;
 mod invariants;
@@ -387,7 +387,7 @@ impl RulesTxn {
 
     /// Whether anything live replaces life gain.
     pub(super) fn life_gain_replaced(&self) -> Result<bool, String> {
-        Ok(!active_replacements(self, &[ReplacedKind::GainLife])?.is_empty())
+        Ok(!active_replacements(self, &[EventAct::GainsLife])?.is_empty())
     }
 
     /// Whether a static replaces the placing of counters.

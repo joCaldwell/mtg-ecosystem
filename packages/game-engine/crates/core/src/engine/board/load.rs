@@ -42,11 +42,6 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     for permanent in &board.battlefield {
         load_permanent(txn, loaded, permanent)?;
     }
-    for link in &loaded.links {
-        let source = battlefield_object(txn, link.source)?.id;
-        let exiled = object_mut(txn, link.exiled)?.id;
-        txn.link_exile_return(source, 0, exiled, None, link.until_leaves);
-    }
     let held = board.battlefield.iter().map(|permanent| {
         Ok(Held {
             id: battlefield_object(txn, loaded.row(&permanent.handle)?)?.id,
@@ -57,6 +52,26 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     });
     let held = held.collect::<Result<Vec<_>, String>>()?;
     load_held(txn, &held)?;
+    for link in &loaded.links {
+        let source = battlefield_object(txn, link.source)?.id;
+        let other = object_mut(txn, link.other)?.id;
+        match link.kind {
+            BoardLinkKind::Exiled => {
+                txn.link_exile_return(source, 0, other, None, link.until_leaves)
+            }
+            BoardLinkKind::Encoded => {
+                if !txn.join_exile(mtg_contracts::kir::LinkKind::Encoded, other, source, None) {
+                    return Err("invalid encoded card".into());
+                }
+            }
+            BoardLinkKind::Paired => {
+                let controller = txn.current(source)?.controller;
+                // CR 702.95e. The board can omit a temporary animation.
+                // A partner that is no longer a creature loads unpaired.
+                txn.pair(source, other, controller)?;
+            }
+        }
+    }
     for (card, spell) in prepare_spells {
         let object = battlefield_object(txn, card)?;
         // CR 723.3c: phasing in makes a new copy.
@@ -115,7 +130,7 @@ fn load_player(
         txn.grant_ring(seat)?;
     }
     // CR 613.7e: a card whose static works in its graveyard has a timestamp.
-    for card in &facts.graveyard {
+    for card in facts.graveyard.iter().chain(&facts.exile) {
         let card = loaded.card(&card.handle)?;
         if object_mut(txn, card)?.keyword_timestamp.is_some() {
             let time = txn.allocate_timestamp(None)?;
@@ -146,6 +161,7 @@ fn load_player(
             }
             Some(BoardExile::Foretold { this_turn }) => {
                 object.exiled_face_down = Some(FaceDownExile::seen_by(seating, seat));
+                object.keyword_timestamp = None;
                 object.exile_permission = Some(permission(
                     ExileDesignation::Foretold,
                     PlayAction::Cast,

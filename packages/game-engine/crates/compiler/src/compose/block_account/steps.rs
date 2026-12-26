@@ -662,7 +662,7 @@ pub(super) fn host_departure(trigger: &Trigger) -> bool {
     };
     matches!(
         &**what,
-        ast::ObjectRef::Variant29(host) if host.r#ref == ast::ObjectRefVariant29Ref::Enchanted
+        ast::ObjectRef::Variant28(host) if host.r#ref == ast::ObjectRefVariant28Ref::Enchanted
     )
 }
 

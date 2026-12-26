@@ -55,10 +55,14 @@ impl TriggeredAbility {
         self.functioning_zone == FunctioningZone::Graveyard
             && pattern.functioning_zone() == Some(FunctioningZone::Battlefield)
             && (!pattern.looks_back()
-                || matches!(pattern, kir::EventPattern::Dies { object }
-                    if kir::excludes_source(object))
-                || matches!(pattern, kir::EventPattern::Sacrifices { object, .. }
-                    if *object != kir::Pred::source()))
+                || pattern.happening().is_some_and(|one| {
+                    one.together.is_none()
+                        && match one.act {
+                            kir::EventAct::Dies => kir::excludes_source(one.thing()),
+                            kir::EventAct::Sacrifices => *one.thing() != kir::Pred::source(),
+                            _ => false,
+                        }
+                }))
             && (intervening_if.iter().chain(match_if)).all(kir::source_free_condition)
             && self.chapter.is_none()
             && self.modal.is_none()

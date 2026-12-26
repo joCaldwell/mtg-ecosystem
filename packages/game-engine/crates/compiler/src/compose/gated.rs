@@ -283,10 +283,7 @@ fn solved(ability: ast::AbilityCaseSolvedAbility) -> Option<ast::Ability> {
 /// CR 720.3a: "At the beginning of your end step, if [condition] and this Case
 /// is not solved, this Case becomes solved."
 pub(super) fn solves(clause: &ast::Condition, block: u32) -> Result<TriggeredAbility, Failure> {
-    let pattern = EventPattern::StepBegins {
-        step: BeginningStep::End,
-        active: PlayerExpr::you(Context::Triggered),
-    };
+    let pattern = EventPattern::step(BeginningStep::End, PlayerExpr::you(Context::Triggered));
     let unsolved = kir::Cond::Not {
         condition: Box::new(marked(kir::MarkName::Solved, None)),
     };
@@ -306,7 +303,6 @@ pub(super) fn solves(clause: &ast::Condition, block: u32) -> Result<TriggeredAbi
             match_if: None,
             once_each_turn: false,
             action_once_each_turn: false,
-            turn: None,
         },
         program,
     })

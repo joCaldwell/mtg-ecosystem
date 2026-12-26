@@ -147,7 +147,7 @@ impl Walker<'_> {
         {
             return None;
         }
-        let hosted = |at: &str| matches!(self.paths.object(at), Some(ast::ObjectRef::Variant29(_)));
+        let hosted = |at: &str| matches!(self.paths.object(at), Some(ast::ObjectRef::Variant28(_)));
         let subjects = match self.paths.trigger("/trigger")? {
             ast::Trigger::AnyOf(any) => (0..any.events.len())
                 .map(|at| format!("/trigger/events/{at}/what"))
@@ -336,10 +336,7 @@ impl Walker<'_> {
         // CR 603.2: the event's objects. A trigger's own description can
         // mean only the source or its host.
         for (at, role) in &self.event_objects {
-            let died = matches!(
-                role,
-                EventObjectRole::Died | EventObjectRole::LeftBattlefield
-            );
+            let died = self.paths.happened_to(at, *role, printed_events::leaves);
             if graveyard {
                 // CR 400.7e: in the graveyard the event's object is the card
                 // it became.
@@ -356,7 +353,7 @@ impl Walker<'_> {
                 continue;
             }
             match self.paths.object(at) {
-                Some(ast::ObjectRef::Variant29(host)) => {
+                Some(ast::ObjectRef::Variant28(host)) => {
                     rate(&hosted(&host.noun), event_object(*role));
                 }
                 object => {
@@ -372,7 +369,7 @@ impl Walker<'_> {
         let hosted_event = self
             .event_objects
             .iter()
-            .any(|(at, _)| matches!(self.paths.object(at), Some(ast::ObjectRef::Variant29(_))));
+            .any(|(at, _)| matches!(self.paths.object(at), Some(ast::ObjectRef::Variant28(_))));
         for (named, at) in &self.mentions {
             if within(parent, at) || !in_scope(at, path) || own.is_some() && selection(at) == own {
                 continue;
@@ -390,7 +387,7 @@ impl Walker<'_> {
                     }
                 }
                 Named::Attached if !graveyard && !(hosted_event && !event_mention(path)) => {
-                    if let Some(ast::ObjectRef::Variant29(host)) = self.paths.object(at) {
+                    if let Some(ast::ObjectRef::Variant28(host)) = self.paths.object(at) {
                         rate(
                             &hosted(&host.noun),
                             ResolvedRef::AttachedTo(Box::new(ResolvedRefAttachedTo {})),

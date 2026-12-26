@@ -7,7 +7,7 @@ use crate::compose::block_account::{
     EventObjectRole, Proof, RefEntry, ResolvedRef, ResolvedRefAttachedTo, Walker, after,
     alternative, event_mention, event_object, in_scope, no, source, steps, target_ref,
 };
-use crate::resolution;
+use crate::resolution::{self, printed_events};
 
 /// Whether the two describe things of different card types, as "target
 /// Equipment" and "other target creature": "other" can't mean that one.
@@ -66,7 +66,7 @@ impl Walker<'_> {
             )
         {
             if resolution::attack_count(self.paths, &self.out, parent) {
-                self.refer(path.to_owned(), event_object(EventObjectRole::Attacked));
+                self.refer(path.to_owned(), event_object(EventObjectRole::Subject));
                 return Ok(());
             }
             if self
@@ -85,14 +85,14 @@ impl Walker<'_> {
         if self.kind == "triggered"
             && path.starts_with("/effects/")
             && matches!(self.paths.trigger("/trigger"), Some(ast::Trigger::Attacks(attack))
-                if attack.grouping.is_none() && matches!(*attack.what, ast::ObjectRef::Variant29(_)))
+                if attack.grouping.is_none() && matches!(*attack.what, ast::ObjectRef::Variant28(_)))
             && parent
                 .strip_suffix("/filter")
                 .and_then(|object| self.paths.object(object))
                 .and_then(crate::operands::group_filter)
                 .is_some()
         {
-            self.refer(path.to_owned(), event_object(EventObjectRole::Attacked));
+            self.refer(path.to_owned(), event_object(EventObjectRole::Subject));
             return Ok(());
         }
         // CR 113.6, 701.9a, 702.29d: each alternative describes the
@@ -260,7 +260,8 @@ impl Walker<'_> {
         }
         // CR 603.10a, 400.7e: the dying source is the antecedent,
         // but its graveyard card is the event's new object.
-        if self.source_event_role() == Some(EventObjectRole::Died)
+        if self.source_event_role().is_some()
+            && self.trigger.is_some_and(printed_events::dies)
             && target.filter.cls == Some(ast::ObjectFilterCls::Card)
             && target
                 .filter

@@ -1370,7 +1370,7 @@ fn settle_mana_ability(
             ManaSlot::Printed(_) => None,
         },
         cost_events: vec![],
-        replaced: false,
+        other_changes: false,
         kept: false,
         ledger: LedgerDelta::default(),
     };
@@ -1383,6 +1383,7 @@ fn settle_mana_ability(
         })
         .collect::<Result<Vec<_>, String>>()?;
     let history = rules_txn.state.rules.history.clone();
+    let links = rules_txn.state.rules.linked_exile.clone();
     let (batch, journal) = rules_txn.with_actual_journal(|txn| payment.settle(txn, order))?;
     let occurrences = batch.map_or_else(Vec::new, |batch| batch.occurrences);
     if let Some(amount) = a.ability.cost().terms.energy() {
@@ -1477,7 +1478,9 @@ fn settle_mana_ability(
     receipt.cost_events = journal.events;
     receipt.cost_events.sort();
     receipt.cost_events.dedup();
-    receipt.replaced = !rules_txn.state.rules.replacement_bodies.is_empty();
+    // A sacrifice can end a pair even if a replacement also links a card.
+    receipt.other_changes = !rules_txn.state.rules.replacement_bodies.is_empty()
+        || rules_txn.state.rules.linked_exile != links;
     if let Some((member, prior)) = sacrifice {
         receipt.chosen_sacrifice = Some(Box::new(ChosenSacrifice::from_settlement(
             &prior,

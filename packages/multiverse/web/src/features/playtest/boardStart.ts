@@ -39,7 +39,7 @@ export interface BoardChoices {
   /** What a permanent remembers, and what it showed (`shownBy`) when the engine asked. */
   remembered: Readonly<Record<string, { answer: Remembered; shown: string }>>;
   /** The cards a permanent exiled, and what it showed when the engine asked. */
-  exiledWith: Readonly<Record<string, NonNullable<TableObject["exiled_with"]>>>;
+  exiledWith: Readonly<Record<string, { cards: string[]; shown: string }>>;
   /** The permanents with no effect of theirs still going on, by what they showed
    * (`effectAsked`) when the player said so. Never saved. */
   noEffect: Readonly<Record<string, string>>;
@@ -145,7 +145,8 @@ export function rememberedBy(f: Frame, { remembered }: BoardChoices, id: string)
 /** The cards a permanent exiled, picked or kept as `rememberedBy` does: those a
  * game can still be told of. Null when nobody said. */
 export function exiledBy(f: Frame, choices: BoardChoices, id: string): string[] | null {
-  const pick = choices.exiledWith[id] ?? f.objects[id]?.exiled_with;
+  const held = f.objects[id]?.links;
+  const pick = choices.exiledWith[id] ?? (held?.known ? { shown: held.shown, cards: held.rows.filter(l => l.kind === "exiled").map(l => l.other) } : null);
   if (!pick || !f.zones.battlefield.includes(id) || shownBy(f, id) !== pick.shown) return null;
   return pick.cards.filter((card) => f.zones.exile.includes(card) && !leftOut(f, choices, card) &&
     !f.objects[card]!.face_down && !f.objects[card]!.on_adventure && !choices.adventure[card]);
@@ -216,13 +217,16 @@ export function boardStart({ frame: f, cards, starting_life }: Session, tokens: 
   }
   function permanent(id: string): Permanent {
     const obj = f.objects[id]!, answer = rememberedBy(f, choices, id), exiled = exiledBy(f, choices, id);
+    const links = obj.links?.rows.filter(l => l.kind !== "exiled" && !leftOut(f, choices, l.other)) ?? [];
+    for (const other of exiled ?? []) links.push({ kind: "exiled", other });
     const host = obj.attached_to && !leftOut(f, choices, obj.attached_to) ? { permanent: obj.attached_to } : null;
     return {
       ...component(id), controller: at(obj.controller),
       entered_this_turn: thisTurn(obj.entered), ready: heldSinceTurnBegan(f, id), tapped: obj.tapped, damage: amount(obj.damage), counters: counters(obj),
       attached_to: obj.attached_player === undefined ? host : { player: at(obj.attached_player) },
       marks: marks(id),
-      phased_out: !!obj.phased_out, ...(answer === "nothing" ? { nothing_chosen: true } : { remembered: answer ?? [] }), ...(exiled ? { exiled_with: exiled } : {}), ...(saidNoEffect(f, choices, id) ? { no_effect_running: true } : {}),
+      phased_out: !!obj.phased_out, ...(answer === "nothing" ? { nothing_chosen: true } : { remembered: answer ?? [] }),
+      ...(links.length ? { links } : {}), ...(exiled?.length === 0 ? { nothing_exiled: true } : {}), ...(saidNoEffect(f, choices, id) ? { no_effect_running: true } : {}),
       ...(obj.covered?.length ? { merged: obj.covered.map(component) } : {}),
       unexplained: [...sizeSet(obj), ...noted((effect) => effect.cards.includes(id)),
         ...(obj.attacking !== null ? ["attacking" as const] : []), ...(obj.blocking ? ["blocking" as const] : [])],

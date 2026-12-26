@@ -135,7 +135,7 @@ pub(crate) fn effects_read_cast_source() -> bool {
                         // Only the explicit event operand was proved as a
                         // stack reference by the account (CR 707.10).
                         crate::resolution::object_role(&object.role)
-                            == Some(mtg_contracts::kir::EventObjectRole::CastSpell)
+                            == Some(mtg_contracts::kir::EventObjectRole::Subject)
                             && !matches!(
                                 node.node,
                                 Owned::Object(ast::ObjectRef::TriggerEventObject(_))
@@ -158,6 +158,23 @@ pub(crate) fn measures_own_cast() -> bool {
                     && matches!(&node.answer, Some(Resolved { entry: RefEntry::Ref(entry) })
                         if matches!(entry.r#ref.as_ref(), ResolvedRef::Source(_)))
             })
+        })
+    })
+}
+
+/// CR 400.7d, 601.2h: whether the event whose object `node` names was that
+/// spell's cast or that permanent's entry.
+pub(crate) fn event_was_cast(node: &ast::ObjectRef) -> bool {
+    let Some(Resolved {
+        entry: RefEntry::Ref(row),
+    }) = object(node)
+    else {
+        return false;
+    };
+    BLOCK.with(|block| {
+        block.borrow().as_ref().is_some_and(|table| {
+            let around = (table.casts.iter()).filter(|(at, _)| row.path.starts_with(at.as_str()));
+            (around.max_by_key(|(at, _)| at.len())).is_some_and(|(_, cast)| *cast)
         })
     })
 }

@@ -19,12 +19,15 @@ pub(super) fn entry_defender(
         who:
             player @ (Ref::BoundVar { .. }
             | Ref::EventPlayer {
-                role: kir::EventPlayerRole::DefendingPlayer,
+                role: kir::EventPlayerRole::Other,
             }),
     } = cx.doer(who).ok()?
     else {
         return None;
     };
+    if matches!(player, Ref::EventPlayer { .. }) && !cx.event.names_defender() {
+        return None;
+    }
     Some(if or_planeswalker {
         kir::AttackEntry::Chosen {
             player: Some(player),
@@ -156,7 +159,7 @@ fn permanent(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Ref, Failure>
         {
             Ref::Source
         }
-        ast::ObjectRef::Variant29(_) | ast::ObjectRef::Fortified(_) => {
+        ast::ObjectRef::Variant28(_) | ast::ObjectRef::Fortified(_) => {
             attached_host(cx, what, TargetRequirement::AdmittedCreature)?.expect("an attached host")
         }
         // CR 400.7: the permanent a pronoun names, never a moved one.

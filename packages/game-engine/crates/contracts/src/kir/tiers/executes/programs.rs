@@ -167,6 +167,7 @@ pub(super) fn validate_program(
         in_combat,
         links,
         aura,
+        spell_grantor: false,
         granted: false,
         context,
         source_zone,

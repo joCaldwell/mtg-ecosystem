@@ -172,7 +172,7 @@ impl kir::Node {
         }));
         kir::Node::Delayed {
             ability: Box::new(TriggeredAbility::created(
-                kir::EventPattern::StepBegins { step, active },
+                kir::EventPattern::step(step, active),
                 program,
             )),
             waits: kir::Waits::next(),

@@ -34,6 +34,7 @@ fn spell(targets: &[TargetSpec]) -> Env<'_> {
         given: None,
         links: Links::default(),
         aura: false,
+        spell_grantor: false,
         granted: false,
         context: Context::Spell,
         source_zone: FZ::Stack,
@@ -76,31 +77,32 @@ fn event_patterns_scope_control_zones_and_votes() {
         second: Box::new(b),
     };
     let entry = EventPattern::self_enters();
-    let atk: EventPattern =
-        k(r#"{"event":"attacks","attacker":[{"atom":"is","object":{"ref":"source"}}]}"#);
-    let death: EventPattern = k(r#"{"event":"dies","object":$C}"#);
+    let atk: EventPattern = k(
+        r#"{"event":"happens","act":"attacks","what":[{"atom":"is","object":{"ref":"source"}}]}"#,
+    );
+    let death: EventPattern = k(r#"{"event":"happens","act":"dies","what":$C}"#);
     let valid = pair(atk, pair(entry.clone(), death));
     check_event(&valid, false, Links::default()).unwrap();
     assert!(valid.supplies_player(EventPlayerRole::ControllerOfEventObject));
     let pl: EventPattern = k(
-        r#"{"event":"counters_changed","object":[],"counter":{"named":{"counter":"loyalty"}},"by":$YT}"#,
+        r#"{"event":"happens","act":"counters_put","what":[],"who":$YT,"detail":{"detail":"counter","which":{"named":{"counter":"loyalty"}}}}"#,
     );
     let mix = pair(pl.clone(), entry);
     check_event(&mix, false, Links::default()).unwrap();
     for l in lines(
         r#"
-ok|0|{"event":"cast","caster":$YT,"spell":[],"not_from":"own_hand"}
-ok|0|{"event":"becomes_tapped","object":[{"atom":"is","object":{"ref":"source"}}]}
-ok|1|{"event":"dies","object":[{"atom":"is","object":{"ref":"attached_to"}},{"atom":"type","kind":"creature"}]}
-err|0|{"event":"any_of","first":{"event":"grouped","by":"event","pattern":{"event":"enters","object":$C}},"second":{"event":"enters","object":[]}}
-err|0|{"event":"any_of","first":{"event":"enters","object":[{"atom":"is","object":{"ref":"source"}}]},"second":{"event":"enters","object":[{"atom":"is","object":{"ref":"attached_to"}}]}}
-err|0|{"event":"any_of","first":{"event":"enters","object":[{"atom":"is","object":{"ref":"source"}}]},"second":{"event":"cast","caster":$YT,"spell":[{"atom":"is","object":{"ref":"source"}}]}}
-err|0|{"event":"cast","caster":$YT,"spell":[],"from":"own_graveyard","not_from":"own_hand"}
-err|0|{"event":"becomes_tapped","object":$C,"activator":{"player":"each_player"},"untapped":true}
-err|0|{"event":"cast","caster":{"player":"each_player"},"spell":[{"atom":"tapped"}]}
-err|0|{"event":"attacks","attacker":[{"atom":"any_of","alternatives":[[{"atom":"untapped"}]]}]}
-err|1|{"event":"dies","object":[{"atom":"type","kind":"creature"},{"atom":"is_not","object":{"ref":"attached_to"}}]}
-err|1|{"event":"becomes_tapped","object":[],"payment":{"keyword":"crew","source":[{"atom":"any_of","alternatives":[[{"atom":"is_not","object":{"ref":"attached_to"}}],$C]}]}}
+ok|0|{"event":"happens","act":"casts","who":$YT,"what":[],"not_from":"own_hand"}
+ok|0|{"event":"happens","act":"becomes_tapped","what":[{"atom":"is","object":{"ref":"source"}}]}
+ok|1|{"event":"happens","act":"dies","what":[{"atom":"is","object":{"ref":"attached_to"}},{"atom":"type","kind":"creature"}]}
+err|0|{"event":"any_of","first":{"event":"happens","act":"enters","what":$C,"together":"event"},"second":{"event":"happens","act":"enters","what":[]}}
+err|0|{"event":"any_of","first":{"event":"happens","act":"enters","what":[{"atom":"is","object":{"ref":"source"}}]},"second":{"event":"happens","act":"enters","what":[{"atom":"is","object":{"ref":"attached_to"}}]}}
+err|0|{"event":"any_of","first":{"event":"happens","act":"enters","what":[{"atom":"is","object":{"ref":"source"}}]},"second":{"event":"happens","act":"casts","who":$YT,"what":[{"atom":"is","object":{"ref":"source"}}]}}
+err|0|{"event":"happens","act":"casts","who":$YT,"what":[],"not_from":"own_hand","from":"own_graveyard"}
+err|0|{"event":"happens","act":"becomes_untapped","what":$C,"who":{"player":"each_player"}}
+err|0|{"event":"happens","act":"casts","who":{"player":"each_player"},"what":[{"atom":"tapped"}]}
+err|0|{"event":"happens","act":"attacks","what":[{"atom":"any_of","alternatives":[[{"atom":"untapped"}]]}]}
+err|1|{"event":"happens","act":"dies","what":[{"atom":"type","kind":"creature"},{"atom":"is_not","object":{"ref":"attached_to"}}]}
+err|1|{"event":"happens","act":"becomes_tapped","what":[],"other":{"thing":[{"atom":"any_of","alternatives":[[{"atom":"is_not","object":{"ref":"attached_to"}}],$C]}]},"detail":{"detail":"tap","paid":"crew"}}
 "#,
     ) {
         let s: Vec<_> = l.splitn(3, '|').collect();
@@ -192,10 +194,7 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
     let blank = || Box::new(SpellProgram::instructions(SpellTiming::Instant));
     let del = Node::Delayed {
         ability: Box::new(mtg_contracts::TriggeredAbility::created(
-            EventPattern::StepBegins {
-                step: mtg_contracts::BeginningStep::End,
-                active: PlayerExpr::EachPlayer,
-            },
+            EventPattern::step(mtg_contracts::BeginningStep::End, PlayerExpr::EachPlayer),
             *blank(),
         )),
         waits: Waits::next(),
@@ -315,10 +314,7 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","hold":{"what":$
 "#,
         &ab,
     );
-    let atk = EventPattern::AttacksUnblocked {
-        attacker: Pred::source(),
-        defender: None,
-    };
+    let atk = EventAct::AttacksUnblocked.of_source();
     let combat = Env {
         event: Some(&atk),
         in_combat: atk.only_in_combat(),
@@ -390,8 +386,9 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","hold":{"what":$
             && unqualified(&b, T::HeadlessQualified).unwrap().1
     );
 
-    let own =
-        k(r#"{"event":"cast","caster":$YT,"spell":[{"atom":"is","object":{"ref":"source"}}]}"#);
+    let own = k(
+        r#"{"event":"happens","act":"casts","who":$YT,"what":[{"atom":"is","object":{"ref":"source"}}]}"#,
+    );
     let upkeep = EventPattern::your_upkeep();
     let site = |tag: &str| match tag {
         "act" => Asker::PERMANENT,

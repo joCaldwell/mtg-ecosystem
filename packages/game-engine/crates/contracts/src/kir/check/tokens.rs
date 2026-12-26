@@ -115,6 +115,9 @@ impl VerbDesc for Tokens {
             // moved, or the source's linked exile, a fixed number of times.
             Evaluated::CopyCard { what, count } => {
                 let exiled = match what {
+                    SetExpr::One {
+                        object: Ref::Grantor,
+                    } => walk.env.spell_grantor,
                     SetExpr::Past {
                         of: Past::Step { .. },
                         reached,
@@ -212,7 +215,7 @@ impl Walk<'_, '_> {
                     Ref::BoundVar { id } if self.player_group == Some(*id) => Ok(()),
                     Ref::Target { .. } if fixed => Ok(()),
                     Ref::EventPlayer { role }
-                        if (fixed || *role == EventPlayerRole::DefendingPlayer)
+                        if (fixed || self.env.event.is_some_and(EventPattern::names_defender))
                             && self.supplies_event_player(&PlayerExpr::Is { who: *player }) =>
                     {
                         Ok(())
@@ -342,7 +345,8 @@ impl Walk<'_, '_> {
                     && self.env.event.is_some_and(|event| {
                         // CR 400.7d: or the card it became where it went.
                         event.supplies_battlefield_object(*role)
-                            || (role.departed() || *role == EventObjectRole::ZoneChangeSuccessor)
+                            || (event.departs(*role)
+                                || *role == EventObjectRole::ZoneChangeSuccessor)
                                 && event.supplies_object(*role)
                     }) =>
             {

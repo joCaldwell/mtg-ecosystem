@@ -86,10 +86,7 @@ fn keyword_followup<'a>(node: &kir::Node, reminders: &'a [String]) -> Option<&'a
     let kir::Node::Delayed { ability, .. } = node else {
         return None;
     };
-    let Some(kir::EventPattern::StepBegins { step, .. }) = ability.condition.event() else {
-        return None;
-    };
-    let name = match *step {
+    let name = match ability.condition.event()?.happening()?.step()? {
         BeginningStep::Upkeep => "upkeep",
         BeginningStep::Draw => "draw step",
         BeginningStep::BeginningOfCombat => "beginning of combat",

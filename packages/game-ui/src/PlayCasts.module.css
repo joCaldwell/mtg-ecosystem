@@ -1,17 +1,24 @@
 /* What other players cast, listed beside the hand (PlayCasts.tsx places it). */
 .said { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-.list { position: absolute; z-index: 8; inset-inline-start: 14px; display: grid; gap: 8px; font-family: var(--game-sans); }
-.list p, .log span { display: flex; justify-content: space-between; align-items: center; margin: 0; block-size: 20px; color: var(--game-text); font-size: var(--game-text-body); white-space: nowrap; }
-.log { display: grid; gap: 8px; min-block-size: 0; padding: 0; border: 0; background: none; font: inherit; text-align: start; cursor: pointer; }
-.list .title, .list .more, .log span { color: var(--game-soft); }
-.list .more { pointer-events: none; }
-.log:hover span { color: var(--game-text); text-decoration: underline; }
-.list .more[data-long] { inline-size: max-content; block-size: auto; line-height: 20px; white-space: normal; }
-.list .more[data-over] { inline-size: max-content; padding-inline: 5px; border-radius: 5px; background: rgb(16 17 16 / .9); }
-/* Beside a bar, show the whole action or leave it to the Log. Compare
-   the actual line width including its padding, even for wide letters. */
-.list .more[data-over]:not([data-long]) { clip-path: inset(0 clamp(0%, (100% - var(--game-cast-room, 100vw)) * 9999, 100%) 0 0); }
+.list { position: absolute; z-index: 8; inset-inline-start: 14px; font-family: var(--game-sans); }
+.list, .body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.list p { margin: 0; block-size: 20px; color: var(--game-text); font-size: var(--game-text-body); white-space: nowrap; }
+.title, .log { border: 0; background: none; color: var(--game-soft); font: 400 var(--game-text-body)/20px var(--game-sans); text-align: start; white-space: nowrap; cursor: pointer; }
+.title { display: flex; align-items: center; gap: 6px; box-sizing: border-box; inline-size: 100%; min-block-size: 24px; padding: 0; border-radius: 5px; }
+.title:hover, .title:focus-visible, .log:enabled:hover, .log:focus-visible { color: var(--game-text); }
+.title:focus-visible, .log:focus-visible { outline: 1px solid var(--game-accent); outline-offset: 0; }
+.title[aria-expanded='false'], .title[data-over] { padding-inline: 6px; background: rgb(16 17 16 / .9); box-shadow: inset 0 0 0 1px var(--game-line); }
+.title[aria-expanded='false']:hover, .title[data-over]:hover { background: var(--game-raised); }
+.title[data-told] { inline-size: max-content; }
+.title[data-told] span { overflow: hidden; text-overflow: ellipsis; }
+.title[data-long] { white-space: normal; }
+.count { color: var(--game-muted); font-variant-numeric: tabular-nums; }
+.arrow { flex: none; inline-size: 11px; block-size: 11px; margin-inline-start: auto; }
+.title[aria-expanded='false'] .arrow { rotate: 180deg; }
+.log { min-block-size: 0; block-size: 20px; padding: 0; }
+.log:enabled:hover { text-decoration: underline; }
+.log:disabled { cursor: default; }
 .head b { display: flex; align-items: center; font-weight: 600; }
 .head b::before { content: ''; inline-size: .5em; block-size: .5em; margin-inline-end: .35em; border-radius: 50%; background: var(--game-panel-seat); }
 .name {
@@ -29,18 +36,18 @@
   border-radius: 5px;
   background: #161716;
   color: #fff;
-  font: 500 min(var(--game-cast-name), calc(var(--game-cast-line) * .62))/1.45 var(--game-sans);
+  font: 500 var(--game-text-body)/1.45 var(--game-sans);
   text-align: start;
   white-space: nowrap;
-  cursor: pointer;
+  cursor: default;
 }
 .name small[data-bad] { color: var(--game-bad); }
 .name:hover, .name:focus-visible { outline: 1px solid var(--game-accent); outline-offset: 0; }
 .name img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; object-position: 50% 35%; }
 .name img[data-whole] { block-size: auto; inset-block-start: 50%; translate: 0 -31%; }
 .name::before { content: ''; position: absolute; z-index: 1; inset: 0; background: linear-gradient(90deg, rgb(16 17 16 / .94) 20%, rgb(16 17 16 / .72) 60%, transparent); }
-.name b { position: relative; z-index: 1; flex: 1 1 auto; min-inline-size: 0; overflow: hidden; font-weight: 500; text-shadow: 0 1px 2px #000; }
-.name small { position: relative; z-index: 1; flex: none; padding-inline: 5px; border-radius: 999px; background: rgb(0 0 0 / .8); font-size: min(var(--game-text-small), 1em); line-height: 16px; }
+.name b { position: relative; z-index: 1; flex: 1 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 500; text-shadow: 0 1px 2px #000; }
+.name small { position: relative; z-index: 1; flex: none; padding-inline: 5px; border-radius: 999px; background: rgb(0 0 0 / .8); font-size: var(--game-text-small); line-height: 16px; }
 @keyframes fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: no-preference) { .name, .head { animation: fade 160ms ease-out; } }
-@media (forced-colors: active) { .name { outline: 1px solid ButtonText; } }
+@media (forced-colors: active) { .name, .title { border: 1px solid ButtonText; } }

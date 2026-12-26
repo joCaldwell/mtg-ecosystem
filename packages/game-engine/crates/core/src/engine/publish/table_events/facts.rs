@@ -47,7 +47,7 @@ pub(super) fn scry(facts: &OccurrenceResult) -> Option<Beat> {
     let change = facts.actual.library.as_ref()?;
     let looked = u32::try_from(change.top.len() + change.bottom.len()).unwrap_or(u32::MAX);
     let action = TableKeywordAction::Scry { looked };
-    Some(Beat::KeywordAction(*player, action, vec![], None))
+    Some(Beat::Did(*player, action, vec![], None))
 }
 
 /// CR 615.1a, 120.8: each settled hit a prevention applied to, with the

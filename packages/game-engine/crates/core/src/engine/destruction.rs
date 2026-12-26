@@ -5,7 +5,7 @@ use super::*;
 use batch_settlement::{RegenerationPermission, SettlementAuthority};
 use events::{BatchAuthority, MoveContext};
 use mtg_contracts::kir::{
-    CounterKind, EventObjectRole, EventPlayerRole, GameRule, ReplacedEvent, ReplacedKind,
+    CounterKind, EventAct, EventObjectRole, EventPlayerRole, GameRule, ReplacedEvent,
     ReplacementUses, Rule,
 };
 use replacement::{OrderRequest, ReplacementAnswer, ReplacementChoice, body};
@@ -145,7 +145,7 @@ fn live_destruction_replacements(
     if txn.current(object)?.counter_count(&CounterKind::Shield) > Quantity::zero() {
         add(EffectKey::ShieldCounter { object }, false);
     }
-    for rule in replacement::live_replacements(txn, &[ReplacedKind::Destroy])? {
+    for rule in replacement::live_replacements(txn, &[EventAct::IsDestroyed])? {
         let ReplacedEvent::Destroy {
             object: affects,
             regeneration,
@@ -320,7 +320,7 @@ fn apply_chosen_replacement(
     let mut body = body::of_effect(read, &key, body::descent(read, &[]), |_| {
         Ok(triggers::EventBinding::replaced(
             Some((EventPlayerRole::ControllerOfEventObject, controller)),
-            [(EventObjectRole::Spared, before)],
+            [(EventObjectRole::Subject, before)],
             None,
         ))
     })?;

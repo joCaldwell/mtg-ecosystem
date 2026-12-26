@@ -131,10 +131,10 @@ function fitLinks(frame: HTMLElement, lines: HTMLElement, dock: PreviewDock) {
     return !avoid.some(card => meets(box, card));
   };
   const beside = () => {
-    if (!stage && table?.querySelector('[data-play-prompt]')) return false;
     if (stage) {
       if (placeClear(lines, dock, frame.offsetHeight - lines.offsetHeight, true)) return true;
     } else {
+      for (const prompt of table?.querySelectorAll('[data-play-prompt]') ?? []) avoid.push(prompt.getBoundingClientRect());
       placeBeside(lines, { ...dock, bounds: { ...bounds, bottom: end } });
       if (!lines.hasAttribute('data-over') && clear()) return true;
     }

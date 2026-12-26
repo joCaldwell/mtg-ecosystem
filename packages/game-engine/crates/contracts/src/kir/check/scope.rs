@@ -326,7 +326,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             Ref::ChosenOpponent => {
                 let entering = self.env.context == Context::Triggered
-                    && self.env.event == Some(&EventPattern::self_enters());
+                    && self.env.event.is_some_and(EventPattern::enters_itself);
                 if !(entering || self.env.context == Context::Spell)
                     || !self.env.cast_options.iter().any(|o| o.opponent)
                 {
@@ -410,7 +410,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if !event.supplies_object(*role) {
                     return scope(format!("event does not bind object {role:?}"));
                 }
-                if matches!(event, EventPattern::Grouped { .. })
+                if event.any(|one| one.together.is_some())
                     && !event.supplies_battlefield_object(*role)
                 {
                     RefKind::StackOrBattlefield
@@ -455,21 +455,17 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// targeting a permanent supplies that stack object.
     pub(super) fn targeting_event(&self) -> bool {
         self.env.context == Context::Triggered
-            && self.env.event.is_some_and(|event| {
-                event
-                    .alternatives()
-                    .all(|branch| matches!(branch, EventPattern::BecomesTarget { .. }))
-            })
+            && self
+                .env
+                .event
+                .is_some_and(|event| event.all(|one| one.act == EventAct::BecomesTarget))
     }
 
     pub(super) fn cast_stack_event(&self) -> bool {
         self.env.context == Context::Triggered
             && self.env.event.is_some_and(|event| {
                 event.alternatives().all(|branch| {
-                    matches!(
-                        branch,
-                        EventPattern::Cast { .. } | EventPattern::ManaSpent { .. }
-                    )
+                    branch.is(EventAct::Casts) || matches!(branch, EventPattern::ManaSpent { .. })
                 })
             })
     }

@@ -8,7 +8,7 @@
 //! - `fight`: the two fighters and the damage they deal each other.
 //! - `tokens`: token creation, card copies, and token-group validation.
 
-use mtg_contracts::kir::{Distribution, Evaluated, KeywordAction, OfEachKind, VerbSignature};
+use mtg_contracts::kir::{Distribution, Evaluated, EventAct, OfEachKind, VerbSignature};
 
 use super::hidden::any_number;
 use super::{StepResult, Task};
@@ -91,7 +91,7 @@ fn perform_step(
                 let player = txn.entry(root.stack_id)?.controller;
                 if txn.is_live(player) {
                     let cause = txn.instruction_cause(root, block)?;
-                    let action = KeywordAction::Proliferate;
+                    let action = EventAct::Proliferates;
                     txn.commit(ProposedEvent::PlayerActed { player, action }, cause)?;
                 }
             }

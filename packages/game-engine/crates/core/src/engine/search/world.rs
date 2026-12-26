@@ -529,18 +529,24 @@ impl SampleBuildWork {
         // Only public graveyard handles can carry a grant. State validation
         // checks exact coverage, rank and time against the sampled definitions.
         let projection = &self.capture.data().projection;
-        for (handle, grant) in &projection.graveyard_grants {
+        for (handle, grant) in &projection.public_grants {
             let id = self
                 .mapping
                 .get(handle)
-                .ok_or_else(|| invariant("graveyard grant handle"))?;
+                .ok_or_else(|| invariant("public grant handle"))?;
+            if !ability_layers::public_grantor(
+                self.game.physical_definition(id.card).map_err(invariant)?,
+                grant.zone,
+            ) {
+                return Err(invariant("public grant source"));
+            }
             let object = self
                 .game
                 .rules_mut()
                 .objects
                 .get_mut(&id.card)
-                .filter(|o| o.id == *id && matches!(o.zone, Zone::Graveyard { .. }))
-                .ok_or_else(|| invariant("graveyard grant incarnation"))?;
+                .filter(|o| o.id == *id && o.zone == grant.zone && o.exiled_face_down.is_none())
+                .ok_or_else(|| invariant("public grant incarnation"))?;
             object.keyword_timestamp = Some(grant.timestamp);
             object.keyword_rank = grant.rank;
         }

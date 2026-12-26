@@ -321,6 +321,7 @@ impl StoredPermittedView {
             votes,
             emblems,
             combat,
+            links,
             viewer,
             active,
             turn_owner,
@@ -374,6 +375,10 @@ impl StoredPermittedView {
         if !known_searched_hand.is_empty() {
             put(writer, &mut meta_len, b",\"known_searched_hand\":")?;
             put_json(writer, &mut meta_len, &mut all_safe, known_searched_hand)?;
+        }
+        if !links.is_empty() {
+            put(writer, &mut meta_len, br#","links":"#)?;
+            put_canonical(writer, &mut meta_len, &mut all_safe, links)?;
         }
         put(writer, &mut meta_len, b",\"live_turn_order\":")?;
         put_players(writer, &mut meta_len, live_turn_order)?;
@@ -446,6 +451,7 @@ impl StoredPermittedView {
             votes,
             emblems,
             combat,
+            links,
             viewer,
             active,
             turn_owner,
@@ -506,6 +512,9 @@ impl StoredPermittedView {
             len = len
                 .saturating_add(23) // `,"known_searched_hand":`
                 .saturating_add(payload_charge(known_searched_hand));
+        }
+        if !links.is_empty() {
+            len = len.saturating_add(9).saturating_add(payload_charge(links));
         }
         len = len.saturating_add(players_len(live_turn_order));
         if !passed.is_empty() {

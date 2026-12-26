@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
 import { usePlay } from './play-context.ts';
 import { settledBox } from './bar-flow.ts';
 import type { PlayCard } from './play-model.ts';
 import { PlayImg, seatTone } from './PlayPanel.tsx';
 import { useFlip } from './PlayStack.tsx';
+import { TableBarIcon } from './TableBar.tsx';
 import styles from './PlayCasts.module.css';
 
 /** One spell or ability another player put on the stack, or several of the same. */
@@ -18,36 +19,40 @@ export interface PlayCast {
 /** What other players cast since the viewer last chose, by player, listed beside the hand. */
 export interface PlayCasts {
   readonly log?: { readonly open: boolean; readonly id: string; readonly onToggle: () => void };
+  /** The list folded to its title line, as the player left it. */
+  readonly fold: { readonly folded: boolean; readonly onToggle: () => void };
   readonly groups: readonly { readonly name: string; readonly tone: number; readonly casts: readonly PlayCast[] }[];
 }
 
 const words = (cast: PlayCast) => [cast.count > 1 && `×${cast.count}`, cast.ability && 'Ability', cast.failed && (cast.failed === 'countered' ? 'Countered' : 'Fizzled')]
   .filter((word): word is string => !!word);
-const said = (casts: readonly PlayCast[]) => casts.map((c) => [c.name, ...words(c)].join(' ')).join(', ');
+/** A legend goes by its short name. */
+const shortName = (cast: PlayCast) => cast.name.split(', ')[0]!;
 
 /** The list's lines, by the first cast of each or by their words. */
-const lines = (list: HTMLElement) => new Map([...list.querySelectorAll<HTMLElement>('button, p')].map((line) => [line.dataset.castIds?.split(' ')[0] ?? line.textContent, line]));
+const lines = (list: HTMLElement) => new Map([...list.querySelectorAll<HTMLElement>('button, p')].map((line) => [line.dataset.castIds?.split(' ')[0] ?? line.dataset.line ?? line.textContent, line]));
 
 /** The list over the table's layout. A new line fades in, and the others glide to make room. */
-export function PlayCastsView({ casts: { groups, log }, layout, onDismiss }: {
-  casts: PlayCasts; layout: RefObject<HTMLDivElement | null>; onDismiss?: (() => void) | undefined;
+export function PlayCastsView({ casts, layout }: {
+  casts: PlayCasts; layout: RefObject<HTMLDivElement | null>;
 }) {
-  const list = useRef<HTMLElement>(null);
+  const list = useRef<HTMLElement>(null), { groups } = casts;
   useFlip(list, groups.flatMap((g) => g.casts.map((c) => c.ids[0])).join(' '), lines);
   return <>
-    <div className={styles.said} role="status">{groups.map((g) => `${g.name}: ${said(g.casts)}`).join('. ')}</div>
-    {groups.length > 0 && <CastList ref={list} groups={groups} log={log} layout={layout} onDismiss={onDismiss} />}
+    {/* Each new action is read once, whether the list is open or folded. */}
+    <div className={styles.said} role="status" aria-atomic="false">{groups.flatMap((g) => g.casts.map((c) => <p key={c.ids[0]}>{`${g.name}: ${[c.name, ...words(c)].join(' ')}`}</p>))}</div>
+    {groups.length > 0 && <CastList ref={list} casts={casts} layout={layout} />}
   </>;
 }
 
-/** Row heights in the list, in px: a name's largest and smallest, a heading (the list's or a player's), and the gap under a player or the list's heading. */
-const LIST = { name: 28, least: 26, head: 20, gap: 8, wide: 230, narrow: 120, side: 14 };
+/** Row heights in the list, in px: a name's largest and smallest, the title line, a heading, and the gap between them; then its widths. */
+const LIST = { name: 28, least: 26, title: 24, head: 20, gap: 8, wide: 196, narrow: 148, side: 14 };
 /** The least height for a title, earlier actions, a player and one name. */
-const LEAST = 3 * LIST.head + 2 * LIST.gap + LIST.least;
+const LEAST = LIST.title + 2 * LIST.head + 2 * LIST.gap + LIST.least;
 const BAR = '[data-play-prompt] [data-play-keep]';
 
-function CastList({ ref, groups, log, layout, onDismiss }: { log: PlayCasts['log']; ref: RefObject<HTMLElement | null>; groups: PlayCasts['groups']; layout: RefObject<HTMLDivElement | null>; onDismiss: (() => void) | undefined }) {
-  const play = usePlay();
+function CastList({ ref, casts: { groups, log, fold }, layout }: { casts: PlayCasts; ref: RefObject<HTMLElement | null>; layout: RefObject<HTMLDivElement | null> }) {
+  const play = usePlay(), body = useId();
   // Placed from its first paint.
   const [room, setRoom] = useState(() => layout.current && listRoom(layout.current, null));
   const measure = useRef(() => {});
@@ -57,12 +62,20 @@ function CastList({ ref, groups, log, layout, onDismiss }: { log: PlayCasts['log
     setRoom((was) => { const next = listRoom(frame, was); return JSON.stringify(was) === JSON.stringify(next) ? was : next; });
   };
   useLayoutEffect(() => measure.current());
-  useLayoutEffect(() => {
+  // Cards on the move are measured where they are, so look again once they rest.
+  useEffect(() => {
+    let current = true;
+    const moves = layout.current?.getAnimations?.({ subtree: true }).filter((move) => move.effect?.getComputedTiming().endTime !== Infinity) ?? [];
+    if (moves.length) void Promise.allSettled(moves.map((move) => move.finished)).then(() => { if (current) measure.current(); });
+    return () => { current = false; };
+  });
+  // Once the table's own frame is there: with the first paint it isn't yet.
+  useEffect(() => {
     const frame = layout.current;
     if (!frame) return;
     // The hand, the board and the decision bar each move what is free.
     const observer = new ResizeObserver(() => measure.current());
-    for (const element of [frame, ...frame.querySelectorAll(`[data-play-hand], [data-play-field], [data-lower-mat] [data-play-slot], [data-lower-mat] > button, [data-play-prompt], ${BAR}`)]) observer.observe(element);
+    for (const element of [frame, ...frame.querySelectorAll(`[data-play-hand], [data-play-hand] > [data-play-slot], [data-play-field], [data-lower-mat] [data-play-slot], [data-lower-mat] > button, [data-play-prompt], ${BAR}`)]) observer.observe(element);
     return () => observer.disconnect();
   }, [layout, play.cards]);
   const total = groups.reduce((n, g) => n + g.casts.length, 0);
@@ -71,7 +84,7 @@ function CastList({ ref, groups, log, layout, onDismiss }: { log: PlayCasts['log
   // oldest names give way, their empty groups give back their headings too.
   const heading = LIST.head + LIST.gap;
   const kept = groups.slice();
-  let available = (room?.height ?? Infinity) - LIST.head - groups.length * heading;
+  let available = (room?.height ?? Infinity) - LIST.title - groups.length * heading;
   let more = 0;
   if (total * LIST.least > available) {
     available -= heading; // "earlier, in the log"
@@ -89,44 +102,45 @@ function CastList({ ref, groups, log, layout, onDismiss }: { log: PlayCasts['log
     }
   }
   const line = kept.length ? Math.min(LIST.name, Math.floor(available / (total - more))) : LIST.name;
-  const told = more > 0 && !kept.length && room ? toldShort(groups, room.across, room.byBar) : null;
-  if (none && !told) return null;
-  const title = room && room.width < 170 ? 'Since your turn' : 'Actions since your last turn';
+  // With no room for a name, one line says the latest, over whatever lies there.
+  const latest = none ? toldShort(groups, room.across, room.byBar) : null, told = fold.folded ? null : latest;
+  // Where that line shows, it folds: to the count alone where the title has no room.
+  const tight = none && room.across < LIST.narrow;
+  if (tight && !latest) return null;
+  const count = groups.reduce((n, g) => g.casts.reduce((m, c) => m + c.count, n), 0);
   const show = (card: PlayCard, element: HTMLElement) => play.hover(card, element, true);
   return <section ref={ref} className={styles.list} aria-label="Actions since your last turn" data-cast-list=""
-    style={{ inlineSize: room?.width, insetBlockEnd: room?.bottom, visibility: room ? undefined : 'hidden', '--game-cast-line': `${line}px` } as CSSProperties}
-    onKeyDown={(e: KeyboardEvent) => { if (e.key === ' ') e.stopPropagation(); }}>
-    {more > 0 && !told
-      ? <button type="button" className={styles.log} disabled={!log} aria-controls={log?.id} aria-expanded={log?.open} onClick={log?.onToggle}>
-        <span>{title}</span><span>{more} earlier, in the log</span>
-      </button>
-      : <>
-        {!none && !told?.long && <p className={styles.title} aria-hidden="true">{title}</p>}
-        {told && <p className={styles.more} data-over={none || undefined} data-long={told.long || undefined}
-          style={room?.byBar ? { '--game-cast-room': `${room.across}px` } as CSSProperties : { maxInlineSize: room?.across }}>{told.text}</p>}
-      </>}
-    {kept.map((g) => <div key={g.name} role="group" aria-label={g.name} style={seatTone(g.tone)}>
-      <p className={styles.head}><b>{g.name}</b></p>
-      {g.casts.map((cast) => {
-        const { card } = cast, art = play.settings.textCards || card.faceDown ? null : card.face.art ?? card.face.image, all = words(cast);
-        const { name, size } = fitName(cast.name, all, room?.width ?? LIST.wide);
-        return <button key={cast.ids[0]} type="button" className={styles.name} data-cast-ids={cast.ids.join(' ')} data-play-id={card.id} aria-label={[cast.name, ...all].join(', ')} style={{ '--game-cast-name': `${size}px` } as CSSProperties} aria-description="Hides this list"
-          onPointerEnter={(e) => { if (e.pointerType !== 'touch') show(card, e.currentTarget); }} onPointerLeave={() => play.hover(null, null)}
-          onFocus={(e) => show(card, e.currentTarget)} onBlur={() => play.hover(null, null)} onClick={() => { play.hover(null, null); onDismiss?.(); }}>
-          <PlayImg src={art} alt="" data-whole={!card.face.art || undefined} /><b data-card-reference="">{name}</b>
-          {all.map((tag) => <small key={tag} data-bad={/^(Countered|Fizzled)$/.test(tag) || undefined}>{tag}</small>)}
-        </button>;
-      })}
-    </div>)}
+    style={{ inlineSize: none ? Math.min(room.width, room.across) : room?.width, insetBlockEnd: room?.bottom, visibility: room ? undefined : 'hidden', '--game-cast-line': `${line}px` } as CSSProperties}
+    onMouseDown={(e) => e.preventDefault()} onKeyDown={(e: KeyboardEvent) => { if (e.key === ' ') e.stopPropagation(); }}>
+    <button type="button" className={styles.title} aria-label={tight && !told ? `Since your turn ${count}` : undefined} data-line={none ? undefined : 'title'} data-over={none || undefined} data-long={told?.long || undefined} data-told={told || tight ? '' : undefined}
+      aria-expanded={!fold.folded} aria-controls={fold.folded || none ? undefined : body} style={told ? { maxInlineSize: room!.across } : undefined} onClick={fold.onToggle}>
+      {told ? <span>{told.text}</span> : <>{!tight && <span>Since your turn</span>} <span className={styles.count}>{count}</span></>}
+      <TableBarIcon name="down" className={styles.arrow} />
+    </button>
+    {!fold.folded && !none && <div id={body} className={styles.body}>
+      {more > 0 && <button type="button" className={styles.log} disabled={!log} aria-controls={log?.id} aria-expanded={log?.open} onClick={log?.onToggle}>{more} earlier, in the log</button>}
+      {kept.map((g) => <div key={g.name} role="group" aria-label={g.name} style={seatTone(g.tone)}>
+        <p className={styles.head}><b>{g.name}</b></p>
+        {g.casts.map((cast) => {
+          const { card } = cast, art = play.settings.textCards || card.faceDown ? null : card.face.art ?? card.face.image, all = words(cast);
+          return <button key={cast.ids[0]} type="button" className={styles.name} data-cast-ids={cast.ids.join(' ')} data-play-id={card.id} aria-label={[cast.name, ...all].join(', ')}
+            onPointerEnter={(e) => { if (e.pointerType !== 'touch') show(card, e.currentTarget); }} onPointerLeave={() => play.hover(null, null)}
+            onFocus={(e) => show(card, e.currentTarget)} onBlur={() => play.hover(null, null)}>
+            <PlayImg src={art} alt="" data-whole={!card.face.art || undefined} /><b data-card-reference="">{shortName(cast)}</b>
+            {all.map((tag) => <small key={tag} data-bad={/^(Countered|Fizzled)$/.test(tag) || undefined}>{tag}</small>)}
+          </button>;
+        })}
+      </div>)}
+    </div>}
   </section>;
 }
 
 /** Who did what, where no name has a row of its own: each player's latest, as many as fit one line of
  * `width`, and how many more. Beside the bar, give way instead of wrapping. */
 function toldShort(groups: PlayCasts['groups'], width: number, byBar: boolean) {
-  const limit = (width - (byBar ? 10 : 0)) / 7; // allow for the plate's padding
+  const limit = (width - 29) / 7; // allow for the plate's padding and the arrow
   const kept = groups.map((g) => g.casts.length);
-  const action = (cast: PlayCast) => [cast.name.split(',')[0]!, ...words(cast)].join(' ');
+  const action = (cast: PlayCast) => [shortName(cast), ...words(cast)].join(' ');
   const line = () => groups.map((g, i) => {
     const from = g.casts.length - kept[i]!, rest = g.casts.slice(0, from).reduce((n, cast) => n + cast.count, 0);
     return `${g.name}: ${g.casts.slice(from).map(action).join(', ')}${rest ? ` and ${rest} more` : ''}`;
@@ -141,12 +155,6 @@ function toldShort(groups: PlayCasts['groups'], width: number, byBar: boolean) {
   return null;
 }
 
-/** A name whole in its row: a legend goes by its short name, then the size gives way. */
-function fitName(full: string, tags: readonly string[], width: number) {
-  const name = full.split(',')[0]!, size = (width - 14 - tags.reduce((sum, tag) => sum + tag.length * 6.5 + 14, 0)) / name.length / .54;
-  return { name, size: Math.max(9, Math.min(13, Math.floor(size * 2) / 2)) };
-}
-
 /** The most a hand's fan rises over the hand's own edge, in px (PlayTable.module.css). */
 const RISE = 13;
 
@@ -159,7 +167,7 @@ function listRoom(frame: HTMLElement, was: { readonly width: number; readonly be
   const boxes = (root: ParentNode | null | undefined, selector: string) => [...root?.querySelectorAll(selector) ?? []].map((el) => el.getBoundingClientRect()).filter((b) => b.width > 0);
   const { left, step } = handEdge(hand) ?? { left: outer.left + outer.width / 2, step: 0 };
   const beside = left - outer.left - LIST.side - 12, drawn = beside - step / 2, fits = (was?.beside ? beside : drawn) >= LIST.narrow;
-  const width = Math.min(LIST.wide, fits ? Math.max(drawn, was?.beside ? Math.min(was.width, beside) : 0) : LIST.wide * .75);
+  const width = Math.min(LIST.wide, fits ? Math.max(drawn, was?.beside ? Math.min(was.width, beside) : 0) : LIST.wide * .9);
   const over = (selector: string) => boxes(frame, selector).filter((b) => b.left - outer.left < LIST.side + width + 6).map((b) => ({ top: b.top - outer.top - 6, bottom: b.bottom - outer.top + 6 }));
   const bars = over('[data-play-prompt] > * > *');
   const foot = fits ? outer.height - LIST.side : Math.min(outer.height, hand ? hand.getBoundingClientRect().top - outer.top - RISE - 6 : outer.height);

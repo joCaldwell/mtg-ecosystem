@@ -136,6 +136,14 @@ impl<'a> Meaning<'a> {
         thing: Thing,
         atom: &Atom,
     ) -> Result<Option<Tri>, String> {
+        if let Atom::Related {
+            source: None,
+            kind: mtg_contracts::kir::LinkKind::Paired,
+            ..
+        } = atom
+        {
+            return Ok(Some(txn.partner(thing.id).is_some().into()));
+        }
         if let Atom::History { query, cmp, value } = atom {
             let observed = (facts.did(query, self.players.you, self.source))
                 .ok_or("a history nothing here holds")?;
@@ -455,7 +463,7 @@ impl<'a> Binder<'a> {
                 who: Ref::EventPlayer { role },
             } => {
                 let named = match self.trigger {
-                    Some(read) => read.witness.comparison_player(*role),
+                    Some(read) => read.deed.player(*role),
                     None => self.event().and_then(|event| event.role_player(*role)),
                 };
                 match named {

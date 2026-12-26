@@ -1,12 +1,13 @@
 //! Zone-change trigger patterns: enters, dies, leaves, token creation, graveyard moves, discard, cycle, and mill.
 
 use crate::operands::{Printed, Thing};
-use mtg_contracts::kir;
+use mtg_contracts::kir::{self, EventAct, Happening};
 
 use super::{group_if_needed, only, single, subject, tiers, unbound};
 use crate::ast;
 use crate::compose::{
-    Atom, Card, Context, EventPattern, Failure, PlayerExpr, Pred, rules, unsupported,
+    Atom, Card, Context, EventPattern, Failure, KeywordAbility, PlayerExpr, Pred, rules,
+    unsupported,
 };
 use crate::operands::one_filter as one;
 use ast::ZoneRefOwner as GraveyardOwner;
@@ -18,11 +19,7 @@ pub(super) fn enters(
 ) -> Result<EventPattern, Failure> {
     if enters.grouping.is_some() && only(trigger, &["what", "grouping"]) {
         return Ok(group_if_needed(
-            EventPattern::Enters {
-                from: None,
-                object: subject(card, &enters.what)?,
-                created: false,
-            },
+            EventAct::Enters.of(subject(card, &enters.what)?),
             true,
         ));
     }
@@ -118,12 +115,10 @@ pub(super) fn put_into_graveyard(
                 return moves_reject("notFrom");
             }
             Ok(Some(group_if_needed(
-                EventPattern::Moves {
-                    object,
-                    from,
-                    not_from,
-                    to: Some(to),
-                },
+                (EventAct::PutIntoGraveyard.of(object))
+                    .from(from)
+                    .not_from(not_from)
+                    .to(to),
                 put.grouping.is_some(),
             )))
         });
@@ -211,12 +206,7 @@ pub(super) fn put_into_zone(
             let mut object = object.clone();
             let (from, owner) = origin.unzip();
             object.0.extend(owner.flatten());
-            EventPattern::Moves {
-                object,
-                from,
-                not_from: None,
-                to: Some(kir::HistoryZone::Exile),
-            }
+            EventAct::PutIntoExile.of(object).from(from).into()
         })
         .reduce(super::event_alternative)
         .ok_or_else(unbound)?;
@@ -235,12 +225,7 @@ pub(super) fn leaves_zone(
         }
         let unread = trigger.first_unread_field(&["what", "from", "grouping"]);
         Ok(Some(group_if_needed(
-            EventPattern::Moves {
-                object: moved_card(&leaves.what, unread)?,
-                from,
-                not_from: None,
-                to: None,
-            },
+            (EventAct::LeavesGraveyard.of(moved_card(&leaves.what, unread)?)).from(from),
             leaves.grouping.is_some(),
         )))
     })
@@ -256,11 +241,11 @@ pub(super) fn leaves(
         if !only(trigger, &["what", "withoutDying", "grouping"]) {
             return Ok(None);
         }
-        let event = EventPattern::LeavesBattlefield {
-            object: subject(card, &leaves.what)?,
-            without_dying: leaves.without_dying.is_some(),
-            to: None,
+        let act = match leaves.without_dying {
+            Some(_) => EventAct::LeavesWithoutDying,
+            None => EventAct::Leaves,
         };
+        let event = act.of(subject(card, &leaves.what)?);
         Ok(Some(group_if_needed(event, leaves.grouping.is_some())))
     })
 }
@@ -297,11 +282,7 @@ pub(super) fn creates_token(
         }
         object.0.push(Atom::OwnedBy { player: you });
         Ok(Some(group_if_needed(
-            EventPattern::Enters {
-                from: None,
-                object,
-                created: true,
-            },
+            EventAct::IsCreated.of(object),
             created.grouping.is_some(),
         )))
     })
@@ -326,9 +307,7 @@ pub(super) fn discards(
             else {
                 return Err(unsupported("compose.block", "trigger:discard:causedBy"));
             };
-            if let EventPattern::Discards { cause, .. } = &mut event {
-                *cause = Some(by);
-            }
+            event = event.because(kir::EventCause::Controlled { by });
         }
         Ok(Some(group_if_needed(event, discard.grouping.is_some())))
     })
@@ -339,12 +318,8 @@ pub(super) fn cycles(
     cycle: &ast::TriggerCycle,
 ) -> Result<EventPattern, Failure> {
     tiers(trigger, None, Err(unbound()), || {
-        discard_event(
-            true,
-            &cycle.who,
-            Some(&cycle.what),
-            trigger.first_unread_field(&["who", "what"]),
-        )
+        let unread = trigger.first_unread_field(&["who", "what"]);
+        Ok(discard_event(true, &cycle.who, Some(&cycle.what), unread)?.map(Into::into))
     })
 }
 
@@ -372,10 +347,8 @@ pub(super) fn mills(
         let Some(filter) = one(&mill.what).filter(card) else {
             return reject("what");
         };
-        Ok(Some(EventPattern::Mills {
-            player,
-            card: Printed::event().describe(filter, Thing::Card(None))?,
-        }))
+        let card = Printed::event().describe(filter, Thing::Card(None))?;
+        Ok(Some(EventAct::Mills.by(player).what(card).into()))
     })
 }
 
@@ -428,7 +401,7 @@ fn discard_event(
     who: &ast::PlayerRef,
     what: Option<&ast::ObjectRef>,
     unread: Option<&str>,
-) -> Result<Option<EventPattern>, Failure> {
+) -> Result<Option<Happening>, Failure> {
     let reject = |detail: &str| {
         Err(unsupported(
             "compose.block",
@@ -464,11 +437,11 @@ fn discard_event(
         }
         _ => return reject("what"),
     };
-    Ok(Some(EventPattern::Discards {
-        player,
-        card,
-        cycled,
-        cause: None,
+    let event = EventAct::Discards.by(player).what(card);
+    let sort = kir::AbilitySort::Keyword(KeywordAbility::Cycling);
+    Ok(Some(match cycled {
+        true => event.detail(kir::Detail::Ability { sort }),
+        false => event,
     }))
 }
 

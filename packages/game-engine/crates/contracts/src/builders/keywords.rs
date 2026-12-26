@@ -32,13 +32,15 @@ impl TriggeredAbility {
             chapter: None,
             modal: None,
             functioning_zone: FunctioningZone::Battlefield,
-            condition: TriggerCondition::on(kir::EventPattern::BecomesTarget {
-                player: None,
-                spell: kir::Pred::default(),
-                object: Pred::source(),
-                by: PlayerExpr::opponents(Context::Triggered),
-                kind: TargetingKind::SpellOrAbility,
-            }),
+            condition: TriggerCondition::on(
+                (kir::EventAct::BecomesTarget.of(Pred::source()))
+                    .who(PlayerExpr::opponents(Context::Triggered))
+                    .because(kir::EventCause::Targeting {
+                        kind: TargetingKind::SpellOrAbility,
+                        spell: kir::Pred::default(),
+                    })
+                    .into(),
+            ),
             program,
         }
     }
@@ -90,7 +92,6 @@ impl TriggeredAbility {
                 match_if: None,
                 once_each_turn: false,
                 action_once_each_turn: false,
-                turn: None,
             },
             program,
         }
@@ -201,7 +202,6 @@ impl TriggeredAbility {
                 match_if: None,
                 once_each_turn: false,
                 action_once_each_turn: false,
-                turn: None,
             },
             program,
         }
@@ -310,10 +310,7 @@ impl TriggeredAbility {
             },
             block,
         ));
-        let pattern = kir::EventPattern::StepBegins {
-            step,
-            active: kir::PlayerExpr::you(Context::Triggered),
-        };
+        let pattern = kir::EventPattern::step(step, kir::PlayerExpr::you(Context::Triggered));
         Self::zone_trigger(zone, pattern, Some(condition), program)
     }
 
@@ -417,7 +414,7 @@ impl TriggeredAbility {
         });
         Self::zone_trigger(
             FunctioningZone::Exile,
-            kir::EventPattern::LinkedStaticApplied { ability },
+            kir::EventPattern::static_applied(ability),
             None,
             program,
         )
@@ -441,7 +438,7 @@ impl TriggeredAbility {
         });
         Self::zone_trigger(
             FunctioningZone::Hand,
-            kir::EventPattern::LinkedStaticApplied { ability },
+            kir::EventPattern::static_applied(ability),
             None,
             program,
         )
@@ -463,7 +460,6 @@ impl TriggeredAbility {
                 match_if: None,
                 once_each_turn: false,
                 action_once_each_turn: false,
-                turn: None,
             },
             program,
         }
@@ -478,7 +474,7 @@ impl TriggeredAbility {
             node: kir::Node::Do(kir::Verb::continuous(
                 kir::SetExpr::One {
                     object: kir::Ref::EventObject {
-                        role: kir::EventObjectRole::CombatCounterpart,
+                        role: kir::EventObjectRole::Other,
                     },
                 },
                 kir::Until::EndOfTurn,
@@ -492,18 +488,18 @@ impl TriggeredAbility {
             chapter: None,
             modal: None,
             functioning_zone: FunctioningZone::Battlefield,
-            condition: TriggerCondition::on(kir::EventPattern::BlockingPair {
-                subject: kir::BlockingSubject::Attacker,
-                attacker: kir::Pred::source(),
-                blocker: kir::Pred(vec![
-                    kir::Atom::Type {
-                        kind: CardKind::Creature,
-                    },
-                    kir::Atom::isnt(kir::Atom::Keyword {
-                        keyword: KeywordAbility::Flanking,
-                    }),
-                ]),
-            }),
+            condition: TriggerCondition::on(
+                (kir::EventAct::BecomesBlockedByCreature.of(kir::Pred::source()))
+                    .other(kir::Pred(vec![
+                        kir::Atom::Type {
+                            kind: CardKind::Creature,
+                        },
+                        kir::Atom::isnt(kir::Atom::Keyword {
+                            keyword: KeywordAbility::Flanking,
+                        }),
+                    ]))
+                    .into(),
+            ),
             program,
         }
     }
@@ -522,17 +518,14 @@ impl TriggeredAbility {
         );
         let delayed = kir::Node::Delayed {
             ability: Box::new(Self::created(
-                kir::EventPattern::StepBegins {
-                    step: BeginningStep::EndOfCombat,
-                    active: kir::PlayerExpr::EachPlayer,
-                },
+                kir::EventPattern::step(BeginningStep::EndOfCombat, kir::PlayerExpr::EachPlayer),
                 SpellProgram::instructions(SpellTiming::Instant).with_instructions([sacrifice]),
             )),
             waits: kir::Waits::next(),
             take: vec![kir::Take {
                 id: 0,
                 from: kir::Past::Event {
-                    role: kir::EventObjectRole::Attacked,
+                    role: kir::EventObjectRole::Subject,
                 },
                 is: kir::Pred::default(),
             }],
@@ -541,10 +534,7 @@ impl TriggeredAbility {
             chapter: None,
             modal: None,
             functioning_zone: FunctioningZone::Battlefield,
-            condition: TriggerCondition::on(kir::EventPattern::Attacks {
-                attacker: kir::Pred::source(),
-                defender: None,
-            }),
+            condition: TriggerCondition::on(kir::EventAct::Attacks.of_source()),
             program: SpellProgram::instructions(SpellTiming::Instant).with_instructions([
                 Instruction::Kernel {
                     source_block: block,
@@ -740,7 +730,7 @@ impl kir::Node {
         Node::Perform {
             actor,
             participant: object,
-            action: kir::KeywordAction::Explore,
+            action: kir::EventAct::Explores,
             body: Box::new(body),
         }
     }
