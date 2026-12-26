@@ -191,7 +191,9 @@ fn player_facts(
             );
             match zone {
                 Zone::Exile => {
-                    let adventurer = |d: &Definition| d.layout == FaceLayout::Adventurer;
+                    let adventurer = |d: &Definition| {
+                        d.layout == FaceLayout::Inset(mtg_contracts::Inset::Adventure)
+                    };
                     match card.exiled {
                         Some(BoardExile::FaceUp) => {}
                         Some(BoardExile::FaceDown) => out.add(at, Code::ExileStatusUnknown),
@@ -445,7 +447,9 @@ impl<'a> Shown<'a> {
                             if Some(u32::from(*to)) == mark.number)
             }),
             MarkName::Unlocked => self.face.room.is_some(),
-            MarkName::Prepared => self.face.layout == FaceLayout::Preparation,
+            MarkName::Prepared => {
+                self.face.layout == FaceLayout::Inset(mtg_contracts::Inset::Preparation)
+            }
             MarkName::Monstrous => self.gives(MarkName::Monstrous),
             // Another card's text gives these.
             MarkName::Goaded

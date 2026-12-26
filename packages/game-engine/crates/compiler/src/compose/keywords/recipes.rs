@@ -231,6 +231,10 @@ const fn creature(parts: &'static [&'static [&'static str]], build: Build) -> Ro
 
 fn row(name: K) -> Option<Row> {
     Some(match name {
+        K::Prototype => Row {
+            holder: KeywordHolder::Creature,
+            ..casting(&[&["cost", "prototype"]])
+        },
         K::Toxic => Row {
             parts: NUMBER,
             holder: KeywordHolder::Creature,
@@ -583,6 +587,9 @@ pub(crate) fn expand(instance: &Instance<'_>) -> Result<Recipe, Failure> {
     };
     if !holds {
         return Err(instance.refuse("source"));
+    }
+    if name == K::Prototype && instance.line.is_none() {
+        return Err(instance.refuse("printed_box_required"));
     }
     let mut pieces = match row.build {
         Some(build) => build(instance)?,

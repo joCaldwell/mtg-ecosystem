@@ -15,6 +15,7 @@ use std::sync::LazyLock;
 /// spell it is an ordinary creature spell (CR 702.37c, 708.4).
 static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
     deck_limit: None,
+    prototype: None,
     layout: FaceLayout::Single,
     back_face: None,
     fused: None,

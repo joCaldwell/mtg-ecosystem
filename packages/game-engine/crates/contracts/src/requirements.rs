@@ -323,8 +323,8 @@ impl Definition {
         if let Some(back) = &self.back_face {
             set.insert(match self.layout {
                 FaceLayout::Transforming => Capability::TransformingDoubleFacedV1,
-                FaceLayout::Adventurer => Capability::AdventurerV1,
-                FaceLayout::Preparation => Capability::PreparationV1,
+                FaceLayout::Inset(crate::Inset::Preparation) => Capability::PreparationV1,
+                FaceLayout::Inset(_) => Capability::SelectableInset,
                 FaceLayout::Split => Capability::SplitV1,
                 FaceLayout::Single | FaceLayout::ModalDoubleFaced => Capability::ModalDoubleFacedV1,
             });

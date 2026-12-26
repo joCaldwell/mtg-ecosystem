@@ -486,6 +486,60 @@ fn settle_batch(
     events: &[&ProposedEvent],
     authority: BatchAuthority<'_>,
 ) -> Result<CommittedBatch, String> {
+    // CR 616.1, 721.3d: settle the original departure once, before the
+    // applied keys determine whether a shuffle belongs to this batch.
+    let ordered;
+    let expanded;
+    let redirect;
+    let (group, events, authority) = if let (
+        BatchCause::SpellCompletion {
+            stack_id,
+            source,
+            resolved: true,
+            ..
+        },
+        EventGroup::Occurrence {
+            proposed:
+                ProposedEvent::Move {
+                    object,
+                    destination: destination @ Zone::Graveyard { owner },
+                },
+        },
+        BatchAuthority::Ordinary,
+    ) = (&cause, group, authority)
+        && source == object
+        && txn.entry(*stack_id)?.source == Some(*object)
+        && txn.inset_finish(txn.entry(*stack_id)?)?.is_some()
+    {
+        let context =
+            super::super::MoveContext::for_leaf(txn.state.rules.next_batch_id, &[], &cause, None);
+        let proposal =
+            crate::engine::replacement::settle_move(txn, *object, *destination, context, None);
+        redirect = txn
+            .defer_replacement(proposal)?
+            .ok_or("inset completion was not settled")?;
+        let settled = BatchAuthority::Inset(&redirect);
+        if redirect
+            .applied
+            .contains(&crate::engine::ReplacementKey::Rule {
+                rule: crate::engine::MoveRule::Inset {
+                    stack: *stack_id,
+                    finish: mtg_contracts::Finish::ShuffleOwner,
+                },
+            })
+        {
+            if txn.state.rules.cards[&object.card].owner != *owner {
+                return Err("shuffle library does not belong to the spell's owner".into());
+            }
+            ordered = EventGroup::move_and_shuffle(*object, *destination, *owner);
+            expanded = check_and_collect_batch(txn, &cause, &ordered, &[], None)?;
+            (&ordered, expanded.as_slice(), settled)
+        } else {
+            (group, events, settled)
+        }
+    } else {
+        (group, events, authority)
+    };
     entry_gift::settle_moves(txn, &cause, events, authority)?;
     let before = Shared::new(txn.facts(events, authority)?);
     let batch_id = txn.state.rules.next_batch_id;

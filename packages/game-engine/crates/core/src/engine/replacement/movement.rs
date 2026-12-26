@@ -54,6 +54,7 @@ enum MoveExtra {
     More,
     /// The player may play the card from there, at once or later.
     Play,
+    Shuffle,
 }
 
 impl MoveExtra {
@@ -165,6 +166,7 @@ impl MoveCandidate {
         ReplacementOption::Move {
             destination: self.destination,
             grants_play: self.extra == MoveExtra::Play,
+            shuffles: self.extra == MoveExtra::Shuffle,
             effect: match self.key {
                 ReplacementKey::Effect { effect } => Some(effect),
                 ReplacementKey::Rule { .. } => None,
@@ -511,7 +513,15 @@ fn move_candidates(
             printed: None,
             // CR 702.88a, 716.3d: these exile the card to be cast again.
             extra: match rule {
-                MoveRule::Adventure { .. } | MoveRule::Rebound { .. } => MoveExtra::Play,
+                MoveRule::Inset {
+                    finish: mtg_contracts::Finish::ExileAndPlayFront,
+                    ..
+                }
+                | MoveRule::Rebound { .. } => MoveExtra::Play,
+                MoveRule::Inset {
+                    finish: mtg_contracts::Finish::ShuffleOwner,
+                    ..
+                } => MoveExtra::Shuffle,
                 MoveRule::StackDeparture { .. }
                 | MoveRule::Buyback { .. }
                 | MoveRule::Finality
@@ -539,8 +549,18 @@ fn move_candidates(
             add(MoveRule::StackDeparture { stack: entry.id }, Zone::Exile);
         }
         if to_graveyard && context.completing_spell == Some(entry.id) {
-            if txn.cast_as_adventure(entry)? {
-                add(MoveRule::Adventure { stack: entry.id }, Zone::Exile);
+            if let Some(finish) = txn.inset_finish(entry)? {
+                let destination = match finish {
+                    mtg_contracts::Finish::ExileAndPlayFront => Zone::Exile,
+                    mtg_contracts::Finish::ShuffleOwner => Zone::Library { owner },
+                };
+                add(
+                    MoveRule::Inset {
+                        stack: entry.id,
+                        finish,
+                    },
+                    destination,
+                );
             }
             // CR 702.88a, 707.10: only a card cast from its controller's hand
             // rebounds; a copy was never cast.

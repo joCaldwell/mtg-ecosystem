@@ -125,7 +125,7 @@ impl BulkProvenance {
             return Err("bulk provenance and catalog definitions differ".into());
         }
         for (text, definition) in self.definitions.into_iter().zip(&mut catalog.definitions) {
-            let faces = 1 + usize::from(definition.back_face.is_some());
+            let faces = definition.layout.raw_parts();
             if text.oracle_id != definition.oracle_id || text.abilities_json.len() != faces {
                 return Err(format!(
                     "bulk provenance does not match {}",
@@ -144,6 +144,11 @@ impl BulkProvenance {
             fill(&mut definition.provenance)?;
             if let Some(back) = &mut definition.back_face {
                 fill(&mut back.provenance)?;
+                if definition.layout.prototype() {
+                    back.provenance
+                        .abilities_json
+                        .clone_from(&definition.provenance.abilities_json);
+                }
             }
         }
         Ok(())
@@ -186,7 +191,10 @@ fn detach(definition: &mut Definition) -> ProvenanceText {
     let mut abilities_json = vec![std::mem::take(&mut definition.provenance.abilities_json)];
     if let Some(back) = &mut definition.back_face {
         back.provenance.source_json.clear();
-        abilities_json.push(std::mem::take(&mut back.provenance.abilities_json));
+        let text = std::mem::take(&mut back.provenance.abilities_json);
+        if definition.layout.raw_parts() == 2 {
+            abilities_json.push(text);
+        }
     }
     ProvenanceText {
         abilities_json,
@@ -725,7 +733,7 @@ fn validate_definition(
     };
     if row.oracle_id != d.oracle_id
         || source_differs
-        || if let Some(back) = &d.back_face {
+        || if let Some(back) = d.back_face.as_ref().filter(|_| d.layout.raw_parts() == 2) {
             row.facts.name != format!("{} // {}", d.name, back.name)
         } else {
             row.facts.name != d.name

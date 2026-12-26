@@ -56,9 +56,9 @@ pub use canonical::{
 };
 pub use capability::Capability;
 pub use card_layout::{
-    CardFace, ClauseAt, ExileDesignation, FaceDownCast, FaceDownKind, FaceLayout, HandExileAction,
-    HandExileTiming, HandExiled, OpeningHandAction, RoomStates, SourceClause, SourceLabels,
-    SourceProvenance,
+    CardFace, ClauseAt, ExileDesignation, FaceDownCast, FaceDownKind, FaceLayout, Finish,
+    HandExileAction, HandExileTiming, HandExiled, Inset, OpeningHandAction, PrototypeBox,
+    RoomStates, SourceClause, SourceLabels, SourceProvenance,
 };
 pub use cast_option::{
     CastDeparture, CastForm, CastKeyword, CastOption, CastOptionKey, CastRole, CastTiming,

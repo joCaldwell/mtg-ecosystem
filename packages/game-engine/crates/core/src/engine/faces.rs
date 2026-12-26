@@ -162,12 +162,12 @@ pub(super) fn arrived_admitted(
     if id.face == CardFace::Fused {
         return Ok(root.fused.is_some());
     }
-    Ok(matches!(
-        root.layout,
-        FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
-    ) || root.transformed_cast().is_some()
-        || (permanent && root.transforms() && stays_up(root, CardFace::Back))
-        || token_admitted(txn, id))
+    Ok(
+        (root.layout.selectable_back() && (!permanent || stays_up(root, CardFace::Back)))
+            || root.transformed_cast().is_some()
+            || (permanent && root.transforms() && stays_up(root, CardFace::Back))
+            || token_admitted(txn, id),
+    )
 }
 
 /// CR 707.8a: a token's part of `arrived_admitted`.
@@ -175,6 +175,9 @@ pub(super) fn token_admitted(txn: &RulesTxn, id: ObjectId) -> bool {
     id.face == CardFace::Front
         || txn.state.rules.tokens.get(&id.card).is_some_and(|token| {
             matches!(token.spec, TokenTemplate::TokenCopy { .. })
-                && token.definition.as_ref().is_some_and(|d| d.transforms())
+                && token
+                    .definition
+                    .as_ref()
+                    .is_some_and(|d| d.transforms() || d.layout.prototype())
         })
 }

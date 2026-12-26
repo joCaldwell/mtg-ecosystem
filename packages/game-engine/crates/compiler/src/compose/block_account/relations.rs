@@ -124,7 +124,7 @@ pub(super) fn keyword_cost(keyword: &str) -> KeywordCost {
         | "foretell" | "kicker" | "madness" | "miracle" | "multikicker" | "mutate" | "bestow"
         | "offspring" | "overload" | "replicate" | "spectacle" | "squad" | "disturb" | "prowl"
         | "surge" | "freerunning" | "blitz" | "warp" | "web-slinging" | "sneak" | "mayhem"
-        | "emerge" | "harmonize" | "impending" | "awaken" | "cleave" => {
+        | "emerge" | "harmonize" | "impending" | "awaken" | "cleave" | "prototype" => {
             KeywordCost::Payer(ControllerRole::ProspectiveCaster)
         }
         // CR 116.2c, 702.37c: turning a face-down permanent up is the

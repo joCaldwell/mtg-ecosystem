@@ -184,6 +184,22 @@ fn action_candidate_label(
                 chosen_face(object, face).map_or("Card", |d| d.name.as_str())
             ),
         };
+        let name = if chosen_face(object, CardFace::Front).is_some_and(|d| d.layout.prototype())
+            && let Some(chosen) = chosen_face(object, face)
+        {
+            let part = if face == CardFace::Back {
+                " as a prototype"
+            } else {
+                ""
+            };
+            format!(
+                "{}{part} {}",
+                chosen.name,
+                chosen.characteristics.mana_cost.symbols()
+            )
+        } else {
+            name
+        };
         if let Some(owner) = wording::offered_owner(txn, viewer, object) {
             return format!("{verb} {}'s {name}", player_name(owner));
         }

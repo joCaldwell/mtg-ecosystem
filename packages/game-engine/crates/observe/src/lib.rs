@@ -460,9 +460,16 @@ pub fn encode(
                     ReplacementOption::Move {
                         destination,
                         grants_play,
+                        shuffles,
                         ..
                     },
-            } => (19, -1, -1, zone(*destination), i32::from(*grants_play)),
+            } => (
+                19,
+                -1,
+                -1,
+                zone(*destination),
+                i32::from(*grants_play) + 2 * i32::from(*shuffles),
+            ),
             Candidate::CostTerm { order } => (
                 18,
                 -1,

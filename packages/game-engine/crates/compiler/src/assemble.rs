@@ -50,7 +50,7 @@ pub(crate) fn shell(
     // CR 202.2: an adventurer part's colors are those of its mana cost.
     let colors = match source.colors {
         Some(colors) => colors,
-        None => cost_colors(&printed_cost),
+        None => printed_cost.base.colors(&printed_cost.hybrid),
     };
     let labels = SourceLabels {
         text: source.oracle_text.clone(),
@@ -70,6 +70,7 @@ pub(crate) fn shell(
         .map_err(|_| unsupported("source.loyalty", "nonconstant printed loyalty"))?;
     let definition = Definition {
         deck_limit: None,
+        prototype: None,
         layout: FaceLayout::Single,
         back_face: None,
         fused: None,
@@ -212,24 +213,6 @@ pub(crate) fn stars_defined(
         }
     }
     Ok(())
-}
-
-/// CR 105.2, 202.2: the colors of the mana symbols in a mana cost, in WUBRG
-/// order; a hybrid symbol has each of its colors.
-fn cost_colors(cost: &PrintedSpellCost) -> Vec<Color> {
-    let mut colors: BTreeSet<Color> = cost.base.colored.iter().copied().collect();
-    for symbol in &cost.hybrid {
-        for payment in &symbol.colors {
-            if let HybridPayment::Mana(color) = payment {
-                colors.insert(*color);
-            }
-        }
-    }
-    colors.remove(&Color::C);
-    [Color::W, Color::U, Color::B, Color::R, Color::G]
-        .into_iter()
-        .filter(|c| colors.contains(c))
-        .collect()
 }
 
 /// CR 702.8: Flash lets the spell be cast any time its controller could cast

@@ -928,6 +928,7 @@ fn token_definition(
 ) -> Definition {
     Definition {
         deck_limit: None,
+        prototype: None,
         layout: FaceLayout::Single,
         back_face: None,
         fused: None,

@@ -180,7 +180,7 @@ pub(super) fn validate_entry(
         StaticEffect::EntersMarked {
             name: MarkName::Prepared,
         } if on_battlefield
-            && definition.layout == crate::FaceLayout::Preparation
+            && definition.layout == crate::FaceLayout::Inset(crate::Inset::Preparation)
             && definition.back_face.is_some() =>
         {
             Ok(())

@@ -247,7 +247,8 @@ impl<'a> Leave<'a> {
                     .and_then(|definition| definition.alternative())
                     .is_some_and(|(_, option)| option.keyword == Some(keyword)),
                 CastBy::Adventure => {
-                    face == CardFace::Back && root.layout == FaceLayout::Adventurer
+                    face == CardFace::Back
+                        && root.layout == FaceLayout::Inset(mtg_contracts::Inset::Adventure)
                 }
                 CastBy::Suspend => face == CardFace::Front && suspend_price(root).is_some(),
             })
@@ -751,7 +752,9 @@ pub(in crate::engine) fn designates(
     designation: ExileDesignation,
 ) -> bool {
     match designation {
-        ExileDesignation::Adventure => definition.layout == FaceLayout::Adventurer,
+        ExileDesignation::Adventure => {
+            definition.layout == FaceLayout::Inset(mtg_contracts::Inset::Adventure)
+        }
         ExileDesignation::Foretold => (definition.hand_exile.as_ref())
             .is_some_and(|action| action.designation() == Some(designation)),
         // CR 702.170c-d: any card can be plotted.

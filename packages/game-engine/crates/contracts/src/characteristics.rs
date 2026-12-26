@@ -76,6 +76,24 @@ pub struct ManaCost {
 }
 
 impl ManaCost {
+    /// CR 105.2, 202.2: the colors of the mana symbols in a mana cost, in WUBRG
+    /// order; a hybrid symbol has each of its colors.
+    pub fn colors(&self, hybrid: &[crate::ColorHybridSymbol]) -> Vec<Color> {
+        let mut colors: std::collections::BTreeSet<Color> = self.colored.iter().copied().collect();
+        for symbol in hybrid {
+            for payment in &symbol.colors {
+                if let crate::HybridPayment::Mana(color) = payment {
+                    colors.insert(*color);
+                }
+            }
+        }
+        colors.remove(&Color::C);
+        [Color::W, Color::U, Color::B, Color::R, Color::G]
+            .into_iter()
+            .filter(|c| colors.contains(c))
+            .collect()
+    }
+
     /// The most colored symbols a multiplied cost change may repeat to; a
     /// larger product is an engine resource limit, not a cost.
     pub const MAX_REPEATED_COLORED: usize = 4096;

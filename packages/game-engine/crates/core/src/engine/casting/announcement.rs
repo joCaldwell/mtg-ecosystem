@@ -6,11 +6,11 @@ use crate::engine::copiable_identity::CopiableView;
 use crate::engine::proposals::{self, Prices};
 use crate::engine::{
     AnnouncementOrigin, BatchCause, Binder, CardFace, CastDeparture, CastKeyword, CastOption,
-    CastZone, Casting, Characteristics, ChosenOption, Definition, EffectId, Event, FaceDown,
-    FaceLayout, Frame, Object, ObjectBefore, ObjectId, PlayerId, Quantity, ResolvedEffectKind,
-    RuleError, RulesTxn, SpellTiming, StackDeparture, StackId, StackInstance, StackKind, Zone,
-    attachments, cast, cast_from, costs, history_query, optional_costs, play_window, publish,
-    spell_gifts, stack_costs, triggers,
+    CastZone, Casting, Characteristics, ChosenOption, Definition, EffectId, Event, FaceDown, Frame,
+    Object, ObjectBefore, ObjectId, PlayerId, Quantity, ResolvedEffectKind, RuleError, RulesTxn,
+    SpellTiming, StackDeparture, StackId, StackInstance, StackKind, Zone, attachments, cast,
+    cast_from, costs, history_query, optional_costs, play_window, publish, spell_gifts,
+    stack_costs, triggers,
 };
 use mtg_contracts::kir::{CastBy, Follows, Permit};
 use std::borrow::Cow;
@@ -194,12 +194,7 @@ pub(super) fn resolution_spell_announcement(
     // CR 702.102a: a fused split card too, only from the caster's hand.
     let castable = match face {
         CardFace::Front => true,
-        CardFace::Back => {
-            matches!(
-                root.layout,
-                FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
-            ) && root.back_face.is_some()
-        }
+        CardFace::Back => root.layout.selectable_back() && root.back_face.is_some(),
         CardFace::Fused => root.fused.is_some() && current.zone == (Zone::Hand { owner: player }),
     };
     if !castable
@@ -479,12 +474,6 @@ pub(super) fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Res
     } else {
         stack_costs::target_frame(txn, cast)
     }
-}
-pub(super) fn cast_as_adventure(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
-    Ok(entry.kind.is_spell()
-        && !txn.is_spell_copy(entry)
-        && entry.source_id()?.face == CardFace::Back
-        && txn.physical_definition(entry.source_id()?.card)?.layout == FaceLayout::Adventurer)
 }
 fn graveyard_spell(entry: &StackInstance) -> bool {
     matches!(entry.cast_zone(), Some(Zone::Graveyard { .. }))

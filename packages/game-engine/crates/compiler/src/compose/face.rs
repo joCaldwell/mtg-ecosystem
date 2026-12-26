@@ -69,7 +69,7 @@ pub(super) fn compose_face(
     }
     let types = type_line::parse(
         &source.type_line,
-        card_source.layout == FaceLayout::Adventurer && part == 1,
+        card_source.layout.spell_subtype().filter(|_| part == 1),
         card_source.is_room(),
     )?;
     let kind = types.kind;

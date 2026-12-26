@@ -25,6 +25,8 @@ pub struct DeckLimit {
 pub struct Definition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deck_limit: Option<DeckLimit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prototype: Option<crate::PrototypeBox>,
     /// How `back_face` relates to this front face.
     #[serde(default, skip_serializing_if = "FaceLayout::is_single")]
     pub layout: FaceLayout,
@@ -110,6 +112,25 @@ pub struct Definition {
 }
 
 impl Definition {
+    /// CR 719.2–5: reconstruct the prototype from the normal spell. Keep
+    /// one program and source of truth even in a detached catalog.
+    pub fn prototype_part(&self) -> Option<Self> {
+        let printed = self.prototype.as_ref()?;
+        let mut leaf = self.clone();
+        leaf.layout = FaceLayout::Single;
+        leaf.back_face = None;
+        leaf.prototype = None;
+        let c = &mut leaf.characteristics;
+        c.mana_cost.clone_from(&printed.cost);
+        c.mana_cost_x = 0;
+        c.hybrid_mana.clear();
+        c.colors = c.mana_cost.colors(&[]);
+        c.power = Some(printed.power.into());
+        c.toughness = Some(printed.toughness.into());
+        leaf.capabilities = leaf.requirements();
+        Some(leaf)
+    }
+
     /// Each option with the key a stored choice or a condition names it by.
     pub fn keyed_cast_options(&self) -> impl Iterator<Item = (CastOptionKey, &CastOption)> {
         (0u8..).map(CastOptionKey::Printed).zip(&self.cast_options)
@@ -308,10 +329,7 @@ impl Definition {
     /// The permission check establishes the origin for the chosen face.
     #[inline]
     pub fn faces(&self) -> impl Iterator<Item = CardFace> {
-        let back = matches!(
-            self.layout,
-            FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
-        ) && self.back_face.is_some()
+        let back = self.layout.selectable_back() && self.back_face.is_some()
             || self.transformed_cast().is_some();
         std::iter::once(CardFace::Front).chain(back.then_some(CardFace::Back))
     }

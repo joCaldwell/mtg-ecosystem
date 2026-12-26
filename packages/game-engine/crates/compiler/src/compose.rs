@@ -459,7 +459,17 @@ fn compose_text(
         .pop()
         .ok_or_else(|| invalid("faces", "no lowered face"))?;
     evidence.check(&card.source)?;
-    if let Some(mut back) = back {
+    if card.layout.prototype() {
+        if back.is_some() {
+            return Err(invalid("faces", "prototype has a second printed part"));
+        }
+        front.layout = card.layout;
+        front.back_face =
+            Some(Box::new(front.prototype_part().ok_or_else(|| {
+                unsupported("keyword", "missing prototype box")
+            })?));
+        front.capabilities = front.requirements();
+    } else if let Some(mut back) = back {
         match card.layout {
             // CR 202.3b, 712.6d: the back face's mana value uses the front
             // face's mana cost.
@@ -468,7 +478,7 @@ fn compose_text(
                     Some(front.characteristics.printed_mana_value());
             }
             // CR 202.2: the card's printed colors are its normal part's.
-            FaceLayout::Adventurer | FaceLayout::Preparation => {
+            FaceLayout::Inset(_) => {
                 let printed: BTreeSet<_> = card.printed_colors().into_iter().flatten().collect();
                 if front.characteristics.colors.iter().collect::<BTreeSet<_>>() != printed {
                     return Err(invalid(

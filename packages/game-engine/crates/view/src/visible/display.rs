@@ -291,6 +291,8 @@ pub enum ViewFaceLayout {
     ModalDoubleFaced,
     Transforming,
     Adventurer,
+    Omen,
+    Prototype,
     Preparation,
     Split,
 }
@@ -301,8 +303,12 @@ impl From<mtg_contracts::FaceLayout> for ViewFaceLayout {
             mtg_contracts::FaceLayout::Single => Self::Single,
             mtg_contracts::FaceLayout::ModalDoubleFaced => Self::ModalDoubleFaced,
             mtg_contracts::FaceLayout::Transforming => Self::Transforming,
-            mtg_contracts::FaceLayout::Adventurer => Self::Adventurer,
-            mtg_contracts::FaceLayout::Preparation => Self::Preparation,
+            mtg_contracts::FaceLayout::Inset(mtg_contracts::Inset::Adventure) => Self::Adventurer,
+            mtg_contracts::FaceLayout::Inset(mtg_contracts::Inset::Preparation) => {
+                Self::Preparation
+            }
+            mtg_contracts::FaceLayout::Inset(mtg_contracts::Inset::Prototype) => Self::Prototype,
+            mtg_contracts::FaceLayout::Inset(mtg_contracts::Inset::Omen) => Self::Omen,
             mtg_contracts::FaceLayout::Split => Self::Split,
         }
     }
@@ -314,8 +320,10 @@ impl From<ViewFaceLayout> for mtg_contracts::FaceLayout {
             ViewFaceLayout::Single => Self::Single,
             ViewFaceLayout::ModalDoubleFaced => Self::ModalDoubleFaced,
             ViewFaceLayout::Transforming => Self::Transforming,
-            ViewFaceLayout::Adventurer => Self::Adventurer,
-            ViewFaceLayout::Preparation => Self::Preparation,
+            ViewFaceLayout::Adventurer => Self::Inset(mtg_contracts::Inset::Adventure),
+            ViewFaceLayout::Preparation => Self::Inset(mtg_contracts::Inset::Preparation),
+            ViewFaceLayout::Prototype => Self::Inset(mtg_contracts::Inset::Prototype),
+            ViewFaceLayout::Omen => Self::Inset(mtg_contracts::Inset::Omen),
             ViewFaceLayout::Split => Self::Split,
         }
     }

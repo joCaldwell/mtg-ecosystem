@@ -95,6 +95,17 @@ fn lower_casting_keyword(
     let text = &line.text;
     let spell_kind = face.spell_kind;
     match one.keyword.as_str() {
+        "prototype" => {
+            let printed = printed_keywords::prototype(one, label)
+                .filter(|p| {
+                    p.line() == *text
+                        && face.card_source.layout.prototype()
+                        && face.part == 0
+                        && definition.prototype.is_none()
+                })
+                .ok_or_else(|| unsupported("keyword", "invalid prototype box"))?;
+            definition.prototype = Some(printed);
+        }
         "changeling" => changeling(definition)?,
         // CR 702.102a: fuse is the card's fused definition
         // (`fuse`), not an ability of either half.
