@@ -34,7 +34,7 @@ fn apart<A: CostNumber>(terms: &Terms<A>, immediate: bool) -> bool {
     let same = |one: &CostTerm<A>, other: &CostTerm<A>| match (one, other) {
         (CostTerm::Things(one), CostTerm::Things(other)) => !several(one) || !several(other),
         (CostTerm::Things(_), other) | (other, CostTerm::Things(_)) => {
-            other.counters_on_one().is_some()
+            other.counters_on_chosen().is_some()
         }
         (
             CostTerm::Counters { put, on, .. },
@@ -44,8 +44,8 @@ fn apart<A: CostNumber>(terms: &Terms<A>, immediate: bool) -> bool {
                 ..
             },
         ) => {
-            std::mem::discriminant(on) == std::mem::discriminant(its)
-                && (put == other || matches!(on, On::One(_)))
+            let chosen = |on: &On| !matches!(on, On::The(_));
+            chosen(on) == chosen(its) && (put == other || chosen(on))
         }
         (one, other) => std::mem::discriminant(one) == std::mem::discriminant(other),
     };
@@ -157,18 +157,21 @@ fn payable<A: CostNumber>(
         }
         CostTerm::Counters {
             put,
-            on: On::One(filter),
+            on: on @ (On::One(filter) | On::Among(filter)),
             kind,
             n,
         } => {
+            let among = matches!(on, On::Among(_));
             battlefield
                 && !immediate
                 && Acting::Payment { battlefield: true }.reads(&split_source(filter).1)
                 && match kind {
-                    CounterPick::Named(kind) => kind.valid() && positive(n),
-                    CounterPick::Any => !put && n.fixed() == Some(&Quantity::from(1)),
+                    CounterPick::Named(kind) => kind.valid(),
+                    CounterPick::Any => !put,
                     CounterPick::Chosen { .. } | CounterPick::Each => false,
                 }
+                && !(*put && among)
+                && (positive(n) || among && matches!(n, CostN::X))
         }
     }
 }

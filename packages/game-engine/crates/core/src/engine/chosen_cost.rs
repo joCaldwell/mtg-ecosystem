@@ -6,6 +6,7 @@
 //! - `ceiling`: upper bound on mana a player could produce for viewer hints.
 //! - `choose`: interactive chosen-object and counter-cost selection frames and stepping.
 //! - `contribution`: total-power tap cost contribution calculation and validation.
+//! - `counters`: which counters come off, or go on, chosen permanents.
 //! - `mana`: joint preflight of mana and chosen-object tap costs.
 //! - `payable`: whether a spell's chosen-object costs can all be paid together.
 //! - `record`: recording paid chosen objects, attack facts, disclosure reads, and untapped tracking.
@@ -13,12 +14,13 @@
 use super::*;
 use Act::{Return, Sacrifice, Tap, Untap};
 use mtg_contracts::kir::CostNumber;
-use mtg_contracts::kir::{Amount, CounterKind, Pred, Resolved, Stat, split_source};
+use mtg_contracts::kir::{Amount, CounterKind, Resolved, Stat};
 use payment::PaymentBinding;
 
 mod ceiling;
 mod choose;
 pub(super) mod contribution;
+pub(super) mod counters;
 mod mana;
 mod payable;
 mod reach;
@@ -150,22 +152,6 @@ enum CostOutcome {
 }
 
 impl RulesTxn {
-    #[inline]
-    pub(super) fn counter_cost_recipient(
-        &self,
-        player: PlayerId,
-        object: ObjectId,
-        filter: Option<&Pred>,
-        source: Option<ObjectId>,
-    ) -> bool {
-        counter_cost_recipient(self, player, object, filter, source)
-    }
-
-    #[inline]
-    pub(super) fn counter_cost_choices(&self, player: PlayerId, filter: &Pred) -> Vec<ObjectId> {
-        counter_cost_choices(self, player, filter)
-    }
-
     /// CR 601.2h: the terms `entry` pays with objects its controller picks,
     /// in the order they are picked. An activation has at most one.
     #[inline]
@@ -262,74 +248,6 @@ impl RulesTxn {
     }
 }
 
-fn counter_cost_recipient(
-    txn: &RulesTxn,
-    player: PlayerId,
-    object: ObjectId,
-    filter: Option<&Pred>,
-    source: Option<ObjectId>,
-) -> bool {
-    txn.current(object).is_ok_and(|row| {
-        row.present_on_battlefield()
-            && row.controller == player
-            && filter.is_none_or(|filter| {
-                let (own, rest) = split_source(filter);
-                own.is_none_or(|own| own == (source == Some(object)))
-                    && crate::query::matches_battlefield_pred(&txn.object_facts(row), player, &rest)
-                        .is_yes()
-            })
-    })
-}
-
-fn counter_cost_choices(txn: &RulesTxn, player: PlayerId, filter: &Pred) -> Vec<ObjectId> {
-    txn.state
-        .rules
-        .objects
-        .values()
-        .filter(|row| counter_cost_recipient(txn, player, row.id, Some(filter), None))
-        .map(|row| row.id)
-        .collect()
-}
-
-/// CR 118.3, 601.2h: an open removal sees all counters before selection.
-/// After binding, only the exact kind the payer chose can fund the cost.
-pub(super) fn counter_term_recipient<A: CostNumber>(
-    txn: &RulesTxn,
-    player: PlayerId,
-    object: ObjectId,
-    term: &CostTerm<A>,
-    bound: Option<&CounterKind>,
-    source: Option<ObjectId>,
-) -> bool {
-    counter_cost_recipient(txn, player, object, term.counters_on_one(), source)
-        && match term {
-            CostTerm::Counters {
-                put: false,
-                kind,
-                n,
-                ..
-            } => txn
-                .current(object)
-                .is_ok_and(|row| row.counters_of(kind.named().or(bound)) >= n.least()),
-            _ => true,
-        }
-}
-
-pub(super) fn counter_term_choices<A: CostNumber>(
-    txn: &RulesTxn,
-    player: PlayerId,
-    term: &CostTerm<A>,
-    source: Option<ObjectId>,
-) -> Vec<ObjectId> {
-    txn.state
-        .rules
-        .objects
-        .values()
-        .filter(|row| counter_term_recipient(txn, player, row.id, term, None, source))
-        .map(|row| row.id)
-        .collect()
-}
-
 /// A cost that takes chosen objects, with the objects when nobody is asked
 /// for them as it is paid: those picked while the spell was announced (CR
 /// 601.2b), or none yet for a random cost, drawn after the others are paid,
@@ -362,7 +280,7 @@ fn announced(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ChoosingTerm>,
     if let StackKind::Activated { .. } = entry.kind {
         let mut chosen = vec![];
         for term in txn.entry_activated(entry)?.cost().terms.iter() {
-            if term.things().is_some() || term.counters_on_one().is_some() {
+            if term.things().is_some() || term.counters_on_chosen().is_some() {
                 chosen.extend(term.locked(entry.declaration.x.as_ref())?.map(settled));
             }
         }
@@ -372,7 +290,7 @@ fn announced(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ChoosingTerm>,
         return Ok(vec![]);
     }
     Ok((spell_terms(txn, entry)?.into_iter())
-        .filter(|(term, _)| term.things().is_some() || term.counters_on_one().is_some())
+        .filter(|(term, _)| term.things().is_some() || term.counters_on_chosen().is_some())
         .map(|(term, picked)| {
             if picked.is_some() {
                 (term, picked)
@@ -422,7 +340,7 @@ pub(super) fn settled_binding(
     take_all(txn, entry, &mut selected)?;
     Ok(PaymentBinding {
         selected,
-        counter: None,
+        taken: vec![],
     })
 }
 
@@ -587,6 +505,10 @@ fn object_x_limit(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quanti
                 return Ok(Some(
                     txn.player_counter_total(entry.controller, Some(*kind)),
                 ));
+            }
+            Some(term) if term.takes_counters() => {
+                let payer = (entry.controller, entry.source);
+                return counters::most(txn, payer, term).map(Some);
             }
             Some(CostTerm::Counters { .. }) => {
                 let (kind, _) = terms.picked_removal().ok_or("counters of no kind")?;
@@ -773,7 +695,7 @@ pub(super) fn picks_payable(
     entry: &StackInstance,
     terms: &[LockedTerm],
     selected: &[Vec<ObjectId>],
-    counter: Option<&CounterKind>,
+    taken: &[counters::Taken],
 ) -> Result<bool, String> {
     if selected.len() != terms.len() {
         return Ok(false);
@@ -799,8 +721,12 @@ pub(super) fn picks_payable(
                             && taken.iter().any(|id| picked.contains(id))
                     })
             }
+            None if term.takes_counters() => {
+                *picked == counters::objects(taken)
+                    && counters::pays(txn, (player, Some(source)), term, taken)?
+            }
             None => {
-                matches!(picked.as_slice(), [id] if counter_term_recipient(txn, player, *id, term, counter, Some(source)))
+                matches!(picked.as_slice(), [id] if counters::placeable(txn, (player, Some(source)), term, *id)?)
             }
         };
         if !payable {

@@ -224,15 +224,14 @@ fn check_cost_term<A: LifeQuote>(
             }
             Ok(())
         }
-        CostTerm::Counters { put, on, .. } => {
-            let payable = match on {
-                On::The(_) => txn.counter_cost_recipient(player, source, None, None),
-                On::One(filter) if *put => !txn.counter_cost_choices(player, filter).is_empty(),
-                On::One(_) => {
-                    !chosen_cost::counter_term_choices(txn, player, term, Some(source)).is_empty()
-                }
-            };
-            payable.then_some(()).ok_or_else(|| ILLEGAL_ORDER.into())
+        CostTerm::Counters { on: On::The(_), .. } => (txn.current(source))
+            .is_ok_and(|row| row.present_on_battlefield() && row.controller == player)
+            .then_some(())
+            .ok_or_else(|| ILLEGAL_ORDER.into()),
+        CostTerm::Counters { .. } => {
+            chosen_cost::counters::payable(txn, (player, Some(source)), term)?
+                .then_some(())
+                .ok_or_else(|| ILLEGAL_ORDER.into())
         }
         // A new controller, or that of a copy, chose nothing.
         &CostTerm::RevealChoice { link } => (txn.current(source))
@@ -291,8 +290,9 @@ fn check_cost_term<A: LifeQuote>(
 pub(crate) struct PaymentBinding {
     /// One group for each term that pays with chosen objects.
     pub(super) selected: Vec<Vec<ObjectId>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) counter: Option<CounterKind>,
+    /// The counters a term takes off chosen permanents, each kind chosen.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) taken: Vec<chosen_cost::counters::Taken>,
 }
 
 impl PaymentBinding {
@@ -300,7 +300,7 @@ impl PaymentBinding {
     pub(super) fn objects(selected: Vec<ObjectId>) -> Self {
         Self {
             selected: vec![selected],
-            counter: None,
+            taken: vec![],
         }
     }
 }
@@ -417,7 +417,9 @@ pub(super) fn paid_counter_removal<'a>(
         else {
             continue;
         };
-        if *object != source || counters.counter != *kind || &counters.amount != count {
+        if *object != source
+            || !matches!(counters.as_slice(), [one] if one.counter == *kind && one.amount == *count)
+        {
             continue;
         }
         let fact = occurrence

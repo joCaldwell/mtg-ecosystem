@@ -66,7 +66,7 @@ fn cost_limit<'t, A: 't>(
             // The one counter that pays it might be the one a source removes.
             CostTerm::Counters { put: false, .. } if counters => Limit::Refuse,
             CostTerm::Counters {
-                on: On::One(filter),
+                on: On::One(filter) | On::Among(filter),
                 ..
             } => chosen(filter),
             CostTerm::The { act, .. } => match act {

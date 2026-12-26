@@ -5,6 +5,7 @@ use super::price::{can_pay, lock, number};
 use super::purpose::go_on;
 use super::*;
 use crate::engine::kir::Task;
+use chosen_cost::counters::{self, Taken, Taking};
 use mtg_contracts::kir::{Cost, CostN, CostX, Node, Pay, Resolved, StepDecision};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +28,8 @@ pub enum PayStage {
     Spend,
     /// CR 601.2h, 608.2g: the things the next term takes.
     Things,
+    /// CR 601.2h: which counters come off the chosen permanents.
+    Counters,
     /// CR 701.9b: the cards the next term takes, drawn at random.
     Draw,
     /// CR 601.2h: the order in which the terms are paid.
@@ -62,6 +65,9 @@ pub struct Paying {
     /// What each term that names things takes, as picked so far.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     picked: Vec<Vec<ObjectId>>,
+    /// The counters its term takes off chosen permanents, as far as chosen.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    taken: Vec<Taken>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     draw: Option<SeatSampleProgress>,
     /// CR 101.4: who is asked after this payer.
@@ -112,6 +118,7 @@ impl Paying {
             receipts: vec![],
             spending: None,
             picked: vec![],
+            taken: vec![],
             draw: None,
             left,
             agreed,
@@ -257,6 +264,13 @@ impl Paying {
             .filter_map(CostTerm::things)
             .filter(|cost| !cost.takes_all())
             .nth(self.picked.len())
+    }
+
+    /// The term that takes counters off chosen permanents, while its payer
+    /// still has to choose some.
+    fn asked_counters(&self) -> Option<&LockedTerm> {
+        let open = self.taken.is_empty() || self.taken.iter().any(|row| row.kind.is_none());
+        (self.cost.terms.iter()).find(|term| open && term.takes_counters())
     }
 
     /// CR 118.10, 601.2h: what may be picked for [`Self::asked`], leaving the
@@ -542,6 +556,17 @@ fn advance(txn: &mut RulesTxn, mut payment: Paying) -> Result<(), String> {
             true => PayStage::Draw,
             false => PayStage::Things,
         }
+    } else if let Some(term) = payment.asked_counters() {
+        let payer = (payment.payer, payment.source(txn)?);
+        match counters::next(txn, payer, term, payment.taken.clone())? {
+            Taking::Unpayable => return abandon(txn, &payment, true, false),
+            Taking::Ask(taken) => payment.taken = taken,
+            Taking::Settled(taken) => {
+                payment.taken = taken;
+                return advance(txn, payment);
+            }
+        }
+        PayStage::Counters
     } else {
         // What it pays for is read from the frame as the batch is settled.
         payment.stage = PayStage::Order;
@@ -597,8 +622,11 @@ fn bound(txn: &RulesTxn, payment: &Paying) -> Result<BoundPayment, String> {
         mana.into_iter().collect(),
         payment.life(),
         PaymentBinding {
-            selected: payment.picked.clone(),
-            counter: None,
+            selected: match payment.taken.is_empty() {
+                true => payment.picked.clone(),
+                false => vec![counters::objects(&payment.taken)],
+            },
+            taken: payment.taken.clone(),
         },
     )
     .then(then))
@@ -740,6 +768,11 @@ pub(in crate::engine) fn request(
             };
             txn.pick_objects(payment.payer, reason, objects, count)
         }
+        PayStage::Counters => {
+            let term = payment.asked_counters().ok_or("no counters to remove")?;
+            let payer = (payment.payer, payment.source(txn)?);
+            return counters::request(txn, payer, term, &payment.taken);
+        }
         PayStage::Order => {
             let bound = bound(txn, payment)?;
             let orders = bound.orders(txn);
@@ -877,6 +910,10 @@ pub(in crate::engine) fn step(txn: &mut RulesTxn, mut payment: Paying) -> Result
                 return Err("ineligible object payment".into());
             }
             payment.picked.push(picked);
+        }
+        (_, PayStage::Counters) => {
+            let term = payment.asked_counters().ok_or("no counters to remove")?;
+            payment.taken = counters::answer(&input, term, payment.taken.clone())?;
         }
         (Answer::Pick { .. }, PayStage::Order) => {
             let Candidate::CostTerm { order } = input.one()? else {
@@ -1146,12 +1183,13 @@ pub(crate) fn validate(txn: &RulesTxn, payment: &Paying) -> Result<(), String> {
     }
     let picking = matches!(
         payment.stage,
-        PayStage::Things | PayStage::Draw | PayStage::Order
+        PayStage::Things | PayStage::Counters | PayStage::Draw | PayStage::Order
     );
     let next = payment.asked().map(|cost| match cost.random {
         true => PayStage::Draw,
         false => PayStage::Things,
     });
+    let next = next.or((payment.asked_counters()).map(|_| PayStage::Counters));
     // Drawn, and not discarded yet.
     let drawn = payment.stage == PayStage::Draw
         && next.is_none()
@@ -1195,7 +1233,10 @@ pub(crate) fn validate(txn: &RulesTxn, payment: &Paying) -> Result<(), String> {
         || early && !payment.receipts.is_empty()
         || matches!(payment.stage, PayStage::Mana | PayStage::Spend) != (!early && !picking)
         || picking && payment.spending.is_some() != payment.cost.mana.is_some()
-        || !picking && (payment.spending.is_some() || !payment.picked.is_empty())
+        || !picking
+            && (payment.spending.is_some()
+                || !payment.picked.is_empty()
+                || !payment.taken.is_empty())
         || picking && payment.stage != next.unwrap_or(PayStage::Order) && !drawn
         || payment.draw.is_some() && payment.stage != PayStage::Draw
         || payment.stage == PayStage::AnnounceX && !payment.wants_x(txn)?

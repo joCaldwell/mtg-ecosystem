@@ -864,7 +864,7 @@ pub(crate) fn offer_reads_pt(ability: &ManaAbility) -> bool {
         || ability.cost().terms.iter().any(|term| match term {
             CostTerm::Things(cost) => cost.filters().any(|filter| filter.needs().stats),
             term => term
-                .counters_on_one()
+                .counters_on_chosen()
                 .is_some_and(|filter| filter.needs().stats),
         })
 }

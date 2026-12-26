@@ -270,17 +270,13 @@ impl<P: Place> Reader<'_, P> {
     }
 
     /// CR 118.3, 601.2h: counters of one kind removed from the source, or
-    /// from one permanent chosen as the cost is paid, a counter of any kind
-    /// too. A number its payer says is announced (CR 107.1c, 601.2b).
+    /// counters from what is chosen as the cost is paid, of any kind too. A number its payer says is announced (CR 107.1c, 601.2b).
     fn removed(
         &mut self,
         cost: &ast::Cost,
         remove: &ast::CostRemoveCounters,
     ) -> Result<CostTerm, Failure> {
         let gap = |what: &str| unsupported("cost", format!("counter removal: {what}"));
-        if remove.distributed.is_some() {
-            return Err(gap("distributed"));
-        }
         let n = match &*remove.count {
             ast::CostRemoveCountersCount::All => CostN::All,
             ast::CostRemoveCountersCount::Amount(count) => match &**count {
@@ -301,14 +297,18 @@ impl<P: Place> Reader<'_, P> {
             Counter::Any => CounterPick::Any,
         };
         let on = match (&kind, self.the(&remove.from)?) {
+            _ if remove.distributed.is_some() => On::Among(holders_paying(cost, &remove.from)?),
             (CounterPick::Named(_), Some(own)) => On::The(own),
             // The payer picks the kind as they pick the permanent.
             (_, Some(own)) => On::One(Pred(vec![Atom::Is { object: own }])),
             (_, None) => On::One(holder_paying(cost, &remove.from)?),
         };
-        if matches!(on, On::One(_))
-            && (n.fixed().is_none() || kind == CounterPick::Any && n != CostN::of(1))
-        {
+        let counted = match on {
+            On::The(_) => true,
+            On::One(_) => n.fixed().is_some(),
+            On::Among(_) => n.fixed().is_some() || n == CostN::X,
+        };
+        if !counted {
             return Err(gap("chosen permanent"));
         }
         Ok(CostTerm::Counters {
@@ -343,9 +343,22 @@ pub(crate) fn exile_top(cost: &ast::Cost) -> Option<Result<CostTerm, Failure>> {
 
 /// CR 601.2h: one matching permanent controlled by the payer.
 fn holder_paying(cost: &ast::Cost, subject: &ast::ObjectRef) -> Result<Pred, Failure> {
-    let Some((filter, 1)) = chosen_objects(subject) else {
-        return Err(unread(cost));
-    };
+    match chosen_objects(subject) {
+        Some((filter, 1)) => payers(cost, filter),
+        _ => Err(unread(cost)),
+    }
+}
+
+/// CR 118.3: "from among [permanents] you control".
+fn holders_paying(cost: &ast::Cost, subject: &ast::ObjectRef) -> Result<Pred, Failure> {
+    match subject {
+        ast::ObjectRef::Each(each) => payers(cost, &each.filter),
+        _ => Err(unread(cost)),
+    }
+}
+
+/// What `filter` says of the payer's own permanents.
+fn payers(cost: &ast::Cost, filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
     if filter.control != Some(ast::ObjectFilterControl::You) {
         return Err(unread(cost));
     }

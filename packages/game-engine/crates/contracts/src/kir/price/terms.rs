@@ -229,7 +229,7 @@ impl<A> CostTerm<A> {
                 | Self::Player { n: CostN::X, .. }
                 | Self::Counters {
                     put: false,
-                    on: On::The(_),
+                    on: On::The(_) | On::Among(_),
                     n: CostN::X,
                     ..
                 }
@@ -250,25 +250,30 @@ impl<A> CostTerm<A> {
         }
     }
 
-    /// CR 601.2h: the filter of a counter cost whose permanent is chosen.
-    pub fn counters_on_one(&self) -> Option<&Pred> {
+    /// CR 601.2h: the filter of a counter cost whose permanents are chosen.
+    pub fn counters_on_chosen(&self) -> Option<&Pred> {
         match self {
             Self::Counters {
-                on: On::One(filter),
+                on: On::One(filter) | On::Among(filter),
                 ..
             } => Some(filter),
             _ => None,
         }
     }
 
+    /// Counters that come off chosen permanents.
+    pub fn takes_counters(&self) -> bool {
+        matches!(self, Self::Counters { put: false, .. }) && self.counters_on_chosen().is_some()
+    }
+
     /// Counters that only the source can give: nobody is asked for it.
     pub fn counters_on_source(&self) -> bool {
-        (self.counters_on_one()).is_some_and(|filter| split_source(filter).0 == Some(true))
+        (self.counters_on_chosen()).is_some_and(|filter| split_source(filter).0 == Some(true))
     }
 
     /// Counters put on a permanent the payer chooses.
     pub fn places_on_one(&self) -> bool {
-        matches!(self, Self::Counters { put: true, .. }) && self.counters_on_one().is_some()
+        matches!(self, Self::Counters { put: true, .. }) && self.counters_on_chosen().is_some()
     }
 
     /// How much of it the cost asks for, of what isn't a thing.
@@ -346,6 +351,18 @@ impl CostTerm {
                     n: CostN::Is(x.clone()),
                 })
             }
+            // CR 118.5: none are taken at X = 0.
+            CostTerm::Counters {
+                put,
+                on: on @ On::Among(_),
+                kind,
+                n: CostN::X,
+            } => x.filter(|x| x.is_positive()).map(|x| CostTerm::Counters {
+                put,
+                on,
+                kind,
+                n: CostN::Is(x.clone()),
+            }),
             CostTerm::Things(things) => things.locked(x)?.map(CostTerm::Things),
             term => Some(term),
         })
@@ -826,17 +843,7 @@ impl<A: CostNumber> Terms<A> {
     /// A chosen removal may spend counters on the source itself. Do not
     /// admit a second term that can change that same balance (CR 601.2h).
     pub(crate) fn competing_counter_cost(&self) -> Option<&'static str> {
-        let removes_chosen = |term: &CostTerm<A>| {
-            matches!(
-                term,
-                CostTerm::Counters {
-                    put: false,
-                    on: On::One(_),
-                    ..
-                }
-            )
-        };
-        if !self.iter().any(removes_chosen) {
+        if !self.iter().any(CostTerm::takes_counters) {
             return None;
         }
         self.iter().find_map(|term| match term {

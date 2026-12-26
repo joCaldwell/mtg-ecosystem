@@ -455,6 +455,21 @@ fn chosen<C: PartialEq>(
             );
         }
         RemoveCounters { counter, amount } => {
+            // CR 118.3: the asked term also says off which permanents.
+            let among = (txn.asked_term().ok())
+                .filter(|term| {
+                    matches!(
+                        term,
+                        CostTerm::Counters {
+                            on: On::Among(_),
+                            ..
+                        }
+                    )
+                })
+                .and_then(|term| cost_term_words(&term));
+            if let Some(words) = among {
+                return (words, "Remove counters", Some("Remove none"));
+            }
             let kind = counter
                 .as_ref()
                 .map_or(String::new(), |c| format!("{} ", format_counter(c)));
@@ -561,12 +576,22 @@ pub(in crate::engine::decision_context) fn payment_order(
             CostTerm::Player { n, .. } => format!("Pay {n} energy"),
             CostTerm::Life(n) => format!("Pay {n} life"),
             CostTerm::Top { exile, n } => top_words(*exile, n),
+            term if term.takes_counters() => {
+                let off = bound.taken.iter().map(|row| {
+                    let counters = counters(&row.count, row.kind.as_ref()?);
+                    Some(format!("{counters} from {}", name(row.object)))
+                });
+                format!(
+                    "Remove {}",
+                    menu::and_list(&off.collect::<Option<Vec<_>>>()?)
+                )
+            }
             CostTerm::Counters { put, on, kind, n } => {
                 let object = match on {
                     On::The(_) => source(),
-                    On::One(_) => chosen(),
+                    On::One(_) | On::Among(_) => chosen(),
                 };
-                let counters = counters(n.fixed()?, kind.named().or(bound.counter.as_ref())?);
+                let counters = counters(n.fixed()?, kind.named()?);
                 match put {
                     true => format!("Put {counters} on {object}"),
                     false => format!("Remove {counters} from {object}"),
@@ -985,9 +1010,15 @@ pub(super) fn cost_term_words<A: mtg_contracts::kir::CostNumber>(
             };
             match (put, on) {
                 (true, On::The(_)) => format!("Put {counters} on this"),
-                (true, On::One(filter)) => format!("Put {counters} on {}", permanent(filter)),
+                (true, On::One(filter) | On::Among(filter)) => {
+                    format!("Put {counters} on {}", permanent(filter))
+                }
                 (false, On::The(_)) => format!("Remove {counters}"),
                 (false, On::One(filter)) => format!("Remove {counters} from {}", permanent(filter)),
+                (false, On::Among(filter)) => {
+                    let holders = object_noun(filter, "permanent")?.plural();
+                    format!("Remove {counters} from among {holders} you control")
+                }
             }
         }
         CostTerm::Loyalty { n: CostN::X, .. } => "-X".into(),

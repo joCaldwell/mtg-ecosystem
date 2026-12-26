@@ -322,7 +322,12 @@ fn division_request(
             },
         )));
     }
-    Ok(Some(txn.divide_within(player, offered, total.clone())))
+    Ok(Some(txn.divide_within(
+        player,
+        Reason::Divide,
+        offered,
+        total.clone(),
+    )))
 }
 /// CR 800.4a: what a waiting division can still give shares to.
 fn still_offered(txn: &RulesTxn, task: &Task) -> Result<Shares, String> {

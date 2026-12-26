@@ -589,8 +589,9 @@ pub enum CounterCost {
     Place {
         counters: CounterAmount,
     },
+    /// Of each kind that comes off.
     Remove {
-        counters: CounterAmount,
+        counters: Vec<CounterAmount>,
     },
     /// CR 606.3–4: the signed term includes the use stamp even at zero.
     Loyalty {

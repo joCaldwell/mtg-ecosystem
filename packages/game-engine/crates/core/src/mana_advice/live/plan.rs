@@ -747,7 +747,10 @@ fn source<'a>(
                     term,
                     CostTerm::Things(_)
                         | CostTerm::Counters { put: true, .. }
-                        | CostTerm::Counters { on: On::One(_), .. }
+                        | CostTerm::Counters {
+                            on: On::One(_) | On::Among(_),
+                            ..
+                        }
                 )
             })
     };

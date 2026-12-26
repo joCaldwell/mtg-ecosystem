@@ -598,6 +598,13 @@ impl Walker<'_> {
             // CR 601.2h, 602.2b: an object a cost names.
             Named::Target(slot) if cost => referent(Ok(target_ref(*slot)), Tier::Cost),
             Named::Paid(paid) => referent(Ok(paid.clone()), Tier::Cost),
+            // CR 118.3: permanents that share a number of counters aren't one
+            // object the cost names.
+            Named::Selection
+                if cost && matches!(self.paths.object(at), Some(ast::ObjectRef::Each(_))) =>
+            {
+                return Ok(None);
+            }
             Named::Selection if cost => {
                 referent(Ok(ResolvedRef::Past(Past::Picked(at.into()))), Tier::Cost)
             }

@@ -73,7 +73,7 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     // CR 607.2d: what may be paid with reads only choices this card asks for.
     let terms = &a.cost().terms;
     if !(terms.all_things().flat_map(kir::Things::filters))
-        .chain(terms.iter().filter_map(CostTerm::counters_on_one))
+        .chain(terms.iter().filter_map(CostTerm::counters_on_chosen))
         .all(|filter| kir::answers_linked(filter, d))
     {
         return cell("cost", "answer_not_asked");

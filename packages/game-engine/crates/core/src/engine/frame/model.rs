@@ -133,7 +133,9 @@ pub enum Frame {
     },
     ChosenObjectCost {
         cast: Casting,
-        counter_source: Option<ObjectId>,
+        /// The counters its open term takes, as far as they are chosen.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        taken: Vec<chosen_cost::counters::Taken>,
     },
     /// CR 118.12: a player asked for a cost that has no announcement.
     Paying {

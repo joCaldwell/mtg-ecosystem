@@ -360,11 +360,11 @@ fn apply_occurrence_leaf(
                     )?;
                 }
                 CounterCost::Remove { counters } => {
-                    _txn.rules_mut()
-                        .objects
-                        .get_mut(&object.card)
-                        .ok_or("missing source")?
-                        .pay_counters(&counters.counter, &counters.amount)?;
+                    let row = _txn.rules_mut().objects.get_mut(&object.card);
+                    let row = row.ok_or("missing source")?;
+                    for counter in counters {
+                        row.pay_counters(&counter.counter, &counter.amount)?;
+                    }
                 }
                 CounterCost::Loyalty { change } => {
                     _txn.pay_loyalty_counters(*object, change, movement.placer)?;

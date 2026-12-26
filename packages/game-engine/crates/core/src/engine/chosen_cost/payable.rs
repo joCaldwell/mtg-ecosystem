@@ -102,10 +102,12 @@ impl SpellPayer {
                 return Ok(false);
             }
         }
-        let placeable = |term: &CostTerm| {
-            !term.places_on_one() || !counter_term_choices(txn, self.player, term, None).is_empty()
-        };
-        Ok(option.cost().terms.iter().all(placeable) && self.times(txn, option, hand)? != Some(0))
+        for term in option.cost().terms.iter() {
+            if term.places_on_one() && !counters::payable(txn, (self.player, None), term)? {
+                return Ok(false);
+            }
+        }
+        Ok(self.times(txn, option, hand)? != Some(0))
     }
 
     /// CR 118.5, 601.2g: whether a cast, with `option` if any, leaves mana to

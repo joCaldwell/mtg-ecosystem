@@ -141,6 +141,9 @@ pub(super) fn can_pay(
             } => {
                 source.is_some_and(|source| txn.check_cost_term(payer, source, None, term).is_ok())
             }
+            term if term.takes_counters() => {
+                chosen_cost::counters::payable(txn, (payer, source), term)?
+            }
             CostTerm::Things(cost) if cost.takes_hand_cards() => {
                 let held = (txn.state.rules.objects.values())
                     .filter(|object| object.zone == (Zone::Hand { owner: payer }));

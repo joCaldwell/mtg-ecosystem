@@ -205,8 +205,8 @@ pub enum CostTerm<A = Amount> {
         up: bool,
         n: CostN<A>,
     },
-    /// CR 118.11, 122.1, 122.6: counters put on or removed from one
-    /// permanent. Of any kind: the payer picks it.
+    /// CR 118.11, 122.1, 122.6: counters put on or removed from
+    /// permanents. Of any kind: the payer picks each one's.
     Counters {
         put: bool,
         on: On,
@@ -233,13 +233,15 @@ pub enum CostTerm<A = Amount> {
     },
 }
 
-/// The permanent whose counters pay.
+/// The permanents whose counters pay.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum On {
     The(Ref),
     /// One of the payer's, chosen as the cost is paid.
     One(Pred),
+    /// CR 118.3: any of the payer's, which divide the number between them.
+    Among(Pred),
 }
 
 /// CR 701: what a cost does with the things it names. A tapped one must be

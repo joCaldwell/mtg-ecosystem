@@ -1,5 +1,6 @@
 //! Binding nonmana cost terms into a payment batch and pruning equivalent payment orders.
 use super::{ILLEGAL_ORDER, PaymentBinding, has_cards_on_top, life_cost_event, object_cost_event};
+use crate::engine::chosen_cost::counters::{self, Taken};
 use crate::engine::history_query::{HistoryFact, HistoryId, HistoryLedger};
 use crate::engine::replacement::OrderAnswer;
 use crate::engine::{
@@ -8,7 +9,6 @@ use crate::engine::{
     Quantity, Reason, Rules, RulesState, RulesTxn, Shared, TraceEvidence, TraceMode, capacities,
     chosen_cost,
 };
-use mtg_contracts::kir::CounterKind;
 use mtg_contracts::{CostN, CostTerm, On};
 use std::sync::Arc;
 
@@ -19,7 +19,7 @@ pub(in crate::engine) struct BoundCostTerm {
     pub(in crate::engine) source: Option<ObjectId>,
     pub(in crate::engine) term: LockedTerm,
     pub(in crate::engine) selected: Vec<ObjectId>,
-    pub(in crate::engine) counter: Option<CounterKind>,
+    pub(in crate::engine) taken: Vec<Taken>,
 }
 
 impl BoundCostTerm {
@@ -132,11 +132,12 @@ impl BoundCostTerm {
             .map(move |&object| object_cost_event(txn, self.player, object, action, self.source))
     }
 
-    /// The one event a non-object term proposes.
-    pub(in crate::engine) fn proposed(&self, txn: &RulesTxn) -> Result<ProposedEvent, String> {
+    /// The events it proposes.
+    pub(in crate::engine) fn proposed(&self, txn: &RulesTxn) -> Result<Vec<ProposedEvent>, String> {
         match self.group(txn)? {
-            EventGroup::Occurrence { proposed } => Ok(proposed),
-            _ => Err("cost term proposes several events".into()),
+            EventGroup::Occurrence { proposed } => Ok(vec![proposed]),
+            EventGroup::Simultaneous { occurrences } => Ok(occurrences),
+            EventGroup::Ordered { .. } => Err("a cost of several steps".into()),
         }
     }
 
@@ -202,28 +203,46 @@ impl BoundCostTerm {
                     change: self.term.loyalty().ok_or("unlocked loyalty cost")?,
                 },
             },
-            // CR 601.2h: one event moves the counters of the source or the
-            // chosen permanent. With no printed kind, the payer picks one
-            // present.
+            // CR 601.2h: all at once, one event for each permanent.
+            term if term.takes_counters() => {
+                let off = counters::objects(&self.taken).into_iter().map(|object| {
+                    let rows = self.taken.iter().filter(|row| row.object == object);
+                    let counters = rows.map(|row| {
+                        Ok::<_, String>(CounterAmount {
+                            counter: row.kind.clone().ok_or(ILLEGAL_ORDER)?,
+                            amount: row.count.clone(),
+                        })
+                    });
+                    Ok::<_, String>(ProposedEvent::PayCounterCost {
+                        object,
+                        cost: CounterCost::Remove {
+                            counters: counters.collect::<Result<_, _>>()?,
+                        },
+                    })
+                });
+                return Ok(EventGroup::Simultaneous {
+                    occurrences: off.collect::<Result<_, _>>()?,
+                });
+            }
             CostTerm::Counters { put, on, kind, .. } => {
                 let object = match on {
                     On::The(_) => self.subject()?,
-                    On::One(_) => *self
+                    On::One(_) | On::Among(_) => *self
                         .selected
                         .first()
                         .ok_or("missing counter cost subject")?,
                 };
                 let counters = CounterAmount {
-                    counter: (kind.named().or(self.counter.as_ref()))
-                        .ok_or(ILLEGAL_ORDER)?
-                        .clone(),
+                    counter: kind.named().ok_or(ILLEGAL_ORDER)?.clone(),
                     amount: self.number()?.clone(),
                 };
                 ProposedEvent::PayCounterCost {
                     object,
                     cost: match put {
                         true => CounterCost::Place { counters },
-                        false => CounterCost::Remove { counters },
+                        false => CounterCost::Remove {
+                            counters: vec![counters],
+                        },
                     },
                 }
             }
@@ -263,9 +282,16 @@ impl BoundCostTerm {
             if !payable {
                 return Err(ILLEGAL_ORDER.into());
             }
-        } else if self.term.counters_on_one().is_some() {
-            if !matches!(self.selected.as_slice(), [id] if chosen_cost::counter_term_recipient(txn, self.player, *id, &self.term, self.counter.as_ref(), self.source))
-            {
+        } else if self.term.counters_on_chosen().is_some() {
+            let payer = (self.player, self.source);
+            let payable = match self.selected.as_slice() {
+                _ if self.term.takes_counters() => {
+                    counters::pays(txn, payer, &self.term, &self.taken)?
+                }
+                [id] => counters::placeable(txn, payer, &self.term, *id)?,
+                _ => false,
+            };
+            if !payable {
                 return Err(ILLEGAL_ORDER.into());
             }
         } else if let CostTerm::Top { n, .. } = &self.term {
@@ -340,22 +366,14 @@ impl BoundPayment {
                         } => grantor,
                         _ => source,
                     },
-                    selected: if term.things().is_some() || term.counters_on_one().is_some() {
+                    selected: if term.things().is_some() || term.counters_on_chosen().is_some() {
                         selected.next().unwrap_or_default()
                     } else {
                         vec![]
                     },
-                    counter: if matches!(
-                        term,
-                        CostTerm::Counters {
-                            put: false,
-                            on: On::One(_),
-                            ..
-                        }
-                    ) {
-                        binding.counter.take()
-                    } else {
-                        None
+                    taken: match term.takes_counters() {
+                        true => std::mem::take(&mut binding.taken),
+                        false => vec![],
                     },
                     term,
                 })

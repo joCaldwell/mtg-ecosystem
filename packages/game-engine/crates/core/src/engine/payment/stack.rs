@@ -134,17 +134,8 @@ fn stack_activation_payment(
     {
         return Ok(None);
     }
-    let counter_term = (terms.iter()).find(|term| term.counters_on_one().is_some());
-    if binding.counter.is_some()
-        != matches!(
-            counter_term,
-            Some(CostTerm::Counters {
-                kind: mtg_contracts::kir::CounterPick::Any,
-                ..
-            })
-        )
-    {
-        return Err("activation payment counter kind invariant".into());
+    if binding.taken.is_empty() == terms.iter().any(CostTerm::takes_counters) {
+        return Err("activation payment counter invariant".into());
     }
     let choosing = txn.choosing_terms(stack)?;
     let twice = |(term, subjects): (&CostTerm<Quantity>, &Vec<ObjectId>)| {
@@ -155,8 +146,7 @@ fn stack_activation_payment(
         // would otherwise accept it before the symbol is attempted.
         return Err("activation's source cannot pay two tap costs".into());
     }
-    let counter = binding.counter.as_ref();
-    if !chosen_cost::picks_payable(txn, stack, &choosing, &binding.selected, counter)? {
+    if !chosen_cost::picks_payable(txn, stack, &choosing, &binding.selected, &binding.taken)? {
         return Ok(None);
     }
     let spending = cast
@@ -236,7 +226,7 @@ fn complete_stack_payment(
         || !waterbenders.is_empty()
         || payment.terms.iter().any(|bound| {
             matches!(bound.term, CostTerm::The { .. } | CostTerm::Things(_))
-                || bound.term.counters_on_one().is_some()
+                || bound.term.counters_on_chosen().is_some()
         }))
     .then(|| txn.pre_event());
     let occurrences =
@@ -522,8 +512,8 @@ fn stack_payment(
     binding: &PaymentBinding,
 ) -> Result<Option<BoundPayment>, String> {
     if cast.origin.is_spell() {
-        if binding.counter.is_some() {
-            return Err("unexpected counter kind in spell payment".into());
+        if !binding.taken.is_empty() {
+            return Err("unexpected counters in a spell payment".into());
         }
         txn.stack_spell_payment(cast, &binding.selected)
     } else {

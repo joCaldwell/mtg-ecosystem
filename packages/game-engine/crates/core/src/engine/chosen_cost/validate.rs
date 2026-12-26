@@ -1,11 +1,11 @@
 //! Snapshot validation for chosen-cost frames, paid objects, and copied payments.
+use super::counters::Taken;
 use super::{CostOutcome, PaidObject, contribution, picks_payable};
 use crate::engine::{
     Act, CardKind, Casting, CostCardZone, Definition, KeywordAbility, ObjectId, PlayerId, Quantity,
     RulesTxn, StackInstance, Things, Zone, replacement, triggers,
 };
 use Act::{Behold, Discard, Exert, Exile, Return, Reveal, Sacrifice, Tap, Untap};
-use mtg_contracts::CostTerm;
 use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{Atom, Pred, Stat};
 
@@ -15,9 +15,9 @@ impl RulesTxn {
         &self,
         entry: &StackInstance,
         cast: &Casting,
-        counter_source: Option<ObjectId>,
+        taken: &[Taken],
     ) -> Result<(), String> {
-        validate_chosen_cost_frame(self, entry, cast, counter_source)
+        validate_chosen_cost_frame(self, entry, cast, taken)
     }
 
     #[inline]
@@ -53,14 +53,14 @@ fn validate_chosen_cost_frame(
     txn: &RulesTxn,
     entry: &StackInstance,
     cast: &Casting,
-    counter_source: Option<ObjectId>,
+    taken: &[Taken],
 ) -> Result<(), String> {
     let terms = txn.choosing_terms(entry)?;
     let (Some(term), Some(settled)) = (terms.get(cast.picks.len()), terms.get(..cast.picks.len()))
     else {
         return Err("snapshot lacks chosen-object cost".into());
     };
-    if !picks_payable(txn, entry, settled, &cast.picks, None)? {
+    if !picks_payable(txn, entry, settled, &cast.picks, &[])? {
         return Err("snapshot chosen-object picks invariant".into());
     }
     let spending = cast
@@ -68,14 +68,7 @@ fn validate_chosen_cost_frame(
         .as_ref()
         .ok_or("snapshot lacks chosen-cost mana selection")?;
     txn.validate_announced_allocation(entry, &txn.mana_due(entry, cast)?, spending)?;
-    if (counter_source.is_some()
-        && (!matches!(
-            term,
-            CostTerm::Counters {
-                kind: mtg_contracts::kir::CounterPick::Any,
-                ..
-            }
-        ) || txn.chosen_cost_request(counter_source)?.is_none()))
+    if !taken.is_empty() && (!term.takes_counters() || txn.chosen_cost_request(taken)?.is_none())
         || (entry.kind.activated().is_some()
             && txn.entry_activated(entry)?.cost().mana.is_none()
             && (!cast.mana_activations.is_empty() || cast.undo_mana))

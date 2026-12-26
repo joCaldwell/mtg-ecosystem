@@ -191,6 +191,7 @@ fn required_term(term: &CostTerm) -> bool {
     }) || term
         .things()
         .is_some_and(|cost| !cost.picked_count() && cohort(cost))
+        || counter_placement(term)
 }
 
 /// CR 601.2h: a term of every cast that takes all of something, beside none
@@ -234,7 +235,6 @@ fn required_extra(option: &CastOption) -> bool {
 fn one_of(cost: &kir::Cost) -> bool {
     match (cost.base(), cost.terms.as_slice()) {
         (Some(mana), []) => some_mana(mana),
-        (None, [term]) if term.places_on_one() => counter_placement(term),
         (None, [term]) => !term.announces_x() && required_term(term),
         _ => false,
     }

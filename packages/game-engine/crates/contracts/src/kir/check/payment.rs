@@ -186,6 +186,10 @@ impl Walk<'_, '_> {
         if terms.iter().any(random) && (mana.is_some() || terms.len() > 1) {
             return unaudited("random card beside another payment");
         }
+        // CR 601.2h: another payment could take a chosen permanent away.
+        if terms.iter().any(CostTerm::takes_counters) && terms.len() > 1 {
+            return unaudited("chosen counters beside another payment");
+        }
         if let Some(mana) = mana {
             // CR 118.3c: whether the pool covers it is asked of one plain
             // price, with no half to choose and nothing beside it.
@@ -263,6 +267,18 @@ impl Walk<'_, '_> {
                     FunctioningZone::Battlefield => Ok(()),
                     _ => unaudited("payment:source_not_on_battlefield"),
                 }
+            }
+            // CR 118.12a: "unless you remove a counter from a permanent you control".
+            CostTerm::Counters {
+                put: false,
+                on: On::One(filter) | On::Among(filter),
+                kind: CounterPick::Named(_) | CounterPick::Any,
+                n,
+            } if !must
+                && n.fixed().is_some_and(Quantity::is_positive)
+                && (Acting::Payment { battlefield: true }).reads(filter) =>
+            {
+                Ok(())
             }
             CostTerm::Things(things) if *must && things.act != Act::Sacrifice => {
                 unaudited("unsupported required resolution payment")

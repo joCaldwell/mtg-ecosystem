@@ -441,7 +441,8 @@ fn continue_activation_after_targets(txn: &mut RulesTxn, mut cast: Casting) -> R
     } else {
         cast.spending = Some(ManaUnits::new());
         if chosen_cost::asks_objects(txn, entry)? {
-            txn.rules_mut().frame = RulesTxn::chosen_cost_frame(cast);
+            txn.rules_mut().frame = RulesTxn::chosen_cost_frame(cast.clone());
+            return chosen_cost::pay_chosen_costs(txn, cast, vec![]);
         } else {
             txn.rules_mut().frame = Frame::Payment { cast, order: None };
         }

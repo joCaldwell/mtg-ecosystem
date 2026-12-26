@@ -1,16 +1,17 @@
 //! Interactive chosen-object and counter-cost selection frames, offers, and stepping.
+use super::counters::{self, Taken, Taking};
 use super::{
-    ChoosingTerm, activation_label, add_settled, choosing, counter_term_choices,
-    counter_term_recipient, picks_payable, rivals, take_all, total_choices,
+    ChoosingTerm, activation_label, add_settled, choosing, picks_payable, rivals, take_all,
+    total_choices,
 };
 use crate::engine::payment::PaymentBinding;
 use crate::engine::{
-    Act, Candidate, Casting, CostChoiceAction, Decision, Frame, JointRule, LockedTerm, ObjectId,
-    PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Slot, SlotRole, Things, optional_costs,
+    Act, Candidate, Casting, Decision, Frame, JointRule, LockedTerm, ObjectId, PlayerId, Quantity,
+    Reason, Rules, RulesTxn, Shape, Slot, SlotRole, Things, optional_costs,
 };
 use Act::Sacrifice;
-use mtg_contracts::kir::{CounterKind, Stat};
-use mtg_contracts::{CostN, CostTerm, KeywordAbility};
+use mtg_contracts::kir::Stat;
+use mtg_contracts::{CostTerm, KeywordAbility};
 
 impl RulesTxn {
     #[inline]
@@ -27,18 +28,18 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn chosen_cost_request(
         &self,
-        counter_source: Option<ObjectId>,
+        taken: &[Taken],
     ) -> Result<Option<Decision<Rules>>, String> {
-        chosen_cost_request(self, counter_source)
+        chosen_cost_request(self, taken)
     }
 
     #[inline]
     pub(in crate::engine) fn chosen_cost_step(
         &mut self,
         cast: Casting,
-        counter_source: Option<ObjectId>,
+        taken: Vec<Taken>,
     ) -> Result<(), String> {
-        chosen_cost_step(self, cast, counter_source)
+        chosen_cost_step(self, cast, taken)
     }
 
     #[inline]
@@ -52,7 +53,7 @@ impl RulesTxn {
 pub(in crate::engine) fn pay_chosen_costs(
     txn: &mut RulesTxn,
     mut cast: Casting,
-    counter: Option<CounterKind>,
+    taken: Vec<Taken>,
 ) -> Result<(), String> {
     let entry = txn.top()?;
     let terms = choosing(txn, entry)?;
@@ -60,43 +61,31 @@ pub(in crate::engine) fn pay_chosen_costs(
     if cast.picks.len() == terms.len() {
         let mut selected = std::mem::take(&mut cast.picks);
         take_all(txn, entry, &mut selected)?;
-        return txn.payment_step_with_objects(cast, &PaymentBinding { selected, counter });
+        return txn.payment_step_with_objects(cast, &PaymentBinding { selected, taken });
     }
     let terms: Vec<_> = terms.into_iter().map(|(term, _)| term).collect();
-    let asked = &terms[..cast.picks.len()];
-    if !picks_payable(txn, entry, asked, &cast.picks, None)? {
+    let (asked, open) = terms.split_at(cast.picks.len());
+    if !picks_payable(txn, entry, asked, &cast.picks, &[])? {
         return reverse_unpayable_choice(txn, cast, "chosen-object cost no longer payable");
     }
-    // Its source is what the next cost names; only the kind may be asked.
-    if (terms.get(cast.picks.len())).is_some_and(CostTerm::counters_on_source) {
-        let source = entry.source_id()?;
-        return take_counter_from(txn, cast, source);
+    if open[0].takes_counters() {
+        let payer = (entry.controller, entry.source);
+        match counters::next(txn, payer, &open[0], taken)? {
+            Taking::Unpayable => {
+                return reverse_unpayable_choice(txn, cast, "counter cost no longer payable");
+            }
+            Taking::Ask(taken) => {
+                txn.rules_mut().frame = Frame::ChosenObjectCost { cast, taken };
+                return Ok(());
+            }
+            Taking::Settled(taken) => {
+                cast.picks.push(counters::objects(&taken));
+                return pay_chosen_costs(txn, cast, taken);
+            }
+        }
     }
     txn.rules_mut().frame = RulesTxn::chosen_cost_frame(cast);
     Ok(())
-}
-
-/// CR 122.1, 601.2h: a counter of any kind comes off `object`; which kind is
-/// asked when it has several.
-fn take_counter_from(
-    txn: &mut RulesTxn,
-    mut cast: Casting,
-    object: ObjectId,
-) -> Result<(), String> {
-    let kinds: Vec<_> = txn.current(object)?.counter_kinds().collect();
-    let only = match kinds.as_slice() {
-        [] => return reverse_unpayable_choice(txn, cast, "counter cost no longer payable"),
-        [only] => only.clone(),
-        _ => {
-            txn.rules_mut().frame = Frame::ChosenObjectCost {
-                cast,
-                counter_source: Some(object),
-            };
-            return Ok(());
-        }
-    };
-    cast.picks.push(vec![object]);
-    pay_chosen_costs(txn, cast, Some(only))
 }
 
 /// The question that asks for the objects of a cost.
@@ -125,70 +114,8 @@ fn asked_term(txn: &RulesTxn) -> Result<LockedTerm, String> {
 fn chosen_cost_frame(cast: Casting) -> Frame {
     Frame::ChosenObjectCost {
         cast,
-        counter_source: None,
+        taken: vec![],
     }
-}
-
-/// CR 601.2h, 122.1: after selecting the permanent, only distinct kinds
-/// require another decision. Rebuild this same offer for a saved counter source.
-fn counter_cost_request(
-    txn: &RulesTxn,
-    (player, source): (PlayerId, Option<ObjectId>),
-    term: &LockedTerm,
-    counter_source: Option<ObjectId>,
-) -> Result<Option<Decision<Rules>>, String> {
-    if let Some(object) = counter_source
-        && matches!(
-            term,
-            CostTerm::Counters {
-                kind: mtg_contracts::kir::CounterPick::Any,
-                ..
-            }
-        )
-        && counter_term_recipient(txn, player, object, term, None, source)
-    {
-        let candidates: Vec<_> = txn
-            .current(object)?
-            .counter_kinds()
-            .map(|counter| Candidate::CounterKind { counter })
-            .collect();
-        return Ok((candidates.len() > 1).then(|| {
-            txn.pick(
-                player,
-                Reason::ChooseValue {
-                    kind: mtg_view::ChooseValueKind::CounterKind,
-                },
-                candidates,
-                1,
-                1,
-            )
-        }));
-    }
-    if counter_source.is_some() {
-        return Ok(None);
-    }
-    let eligible = counter_term_choices(txn, player, term, source);
-    let CostTerm::Counters {
-        put,
-        kind,
-        n: CostN::Is(n),
-        ..
-    } = term
-    else {
-        return Err("counter cost term".into());
-    };
-    let action = match put {
-        true => CostChoiceAction::PlaceCounters {
-            counter: kind.named().cloned().ok_or("counters of no kind")?,
-            amount: n.clone(),
-        },
-        false => CostChoiceAction::RemoveCounters {
-            counter: kind.named().cloned(),
-            amount: n.clone(),
-        },
-    };
-    Ok((!eligible.is_empty())
-        .then(|| txn.pick_objects(player, Reason::ChosenObjectCost { action }, eligible, 1)))
 }
 
 /// CR 601.2h: whether different objects can cover every group, each with the
@@ -331,10 +258,7 @@ pub(super) fn total_offer(
     Ok(Some((objects, Shape::Pick { slots, rules })))
 }
 
-fn chosen_cost_request(
-    txn: &RulesTxn,
-    counter_source: Option<ObjectId>,
-) -> Result<Option<Decision<Rules>>, String> {
+fn chosen_cost_request(txn: &RulesTxn, taken: &[Taken]) -> Result<Option<Decision<Rules>>, String> {
     let Frame::ChosenObjectCost { cast, .. } = &txn.state.rules.frame else {
         return Err("no chosen-object cost is being paid".into());
     };
@@ -345,7 +269,7 @@ fn chosen_cost_request(
         .get(cast.picks.len())
         .ok_or("missing chosen-object cost")?;
     let Some(cost) = term.things() else {
-        return counter_cost_request(txn, (player, entry.source), term, counter_source);
+        return counters::request(txn, (player, entry.source), term, taken);
     };
     let eligible = open_choices(
         txn,
@@ -367,7 +291,7 @@ fn chosen_cost_request(
 fn chosen_cost_step(
     txn: &mut RulesTxn,
     mut cast: Casting,
-    counter_source: Option<ObjectId>,
+    taken: Vec<Taken>,
 ) -> Result<(), String> {
     // With no possible offer the engine advances without an answer.
     let Some(pending) = txn.rules_mut().pending.take() else {
@@ -377,33 +301,14 @@ fn chosen_cost_step(
     let term = terms
         .get(cast.picks.len())
         .ok_or("missing chosen-object cost")?;
-    let mut counter = None;
-    if term.things().is_some() {
-        let mut selected = pending.objects()?;
-        selected.sort_unstable();
-        cast.picks.push(selected);
-    } else {
-        let object = match (pending.one()?, term) {
-            (
-                Candidate::Object { object },
-                CostTerm::Counters {
-                    kind: mtg_contracts::kir::CounterPick::Any,
-                    ..
-                },
-            ) => {
-                let object = *object;
-                return take_counter_from(txn, cast, object);
-            }
-            (Candidate::Object { object }, _) => *object,
-            (Candidate::CounterKind { counter: kind }, _) => {
-                counter = Some(kind.clone());
-                counter_source.ok_or("missing counter source")?
-            }
-            _ => return Err("unexpected counter cost selection".into()),
-        };
-        cast.picks.push(vec![object]);
+    if term.takes_counters() {
+        let taken = counters::answer(&pending, term, taken)?;
+        return pay_chosen_costs(txn, cast, taken);
     }
-    pay_chosen_costs(txn, cast, counter)
+    let mut selected = pending.objects()?;
+    selected.sort_unstable();
+    cast.picks.push(selected);
+    pay_chosen_costs(txn, cast, vec![])
 }
 
 pub(in crate::engine) fn reverse_unpayable_choice(
@@ -421,11 +326,7 @@ pub(in crate::engine) fn reverse_unpayable_choice(
 }
 
 fn revalidate_chosen_cost_departure(txn: &mut RulesTxn) -> Result<(), String> {
-    let Frame::ChosenObjectCost {
-        cast,
-        counter_source,
-    } = &txn.state.rules.frame
-    else {
+    let Frame::ChosenObjectCost { cast, taken } = &txn.state.rules.frame else {
         return Ok(());
     };
     let entry = txn.top()?;
@@ -433,8 +334,8 @@ fn revalidate_chosen_cost_departure(txn: &mut RulesTxn) -> Result<(), String> {
     let terms = txn.choosing_terms(entry)?;
     let mut settled = vec![];
     add_settled(&mut settled, &choosing(txn, entry)?);
-    let picked = picks_payable(txn, entry, &terms[..cast.picks.len()], &cast.picks, None)?;
-    if !picked || counter_source.is_some() && txn.chosen_cost_request(*counter_source)?.is_none() {
+    let picked = picks_payable(txn, entry, &terms[..cast.picks.len()], &cast.picks, &[])?;
+    if !picked || !taken.is_empty() && txn.chosen_cost_request(taken)?.is_none() {
         let mut cast = cast.clone();
         if !picked {
             cast.picks = settled;
