@@ -51,7 +51,7 @@ pub(in crate::engine) use grants::{
     GrantedBy, capture_grant, grant_origin, grant_place, grant_source, granted_activated,
     granted_programs, quoted_origin, valid_grant_record,
 };
-pub(in crate::engine) use held::{GivenStatics, HeldRule, HeldStatic, Maker};
+pub(in crate::engine) use held::{GivenStatics, HeldRule, HeldStatic, Maker, used_static};
 pub(in crate::engine) use removals::{Removal, first_layer};
 pub(in crate::engine) use summary::is_self_pt_only_continuous;
 pub(super) use summary::{graveyard_grantor, graveyard_static};
