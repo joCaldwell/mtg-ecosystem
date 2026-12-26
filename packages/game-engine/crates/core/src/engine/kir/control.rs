@@ -3,8 +3,8 @@
 //! No snapshot supplies an executable node.
 //!
 //! A value choice binds a CR 205.3m creature type or CR 205.2a card type for
-//! its child to read (CR 608.2d). A singleton optional effect is skipped when its chooser leaves
-//! (CR 800.4a). When each player or each opponent may draw, collect choices
+//! its child to read (CR 608.2d). The controller names a substitute for a departed
+//! decision maker (CR 800.4g). When each player or each opponent may draw, collect choices
 //! in APNAP order and show earlier answers to the next chooser. Then draw in
 //! APNAP order, keeping card identities private. A later instruction can read
 //! the players who actually drew (CR 101.4, 121.2c, 608.2e).
@@ -385,6 +385,10 @@ enum AskKind {
         remaining: Vec<ObjectId>,
         minimum: usize,
         maximum: usize,
+        /// CR 608.2h, 701.23a: computed counts before applying the
+        /// limits of the search zone and the public cards in it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        search: Option<finding::SearchCounts>,
         /// Cards found so far that must fit together, asked one at a time.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         picked: Vec<ObjectId>,

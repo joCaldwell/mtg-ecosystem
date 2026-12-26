@@ -21,6 +21,71 @@ impl RulesTxn {
     }
 }
 
+/// CR 608.2h: a search has begun once the player sees the library.
+/// The offer uses these counts even if another player has since left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SearchCounts {
+    players: usize,
+    minimum: u32,
+    maximum: u32,
+}
+
+fn count(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<u32, String> {
+    Ok(match txn.number(task, amount)? {
+        Resolved::Present(n) if n.is_positive() => n.to_u32().unwrap_or(u32::MAX),
+        _ => 0,
+    })
+}
+
+pub(super) fn measure(
+    txn: &RulesTxn,
+    task: &Task,
+    domain: &ChoiceDomain,
+) -> Result<Option<SearchCounts>, String> {
+    let ChoiceDomain::Objects {
+        set,
+        minimum,
+        maximum,
+        ..
+    } = domain
+    else {
+        return Err("missing search domain".into());
+    };
+    if task.searched(set).is_none() || minimum.as_fixed().is_some() && maximum.as_fixed().is_some()
+    {
+        return Ok(None);
+    }
+    let players = txn.live_players().len();
+    if let Stage::Ask(AskKind::Pick {
+        search: Some(saved),
+        ..
+    }) = &task.stage
+        && saved.players > players
+    {
+        // Restore authenticates the original measurement by replay. Check
+        // fixed values and the admitted expression's ceiling independently.
+        let fits = |amount: &Amount, n: u32| {
+            let value = Quantity::from_u64(u64::from(n));
+            amount.as_fixed().is_none_or(|fixed| *fixed == value)
+                && crate::engine::kir::resolution_count_bound(txn.seating(), amount)
+                    .is_none_or(|limit| value <= limit)
+        };
+        if saved.players > txn.seating().len()
+            || !fits(minimum, saved.minimum)
+            || !fits(maximum, saved.maximum)
+        {
+            return Err("invalid frozen search counts".into());
+        }
+        return Ok(Some(*saved));
+    }
+    Ok(Some(SearchCounts {
+        players,
+        minimum: count(txn, task, minimum)?,
+        maximum: count(txn, task, maximum)?,
+    }))
+}
+
 /// The fewest and the most a choice takes of `candidates`, which `set` reads.
 pub(super) fn pick_bounds(
     txn: &RulesTxn,
@@ -51,22 +116,16 @@ pub(super) fn pick_bounds(
         };
         return Ok((capped(&min, candidates.len()), capped(&max, most)));
     };
-    // CR 107.1b, 608.2h: a number below zero, or of nothing, finds nothing.
-    let number = |amount| -> Result<usize, String> {
-        Ok(match txn.number(task, amount)? {
-            Resolved::Present(count) if count.is_positive() => capped(&count, candidates.len()),
-            _ => 0,
-        })
+    let (minimum, maximum) = match measure(txn, task, domain)? {
+        Some(numbers) => (numbers.minimum, numbers.maximum),
+        None => (count(txn, task, minimum)?, count(txn, task, maximum)?),
     };
-    // Cards that must fit together are asked for until so many are found or
-    // the player stops, however few there are: the number of questions would
-    // tell the others what is there.
-    let maximum = match together {
-        Some(_) => match txn.number(task, maximum)? {
-            Resolved::Present(count) if count.is_positive() => capped(&count, usize::MAX),
-            _ => 0,
-        },
-        None => number(maximum)?,
+    // Cards that must fit together are asked for one at a time, however
+    // few there are, so the number of questions reveals nothing.
+    let maximum = if together.is_some() {
+        maximum as usize
+    } else {
+        (maximum as usize).min(candidates.len())
     };
     // Whose zone a card is found in is not a quality of the card.
     let quality = |atom: &Atom| !matches!(atom, Atom::OwnedBy { .. });
@@ -77,7 +136,7 @@ pub(super) fn pick_bounds(
         true => candidates.iter().filter(|card| public(txn, **card)).count(),
         false => candidates.len(),
     };
-    Ok((number(minimum)?.min(owed).min(maximum), maximum))
+    Ok(((minimum as usize).min(owed).min(maximum), maximum))
 }
 
 fn public(txn: &RulesTxn, card: ObjectId) -> bool {
@@ -98,9 +157,11 @@ pub(super) fn owes(
     };
     // CR 608.2d, 609.3: any other pick takes as many as it can.
     let searched = task.searched(set).is_some();
-    Ok(fit.iter().any(|&card| !searched || public(txn, card))
-        && matches!(txn.number(task, minimum)?, Resolved::Present(least)
-            if least > Quantity::from_u64(found.len() as u64)))
+    let minimum = match measure(txn, task, domain)? {
+        Some(numbers) => numbers.minimum,
+        None => count(txn, task, minimum)?,
+    };
+    Ok(fit.iter().any(|&card| !searched || public(txn, card)) && minimum as usize > found.len())
 }
 
 /// CR 701.23b: the public `candidates`, when all there are must be found: a
@@ -121,8 +182,10 @@ pub(super) fn found_first(
         return Ok(vec![]);
     };
     let all = task.searched(set).is_some()
-        && matches!(txn.number(task, minimum)?, Resolved::Present(least)
-            if least >= Quantity::from_u64(candidates.len() as u64));
+        && match measure(txn, task, domain)? {
+            Some(numbers) => numbers.minimum as usize >= candidates.len(),
+            None => count(txn, task, minimum)? as usize >= candidates.len(),
+        };
     let seen = candidates.iter().copied();
     Ok(seen.filter(|&card| all && public(txn, card)).collect())
 }

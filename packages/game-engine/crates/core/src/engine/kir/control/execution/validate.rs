@@ -338,6 +338,7 @@ fn validate_ask_stage(
                 remaining,
                 minimum,
                 maximum,
+                search,
                 picked,
             },
             Node::Choose {
@@ -359,6 +360,9 @@ fn validate_ask_stage(
             && (picked.is_empty() || task.finds(node) || node.found_together().is_some())
             && remaining.iter().collect::<BTreeSet<_>>().len() == remaining.len() =>
         {
+            if *search != finding::measure(txn, task, domain)? {
+                return Err("saved search differs from its domain".into());
+            }
             if task.finds(node) {
                 return validate_finding_stage(txn, task, node, *chooser, named, domain);
             }
