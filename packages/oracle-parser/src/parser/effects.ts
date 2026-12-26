@@ -145,7 +145,6 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
           ?? parseDistinctFights(c, lastSentence) ?? parseRestSacrifice(c, lastSentence) ?? parseRandomReselectionOfSpellAndCopy(c, lastSentence)
           ?? (sentences.length === 1 ? parsePairedPlayerAttackRule(c, lastSentence) : null);
         if (continuation) { sentences.push(continuation); continue; }
-        if (foldCopyAbilityGrant(c, lastSentence)) continue;
         const freeGrant = parseConditionalFreeGrant(c, lastSentence);
         if (freeGrant) { sentences.push(freeGrant); continue; }
         if (foldSuspendCastingCost(c, lastSentence)) continue;
@@ -405,25 +404,6 @@ function markConditionalContinuations(c: Cursor, sentences: Sentence[]): void {
       c.hull(current);
     }
   }
-}
-
-/** CR 400.7a, 608.3f, 707.10f: the ability grant follows the copy, not
- * its model. A conditional grant is distinct from a copiable exception. */
-function foldCopyAbilityGrant(c: Cursor, previous: Sentence): boolean {
-  const copy = previous.steps.length === 1 ? previous.steps[0] : undefined;
-  if (previous.condition || previous.otherwise || previous.bindings || copy?.effect !== "copy-stack-object" ||
-      (copy.what.ref !== "trigger-event-object" || copy.what.event !== "cast") || copy.count.amount !== "fixed" || copy.count.value !== 1 ||
-      copy.optional || copy.forEach || copy.copyExceptions || copy.copyGrant) return false;
-  const abilities = c.attempt(c => {
-    if (c.word("if") === null || !c.word("it's") && !c.words("it", "is")
-      || !c.words("a", "permanent", "spell") || !c.punct(",") || !c.words("the", "copy", "gains")) return null;
-    const grants = parseGainedAbilities(c, { allowFreshProtectionChoices: false });
-    if (!grants || !c.punct(".")) return null;
-    return grants;
-  });
-  if (!abilities) return false;
-  copy.copyGrant = { only: "permanent-spell", abilities };
-  return true;
 }
 
 /** The revealed card will be the second spell only as proposed for casting.

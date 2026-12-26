@@ -1,10 +1,10 @@
 //! Copy-gained abilities (`AbilityKey`) and activated-ability origin resolution.
-use mtg_contracts::kir::{CopyException, GrantedAbility, StaticEffect};
+use mtg_contracts::kir::{Change, CopyChange, GrantedAbility, Lasting, StaticEffect, Verb};
 use mtg_contracts::{ActivatedAbility, ClauseAt, Definition};
 
 use crate::engine::{
     ActivatedAbilityIdentity, GainedAbilityLocation, ObjectId, RulesTxn, StackInstance, StackKind,
-    VisibleGainedAbility, ability_layers, decision_context,
+    VisibleGainedAbility, ability_layers,
 };
 
 use super::{AbilityKey, AbilityList, CopiableView, Gained, ValuesKey};
@@ -18,15 +18,17 @@ impl AbilityKey {
         }
         let face = txn.face_definition(self.key)?;
         match self.location {
-            GainedAbilityLocation::Printed { index } => face
+            GainedAbilityLocation::Activated { index } => face
                 .activated
                 .get(index as usize)
                 .map(Gained::Activated)
                 .ok_or_else(|| "missing gained activation".into()),
-            GainedAbilityLocation::Exception {
-                static_index,
-                exception_index,
-            } => match exception_ability(face, static_index, exception_index)? {
+            GainedAbilityLocation::Triggered { index } => face
+                .triggered
+                .get(index as usize)
+                .map(Gained::Triggered)
+                .ok_or_else(|| "missing gained trigger".into()),
+            GainedAbilityLocation::Exception { at } => match exception_ability(face, at)? {
                 GrantedAbility::Activated(a) => Ok(Gained::Activated(a)),
                 GrantedAbility::Triggered(a) => Ok(Gained::Triggered(a)),
                 GrantedAbility::Mana(_) => Err("copy exception mana ability".into()),
@@ -45,24 +47,13 @@ impl AbilityKey {
         }
     }
 
+    /// The text it is printed as in the copy effect that gives it; none for
+    /// "this ability", which is a line of the face it is printed on.
     pub(in crate::engine) fn text(self, txn: &RulesTxn) -> Option<&str> {
-        match self.location {
-            GainedAbilityLocation::Printed { .. } => None,
-            GainedAbilityLocation::Exception {
-                static_index,
-                exception_index,
-            } => {
-                let labels = txn.face_definition(self.key).ok()?.source_labels.as_ref()?;
-                decision_context::block_line(
-                    labels,
-                    Some(ClauseAt::Static {
-                        static_ability: static_index,
-                        change: exception_index,
-                    }),
-                    *labels.statics.get(static_index as usize)?,
-                )
-            }
-        }
+        let GainedAbilityLocation::Exception { at } = self.location else {
+            return None;
+        };
+        Some(exception(txn.face_definition(self.key).ok()?, at)?.1)
     }
 
     pub(in crate::engine) fn visible(self, txn: &RulesTxn) -> Result<VisibleGainedAbility, String> {
@@ -77,18 +68,38 @@ impl AbilityKey {
 
 pub(in crate::engine) fn exception_ability(
     face: &Definition,
-    static_index: u32,
-    exception_index: u32,
+    at: ClauseAt,
 ) -> Result<&GrantedAbility, String> {
-    if let Some(StaticEffect::EnterAsCopy { exceptions, .. }) = face
-        .static_abilities
-        .get(static_index as usize)
-        .map(|s| &s.effect)
-        && let Some(CopyException::Ability { ability }) = exceptions.get(exception_index as usize)
-    {
-        return Ok(ability);
-    }
-    Err("unknown copy exception ability".into())
+    exception(face, at)
+        .map(|(ability, _)| ability)
+        .ok_or_else(|| "unknown copy exception ability".into())
+}
+
+/// CR 707.9a: the ability written out at `at` in a list of `face`'s copy
+/// exceptions, and its text: those of a permanent that enters as a copy, or
+/// of a step that makes one a copy.
+fn exception(face: &Definition, at: ClauseAt) -> Option<(&GrantedAbility, &str)> {
+    let (exceptions, change): (&[CopyChange], _) = match at {
+        ClauseAt::Static {
+            static_ability,
+            change,
+        } => match &face.static_abilities.get(static_ability as usize)?.effect {
+            StaticEffect::EnterAsCopy { exceptions, .. } => (exceptions, change),
+            _ => return None,
+        },
+        ClauseAt::Step { step, change } => match face.grant_steps().get(step as usize)?.1 {
+            Verb::Continuous(Lasting { changes, .. }) => (
+                changes.iter().find_map(|change| match change {
+                    Change::Copy { exceptions, .. } => Some(exceptions),
+                    _ => None,
+                })?,
+                change,
+            ),
+            _ => return None,
+        },
+        ClauseAt::Followup { .. } => return None,
+    };
+    exceptions.get(change as usize)?.ability()
 }
 
 impl RulesTxn {
@@ -205,16 +216,15 @@ fn activated_origin(
                 .get(index as usize)
                 .ok_or("unknown gained ability")?;
             let stacked = match gained.location {
-                GainedAbilityLocation::Printed { index } => {
+                GainedAbilityLocation::Activated { index } => {
                     ActivatedAbilityIdentity::Printed { index }
                 }
-                GainedAbilityLocation::Exception {
-                    static_index,
-                    exception_index,
-                } => ActivatedAbilityIdentity::Exception {
-                    static_index,
-                    exception_index,
-                },
+                GainedAbilityLocation::Triggered { .. } => {
+                    return Err("cannot activate a trigger".into());
+                }
+                GainedAbilityLocation::Exception { at } => {
+                    ActivatedAbilityIdentity::Exception { at }
+                }
             };
             (gained.key, stacked)
         }
@@ -253,10 +263,7 @@ fn kind_activated<'txn>(
                 .ok_or("granted ability without its grantor")?;
             ability_layers::granted_activated(txn.face_definition(grantor)?, grant)
         }
-        ActivatedAbilityIdentity::Exception {
-            static_index,
-            exception_index,
-        } => exception_activation(txn, source, static_index, exception_index),
+        ActivatedAbilityIdentity::Exception { at } => exception_activation(txn, source, at),
         ActivatedAbilityIdentity::Gained { .. } => {
             Err("a stack item holds a gained ability".into())
         }
@@ -266,15 +273,11 @@ fn kind_activated<'txn>(
 pub(in crate::engine) fn exception_activation(
     txn: &RulesTxn,
     key: ValuesKey,
-    static_index: u32,
-    exception_index: u32,
+    at: ClauseAt,
 ) -> Result<&ActivatedAbility, String> {
     let origin = AbilityKey {
         key,
-        location: GainedAbilityLocation::Exception {
-            static_index,
-            exception_index,
-        },
+        location: GainedAbilityLocation::Exception { at },
     };
     match origin.resolve(txn)? {
         Gained::Activated(a) => Ok(a),

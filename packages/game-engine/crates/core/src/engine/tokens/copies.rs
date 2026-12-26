@@ -2,7 +2,7 @@
 
 use mtg_contracts::{
     CardFace, Definition, SpellProgram,
-    kir::{CopyException, TokenPart, TokenSpec},
+    kir::{CopyChange, TokenPart, TokenSpec},
 };
 
 use super::{TokenIdentity, TokenOrigin, TokenTemplate};
@@ -59,7 +59,7 @@ pub(in crate::engine) fn own_copy_exceptions(
     id: CardId,
     token: &TokenIdentity,
     base: &Definition,
-) -> Result<Vec<CopyException>, String> {
+) -> Result<Vec<CopyChange>, String> {
     let mut candidates = origin_copy_exceptions(txn, token)?;
     let at = candidates
         .iter()
@@ -89,7 +89,7 @@ pub(super) fn origin_copy<'p>(
 fn origin_copy_exceptions(
     txn: &RulesTxn,
     token: &TokenIdentity,
-) -> Result<Vec<Vec<CopyException>>, String> {
+) -> Result<Vec<Vec<CopyChange>>, String> {
     let mut candidates = Vec::new();
     if let Some(origin) = token.origin.as_ref() {
         creator_program_holds(txn, Some(origin), &mut |program| {
@@ -110,7 +110,7 @@ pub(in crate::engine) fn token_copy_exceptions(
     txn: &RulesTxn,
     id: CardId,
     token: &TokenIdentity,
-) -> Result<Vec<CopyException>, String> {
+) -> Result<Vec<CopyChange>, String> {
     let TokenTemplate::TokenCopy {
         original,
         original_face_down,

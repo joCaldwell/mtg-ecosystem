@@ -528,6 +528,8 @@ impl Change {
                     }
             }
             Self::Copy { .. } => at(&[H::Captured]) && alone,
+            // CR 707.9b: a copy's exception alone.
+            Self::Name { .. } => false,
         }
     }
 

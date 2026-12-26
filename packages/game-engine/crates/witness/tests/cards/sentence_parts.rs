@@ -5,6 +5,8 @@ use mtg_witness::{record, run_cases};
 const BEARS: &str = record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0");
 const ORNITHOPTER: &str = record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
 
+const BOLT: &str = record!("4457ed35-7c10-48c8-9776-456485fdf070");
+
 #[test]
 fn each_part_keeps_its_own_test() {
     run_cases(&[
@@ -49,6 +51,54 @@ fn each_part_keeps_its_own_test() {
             "any; 0B Hunter's Blowgun; 0B Grizzly Bears; 0B Forest*2; libs Forest*8",
             "act 0; t 1; pay 2,3; settle; chk kw 1=deathtouch; next_turn; recover",
             "kw 1=reach",
+        ),
+    ]);
+}
+
+#[test]
+fn a_copy_keeps_its_exceptions() {
+    run_cases(&[
+        (
+            "CR 707.9a, 707.9b: a renamed copy keeps its name, its keyword and the ability that made it",
+            &[
+                record!(witness_only "8027a610-613e-4640-9840-c8778694f312"),
+                BOLT,
+                BEARS,
+                ORNITHOPTER,
+            ],
+            "any; 0B Lazav, Dimir Mastermind; 0H Lightning Bolt*2; 1B Grizzly Bears; 1B Ornithopter; 0B Mountain*2; libs Forest*8",
+            "cast 1; t 3; pay 5; to_choice; opt y; settle; chk pt 0=2/2; chk kw 0=hexproof; restore; cast 2; t 4; pay 6; to_choice; opt y; settle; recover",
+            "pt 0=0/2; kw 0=flying,hexproof",
+        ),
+        (
+            "CR 707.9a: a token copy's quoted trigger works from the token",
+            &[
+                record!(witness_only "112f2b3f-32e7-40b1-b80e-0b99184a840c"),
+                BEARS,
+            ],
+            "any; 0H Electroduplicate; 0B Grizzly Bears; 0B Mountain*3; libs Forest*8",
+            "cast 0; t 1; pay 2..=4; settle; chk tok 0:Grizzly Bears=1; restore; to End; settle; recover",
+            "tok 0:Grizzly Bears=0; zone 1=B",
+        ),
+        (
+            "CR 707.10f: a copied permanent spell resolves as a token with the copy's exceptions",
+            &[
+                record!(witness_only "1c9f2b6e-a0eb-493e-8c43-3a14f6d95a53"),
+                ORNITHOPTER,
+            ],
+            "any; 0B Donal, Herald of Wings; 0H Ornithopter; libs Forest*8",
+            "cast 1; to_choice; opt y; settle; recover",
+            "tok 0:Ornithopter=1; pt 1=0/2; pt T-1=1/1",
+        ),
+        (
+            "CR 107.3m, 707.9e: the announced X counts the counters a copy enters with",
+            &[
+                record!(witness_only "7c35f3fd-c64e-4944-a4d5-37ce916d23c3"),
+                BEARS,
+            ],
+            "any; 0H Altered Ego; 1B Grizzly Bears; 0B Forest*4; 0B Island*3; libs Forest*8",
+            "cast 0; x 3; pay 2..=8; to_choice; pickc 1; settle; recover",
+            "ctr 0:+1=3; pt 0=5/5",
         ),
     ]);
 }

@@ -8,7 +8,7 @@ use crate::engine::{
     StackInstance, StackKind, Zone, face_after, rooms, tokens,
 };
 
-use super::changes::{change_characteristics, change_definition, change_keywords};
+use super::changes::{change_characteristics, change_definition, change_keywords, changed_name};
 use super::{
     AbilityKey, AbilityList, CopiableValues, CopiableView, CopiedValues, MergedDefinition,
     ValuesKey, definition, face_definition, merged,
@@ -74,17 +74,6 @@ impl<'d> CopiableValues<'d, '_> {
         Ok(root.room.is_some().then_some(root))
     }
 
-    /// CR 201.2, 707.2: the names these values give a permanent, whatever its
-    /// own card's layout.
-    fn names<'t: 'd>(&self, txn: &'t RulesTxn) -> Result<Vec<&'d str>, String> {
-        let mut names = match self.room(txn)? {
-            Some((root, Some(lock))) => lock.names(root),
-            _ => vec![self.current()?.name.as_str()],
-        };
-        names.retain(|name| !name.is_empty());
-        Ok(names)
-    }
-
     /// CR 202.3b, 712.6d: only a copy of the back face alone overrides
     /// the transforming card's front-face mana value.
     fn mana_value_override(&self) -> Option<Quantity> {
@@ -140,6 +129,22 @@ impl<'d> CopiableValues<'d, '_> {
         }
         change_definition(&mut definition, self.changes);
         definition
+    }
+}
+
+impl<'d> CopiableValues<'d, 'd> {
+    /// CR 201.2, 707.2: the names these values give a permanent, whatever its
+    /// own card's layout.
+    fn names(&self, txn: &'d RulesTxn) -> Result<Vec<&'d str>, String> {
+        if let Some(name) = changed_name(self.changes) {
+            return Ok(vec![name]);
+        }
+        let mut names = match self.room(txn)? {
+            Some((root, Some(lock))) => lock.names(root),
+            _ => vec![self.current()?.name.as_str()],
+        };
+        names.retain(|name| !name.is_empty());
+        Ok(names)
     }
 }
 
@@ -311,7 +316,7 @@ impl RulesTxn {
     #[inline]
     pub(crate) fn fact_names<'txn>(
         &'txn self,
-        fact: &ObjectBefore,
+        fact: &'txn ObjectBefore,
     ) -> Result<Vec<&'txn str>, String> {
         fact_names(self, fact)
     }
@@ -800,7 +805,10 @@ fn object_names<'txn>(txn: &'txn RulesTxn, object: &Object) -> Result<Vec<&'txn 
     Ok(names.into_iter().filter(|name| !name.is_empty()).collect())
 }
 
-fn fact_names<'txn>(txn: &'txn RulesTxn, fact: &ObjectBefore) -> Result<Vec<&'txn str>, String> {
+fn fact_names<'txn>(
+    txn: &'txn RulesTxn,
+    fact: &'txn ObjectBefore,
+) -> Result<Vec<&'txn str>, String> {
     if fact.face_down.is_some() || fact.exiled_face_down.is_some() {
         return Ok(vec![]);
     }

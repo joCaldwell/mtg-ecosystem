@@ -221,11 +221,12 @@ fn validate_spell_copy(
     t: &TokenIdentity,
     original: ObjectId,
     stack_id: StackId,
-    original_face_down: bool,
+    (original_face_down, changes): (bool, &[mtg_contracts::kir::CopyChange]),
     copied_oracle_id: Option<&String>,
 ) -> Result<Definition, String> {
     if original != t.source
         || original.card >= id
+        || !changes.iter().all(|change| change.admitted(false).is_ok())
         || stack_id.0 >= txn.state.rules.next_stack_id
         || (original_face_down
             && (original.face != CardFace::Front
@@ -267,7 +268,9 @@ fn validate_spell_copy(
     }) {
         return Err("snapshot spell copy stack appearance invariant".into());
     }
-    Ok(token_copy_definition(definition, id))
+    let mut definition = token_copy_definition(definition, id);
+    copiable_identity::change_definition(&mut definition, changes);
+    Ok(definition)
 }
 
 fn validate_card_copy(
@@ -373,13 +376,14 @@ fn expected_token_definition(
             stack_id,
             original_face_down,
             copied_oracle_id,
+            changes,
         } => validate_spell_copy(
             txn,
             id,
             t,
             *original,
             *stack_id,
-            *original_face_down,
+            (*original_face_down, changes),
             copied_oracle_id.as_ref(),
         ),
         TokenTemplate::CardCopy {

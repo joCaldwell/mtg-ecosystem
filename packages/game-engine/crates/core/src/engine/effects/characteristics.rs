@@ -416,7 +416,7 @@ fn characteristic_power_toughness(
             .copiable_values(CopiableView::Live(object))?
             .changes
             .iter()
-            .any(mtg_contracts::kir::CopyException::sets_power_toughness)
+            .any(mtg_contracts::kir::CopyChange::sets_power_toughness)
     {
         return Ok(());
     }

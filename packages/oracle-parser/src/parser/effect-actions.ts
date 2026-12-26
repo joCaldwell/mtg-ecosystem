@@ -20,7 +20,7 @@ import { deferredHalf, parseHalfOwnLife, parseThirdOwnLife, resolveRoundingHere 
 import { parseAmount, parseAmountAdjustment, parseCount, parseCounterSpec, parseEqualTo, parseFilter, parseObjectRef, parseObjectSelection, parsePlayerRef, isTargetedPlayerRef, isPluralPlayerRef, targetSelectionProvenance } from "./refs.ts";
 import { parsePaidCosts } from "./paid-costs.ts";
 import { type EffectContext, type StepParser, skipAlso, parseActor, parseAnnouncementTime, parseObjectRefList, transactionalStep } from "./effect-core.ts";
-import { parseGainedAbilities, parseTokenSpecLike } from "./effect-modifiers.ts";
+import { parseGainedAbilities } from "./effect-modifiers.ts";
 
 export const parseDraw: StepParser = transactionalStep((c, ctx) => {
   const who = parseActor(c, ctx, "draw", "draws", true);
@@ -323,7 +323,7 @@ export const parseCreateToken: StepParser = transactionalStep((c, ctx) => {
   let count: Amount | null = dynamic ? null : parseAmount(c);
   if (!dynamic && !count) return null;
   const tokenName = literal?.kind === "card-name" ? { tokenName: literal.value } : {};
-  const token = parseTokenSpec(c, c => parseGainedAbilities(c, { allowFreshProtectionChoices: false, ...tokenName }), parseTokenSpecLike);
+  const token = parseTokenSpec(c, c => parseGainedAbilities(c, { allowFreshProtectionChoices: false, ...tokenName }));
   if (!token) return null;
   if (literal?.kind === "card-name") {
     if (!("types" in token) || token.name) return null;
@@ -343,7 +343,7 @@ export const parseCreateToken: StepParser = transactionalStep((c, ctx) => {
       const word = c.word("and", "or") as "and" | "or" | null;
       if (!comma && !word) return null;
       const count = parseAmount(c);
-      const token = count && parseTokenSpec(c, c => parseGainedAbilities(c, { allowFreshProtectionChoices: false }), parseTokenSpecLike);
+      const token = count && parseTokenSpec(c, c => parseGainedAbilities(c, { allowFreshProtectionChoices: false }));
       return count && token ? { count, token, word } : null;
     }) : null;
     if (!next) break;

@@ -216,7 +216,18 @@ fn enter_as_copy(
             .prospective_entry(entrant, token)?
             .printed_abilities_lost
     {
-        let candidates = txn.entry_candidates(entrant, choices)?;
+        let candidates = match choices {
+            mtg_contracts::kir::SetExpr::Matching {
+                zone: mtg_contracts::kir::ZoneExpr::Battlefield,
+                filter,
+            } => txn.entry_candidates(entrant, filter)?,
+            cards => (txn
+                .static_members(entrant, cards, effects::ReadAt::Now, &[])?
+                .iter())
+            .map(|card| card.id)
+            .filter(|id| id.card != entrant.id.card)
+            .collect(),
+        };
         let Some(original) = (!candidates.is_empty())
             .then(|| txn.entry_copy(previous, entrant.controller, candidates, *optional, copying))
             .transpose()?
@@ -226,7 +237,12 @@ fn enter_as_copy(
         };
         let mut values = CopiedValues::of(txn, original)?;
         // CR 614.12: bind the static before replacing this iteration's face.
-        values.except(entry_rule_key(txn, entrant, static_index)?, exceptions)?;
+        let (key, index) = entry_rule_key(txn, entrant, static_index)?;
+        values.except(
+            exceptions,
+            (key, copiable_identity::static_clause(index)),
+            None,
+        )?;
         entrant.copy_ends = match duration {
             None => {
                 untimed = Some(values.clone());
@@ -297,11 +313,17 @@ fn apply_entry_replacements(
             let is = (row.only.as_ref())
                 .is_none_or(|only| only.matches_characteristics(&copied) == Some(true));
             if is {
-                let amount = row
-                    .amount
-                    .as_fixed()
-                    .ok_or("entry-copy counters are a fixed count")?;
-                counters.entry(row.counter.clone()).or_default().add(amount);
+                let amount = match &row.amount {
+                    amount if amount.is_announced_x() => spell_x(txn, modifiers)?,
+                    amount => amount
+                        .as_fixed()
+                        .cloned()
+                        .ok_or("entry-copy counters are a number or X")?,
+                };
+                counters
+                    .entry(row.counter.clone())
+                    .or_default()
+                    .add(&amount);
             }
         }
         entrant.tapped |= tapped;
@@ -604,14 +626,7 @@ fn own_entry_statics(
                 // incoming controller checked by entry_rules.
                 let count = match amount {
                     Amount::History { query } => history(query)?,
-                    // CR 107.3m: only the spell whose resolution causes this
-                    // entry supplies X. All other entries use zero.
-                    amount if *amount == Amount::announced_x() => modifiers
-                        .resolving_spell
-                        .map(|id| txn.entry(id))
-                        .transpose()?
-                        .and_then(|spell| spell.declaration.x.clone())
-                        .unwrap_or_default(),
+                    amount if amount.is_announced_x() => spell_x(txn, modifiers)?,
                     Amount::Times { factor, of } if let Amount::History { query } = &**of => {
                         let mut count = history(query)?;
                         count.multiply(factor);
@@ -657,6 +672,18 @@ fn own_entry_statics(
             .add(&1.into());
     }
     Ok(())
+}
+
+/// CR 107.3m: the X of the spell whose resolution causes this entry, zero for
+/// any other entry.
+fn spell_x(txn: &RulesTxn, modifiers: &EntryModifiers) -> Result<Quantity, String> {
+    let spell = modifiers
+        .resolving_spell
+        .map(|id| txn.entry(id))
+        .transpose()?;
+    Ok(spell
+        .and_then(|spell| spell.declaration.x.clone())
+        .unwrap_or_default())
 }
 
 /// CR 400.7d, 608.3: the spell whose resolution makes `previous` enter.

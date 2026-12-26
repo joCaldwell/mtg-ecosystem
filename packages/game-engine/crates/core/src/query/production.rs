@@ -130,7 +130,8 @@ pub(crate) fn static_interference(
                     | Change::RemoveCardTypes { .. }
                     | Change::AllCreatureTypes
                     | Change::Controller { .. }
-                    | Change::Copy { .. } => reaches_source,
+                    | Change::Copy { .. }
+                    | Change::Name { .. } => reaches_source,
                     Change::PowerToughness { .. }
                     | Change::MultiplyPowerToughness { .. }
                     | Change::SwitchPowerToughness
@@ -432,7 +433,8 @@ pub(crate) fn holds_mana_back(effect: &StaticEffect) -> bool {
                 // What goes back can also raise its owner's devotion or
                 // come under their statics.
                 | Change::Controller { .. }
-                | Change::Copy { .. } => true,
+                | Change::Copy { .. }
+| Change::Name { .. } => true,
                 Change::RemoveKeywords { keywords } | Change::ForbidKeywords { keywords } => {
                     keywords.contains(&KeywordAbility::Haste)
                 }

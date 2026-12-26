@@ -334,14 +334,32 @@ pub enum GrantedAbilityKind {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleCopyExceptions {
+    /// CR 707.9b: the name it has in place of the copied one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// With `name`: the name it has in place of, which tells which face of the
+    /// copied card it shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_name: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_mana_cost: bool,
+    /// The only colors it has.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recolored: Vec<Color>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added_colors: Vec<Color>,
+    /// The only card types it has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub set_types: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub added_types: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added_supertypes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed_supertypes: Vec<String>,
+    /// The only subtypes of their family it has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub set_subtypes: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub added_subtypes: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -350,58 +368,60 @@ pub struct VisibleCopyExceptions {
 
 impl VisibleCopyExceptions {
     pub fn is_empty(&self) -> bool {
-        !self.no_mana_cost
-            && self.recolored.is_empty()
-            && self.added_types.is_empty()
-            && self.removed_supertypes.is_empty()
-            && self.added_subtypes.is_empty()
-            && self.added_keywords.is_empty()
+        *self == Self::default()
     }
 
-    pub fn from_kir(exceptions: &[mtg_contracts::kir::CopyException]) -> Option<Self> {
-        use mtg_contracts::kir::CopyException as E;
+    /// What `exceptions` change, in the order they apply; none for no
+    /// exception.
+    pub fn from_kir(exceptions: &[mtg_contracts::kir::CopyChange]) -> Option<Self> {
+        use mtg_contracts::kir::{Change, ChangeOp, ColorsValue, CopyChange, SubtypesValue};
+        let kinds = |kinds: &[mtg_contracts::CardKind]| {
+            (kinds.iter())
+                .map(|kind| card_kind_str(*kind).to_owned())
+                .collect::<Vec<_>>()
+        };
         let mut out = Self::default();
-        let mut any = false;
-        for e in exceptions {
-            match e {
-                E::NoManaCost {} => {
-                    out.no_mana_cost = true;
-                    any = true;
+        for exception in exceptions {
+            out.no_mana_cost |= matches!(exception, CopyChange::NoManaCost {});
+            match exception.change() {
+                Some(Change::Name { name }) => out.name = Some(name.clone()),
+                Some(Change::AddSupertype { supertype }) => {
+                    out.added_supertypes.push(supertype.word().to_owned())
                 }
-                E::Colors { colors } => {
-                    if out.recolored.is_empty() {
-                        out.recolored = colors.clone();
+                Some(Change::RemoveSupertype { supertype }) => {
+                    out.removed_supertypes.push(supertype.word().to_owned())
+                }
+                Some(Change::AddTypes { kinds: added }) => out.added_types.extend(kinds(added)),
+                Some(Change::SetCardTypes { kinds: set }) => {
+                    out.added_types.clear();
+                    out.set_types = kinds(set);
+                }
+                Some(Change::Subtypes {
+                    op,
+                    subtypes: SubtypesValue::Listed { subtypes },
+                    ..
+                }) => match op {
+                    ChangeOp::Set => &mut out.set_subtypes,
+                    ChangeOp::Add => &mut out.added_subtypes,
+                }
+                .extend(subtypes.iter().cloned()),
+                Some(Change::Colors {
+                    op,
+                    colors: ColorsValue::Listed { colors },
+                }) => match op {
+                    ChangeOp::Set => {
+                        out.added_colors.clear();
+                        out.recolored.clone_from(colors);
                     }
-                    any = true;
+                    ChangeOp::Add => out.added_colors.extend(colors),
+                },
+                Some(Change::AddKeywords { keywords }) => {
+                    out.added_keywords.extend(keywords.iter().map(keyword_text))
                 }
-                E::Types {
-                    add,
-                    remove_supertypes,
-                } => {
-                    for kind in add {
-                        out.added_types.push(card_kind_str(*kind).to_owned());
-                    }
-                    for sup in remove_supertypes {
-                        out.removed_supertypes.push(sup.word().to_owned());
-                    }
-                    any = true;
-                }
-                E::Subtypes { add, .. } => {
-                    out.added_subtypes.extend(add.iter().cloned());
-                    any = true;
-                }
-                E::Keywords { keywords } => {
-                    for kw in keywords {
-                        out.added_keywords.push(keyword_text(kw));
-                    }
-                    any = true;
-                }
-                _ => {
-                    any = true;
-                }
+                _ => {}
             }
         }
-        any.then_some(out)
+        (!exceptions.is_empty()).then_some(out)
     }
 }
 

@@ -506,13 +506,9 @@ pub(in crate::engine::publish) fn stack_identity<
                             )?,
                         }
                     }
-                    ActivatedAbilityIdentity::Exception {
-                        static_index,
-                        exception_index,
-                    } => ActivatedAbilityIdentity::Exception {
-                        static_index: *static_index,
-                        exception_index: *exception_index,
-                    },
+                    ActivatedAbilityIdentity::Exception { at } => {
+                        ActivatedAbilityIdentity::Exception { at: *at }
+                    }
                     ActivatedAbilityIdentity::Gained { .. } => {
                         return Err("a stack item holds a gained ability".into());
                     }

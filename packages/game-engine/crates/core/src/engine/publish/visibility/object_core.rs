@@ -477,7 +477,12 @@ fn object_core(
     {
         mana_text = None;
     }
-    let copy_exceptions = mtg_view::VisibleCopyExceptions::from_kir(&copy_exceptions);
+    let mut copy_exceptions = mtg_view::VisibleCopyExceptions::from_kir(&copy_exceptions);
+    if let Some(exceptions) = &mut copy_exceptions
+        && (exceptions.name.as_ref()).is_some_and(|name| *name != definition.name)
+    {
+        exceptions.copied_name = Some(definition.name.clone());
+    }
     // CR 708.2a, 707.9a: both reads use the face-down values or the
     // copied face with its exceptions, even for a viewer who knows the card.
     let (keywords, protection_qualities, keyword_changes) = if object.zone == Zone::Battlefield {

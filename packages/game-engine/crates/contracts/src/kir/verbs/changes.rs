@@ -183,116 +183,196 @@ pub enum Change {
     Copy {
         of: Ref,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        exceptions: Vec<CopyException>,
+        exceptions: Vec<CopyChange>,
+    },
+    /// Layer 1 only (CR 707.9b, 201.2): a copy's name, instead of the copied
+    /// names. It is written in the text, never read from an object.
+    Name {
+        name: String,
     },
 }
 
-/// CR 707.9: what a copy effect changes in the values it copies; the
-/// exception is part of the copiable values (CR 707.9a).
+/// CR 707.9: what a copy effect changes in the values it copies, in the order
+/// it applies; the change is part of the copiable values (CR 707.9a). Every
+/// kind of copy has this one list: a permanent that enters as a copy or
+/// becomes one, a token and a copy on the stack.
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "exception", rename_all = "snake_case", deny_unknown_fields)]
-pub enum CopyException {
+#[serde(tag = "copy", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CopyChange {
+    /// CR 707.9a-d: a [`Change`] whose values are all written in the text
+    /// ([`Self::copiable`]).
+    Fixed { change: Change },
+    /// CR 707.9a: a quoted ability, or one a keyword stands for, and the text
+    /// it is printed as.
+    Ability {
+        ability: Box<GrantedAbility>,
+        text: String,
+    },
     /// CR 707.9a: "except it has this ability": the copy also has the
-    /// printed activated ability that made it.
+    /// printed ability that made it.
     ThisAbility {},
-    /// CR 707.9a: a quoted ability added as the copy enters.
-    Ability { ability: Box<GrantedAbility> },
-    /// CR 707.9b, 707.9d: the copy also has the card types in `add` ("in
-    /// addition to its other types", so a type-defining ability is still
-    /// copied) and lacks the supertypes in `remove_supertypes`.
-    Types {
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        add: Vec<CardKind>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        remove_supertypes: Vec<Supertype>,
-    },
-    /// CR 707.9a: the copy also has these keyword abilities.
-    Keywords { keywords: Vec<Keyword> },
-    /// CR 707.9b, 205.3d: the copy also has these subtypes "in addition
-    /// to its other types"; each joins only an object of its correlated
-    /// card type, so a type-defining ability is still copied (CR 707.9d).
-    Subtypes {
-        add: Vec<String>,
-        /// CR 205.1a, 707.9d: `add`, all creature types, replaces every
-        /// creature type of the original, one its defining ability gave
-        /// included.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        set_creature_types: bool,
-    },
-    /// CR 707.9b, 707.9d: the copy's base power and toughness are these
-    /// constants, and a characteristic-defining ability of the original
-    /// that defines them is not copied.
-    BasePowerToughness {
-        power: Quantity,
-        toughness: Quantity,
-    },
-    /// CR 707.9b, 105.1: the copy is exactly these colors; a color the
-    /// original's characteristic-defining ability set is not copied
-    /// (CR 707.9d).
-    Colors { colors: Vec<Color> },
-    /// CR 707.9b, 202.3a: the copy has no mana cost, so its mana value
-    /// is 0.
+    /// CR 707.9b, 202.3a: the copy has no mana cost, so its mana value is 0.
     NoManaCost {},
 }
 
-impl CopyException {
-    /// Whether this exception changes characteristics (CR 707.9b) that a
-    /// copy of these values keeps, with each list nonempty and each
-    /// keyword one the engine applies; `ThisAbility` is resolved by its
-    /// executor.
-    pub fn valid_change(&self) -> bool {
+impl From<Change> for CopyChange {
+    fn from(change: Change) -> Self {
+        Self::Fixed { change }
+    }
+}
+
+impl CopyChange {
+    /// CR 707.9b: a base power and toughness of these constants.
+    pub fn base(power: Quantity, toughness: Quantity) -> Self {
+        Self::from(Change::SetPowerToughness {
+            power: Some(Amount::Fixed { value: power }),
+            toughness: Some(Amount::Fixed { value: toughness }),
+        })
+    }
+
+    /// CR 707.9b, 205.3d: subtypes of one family, added or in place of the
+    /// others of that family.
+    pub fn subtypes<S: Into<String>>(
+        op: ChangeOp,
+        family: SubtypeFamily,
+        subtypes: impl IntoIterator<Item = S>,
+    ) -> Self {
+        Self::from(Change::Subtypes {
+            op,
+            family,
+            subtypes: SubtypesValue::list(subtypes),
+        })
+    }
+
+    /// CR 707.9b: a copy of exactly these colors.
+    pub fn colors(colors: Vec<Color>) -> Self {
+        Self::from(Change::Colors {
+            op: ChangeOp::Set,
+            colors: ColorsValue::Listed { colors },
+        })
+    }
+
+    /// The characteristic it changes, if it is a [`Change`].
+    pub fn change(&self) -> Option<&Change> {
         match self {
-            Self::ThisAbility {} | Self::Ability { .. } => false,
-            Self::Types {
-                add,
-                remove_supertypes,
-            } => {
-                (!add.is_empty() || !remove_supertypes.is_empty())
-                    && add
-                        .iter()
-                        .all(|kind| !matches!(kind, CardKind::Instant | CardKind::Sorcery))
-            }
-            Self::Keywords { keywords } => super::super::lasting::given_keywords(keywords),
-            Self::Subtypes {
-                add,
-                set_creature_types,
-            } => {
-                !add.is_empty()
-                    && add.iter().enumerate().all(|(i, subtype)| {
-                        crate::kir::subtype_card_type(subtype)
-                            .is_some_and(|kind| !set_creature_types || kind == CardKind::Creature)
-                            && !add[..i].contains(subtype)
-                    })
-            }
-            Self::BasePowerToughness { power, toughness } => {
-                !power.is_negative() && !toughness.is_negative()
-            }
-            Self::Colors { colors } => {
-                !colors.is_empty()
-                    && colors
-                        .iter()
-                        .enumerate()
-                        .all(|(i, color)| *color != Color::C && !colors[..i].contains(color))
-            }
-            Self::NoManaCost {} => true,
+            Self::Fixed { change } => Some(change),
+            _ => None,
         }
     }
 
-    /// CR 707.9d: whether this exception sets the copy's power and
-    /// toughness, so the original's defining ability for them is not
-    /// copied.
+    /// The ability it writes out, and its text.
+    pub fn ability(&self) -> Option<(&GrantedAbility, &str)> {
+        match self {
+            Self::Ability { ability, text } => Some((ability, text)),
+            _ => None,
+        }
+    }
+
+    /// Whether this changes characteristics (CR 707.9b) that a copy of these
+    /// values keeps: nothing in it is still to be read or resolved, each list
+    /// is nonempty and each keyword is one the engine applies. Saved values
+    /// have no other change.
+    pub fn copiable(&self) -> bool {
+        fn distinct<T: PartialEq>(items: &[T]) -> bool {
+            (items.iter().enumerate()).all(|(i, item)| !items[..i].contains(item))
+        }
+        let constant = |stat: &Option<Amount>| {
+            (stat.as_ref())
+                .and_then(Amount::as_fixed)
+                .is_some_and(|value| !value.is_negative())
+        };
+        let change = match self {
+            Self::NoManaCost {} => return true,
+            Self::Ability { .. } | Self::ThisAbility {} => return false,
+            Self::Fixed { change } => change,
+        };
+        match change {
+            Change::Name { name } => !name.is_empty(),
+            Change::AddSupertype { .. }
+            | Change::RemoveSupertype { .. }
+            | Change::AllCreatureTypes => true,
+            Change::AddTypes { kinds } | Change::SetCardTypes { kinds } => {
+                !kinds.is_empty()
+                    && distinct(kinds)
+                    && !(kinds.iter()).any(|k| matches!(k, CardKind::Instant | CardKind::Sorcery))
+            }
+            Change::Subtypes {
+                family,
+                subtypes: SubtypesValue::Listed { subtypes },
+                ..
+            } => {
+                !subtypes.is_empty()
+                    && distinct(subtypes)
+                    && (subtypes.iter())
+                        .all(|s| crate::kir::subtype_card_type(s) == Some(family.card_type()))
+            }
+            Change::Colors {
+                op,
+                colors: ColorsValue::Listed { colors },
+            } => {
+                (*op == ChangeOp::Set || !colors.is_empty())
+                    && distinct(colors)
+                    && !colors.contains(&Color::C)
+            }
+            Change::SetPowerToughness { power, toughness } => {
+                constant(power) && constant(toughness)
+            }
+            // CR 702.73a: changeling comes with every creature type.
+            Change::AddKeywords { keywords } => match keywords.as_slice() {
+                [one] if one.name == KeywordAbility::Changeling => true,
+                keywords => super::super::lasting::given_keywords(keywords),
+            },
+            _ => false,
+        }
+    }
+
+    /// CR 707.9a-d: whether an instruction or a static ability can have this
+    /// in its list. `this` says whether "this ability" names a printed
+    /// ability there.
+    pub fn admitted(&self, this: bool) -> Result<(), &'static str> {
+        use crate::kir::{granted_activated_supported, granted_triggered_supported};
+        match self {
+            Self::ThisAbility {} if this => Ok(()),
+            Self::ThisAbility {} => Err("this-ability"),
+            Self::Ability { text, .. } if text.is_empty() => Err("text"),
+            Self::Ability { ability, .. } => match &**ability {
+                GrantedAbility::Mana(_) => Err("mana"),
+                GrantedAbility::Static(_) => Err("static"),
+                GrantedAbility::Activated(a) if granted_activated_supported(&Scope::Source, a) => {
+                    Ok(())
+                }
+                GrantedAbility::Triggered(a) if granted_triggered_supported(a) => Ok(()),
+                _ => Err("ability"),
+            },
+            change if change.copiable() => Ok(()),
+            _ => Err("change"),
+        }
+    }
+
+    /// CR 707.9d: whether this sets the copy's power and toughness, so the
+    /// original's defining ability for them is not copied.
     pub fn sets_power_toughness(&self) -> bool {
-        matches!(self, Self::BasePowerToughness { .. })
+        matches!(self.change(), Some(Change::SetPowerToughness { .. }))
     }
 
     /// CR 707.9d: whether `effect` is a characteristic-defining ability
-    /// for a value this exception sets, so a copy does not have it.
+    /// for a value this sets, so a copy does not have it. Adding to a value
+    /// keeps the ability that defines the rest of it.
     pub fn replaces(&self, effect: &StaticEffect) -> bool {
         match effect {
             StaticEffect::DefinePowerToughness { .. } => self.sets_power_toughness(),
             StaticEffect::Continuous(lasting) => {
-                matches!(self, Self::Colors { .. })
+                let sets = |change| {
+                    matches!(
+                        change,
+                        &Change::Colors {
+                            op: ChangeOp::Set,
+                            ..
+                        }
+                    )
+                };
+                self.change().is_some_and(sets)
                     && lasting.defines()
                     && (lasting.changes.iter()).any(|c| matches!(c, Change::Colors { .. }))
             }
@@ -483,7 +563,7 @@ impl Change {
             | Self::SetCardTypes { .. }
             | Self::RemoveCardTypes { .. } => Layer::Type,
             Self::Controller { .. } => Layer::Control,
-            Self::Copy { .. } => Layer::Copy,
+            Self::Copy { .. } | Self::Name { .. } => Layer::Copy,
         }
     }
 }
@@ -506,4 +586,15 @@ pub enum SubtypeFamily {
     Creature,
     Land,
     Artifact,
+}
+
+impl SubtypeFamily {
+    /// CR 205.3d: the card type its subtypes belong to.
+    pub fn card_type(self) -> CardKind {
+        match self {
+            Self::Creature => CardKind::Creature,
+            Self::Land => CardKind::Land,
+            Self::Artifact => CardKind::Artifact,
+        }
+    }
 }

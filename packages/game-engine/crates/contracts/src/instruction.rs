@@ -303,15 +303,19 @@ pub(crate) fn is_grant_step(verb: &kir::Verb) -> bool {
     }
 }
 
-/// CR 113.10a: the quoted abilities one resolving grant step gives, in
-/// change order.
+/// CR 113.10a, 707.9a: the quoted abilities one resolving grant step gives, in
+/// change order; those of a copy are in its list of exceptions.
 pub fn step_grants(verb: &kir::Verb) -> impl Iterator<Item = &kir::GrantedAbility> {
     let changes = match verb {
         kir::Verb::Continuous(kir::Lasting { changes, .. }) => changes.as_slice(),
         _ => &[],
     };
-    changes.iter().filter_map(|change| match change {
-        kir::Change::GrantAbility { ability } => Some(ability),
-        _ => None,
+    changes.iter().flat_map(|change| {
+        let (granted, copied): (_, &[_]) = match change {
+            kir::Change::GrantAbility { ability } => (Some(ability), &[]),
+            kir::Change::Copy { exceptions, .. } => (None, exceptions),
+            _ => (None, &[]),
+        };
+        (granted.into_iter()).chain(copied.iter().filter_map(|c| c.ability().map(|(a, _)| a)))
     })
 }

@@ -57,8 +57,7 @@ pub enum ActivatedAbilityIdentity<O = ObjectHandle, E = EffectHandle> {
     },
     /// CR 113.7a: the stack retains the quote's position on its defining face.
     Exception {
-        static_index: u32,
-        exception_index: u32,
+        at: mtg_contracts::ClauseAt,
     },
 }
 
@@ -85,13 +84,7 @@ impl<O, E> ActivatedAbilityIdentity<O, E> {
         match self {
             Self::Printed { index } => ActivatedAbilityIdentity::Printed { index },
             Self::Gained { index } => ActivatedAbilityIdentity::Gained { index },
-            Self::Exception {
-                static_index,
-                exception_index,
-            } => ActivatedAbilityIdentity::Exception {
-                static_index,
-                exception_index,
-            },
+            Self::Exception { at } => ActivatedAbilityIdentity::Exception { at },
             Self::Granted { grant } => ActivatedAbilityIdentity::Granted {
                 grant: grant.map_handles(convert, effect),
             },
@@ -105,13 +98,7 @@ impl<O, E> ActivatedAbilityIdentity<O, E> {
         Ok(match self {
             Self::Printed { index } => ActivatedAbilityIdentity::Printed { index },
             Self::Gained { index } => ActivatedAbilityIdentity::Gained { index },
-            Self::Exception {
-                static_index,
-                exception_index,
-            } => ActivatedAbilityIdentity::Exception {
-                static_index,
-                exception_index,
-            },
+            Self::Exception { at } => ActivatedAbilityIdentity::Exception { at },
             Self::Granted { grant } => ActivatedAbilityIdentity::Granted {
                 grant: grant.try_map_handles(convert, effect)?,
             },

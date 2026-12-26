@@ -169,6 +169,9 @@ pub enum TokenTemplate {
         original_face_down: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         copied_oracle_id: Option<String>,
+        /// CR 707.9: what the copy effect changed in the values it copied.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        changes: Vec<mtg_contracts::kir::CopyChange>,
     },
 }
 
@@ -186,13 +189,14 @@ impl TokenTemplate {
 
     /// The printed card a copy shows (CR 707.2); a recipe token has none.
     /// CR 707.3, 707.9b: the exceptions a token copy's values carry from
-    /// the copy it was made from.
-    pub(super) fn copy_exceptions(&self) -> &[mtg_contracts::kir::CopyException] {
+    /// the copy it was made from, and a spell copy's own.
+    pub(super) fn copy_exceptions(&self) -> &[mtg_contracts::kir::CopyChange] {
         match self {
             Self::TokenCopy {
                 original_copy: Some(copy),
                 ..
             } => copy.changes(),
+            Self::SpellCopy { changes, .. } => changes,
             _ => &[],
         }
     }

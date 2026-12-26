@@ -435,10 +435,7 @@ pub(in crate::compose) fn paid_tokens(
     block: u32,
 ) -> TriggeredAbility {
     let exceptions = if keyword == CastKeyword::Offspring {
-        vec![kir::CopyException::BasePowerToughness {
-            power: 1.into(),
-            toughness: 1.into(),
-        }]
+        vec![kir::CopyChange::base(1.into(), 1.into())]
     } else {
         vec![]
     };

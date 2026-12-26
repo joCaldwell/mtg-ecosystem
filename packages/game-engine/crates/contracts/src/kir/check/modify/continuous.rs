@@ -4,9 +4,8 @@ use std::collections::BTreeSet;
 use crate::kir::check::{KirError, Read, Tiers, Walk, kind, scope, unaudited};
 use crate::kir::lasting::{Holder, Holders, Lasts, vehicles};
 use crate::kir::{
-    Change, ChangeOp, ColorsValue, Context, CopyException, EventObjectRole, EventPattern,
-    GrantedAbility, Past, PlayerExpr, Ref, RefKind, SetExpr, SubtypeFamily, SubtypesValue, Until,
-    ValueKind, ZoneExpr,
+    Change, ChangeOp, ColorsValue, Context, EventObjectRole, EventPattern, GrantedAbility, Past,
+    PlayerExpr, Ref, RefKind, SetExpr, SubtypeFamily, SubtypesValue, Until, ValueKind, ZoneExpr,
 };
 use crate::{Capability, TargetRoute, kir::StackPlace};
 
@@ -75,26 +74,15 @@ impl Walk<'_, '_> {
                     return Ok(());
                 }
                 self.copied_original(of)?;
+                // CR 707.9a, 602.1, 603.1: "this ability" names a printed
+                // ability resolving from its source's values; a granted,
+                // delayed or reflexive one is refused.
+                let printed = matches!(self.env.context, Context::Activated | Context::Triggered)
+                    && !self.env.granted
+                    && !self.nested_trigger;
                 for exception in exceptions {
-                    match exception {
-                        // CR 707.9a, 602.1: "this ability" names a printed
-                        // activated ability resolving from its source's
-                        // values; a granted, triggered, delayed or
-                        // reflexive one is refused.
-                        CopyException::ThisAbility {} => {
-                            if self.env.context != Context::Activated
-                                || self.env.granted
-                                || self.nested_trigger
-                            {
-                                return kind(
-                                    "copy exception: this ability outside a printed activated ability",
-                                );
-                            }
-                        }
-                        // CR 707.9b: a changed characteristic joins the
-                        // copy's copiable values, as an entry copy's does.
-                        _ if exception.valid_change() => {}
-                        _ => return kind("copy exception: invalid characteristic change"),
+                    if let Err(refused) = exception.admitted(printed) {
+                        return kind(&format!("copy exception: {refused}"));
                     }
                 }
                 Ok(())

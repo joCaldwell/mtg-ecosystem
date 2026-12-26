@@ -13,9 +13,11 @@ impl VerbDesc for Stack {
                 what,
                 copier,
                 count,
+                exceptions,
                 ..
             } => {
                 walk.stack_operand(what)?;
+                super::tokens::copied(exceptions)?;
                 walk.control_player(copier, true)?;
                 walk.amount(count)
             }

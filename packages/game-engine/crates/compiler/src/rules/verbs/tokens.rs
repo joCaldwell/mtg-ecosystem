@@ -72,7 +72,7 @@ pub(super) fn role(cx: &mut StepCx<'_>, e: &ast::EffectCreateRole) -> Result<Ins
 /// creature": an object ([`copied_object`]) whose copiable values the engine
 /// reads as the step is performed (CR
 /// 707.2-707.3, 707.8a, 708.2), with the printed exceptions (CR 707.9,
-/// [`token_copy_change`]). Entering tapped or attacking is the token's
+/// [`copy_changes`]). Entering tapped or attacking is the token's
 /// entry, not a copied value (CR 707.2, 508.4, 614.1c). Copies of any other
 /// object reject by name.
 fn copy_of(
@@ -84,7 +84,8 @@ fn copy_of(
 ) -> Result<Instruction, Failure> {
     let ast::TokenSpecCopyOf {
         copy_of,
-        modifications,
+        copy_exceptions,
+        entry_exceptions,
         tapped,
         attacking,
         attacking_defender,
@@ -101,16 +102,12 @@ fn copy_of(
     if !matches!(who, None | Some(ast::PlayerRef::You(_))) || for_each.is_some() {
         return Err(operand("token", "copy_of:creator"));
     }
-    let exceptions = modifications
-        .iter()
-        .flatten()
-        .map(|change| {
-            token_copy_change(change, &|code| {
-                operand("token", format!("copy_of:except:{code}"))
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?
-        .concat();
+    let exceptions = copy_changes(copy_exceptions.iter().flatten(), &|code| {
+        operand("token", format!("copy_of:except:{code}"))
+    })?;
+    let counters = (entry_exceptions.iter().flatten())
+        .map(|item| copy_entry_counter(item, &mut |count| amount(cx, count, None)))
+        .collect::<Result<_, _>>()?;
     let count = amount(cx, count, None)?;
     let you = PlayerExpr::you(cx.context);
     let create = |original| Verb::CreateTokens {
@@ -124,7 +121,7 @@ fn copy_of(
         }],
         tapped: *tapped == Some(true),
         attacking,
-        counters: vec![],
+        counters,
         attached: None,
     };
     // CR 607.2a, 607.3: "the exiled card" is each card exiled with this, "a

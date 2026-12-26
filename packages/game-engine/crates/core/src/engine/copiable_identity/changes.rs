@@ -1,6 +1,10 @@
 //! Copy-value manipulation (`CopiedValues`) and copy-exception characteristic/keyword transforms.
-use mtg_contracts::kir::{Change, CopyException, Supertype};
-use mtg_contracts::{CardKind, Characteristics, ClauseAt, Definition, Keyword, ManaCost};
+use mtg_contracts::kir::{
+    Amount, Change, ChangeOp, ColorsValue, CopyChange, GrantedAbility, Layer,
+};
+use mtg_contracts::{
+    Characteristics, ClauseAt, Definition, Instruction, Keyword, ManaCost, SpellProgram,
+};
 
 use crate::engine::{CardId, FaceDown, GainedAbilityLocation, ObjectId, RulesTxn, layers, tokens};
 
@@ -89,7 +93,7 @@ impl<C> CopiedValues<C> {
         }
     }
 
-    pub(crate) fn changes(&self) -> &[CopyException] {
+    pub(crate) fn changes(&self) -> &[CopyChange] {
         match self {
             Self::Card { changes, .. }
             | Self::FaceDown { changes, .. }
@@ -169,7 +173,7 @@ impl CopiedValues {
     }
 
     /// CR 707.9b: adds characteristic `changes` to these values.
-    pub(crate) fn change(&mut self, changes: &[CopyException]) {
+    pub(crate) fn change(&mut self, changes: &[CopyChange]) {
         match self {
             Self::Card { changes: own, .. }
             | Self::FaceDown { changes: own, .. }
@@ -178,26 +182,23 @@ impl CopiedValues {
     }
 
     /// CR 707.9a-b: adds what `exceptions` gain and change, which is part of
-    /// the copied values. They are those of the "enters as a copy" ability at
-    /// `static_index` in the values of `key`.
+    /// the copied values and comes after the original's own. They are printed
+    /// on the face `key` names, where `at` finds each of them. `this` is "this
+    /// ability", the one a stack item is.
     pub(in crate::engine) fn except(
         &mut self,
-        (key, static_index): (ValuesKey, u32),
-        exceptions: &[CopyException],
+        exceptions: &[CopyChange],
+        (key, at): (ValuesKey, impl Fn(u32) -> ClauseAt),
+        this: Option<AbilityKey>,
     ) -> Result<(), String> {
-        for (index, exception) in exceptions.iter().enumerate() {
+        for (index, exception) in (0..).zip(exceptions) {
             match exception {
-                CopyException::Ability { .. } => self.gain(AbilityKey {
+                CopyChange::Ability { .. } => self.gain(AbilityKey {
                     key,
-                    location: GainedAbilityLocation::Exception {
-                        static_index,
-                        exception_index: index
-                            .try_into()
-                            .map_err(|_| "copy exception index limit")?,
-                    },
+                    location: GainedAbilityLocation::Exception { at: at(index) },
                 }),
-                CopyException::ThisAbility {} => {
-                    return Err("entry copy cannot retain an activation".into());
+                CopyChange::ThisAbility {} => {
+                    self.gain(this.ok_or("a copy effect with no ability to name")?)
                 }
                 change => self.change(std::slice::from_ref(change)),
             }
@@ -230,7 +231,7 @@ impl CopiedValues {
     }
 
     /// CR 707.9b: the copy exceptions in the values the object shows.
-    pub(crate) fn shown_changes(&self) -> Vec<CopyException> {
+    pub(crate) fn shown_changes(&self) -> Vec<CopyChange> {
         let mut shown = match self {
             Self::Merged {
                 host: Some(host),
@@ -298,7 +299,7 @@ impl CopiedValues {
 
     /// Check saved characteristics and all origin locations on restore.
     pub(crate) fn valid(&self, txn: &RulesTxn) -> bool {
-        self.changes().iter().all(CopyException::valid_change)
+        self.changes().iter().all(CopyChange::copiable)
             && self
                 .gained()
                 .iter()
@@ -323,9 +324,17 @@ impl CopiedValues {
     }
 }
 
+/// Where the exceptions of the static ability at `static_ability` are.
+pub(in crate::engine) fn static_clause(static_ability: u32) -> impl Fn(u32) -> ClauseAt {
+    move |change| ClauseAt::Static {
+        static_ability,
+        change,
+    }
+}
+
 /// CR 707.8a, 707.9b: a double-faced token keeps the modified copiable
 /// values of both faces, regardless of which face enters face up.
-pub(crate) fn change_definition(definition: &mut Definition, changes: &[CopyException]) {
+pub(crate) fn change_definition(definition: &mut Definition, changes: &[CopyChange]) {
     change_face(definition, changes);
     // CR 709.5b: a Room token keeps every lock state's values.
     if let Some(room) = definition.room.as_deref_mut() {
@@ -340,11 +349,18 @@ pub(crate) fn change_definition(definition: &mut Definition, changes: &[CopyExce
 }
 
 /// CR 707.9a, 707.9b, 707.9d: one face with copy exceptions applied:
-/// its characteristics and keywords changed, and a characteristic-defining
-/// ability that defines a value an exception sets is not copied.
-pub(super) fn change_face(definition: &mut Definition, changes: &[CopyException]) {
+/// its name, characteristics and keywords changed, each quoted ability added
+/// after its own, and a characteristic-defining ability that defines a value an
+/// exception sets not copied.
+pub(super) fn change_face(definition: &mut Definition, changes: &[CopyChange]) {
+    if let Some(name) = changed_name(changes) {
+        definition.name = name.to_owned();
+    }
     change_characteristics(&mut definition.characteristics, changes);
     change_keywords(&mut definition.keywords, changes);
+    for (ability, text) in changes.iter().filter_map(CopyChange::ability) {
+        add_ability(definition, ability, text);
+    }
     let replaced =
         |effect: &mtg_contracts::kir::StaticEffect| changes.iter().any(|c| c.replaces(effect));
     if (definition.static_abilities.iter()).any(|a| replaced(&a.effect)) {
@@ -373,70 +389,91 @@ pub(super) fn change_face(definition: &mut Definition, changes: &[CopyException]
     }
 }
 
-/// CR 707.9b, 707.9d: added card types join the others in canonical order
-/// (as layer 4 adds them); removed supertypes are gone; an added subtype
-/// joins only an object of its correlated card type (CR 205.3d), so it is
-/// read after the types, and set creature types replace only creature types
-/// (CR 205.1a); a set base power and toughness replace the
-/// copied ones; set colors replace the copied ones (CR 105.1); no mana
-/// cost leaves mana value 0 (CR 202.3a).
+/// CR 707.9a: `ability` as one of `definition`'s own, on a line of its own.
+fn add_ability(definition: &mut Definition, ability: &GrantedAbility, text: &str) {
+    let labels = definition.source_labels.as_mut();
+    let line = labels.map(|labels| {
+        let line = labels.blocks.len() as u32;
+        labels.blocks.push(text.to_owned());
+        if !labels.text.is_empty() {
+            labels.text.push('\n');
+        }
+        labels.text.push_str(text);
+        match ability {
+            GrantedAbility::Activated(_) => labels.activated.push(line),
+            GrantedAbility::Triggered(_) => labels.triggered.push(line),
+            // `CopyChange` has no other.
+            GrantedAbility::Mana(_) | GrantedAbility::Static(_) => {}
+        }
+        line
+    });
+    let relabel = |program: &mut SpellProgram| {
+        for Instruction::Kernel { source_block, .. } in &mut program.instructions {
+            *source_block = line.unwrap_or(*source_block);
+        }
+    };
+    match ability.clone() {
+        GrantedAbility::Activated(mut ability) => {
+            relabel(&mut ability.program);
+            definition.activated.push(ability);
+        }
+        GrantedAbility::Triggered(mut ability) => {
+            relabel(&mut ability.program);
+            definition.triggered.push(ability);
+        }
+        GrantedAbility::Mana(_) | GrantedAbility::Static(_) => {}
+    }
+}
+
+/// CR 707.9b: the name copy exceptions leave a copy with, if they change it.
+pub(super) fn changed_name(changes: &[CopyChange]) -> Option<&str> {
+    changes
+        .iter()
+        .rev()
+        .find_map(|change| match change.change()? {
+            Change::Name { name } => Some(name.as_str()),
+            _ => None,
+        })
+}
+
+/// CR 707.9b, 707.9d: each change of a characteristic in turn, as a
+/// continuous effect makes it: types as layer 4 changes them, colors, base
+/// power and toughness, and no mana cost, which leaves mana value 0
+/// (CR 202.3a).
 pub(super) fn change_characteristics(
     characteristics: &mut Characteristics,
-    changes: &[CopyException],
+    changes: &[CopyChange],
 ) {
+    let printed = characteristics.clone();
     for change in changes {
-        if let CopyException::Types {
-            add,
-            remove_supertypes,
-        } = change
-        {
-            let printed = characteristics.clone();
-            layers::types::apply_type_change(
-                characteristics,
-                &Change::AddTypes { kinds: add.clone() },
-                &printed,
-                &mut false,
-            );
-            for supertype in remove_supertypes {
-                match supertype {
-                    Supertype::Legendary => characteristics.legendary = false,
-                    Supertype::Basic => characteristics.basic = false,
-                    Supertype::Snow => characteristics.snow = false,
-                }
-            }
+        if matches!(change, CopyChange::NoManaCost {}) {
+            characteristics.mana_cost = ManaCost::default();
+            characteristics.hybrid_mana.clear();
+            characteristics.mana_cost_x = 0;
+            characteristics.front_face_mana_value = None;
         }
-    }
-    for change in changes {
-        match change {
-            CopyException::Subtypes {
-                add,
-                set_creature_types,
-            } => {
-                if *set_creature_types {
-                    characteristics.all_creature_types = false;
-                    characteristics.subtypes.retain(|subtype| {
-                        mtg_contracts::kir::subtype_card_type(subtype) != Some(CardKind::Creature)
-                    });
+        match change.change() {
+            Some(Change::Colors {
+                op,
+                colors: ColorsValue::Listed { colors },
+            }) => {
+                if *op == ChangeOp::Set {
+                    characteristics.colors.clear();
                 }
-                for subtype in add {
-                    if mtg_contracts::kir::subtype_card_type(subtype)
-                        .is_some_and(|kind| characteristics.has_type(kind))
-                        && !characteristics.subtypes.contains(subtype)
-                    {
-                        characteristics.subtypes.push(subtype.clone());
+                for color in colors {
+                    if !characteristics.colors.contains(color) {
+                        characteristics.colors.push(*color);
                     }
                 }
             }
-            CopyException::BasePowerToughness { power, toughness } => {
-                characteristics.power = Some(power.clone());
-                characteristics.toughness = Some(toughness.clone());
+            Some(Change::SetPowerToughness { power, toughness }) => {
+                let fixed =
+                    |stat: &Option<Amount>| stat.as_ref().and_then(Amount::as_fixed).cloned();
+                characteristics.power = fixed(power);
+                characteristics.toughness = fixed(toughness);
             }
-            CopyException::Colors { colors } => characteristics.colors = colors.clone(),
-            CopyException::NoManaCost {} => {
-                characteristics.mana_cost = ManaCost::default();
-                characteristics.hybrid_mana.clear();
-                characteristics.mana_cost_x = 0;
-                characteristics.front_face_mana_value = None;
+            Some(change) if change.layer() == Layer::Type => {
+                layers::types::apply_type_change(characteristics, change, &printed, &mut false)
             }
             _ => {}
         }
@@ -444,9 +481,9 @@ pub(super) fn change_characteristics(
 }
 
 /// CR 707.9a: each added keyword once, unless its instances add up.
-pub(super) fn change_keywords(keywords: &mut Vec<Keyword>, changes: &[CopyException]) {
+pub(super) fn change_keywords(keywords: &mut Vec<Keyword>, changes: &[CopyChange]) {
     for change in changes {
-        if let CopyException::Keywords { keywords: added } = change {
+        if let Some(Change::AddKeywords { keywords: added }) = change.change() {
             for keyword in added {
                 if keyword.joins(keywords.iter()) {
                     keywords.push(keyword.clone());

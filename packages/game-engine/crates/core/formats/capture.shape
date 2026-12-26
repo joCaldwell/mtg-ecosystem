@@ -296,9 +296,11 @@ $.projection.battlefield{}.completion_costs.selected[].option.printed {printed}
 $.projection.battlefield{}.completion_costs.selected[].option.printed.printed: number
 $.projection.battlefield{}.control_upkeeps: number
 $.projection.battlefield{}.copy {changes,gained,key,kind}
-$.projection.battlefield{}.copy.changes[] {add,exception}
-$.projection.battlefield{}.copy.changes[].add[]: string
-$.projection.battlefield{}.copy.changes[].exception: string
+$.projection.battlefield{}.copy.changes[] {change,copy}
+$.projection.battlefield{}.copy.changes[].change {change,kinds}
+$.projection.battlefield{}.copy.changes[].change.change: string
+$.projection.battlefield{}.copy.changes[].change.kinds[]: string
+$.projection.battlefield{}.copy.changes[].copy: string
 $.projection.battlefield{}.copy.gained[] {key,location}
 $.projection.battlefield{}.copy.gained[].key {card}
 $.projection.battlefield{}.copy.gained[].key.card: string

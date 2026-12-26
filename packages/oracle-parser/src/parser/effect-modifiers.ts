@@ -5,7 +5,7 @@ import type { Token } from "../lexer.ts";
 import { CARD_TYPES, COLORS, canonicalSubtypeName, singularize } from "../vocab.ts";
 import { Cursor } from "./cursor.ts";
 import { parseKeyword } from "./keywords.ts";
-import { parseBecomeCopyExceptions } from "./entry-copy.ts";
+import { parseCopyExceptions } from "./entry-copy.ts";
 import { carryPrintedToken } from "../printed/capture.ts";
 import { parseUntargetable } from "./untargetable.ts";
 import { parseAllCreatureTypes } from "./type-grants.ts";
@@ -262,8 +262,9 @@ export const parseBecome: StepParser = transactionalStep((c, ctx) => {
     // An exception follows the duration it is printed after (CR 707.9).
     const excepted = c.attempt(c => {
       const duration = parseDuration(c) ?? undefined;
-      const copyExceptions = parseBecomeCopyExceptions(c, parseGainedAbilities);
-      return copyExceptions && { duration, copyExceptions };
+      const exceptions = parseCopyExceptions(c, parseGainedAbilities);
+      // It is already on the battlefield, so nothing said of its entry applies.
+      return exceptions && !exceptions.entryExceptions.length ? { duration, copyExceptions: exceptions.changes } : null;
     });
     if (!excepted) return [{ effect: "become", what, spec: { copyOf } }];
     return [{ effect: "become", what, spec: { copyOf, copyExceptions: excepted.copyExceptions }, ...(excepted.duration ? { duration: excepted.duration } : {}) }];

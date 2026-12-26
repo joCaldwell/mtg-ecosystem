@@ -154,6 +154,7 @@ fn delayed_event(
 ) -> Result<(EventPattern, Waits), Failure> {
     // A created trigger sits on no card, so it reads none.
     let card = Card {
+        name: "",
         kind: CardKind::Instant,
         additional_types: &[],
         subtypes: &[],

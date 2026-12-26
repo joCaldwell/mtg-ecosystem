@@ -139,9 +139,11 @@ impl VerbDesc for Modify {
                 }
                 // CR 608.2b: a missing input to one characteristic
                 // cannot suppress other changes to a different recipient.
-                if walk
-                    .required_target
-                    .is_some_and(|target| !walk.out.target_uses.contains(&target))
+                // A copy effect with no original does nothing at all.
+                if !matches!(changes.as_slice(), [Change::Copy { .. }])
+                    && walk
+                        .required_target
+                        .is_some_and(|target| !walk.out.target_uses.contains(&target))
                 {
                     return unaudited("optional target read only by a continuous change");
                 }

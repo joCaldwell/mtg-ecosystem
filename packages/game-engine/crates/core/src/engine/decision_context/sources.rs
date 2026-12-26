@@ -203,11 +203,7 @@ fn grant_clause_at(grant: ability_layers::GrantKey) -> Option<ClauseAt> {
 fn entry_clause_at(entry: &StackInstance, block: u32) -> Option<ClauseAt> {
     match entry.kind {
         StackKind::Activated {
-            ability:
-                ActivatedAbilityIdentity::Exception {
-                    static_index,
-                    exception_index,
-                },
+            ability: ActivatedAbilityIdentity::Exception { at },
             ..
         }
         | StackKind::Triggered {
@@ -215,19 +211,12 @@ fn entry_clause_at(entry: &StackInstance, block: u32) -> Option<ClauseAt> {
                 EffectiveTriggerAbility::Gained {
                     gained:
                         AbilityKey {
-                            location:
-                                GainedAbilityLocation::Exception {
-                                    static_index,
-                                    exception_index,
-                                },
+                            location: GainedAbilityLocation::Exception { at },
                             ..
                         },
                 },
             ..
-        } => Some(ClauseAt::Static {
-            static_ability: static_index,
-            change: exception_index,
-        }),
+        } => Some(at),
         StackKind::Triggered {
             ability: EffectiveTriggerAbility::Followup { .. },
             ..
@@ -306,18 +295,11 @@ pub(super) fn stack_ability_line<'txn>(
         )
         .map(Cow::Owned),
         StackKind::Activated {
-            ability:
-                ActivatedAbilityIdentity::Exception {
-                    static_index,
-                    exception_index,
-                },
+            ability: ActivatedAbilityIdentity::Exception { at },
             ..
         } => AbilityKey {
             key: entry.program_key().ok()?,
-            location: GainedAbilityLocation::Exception {
-                static_index,
-                exception_index,
-            },
+            location: GainedAbilityLocation::Exception { at },
         }
         .text(txn)
         .map(Cow::Borrowed),

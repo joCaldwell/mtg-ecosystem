@@ -1354,11 +1354,7 @@ export type Effect = EffectBase &
         /** CR 707.10d: make one copy per eligible alternate target; its
          * every target slot targets that object. */
         fixedTargets?: { kind: "one-per-legal-target"; filter: ObjectFilter; exclude: "original-target";
-          allTargetSlots: true; order: "copy-controller" };
-        /** A separate continuous effect on the newly made spell copy.
-         * For a permanent spell it also applies to the resulting token
-         * (CR 400.7a, 608.3f, 707.10f); it is outside the copiable values. */
-        copyGrant?: { only: "permanent-spell"; abilities: GainedAbility[] } }
+          allTargetSlots: true; order: "copy-controller" } }
     /** CR 707.12, 112.2a: `who` makes `count` copies of EACH referenced card
      * in the zone that card is in; the card stays where it is. Nothing is
      * put onto the stack: a copy becomes a spell only if a following
@@ -1808,19 +1804,16 @@ export type TokenSpec = SpecifiedTokenSpec | {
   blocking?: ObjectRef;
 } | {
   copyOf: ObjectRef;
-  modifications?: CopyModification[];
+  /** CR 707.9a–d: exceptions that are part of the token's copiable values. */
+  copyExceptions?: CopyCharacteristicChange[];
+  /** CR 707.9e–f: what else it does as it enters. */
+  entryExceptions?: CopyEntryCounters[];
   tapped?: boolean;
   attacking?: boolean;
   attackingDefender?: PlayerRef | ObjectRef;
   orPlaneswalkerTheyControl?: true;
   blocking?: ObjectRef;
 };
-
-/** Exceptions become part of a token's copiable values (CR 707.9). */
-export type CopyModification =
-  | { modification: "not-legendary" }
-  | { modification: "characteristics"; spec: BecomeSpec }
-  | { modification: "abilities"; abilities: GainedAbility[] };
 
 export interface SpecifiedTokenSpec {
   name?: string;
@@ -2102,11 +2095,18 @@ export type CopyCharacteristicChange =
   | { change: "types"; types: TypeChange }
   | { change: "colors"; operation: "set" | "add"; colors: Color[] }
   | { change: "power-toughness"; power: Amount; toughness: Amount }
-  /** "except its name is [this card's name]": the copy's name is the printed
-   * name of the object this ability is on, instead of the copied name
-   * (CR 707.9b). A literal name, not a reference to that object (201.5). */
-  | { change: "name"; name: "source-printed-name" }
+  /** "except its name is …": instead of the copied name (CR 707.9b). "~" is
+   * the printed name of the card with this text, a literal name and not a
+   * reference to that object (201.5). */
+  | { change: "name"; name: string }
   | { change: "abilities"; abilities: GainedAbility[] };
+
+/** CR 707.9e–f: counters a copy enters with, which no copy of it has. */
+export interface CopyEntryCounters {
+  exception: "counters"; counter: CounterSpec; count: Amount; additional?: true;
+  /** Check the prospective entrant's type with the other copy exceptions applied (CR 614.12, 707.9f). */
+  entrantType?: "creature" | "planeswalker";
+}
 
 /** CR614.12,707.2b–c,707.5: one replacement per entering object, with
  * copiable values fixed when the copy first applies, before actual entry.
@@ -2124,9 +2124,7 @@ export interface EntryCopy {
   entry?: { tapped: true };
   /** Additional-effect exceptions are noncopiable and do not happen if a
    * further copy effect applies afterward (CR707.9e, Altered Ego). */
-  entryExceptions?: { exception: "counters"; counter: CounterSpec; count: Amount; additional?: true;
-    /** Check the prospective entrant's type with the other copy exceptions applied (CR 614.12, 707.9f). */
-    entrantType?: "creature" | "planeswalker" }[];
+  entryExceptions?: CopyEntryCounters[];
   duration?: Duration;
 }
 

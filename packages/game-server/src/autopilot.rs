@@ -15,7 +15,7 @@ use crate::protocol::{
     PilotQuestion, PilotStackEntry, PilotStatus, PilotVerdict, PilotWhy, PlannedMana, ReservePick,
     RuleWhose, StackRule, StopWhy, TriggerKey, TriggerQuestion, Verdict, YieldUntil,
 };
-use mtg_contracts::{Color, HybridOutcome, HybridPayment};
+use mtg_contracts::{ClauseAt, Color, HybridOutcome, HybridPayment};
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice, surely_made};
 use mtg_core::{
     Action, ActivatedAbilityIdentity, Answer, BorrowedPosition, Candidate, Decision,
@@ -914,17 +914,26 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
             let gained = find(object)?.gained_abilities.get(*index as usize)?;
             let oracle = gained.oracle_id.clone();
             match gained.location {
-                mtg_core::GainedAbilityLocation::Printed { index } => {
+                mtg_core::GainedAbilityLocation::Activated { index } => {
                     AbilityKey::Printed { oracle, index }
                 }
-                // A static position uniquely identifies either a grant or a copy exception.
-                mtg_core::GainedAbilityLocation::Exception {
-                    static_index,
-                    exception_index,
-                } => AbilityKey::Granted {
-                    oracle,
-                    static_ability: static_index,
-                    change: exception_index,
+                mtg_core::GainedAbilityLocation::Triggered { .. } => return None,
+                // A place on a face is either a grant's or a copy exception's.
+                mtg_core::GainedAbilityLocation::Exception { at } => match at {
+                    ClauseAt::Static {
+                        static_ability,
+                        change,
+                    } => AbilityKey::Granted {
+                        oracle,
+                        static_ability,
+                        change,
+                    },
+                    ClauseAt::Step { step, change } => AbilityKey::Effect {
+                        oracle,
+                        step,
+                        change,
+                    },
+                    ClauseAt::Followup { .. } => return None,
                 },
             }
         }
@@ -1144,17 +1153,31 @@ fn trigger_key(entry: &VisibleStackEntry, view: &PermittedView) -> Option<Trigge
             .map(|o| o.oracle_id.clone())
     };
     match &t.ability {
-        VisibleTriggerAbility::Gained { ability } => match ability.location {
-            mtg_core::GainedAbilityLocation::Printed { .. } => None,
-            mtg_core::GainedAbilityLocation::Exception {
-                static_index,
-                exception_index,
-            } => Some(TriggerKey::Granted {
-                oracle: ability.oracle_id.clone(),
-                static_ability: static_index,
-                change: exception_index,
-            }),
-        },
+        VisibleTriggerAbility::Gained { ability } => {
+            let oracle = ability.oracle_id.clone();
+            match ability.location {
+                mtg_core::GainedAbilityLocation::Activated { .. } => None,
+                mtg_core::GainedAbilityLocation::Triggered { index } => {
+                    Some(TriggerKey::Intrinsic { oracle, index })
+                }
+                mtg_core::GainedAbilityLocation::Exception { at } => match at {
+                    ClauseAt::Static {
+                        static_ability,
+                        change,
+                    } => Some(TriggerKey::Granted {
+                        oracle,
+                        static_ability,
+                        change,
+                    }),
+                    ClauseAt::Step { step, change } => Some(TriggerKey::Effect {
+                        oracle,
+                        step,
+                        change,
+                    }),
+                    ClauseAt::Followup { .. } => None,
+                },
+            }
+        }
         VisibleTriggerAbility::Intrinsic { index } => Some(TriggerKey::Intrinsic {
             oracle: t.oracle_id.clone()?,
             index: *index,

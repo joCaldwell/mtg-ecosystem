@@ -524,23 +524,13 @@
               "const": "exception",
               "type": "string"
             },
-            "exception_index": {
-              "format": "uint32",
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "static_index": {
-              "format": "uint32",
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "type": "integer"
+            "at": {
+              "$ref": "#/$defs/ClauseAt"
             }
           },
           "required": [
             "ability",
-            "static_index",
-            "exception_index"
+            "at"
           ],
           "type": "object"
         }
@@ -4508,6 +4498,85 @@
         }
       ]
     },
+    "ClauseAt": {
+      "description": "Where a clause belongs on its face: a block's delayed or reflexive\ntrigger, or one grant change of a static ability or of a grant step\n(`Definition::grant_steps`).",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "block": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "followup",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "block"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "change": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "static",
+              "type": "string"
+            },
+            "static_ability": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "static_ability",
+            "change"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "change": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "step",
+              "type": "string"
+            },
+            "step": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "step",
+            "change"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ClientConfig": {
       "additionalProperties": false,
       "properties": {
@@ -6296,6 +6365,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
+          "description": "\"This ability\" (CR 707.9a): a printed activated ability.",
           "properties": {
             "index": {
               "format": "uint32",
@@ -6304,7 +6374,7 @@
               "type": "integer"
             },
             "kind": {
-              "const": "printed",
+              "const": "activated",
               "type": "string"
             }
           },
@@ -6316,28 +6386,40 @@
         },
         {
           "additionalProperties": false,
+          "description": "\"This ability\": a printed triggered ability.",
           "properties": {
-            "exception_index": {
+            "index": {
               "format": "uint32",
               "maximum": 9007199254740991,
               "minimum": 0,
               "type": "integer"
             },
             "kind": {
-              "const": "exception",
+              "const": "triggered",
               "type": "string"
-            },
-            "static_index": {
-              "format": "uint32",
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "type": "integer"
             }
           },
           "required": [
             "kind",
-            "static_index",
-            "exception_index"
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An ability written out in a copy effect's exceptions: the static\nability or grant step (`Definition::grant_steps`) that makes the copy,\nand its place in that list.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/ClauseAt"
+            },
+            "kind": {
+              "const": "exception",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "at"
           ],
           "type": "object"
         }
@@ -14645,6 +14727,12 @@
       "additionalProperties": false,
       "description": "CR 707.9b: display summary of a copy's exceptions over `copied_oracle_id`.",
       "properties": {
+        "added_colors": {
+          "items": {
+            "$ref": "#/$defs/Color"
+          },
+          "type": "array"
+        },
         "added_keywords": {
           "items": {
             "type": "string"
@@ -14657,22 +14745,57 @@
           },
           "type": "array"
         },
+        "added_supertypes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "added_types": {
           "items": {
             "type": "string"
           },
           "type": "array"
         },
+        "copied_name": {
+          "description": "With `name`: the name it has in place of, which tells which face of the\ncopied card it shows.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "CR 707.9b: the name it has in place of the copied one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "no_mana_cost": {
           "type": "boolean"
         },
         "recolored": {
+          "description": "The only colors it has.",
           "items": {
             "$ref": "#/$defs/Color"
           },
           "type": "array"
         },
         "removed_supertypes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "set_subtypes": {
+          "description": "The only subtypes of their family it has.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "set_types": {
+          "description": "The only card types it has.",
           "items": {
             "type": "string"
           },

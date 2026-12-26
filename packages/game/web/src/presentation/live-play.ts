@@ -336,11 +336,12 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, block
       exiler ? `Exiled ${object.exiled_until_it_leaves ? 'until' : 'by'} ${faceOf(exiler, printed, images).name}${object.exiled_until_it_leaves ? ' leaves the battlefield' : ''}` : null,
       linked.length ? `Exiled: ${linked.join(', ')}` : null,
       held.length ? `Exiled until this leaves the battlefield: ${held.join(', ')}` : null,
-      // CR 707.9a: show the engine's quote. A retained printed activation has only its source.
+      // CR 707.9a: show the engine's quote. A retained printed ability has only its source.
       ...copyAbilities.map(({ oracle_id, face, location, text }) => {
         if (location.kind === 'exception') return text ?? 'Gained an ability';
         const source = printed.cards.get(oracle_id)?.faces[face === 'back' ? 1 : 0];
-        return source ? `Gained an activated ability from ${source.name}` : 'Gained an activated ability';
+        const kind = location.kind === 'triggered' ? 'a triggered' : 'an activated';
+        return `Gained ${kind} ability${source ? ` from ${source.name}` : ''}`;
       }),
       now,
       c?.all_creature_types ? 'All creature types' : null,

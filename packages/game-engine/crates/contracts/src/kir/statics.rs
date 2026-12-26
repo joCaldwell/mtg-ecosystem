@@ -97,10 +97,11 @@ pub enum StaticEffect {
     /// `duration` the copy ends then (CR 611.2a, 514.2); none of these is
     /// copiable.
     EnterAsCopy {
-        choices: Pred,
+        /// Permanents, or cards in graveyards.
+        choices: SetExpr,
         optional: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        exceptions: Vec<CopyException>,
+        exceptions: Vec<CopyChange>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         counters: Vec<EntryCounter>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]

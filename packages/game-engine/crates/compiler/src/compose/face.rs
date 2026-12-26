@@ -112,10 +112,12 @@ pub(super) fn compose_face(
     let mut paid = paid_option.and(definition.spell.clone());
     let additional_types = definition.characteristics.additional_types.clone();
     let subtypes = definition.characteristics.subtypes.clone();
+    let name = definition.name.clone();
     let face = FaceCtx {
         card_source,
         part,
         card: Card {
+            name: &name,
             kind,
             additional_types: &additional_types,
             subtypes: &subtypes,

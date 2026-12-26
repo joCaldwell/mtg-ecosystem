@@ -567,10 +567,7 @@ impl Definition {
                     kir::Change::GrantAbility { ability } => Some(ability),
                     _ => None,
                 })
-                .chain(exceptions.iter().filter_map(|exception| match exception {
-                    kir::CopyException::Ability { ability } => Some(ability.as_ref()),
-                    _ => None,
-                }))
+                .chain((exceptions.iter()).filter_map(|c| c.ability().map(|(a, _)| a)))
         })
     }
 

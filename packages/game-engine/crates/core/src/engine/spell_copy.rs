@@ -6,7 +6,7 @@
 //! - `targets`: copy-plan construction, copy target offers, validation, and stepping.
 use super::targets::{Targeting, must_differ};
 use super::*;
-use mtg_contracts::kir::{Ref, RetargetMode, Verb};
+use mtg_contracts::kir::{CopyChange, Ref, RetargetMode, Verb};
 use tokens::TokenTemplate;
 
 mod announcement;
@@ -68,6 +68,8 @@ pub struct CopyProgress {
 
 struct Copies<'a> {
     copied: Copied<'a>,
+    /// CR 707.9: what the copies of a spell change in it.
+    exceptions: &'a [CopyChange],
     announcement: SpellAnnouncement,
     copier: PlayerId,
     count: u32,
@@ -79,7 +81,8 @@ enum Copied<'a> {
     Spell {
         original: ObjectId,
         face_down: bool,
-        definition: &'a Definition,
+        /// The original's, as the exceptions change it.
+        definition: std::borrow::Cow<'a, Definition>,
     },
     /// CR 113.7a, 707.10: a triggered ability on the stack. The copy has its
     /// source, face and event; its targets are checked against the source.
@@ -164,6 +167,7 @@ enum CopyTemplate {
         original: ObjectId,
         original_face_down: bool,
         copied_oracle_id: Option<String>,
+        changes: Vec<CopyChange>,
         definition: Definition,
         face: CardFace,
     },
@@ -193,11 +197,14 @@ fn place_spell_copies(
                 face_down: original_face_down,
             })?;
             let copied_oracle_id = txn.copied_oracle_id(&values)?;
+            let mut definition = values.definition.clone();
+            copiable_identity::change_definition(&mut definition, copy.exceptions);
             CopyTemplate::Spell {
                 original,
                 original_face_down,
                 copied_oracle_id,
-                definition: values.definition.clone(),
+                changes: copy.exceptions.to_vec(),
+                definition,
                 face: values.face,
             }
         }
@@ -223,6 +230,7 @@ fn place_spell_copies(
                 original,
                 original_face_down,
                 copied_oracle_id,
+                changes,
                 definition,
                 face,
             } => {
@@ -245,6 +253,7 @@ fn place_spell_copies(
                             stack_id: id,
                             original_face_down: *original_face_down,
                             copied_oracle_id: copied_oracle_id.clone(),
+                            changes: changes.clone(),
                         },
                         definition: Some(tokens::token_copy_definition(definition, card)),
                     },

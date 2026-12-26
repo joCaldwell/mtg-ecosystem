@@ -34,7 +34,7 @@ pub enum TokenSpec {
     Copy {
         original: Ref,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        exceptions: Vec<CopyException>,
+        exceptions: Vec<CopyChange>,
     },
 }
 
