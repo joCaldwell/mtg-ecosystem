@@ -277,8 +277,6 @@ export interface PlayStackInfo {
   /** Not yet fully announced, in the host's words for its kind, such as
    * "Being cast" (CR 601.2): a dashed ghost with the words beside it. */
   readonly casting?: string | undefined;
-  /** Its source on a board, where a new trigger slides in from. */
-  readonly source?: string | null;
   /** Neighbouring rows with equal keys fold into one at 12+ objects, such
    * as copies of one spell or matching triggers with the same targets. */
   readonly run?: string | null;

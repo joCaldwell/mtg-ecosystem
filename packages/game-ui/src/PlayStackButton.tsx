@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { FloatPanel } from './FloatPanel.tsx';
 import { usePlay } from './play-context.ts';
 import { useDismiss } from './play-dismiss.ts';
@@ -35,10 +35,12 @@ export interface StackPeek { readonly source: RefObject<HTMLElement | null>; rea
  * draws the target arrows of the one pointed at, else the top one's; a press
  * opens the whole stack (PlayStack) in the side drawer and closes it again.
  * A card dropped on it goes on the stack, where the host allows it. */
-export function PlayStackButton({ zone, order, open, list, button, action, onPeek, onToggle }: {
+export function PlayStackButton({ zone, order, arrivals, open, list, button, action, onPeek, onToggle }: {
   zone: PlayZone;
   /** Objects the viewer is ordering: they count, and lead the preview. */
   order?: PlayStackOrder | null | undefined;
+  /** Until they land, the tile stays as it was; the count is already right. */
+  arrivals: StackArrivals;
   /** The stack is open in the drawer, which leaves nothing to preview. */
   open: boolean;
   /** The open stack's id, for aria-controls. */
@@ -55,6 +57,7 @@ export function PlayStackButton({ zone, order, open, list, button, action, onPee
   const [peeked, setPeeked] = useState(false);
   const cards = [...order?.cards ?? [], ...[...zone.cards].reverse()];
   const top = zone.cards.at(-1) ?? order?.cards[0], count = cards.length;
+  const tile = arrivals.flying.length ? arrivals.before : top;
   const choices = candidateCount(zone.cards, play.adapter);
   const wants = Boolean(order?.cards.length) || zone.cards.some((card) => { const offer = play.adapter.candidate?.(card.id); return offer && !offer.quiet; });
   if (peeked && (open || !count || play.dragging)) setPeeked(false);
@@ -71,7 +74,7 @@ export function PlayStackButton({ zone, order, open, list, button, action, onPee
   return <div ref={drop.ref} className={styles.slot} {...drop.state} data-play-stack-button="" data-open={open || undefined} data-wants={wants || undefined}>
     <TableBarButton ref={(element) => { button.current = element; }} className={styles.button} label={`${stackLabel(count)}${top ? `: ${topName(top)} on top` : ''}${choices ? `, ${choices} to choose` : wants ? ', choice waiting' : ''}`}
       title={count ? '' : 'Stack'} badge={count || undefined} aria-expanded={open} aria-controls={open ? list : undefined} aria-describedby={peeked ? id : undefined}
-      icon={<span className={styles.face} data-stack-top={top?.id}><Tile key={top?.face.art ?? top?.face.image} card={top} /></span>}
+      icon={<span className={styles.face} data-stack-top={top?.id}><Tile key={tile?.face.art ?? tile?.face.image} card={tile} /></span>}
       onPointerEnter={(e) => { if (e.pointerType !== 'touch' && !play.dragging) { if (peeked) stop(); else wait(PEEK_MS, peek); } }}
       onPointerLeave={(e) => { if (e.pointerType !== 'touch') leave(); }}
       // Focus handed back by the drawer or the preview must not open it again.
@@ -166,6 +169,59 @@ function PreviewRow({ card, count }: { card: PlayCard; count: number }) {
       <span className={styles.sub}>{stackLine(card, owned(card)) ?? owned(card)}{info?.casting && ` · ${info.casting}`}</span>
     </span>
   </>;
+}
+
+/** What just went on the stack: the newest object of each player who added some, on its way, and what was on top before. */
+export interface StackArrivals {
+  readonly cards: readonly PlayCard[];
+  readonly flying: readonly PlayCard[];
+  readonly before: PlayCard | undefined;
+}
+
+/** The objects `cards` gained, while they fly for `ms`; `landed` ends one. Newer ones end those still on their way. */
+export function useStackArrivals(cards: readonly PlayCard[], ms: number) {
+  const [state, setState] = useState<StackArrivals>({ cards, flying: [], before: undefined });
+  let now = state;
+  if (cards.length !== state.cards.length || cards.some((card, i) => card.id !== state.cards[i]!.id)) {
+    const known = new Set(state.cards.map((card) => card.id)), fresh = cards.filter((card) => !known.has(card.id));
+    const moves = ms > 0 && typeof matchMedia === 'function' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    now = fresh.length ? { cards, flying: moves ? [...new Map(fresh.map((card) => [card.seat, card])).values()] : [], before: state.cards.at(-1) }
+      : { ...state, cards, flying: state.flying.filter(({ id }) => cards.some((card) => card.id === id)) };
+    setState(now);
+  }
+  const landed = useCallback((id: string) => setState((was) => ({ ...was, flying: was.flying.filter((card) => card.id !== id) })), []);
+  return { arrivals: now, landed };
+}
+
+/** One new object's small picture, from its player's board in Panorama, else
+ * their seat (else the board shown), to where the stack shows its top: the
+ * drawer, the card to answer or the button. What it lands on shows as it does. */
+export function StackFlight({ table, button, card, own, ms, onLand }: {
+  table: RefObject<HTMLElement | null>;
+  button: RefObject<HTMLElement | null>;
+  card: PlayCard;
+  /** The viewer's own. */
+  own: boolean;
+  ms: number;
+  onLand: (id: string) => void;
+}) {
+  const root = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const element = root.current!, seat = CSS.escape(card.seat ?? '');
+    const seen = (selector: string) => [...table.current?.querySelectorAll<HTMLElement>(selector) ?? []].find((el) => el.getBoundingClientRect().width > 0);
+    const middle = (el: HTMLElement) => { const box = el.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; };
+    const from = seen(own ? '[data-home]' : `[data-opponent-mat="${seat}"]`) ?? seen(`[data-play-seat="${seat}"]`) ?? seen('[data-play-field]');
+    const place = seen(`[data-play-stack] [data-play-first="${CSS.escape(card.id)}"]`) ?? seen('[data-play-stack] [data-play-slot]') ?? seen('[data-play-answer]');
+    const to = place ?? button.current;
+    if (!from || !to) { onLand(card.id); return; }
+    const start = middle(from), end = middle(to);
+    Object.assign(element.style, { left: `${end.x}px`, top: `${end.y}px` });
+    const flight = element.animate([{ translate: `${start.x - end.x}px ${start.y - end.y}px` }, { translate: '0px 0px' }], { duration: ms, easing: 'cubic-bezier(.3, .1, .3, 1)', fill: 'forwards' });
+    const shows = place?.animate([{ opacity: 0 }, { opacity: 0, offset: .7 }, { opacity: 1 }], { duration: ms });
+    flight.onfinish = () => onLand(card.id);
+    return () => { flight.onfinish = null; flight.cancel(); shows?.cancel(); };
+  }, []);
+  return <span ref={root} className={styles.flight} aria-hidden="true" data-stack-flight={card.id}><Tile card={card} /></span>;
 }
 
 /** A host's departure beat for object `id` while the stack is closed: over
