@@ -356,6 +356,17 @@ impl Drop for Installed<'_> {
     }
 }
 
+/// CR 608.2c: the step or the sentence's condition that the number at `path`
+/// is read in.
+fn number_reader(path: &str) -> Option<String> {
+    if let Some((sentence, tail)) = path.rsplit_once("/steps/") {
+        let step = tail.split('/').next()?;
+        return Some(format!("{sentence}/steps/{step}"));
+    }
+    let (sentence, _) = path.rsplit_once("/condition")?;
+    Some(format!("{sentence}/condition"))
+}
+
 /// Install `refs` (the block's account entries) for `ability`, the typed
 /// block about to lower, until the returned guard drops.
 pub(crate) fn install<'a>(
@@ -398,14 +409,13 @@ pub(crate) fn install<'a>(
         if let RefEntry::Ref(row) = entry
             && let ResolvedRef::BoundVar(definition) = &*row.r#ref
             && definition.id.ends_with("/bindings/0")
-            && let Some((sentence, tail)) = row.path.rsplit_once("/steps/")
+            && let Some(reader) = number_reader(&row.path)
         {
-            let step = tail.split('/').next().unwrap_or_default();
             table
                 .number_uses
                 .entry(definition.id.clone())
                 .or_default()
-                .insert(format!("{sentence}/steps/{step}"));
+                .insert(reader);
         }
     }
     let mut selections = HashMap::new();
