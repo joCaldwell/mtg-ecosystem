@@ -166,14 +166,19 @@ function CastList({ ref, groups, log, layout, onDismiss }: { log: PlayCasts['log
   }
   const line = kept.length ? Math.min(LIST.name, Math.floor(available / (total - more))) : LIST.name;
   const told = more > 0 && !kept.length ? toldShort(groups, room?.across ?? 0) : null;
+  const title = room && room.width < 170 ? 'Since your turn' : 'Actions since your last turn';
   const show = (card: PlayCard, element: HTMLElement) => play.hover(card, element, true);
   return <section ref={ref} className={styles.list} aria-label="Actions since your last turn" data-cast-list=""
     style={{ inlineSize: room?.width, insetBlockEnd: room?.bottom, visibility: room ? undefined : 'hidden', '--game-cast-line': `${line}px` } as CSSProperties}
     onKeyDown={(e: KeyboardEvent) => { if (e.key === ' ') e.stopPropagation(); }}>
-    <button type="button" className={styles.log} aria-controls={log?.id} aria-expanded={log?.open} onClick={log?.onToggle}>
-      {!none && !told?.long && <span>{room && room.width < 170 ? 'Since your turn' : 'Actions since your last turn'}</span>}
-      {more > 0 && <span className={styles.more} data-over={none || undefined} data-long={told?.long || undefined} style={told ? { maxInlineSize: room?.across } : undefined}>{told ? told.text : `${more} earlier, in the log`}</span>}
-    </button>
+    {more > 0 && !told
+      ? <button type="button" className={styles.log} disabled={!log} aria-controls={log?.id} aria-expanded={log?.open} onClick={log?.onToggle}>
+        <span>{title}</span><span>{more} earlier, in the log</span>
+      </button>
+      : <>
+        {!none && !told?.long && <p className={styles.title} aria-hidden="true">{title}</p>}
+        {told && <p className={styles.more} data-over={none || undefined} data-long={told.long || undefined} style={{ maxInlineSize: room?.across }}>{told.text}</p>}
+      </>}
     {kept.map((g) => <div key={g.name} role="group" aria-label={g.name} style={seatTone(g.tone)}>
       <p className={styles.head}><b>{g.name}</b></p>
       {g.casts.map((cast) => {
