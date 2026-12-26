@@ -1,5 +1,6 @@
 import { useMemo, useState, type CSSProperties } from 'react';
 import { alike, groupEffects, joined, markGroups, panelLine, type PlayEffect } from './play-effect-model.ts';
+import type { PlayLink, PlayLinkGroup } from './play-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayArrow } from './PlayArrow.tsx';
 import { PlayManaText } from './PlayMana.tsx';
@@ -34,8 +35,9 @@ export function effectSubline(effect: PlayEffect): string {
  * it reports them joined, so the table lights every source and target. A
  * host that keeps effects by hand passes `onRemove`, and each line gets its
  * own end control, which ends one of a line's effects. */
-export function PlayEffects({ dungeons, effects, active, seats, onHover, onShow, onRemove }: {
+export function PlayEffects({ dungeons, linkedCards = [], effects, active, seats, onHover, onShow, onRemove }: {
   dungeons?: PlayDungeonPanel | null;
+  linkedCards?: readonly PlayLinkGroup[] | undefined;
   effects: readonly PlayEffect[];
   /** The line the table lights. */
   active?: string | null | undefined;
@@ -50,10 +52,22 @@ export function PlayEffects({ dungeons, effects, active, seats, onHover, onShow,
   const tones = (seats ?? []).map((seat) => `${seat.name}\u0000${seat.tone ?? 1}`).join('\n');
   const names = useMemo(() => panelNames((seats ?? []).map((seat) => [seat.name, seat.tone ?? 1] as const)), [tones]);
   // With none the open panel says so; a bare box reads as broken.
-  if (!dungeons && effects.length === 0) return <p className={styles.empty}>No ongoing effects</p>;
+  if (!dungeons && !linkedCards.length && effects.length === 0) return <p className={styles.empty}>No ongoing effects</p>;
   return <PlayPanel>
     <PlayPanelFeed toTop={!!dungeons?.choosing} label="Effects" onPointerLeave={() => onHover?.(null)}>
       {dungeons && <PlayDungeons panel={dungeons} />}
+      {linkedCards.length > 0 && <PlayPanelGroup aria-label="Linked cards" label="Linked cards" open={!folded.links}
+        onToggle={() => setFolded(f => ({ ...f, links: !f.links }))}>
+        <ol className={styles.list}>{linkedCards.map(({ host, others }) => {
+          const first = others[0]!;
+          return <li key={JSON.stringify([host.id, first.id])} className={styles.relation} onPointerEnter={() => onHover?.(null)}>
+            <LinkedEnd link={host} />
+            <span className={styles.relationKind}><PlayIcon name="link" />{first.kind}{first.duration && ' ' + first.duration}</span>
+            {others.map(other => <LinkedEnd key={other.id} link={other} />)}
+            {first.consequence && <span className={styles.description}><PlayManaText text={first.consequence} /></span>}
+          </li>;
+        })}</ol>
+      </PlayPanelGroup>}
       {groupEffects(effects).map((group) => {
         const open = !folded[group.label];
         return <PlayPanelGroup key={group.label} aria-label={group.label} label={group.label} open={open}
@@ -94,6 +108,15 @@ export function PlayEffects({ dungeons, effects, active, seats, onHover, onShow,
 }
 
 /** What the effect gives that the first of these cards to miss it does not have now. */
+function LinkedEnd({ link }: { link: PlayLink }) {
+  const { cards } = usePlay();
+  const card = cards.get(link.id);
+  return <div className={styles.linkedEnd}>
+    <PlayReference card={link.faceDown ? null : card}>{link.face.name}</PlayReference>
+    <span>{[link.player?.name, link.place, link.owner].filter(Boolean).join(' · ')}</span>
+  </div>;
+}
+
 function Unmet({ effect, cards }: { effect: PlayEffect; cards: readonly string[] }) {
   const text = cards.map((card) => effect.unmetOn?.[card]).find(Boolean);
   return text ? <span className={styles.unmet}><PlayManaText text={text} /></span> : null;

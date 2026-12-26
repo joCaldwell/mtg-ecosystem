@@ -198,9 +198,13 @@ test('each of two identical permanents links only its own exile, with a return o
     objects.push({ ...source, zone: { zone: 'exile' }, handle: from });
     return { kind: i === 0 ? 'exiled_until_it_leaves' : 'exiled_with', from, to, gives: [] };
   });
+  read.state.observation.view.links.push({ kind: 'paired', from: source.handle, to: 'second', gives: [{ by: 'second', text: 'Both creatures have flying.' }] });
+  const groups = livePlayModel(read, metadata)!.linkedCards!;
+  assert.deepEqual(groups.map(group => [group.host.id, ...group.others.map(l => l.id)]),
+    [[source.handle, 'held-0'], ['second', 'held-1'], ['second', source.handle]]);
   const cards = livePlayModel(read, metadata)!.objects;
   assert.deepEqual([source.handle, 'second', 'held-0', 'held-1'].map(id => cards.get(id)!.links?.map(l => [l.id, !!l.consequence])),
-    [[['held-0', false]], [['held-1', false]], [[source.handle, true]], [['second', false]]]);
+    [[['held-0', false], ['second', true]], [['held-1', false], [source.handle, true]], [[source.handle, true]], [['second', false]]]);
 });
 
 test('live model handles face-down cards, stack facts/aliases, monarch/aura, turn order and printed sources', () => {
@@ -276,7 +280,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const back = linked.pileCards.get('exile')!.find(c => c.id === 'linked')!;
   assert.deepEqual([source.links?.[0]?.face, back.face, back.hiddenFace?.name, back.links?.[0]?.face.name],
     [{ name: 'Face-down card' }, { name: 'Face-down card' }, printed.get(twin.oracle_id)?.name, copy.name]);
-  assert.ok(back.links?.[0]?.consequence?.includes('the face-down card'));
+  assert.equal(back.links?.[0]?.consequence, undefined);
   assert.equal(copy.typeLine, legend.faces[0]!.type_line!.replace('Legendary Creature', 'Artifact Creature'));
   assert.ok(copy.text?.endsWith('Haste'));
   assert.ok(source.rules?.includes('Sacrifice this token.'));

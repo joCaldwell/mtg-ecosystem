@@ -133,6 +133,7 @@ function fitLinks(frame: HTMLElement, lines: HTMLElement, dock: PreviewDock) {
   if (stage?.over) { list.hidden = true; return false; }
   list.hidden = false;
   delete list.dataset.compact;
+  delete list.dataset.names;
   rows.forEach((row) => { row.hidden = false; });
   count();
   const table = frame.closest('[data-play-table]');
@@ -145,13 +146,17 @@ function fitLinks(frame: HTMLElement, lines: HTMLElement, dock: PreviewDock) {
   if (fits()) return true;
   list.dataset.compact = '';
   if (fits()) return true;
-  if (!stage && !table?.querySelector('[data-play-prompt]')) {
+  if (!stage) {
+    for (const prompt of table?.querySelectorAll('[data-play-prompt]') ?? []) avoid.push(prompt.getBoundingClientRect());
     placeBeside(lines, { ...dock, bounds: { ...bounds, bottom: end } });
     if (!lines.hasAttribute('data-over') && clear()) return true;
     delete lines.dataset.beside;
     delete lines.dataset.over;
     lines.removeAttribute('style');
   }
+  // When space is tight, preserve both names. The whole rule remains in Effects.
+  list.dataset.names = '';
+  if (fits()) return true;
   while (rows.length > 1) {
     rows.pop()!.hidden = true;
     count();

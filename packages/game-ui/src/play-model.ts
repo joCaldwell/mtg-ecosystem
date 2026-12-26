@@ -113,6 +113,7 @@ export interface PlayFace {
 export interface PlayLink {
   readonly id: string;
   readonly kind: 'Exiled' | 'Exiled by' | 'Paired with' | 'Encoded on' | 'Encoded';
+  readonly owner?: string;
   readonly face: Pick<PlayFace, 'name' | 'image' | 'fallbackImage'>;
   readonly faceDown: boolean;
   readonly player?: { readonly id: string; readonly name: string; readonly tone: number };
@@ -121,6 +122,12 @@ export interface PlayLink {
    * source. Only the other end needs the consequence in the preview. */
   readonly duration?: string;
   readonly consequence?: string;
+}
+
+/** One row in Effects per pair or shared host, pile and duration. */
+export interface PlayLinkGroup {
+  readonly host: PlayLink;
+  readonly others: PlayLink[];
 }
 
 /** Keep one heading and consequence for each pile and duration. */
@@ -140,7 +147,7 @@ export function linkLabel(card: PlayCard) {
   return card.links && linkGroups(card.links).map((group) => {
     const { kind, player, place, consequence, duration } = group[0]!;
     const names = group.map(({ face }) => face.name).join(', ');
-    return [`${kind} ${names}${duration ? ` ${duration}` : ''}`, player?.name, place, consequence?.replace(/\.$/, '')].filter(Boolean).join(', ');
+    return [`${kind} ${names}${duration ? ` ${duration}` : ''}`, player?.name, place, group[0]!.owner, consequence?.replace(/\.$/, '')].filter(Boolean).join(', ');
   }).join('. ');
 }
 
@@ -546,6 +553,7 @@ export interface PlayTableModel {
   readonly openingSeats?: boolean;
   /** Ongoing effects the rules host reports, in its order. */
   readonly effects?: readonly PlayEffect[];
+  readonly linkedCards?: readonly PlayLinkGroup[];
   /** Who blocks whom, chosen or declared, until damage is dealt: a line for
    * each pair whose two cards are on screen. */
   readonly blocks?: readonly PlayBlock[];
