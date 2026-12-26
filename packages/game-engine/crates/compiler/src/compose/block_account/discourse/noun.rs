@@ -68,6 +68,38 @@ impl Walker<'_> {
         )
     }
 
+    /// CR 201.5: whether the pronoun at `path` is printed "he", "she", "him",
+    /// "her" or "his". The parser rewrites one to "it" only where it proves
+    /// the word means the card itself (`oracle-parser/src/source-pronouns.ts`).
+    /// A name's edit is a "~".
+    pub(super) fn personal(&self, path: &str) -> bool {
+        let Some(Some(start)) = self.starts.get(path) else {
+            return false;
+        };
+        (self.printed_names.iter())
+            .any(|(word, _)| word.start == *start && !self.text[word.clone()].starts_with('~'))
+    }
+
+    /// Whether the mention `named` at `at` is the card itself, or what an
+    /// instruction made of it (CR 400.7).
+    pub(super) fn is_the_card(&self, named: &Named, at: &str) -> bool {
+        let printed = |at: &str| {
+            self.personal(at)
+                || matches!(
+                    steps::reference(self.paths, at),
+                    Some(steps::Reference::Source)
+                )
+        };
+        match named {
+            Named::Source => true,
+            Named::Produced { moved, .. } => {
+                (moved.iter()).any(|(named, at)| self.is_the_card(named, at))
+                    || printed(&format!("{at}/what"))
+            }
+            _ => printed(at),
+        }
+    }
+
     /// CR 109.2: whether `at` is a described permanent its instruction leaves
     /// on the battlefield, so that no later "card" can be it.
     pub(super) fn permanent_in_place(&self, at: &str) -> bool {

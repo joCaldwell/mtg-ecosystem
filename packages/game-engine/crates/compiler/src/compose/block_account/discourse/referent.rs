@@ -272,6 +272,9 @@ impl Walker<'_> {
         at: &str,
         trigger: Option<&ast::Trigger>,
     ) -> bool {
+        if anaphor.it && self.personal(anaphor.path) && !self.is_the_card(named, at) {
+            return false;
+        }
         // A cast's bare spell filter is available to a noun restating
         // its class. It has no standalone object pronoun in the trigger.
         if matches!(
