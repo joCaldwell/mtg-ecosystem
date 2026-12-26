@@ -48,7 +48,7 @@ pub use grants::granted_triggered;
 pub(super) use grants::order_grant_offers;
 pub(in crate::engine) use grants::{
     GrantedBy, capture_grant, grant_origin, grant_place, grant_source, granted_activated,
-    granted_programs, valid_grant_record,
+    granted_programs, quoted_origin, valid_grant_record,
 };
 pub(in crate::engine) use held::{GivenStatics, HeldRule, HeldStatic, Maker};
 pub(in crate::engine) use removals::{Removal, first_layer};

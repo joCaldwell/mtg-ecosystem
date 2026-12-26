@@ -459,8 +459,9 @@ fn record_ability_activated(
         .ok_or("missing activated source facts")?
         .zone;
     let payment = chosen_cost::contribution::record(txn, entry, ability)?;
+    let used = entry.kind.used_activation().ok_or("missing activation")?;
     modal::keep_activated_modes(txn)?;
-    if let Some(first) = ActivationUse::first(source, (key, ability))
+    if let Some(first) = ActivationUse::first(source, (key, used))
         && let Some(limit) = txn.activation_limit(&first)
         && txn.current(source).is_ok()
     {
@@ -612,6 +613,22 @@ fn stamp_loyalty_use(txn: &mut RulesTxn, object: ObjectId) -> Result<(), String>
         .loyalty_used_turn = Some(turn);
     Ok(())
 }
+/// CR 113.7a: a borrowed program is read from its printed ability or
+/// underlying grant even after its lender has left.
+fn borrowed_program(
+    grant: ability_layers::GrantKey,
+) -> Result<ability_layers::ActivatedKey, String> {
+    Ok(match ability_layers::quoted_origin(grant)? {
+        ability_layers::GrantKey::Borrowed {
+            position: mtg_view::BorrowedPosition::Activated { index },
+            ..
+        } => ActivatedAbilityIdentity::Printed { index },
+        grant @ (ability_layers::GrantKey::Static { .. }
+        | ability_layers::GrantKey::Effect { .. }) => ActivatedAbilityIdentity::Granted { grant },
+        _ => return Err("borrowed activation has no program".into()),
+    })
+}
+
 fn announce_ability(
     txn: &mut RulesTxn,
     player: PlayerId,
@@ -628,7 +645,13 @@ fn announce_ability(
     txn.validate_activation(player, object, ability)?;
     // CR 602.5: the condition is read once, as the activation begins,
     // from the values that define the ability (CR 113.7a, 707.9a).
-    let (defining, stacked) = txn.activated_origin(object, ability)?;
+    let (defining, origin) = txn.activated_origin(object, ability)?;
+    let (stacked, borrowed) = match origin {
+        ActivatedAbilityIdentity::Granted {
+            grant: grant @ ability_layers::GrantKey::Borrowed { .. },
+        } => (borrowed_program(grant)?, Some(Box::new(grant))),
+        _ => (origin, None),
+    };
     let condition = txn
         .activated_condition(defining, stacked)?
         .map(|c| txn.activation_condition_check(player, object, &c))
@@ -639,7 +662,7 @@ fn announce_ability(
     // borrowed one is printed on the card `defining` names (CR 607.2a).
     let grantor = match stacked.granted() {
         Some(grant) => Some(Box::new(actions::GrantorRecord {
-            key: ability_layers::grant_origin(txn, *grant)?.0,
+            key: defining,
             grantor: ability_layers::capture_grant(txn, *grant)?,
         })),
         None => None,
@@ -673,6 +696,7 @@ fn announce_ability(
     };
     let kind = StackKind::Activated {
         ability: stacked,
+        borrowed,
         grantor,
         source_handles,
         condition,
@@ -841,6 +865,16 @@ fn validate_activated_entry(
     if !ability_layers::valid_grant_record(txn, ability.granted().copied(), record) {
         return Err("snapshot granted activation grantor invariant".into());
     }
+    let used = entry.kind.used_activation().ok_or("missing activation")?;
+    if let StackKind::Activated {
+        borrowed: Some(grant),
+        ..
+    } = &entry.kind
+        && (!matches!(**grant, ability_layers::GrantKey::Borrowed { .. })
+            || borrowed_program(**grant)? != ability)
+    {
+        return Err("snapshot borrowed activation invariant".into());
+    }
     let activated = txn.entry_activated(entry)?;
     // CR 707.10: a copy was not activated; it pays nothing and uses nothing,
     // and its activating player is the original's.
@@ -874,7 +908,7 @@ fn validate_activated_entry(
     {
         let source = entry.source_id()?;
         let key = entry.program_key()?;
-        let uses = ActivationUse::first(source, (key, ability))
+        let uses = ActivationUse::first(source, (key, used))
             .map_or(0, |first| txn.activation_use_count(first));
         // Every paid activation of this ability still on the stack
         // recorded one use; resolved ones may account for the rest.
@@ -888,7 +922,7 @@ fn validate_activated_entry(
                     && e.copy_of.is_none()
                     && e.source == entry.source
                     && e.source_key == entry.source_key
-                    && e.kind.activated() == Some(ability)
+                    && e.kind.used_activation() == Some(used)
             })
             .count();
         let paid_waiting = u32::try_from(paid_waiting).unwrap_or(u32::MAX);

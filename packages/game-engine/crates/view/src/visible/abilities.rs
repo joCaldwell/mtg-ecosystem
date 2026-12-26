@@ -161,7 +161,11 @@ pub enum GrantedAbilityId<O = ObjectHandle, E = EffectHandle> {
         grantor: O,
         static_ability: u32,
         change: u32,
+        /// CR 602.5c: the object that lent this instance, even when
+        /// another object or effect supplied the text.
+        via: O,
         member: O,
+        effect: Option<E>,
         position: BorrowedPosition,
     },
 }
@@ -246,13 +250,17 @@ impl<O, E> GrantedAbilityId<O, E> {
                 grantor,
                 static_ability,
                 change,
+                via,
                 member,
+                effect: from,
                 position,
             } => GrantedAbilityId::Borrowed {
                 grantor,
                 static_ability: *static_ability,
                 change: *change,
+                via,
                 member,
+                effect: from.as_ref(),
                 position: *position,
             },
             Self::Effect {
@@ -310,13 +318,17 @@ impl<O, E> GrantedAbilityId<O, E> {
                 grantor,
                 static_ability,
                 change,
+                via,
                 member,
+                effect: from,
                 position,
             } => GrantedAbilityId::Borrowed {
                 grantor: convert(grantor)?,
                 static_ability,
                 change,
+                via: convert(via)?,
                 member: convert(member)?,
+                effect: from.map(effect).transpose()?,
                 position,
             },
             Self::Effect {

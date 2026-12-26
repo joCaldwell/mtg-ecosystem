@@ -33,7 +33,7 @@ impl AbilityUses {
     /// CR 707.10: a copy is of the same ability of the same source.
     fn of(entry: &StackInstance) -> Option<Self> {
         let ability = match &entry.kind {
-            StackKind::Activated { ability, .. } => UsedAbility::Activated(*ability),
+            StackKind::Activated { .. } => UsedAbility::Activated(entry.kind.used_activation()?),
             StackKind::Triggered { ability, .. } => UsedAbility::Triggered(*ability),
             StackKind::Body {
                 by: BodyCause::ManaAbility { index, .. },

@@ -202,24 +202,49 @@ fn granted_activated_abilities_aura_static_and_resolved_effects() {
 
 #[test]
 fn abilities_of_public_objects() {
+    const KRAJ: &str = record!(witness_only "93cfa771-067f-44ed-9e29-6caf698ee9aa");
+    const MERCENARIES: &str = record!(witness_only "1d8c8c71-d569-450d-adc1-1a1b9aea0123");
+    const ELVES: &str = record!("68954295-54e3-4303-a6bc-fc4547a4e3a3");
+    const OOZE: &str = record!(witness_only "2fdeb920-2e48-4308-9517-743eec219c04");
     run_cases(&[
         (
             "CR 613.8b: Kraj applies first in the loop, then the Mercenaries copy its borrowed mana ability",
-            &[
-                record!(witness_only "93cfa771-067f-44ed-9e29-6caf698ee9aa"),
-                record!(witness_only "1d8c8c71-d569-450d-adc1-1a1b9aea0123"),
-                record!("68954295-54e3-4303-a6bc-fc4547a4e3a3"),
-            ],
+            &[KRAJ, MERCENARIES, ELVES],
             "any; 0B Experiment Kraj; 0B Robaran Mercenaries; 0B Llanowar Elves; libs Forest*8",
             "use 0 t=2; act_grant 1; t 1; settle; to_turn 1; to_main 0; restore; mana 1; req",
             "mana 0=G:1; tap 1=y",
         ),
         (
+            "CR 613.8b: the older Mercenaries wait for the two Krajs in a loop",
+            &[MERCENARIES, KRAJ, ELVES],
+            "any; 0B Robaran Mercenaries; 0B Experiment Kraj; 1B Experiment Kraj; 0B Llanowar Elves; libs Forest*12",
+            "use 1 t=1; settle; to_main 0; use 1 t=2; settle; to_main 0; use 1 t=3; settle; mana 0; req",
+            "mana 0=G:1",
+        ),
+        (
+            "CR 113.7a: a borrowed quote can be activated and survives recovery",
+            &[KRAJ, HERMETIC_STUDY],
+            "any; 0B Experiment Kraj; 0B Grizzly Bears; 0H Hermetic Study; 0B Island*2; libs Forest*8",
+            "use 0 t=1; settle; play 2 t=1 pay=3,4; to_main 0; act_grant 0; t p1; recover; settle",
+            "life 1=39; tap 0=y",
+        ),
+        (
+            "CR 707.2: the mana receipt keeps the copied Elves' ability through recovery",
+            &[KRAJ, ELVES, record!("42226b87-0746-4ebf-9fd0-108d508462af")],
+            "any; 0B Experiment Kraj; 0B Llanowar Elves; 0H Clone; 0H Grizzly Bears; 0B Island*4; libs Forest*8",
+            "play 2 pay=4..=7 prio; choice; pickc 1; settle; use 0 t=2; settle; to_main 0; cast 3; mana 0; req; restore; pay 4; settle",
+            "zone 3=B; tap 0=y",
+        ),
+        (
+            "CR 602.5c: two Oozes give Kraj independent uses of the same mana ability",
+            &[KRAJ, OOZE, record!("0452be2a-e97a-4269-a9e3-b616265ecb2e")],
+            "any; 0B Experiment Kraj; 0B Necrotic Ooze*2; 1G Vivi Ornitier; libs Forest*12",
+            "use 0 t=1; settle; to_main 0; use 0 t=2; settle; mana 0; pick 0; cols U,U,U,U; req; recover; mana 0; pick 0; cols R,R,R,R; req",
+            "mana 0=U:4,R:4; can_mana 0=n",
+        ),
+        (
             "CR 113.10: the graveyard card lends its ability, the borrower gains the bonus",
-            &[
-                record!(witness_only "2fdeb920-2e48-4308-9517-743eec219c04"),
-                VAMPIRE_HOUNDS,
-            ],
+            &[OOZE, VAMPIRE_HOUNDS],
             "any; 0B Necrotic Ooze; 1G Vampire Hounds; 0H Grizzly Bears; libs Island*6",
             "act_grant 0; pickc 2; recover; settle",
             "zone 2=G0; pt 0=6/5",

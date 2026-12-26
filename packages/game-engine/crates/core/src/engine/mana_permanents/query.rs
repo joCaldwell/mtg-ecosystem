@@ -315,51 +315,22 @@ fn activation_matches(txn: &RulesTxn, a: &ManaActivation) -> Result<bool, String
     Ok(ability.as_ref() == Some(&a.ability))
 }
 
-/// CR 113.7a: the face the ability at `slot` of the source `last` describes
-/// is printed on, and its index there.
-pub(super) fn mana_origin(
-    txn: &RulesTxn,
-    last: &ObjectBefore,
-    slot: ManaSlot,
-) -> Result<(copiable_identity::ValuesKey, u32), String> {
-    let index = slot.printed().ok_or("a quoted mana ability has no steps")?;
-    match slot.borrowed_from() {
-        Some(card) => Ok((
-            txn.values_key(card)
-                .unwrap_or_else(|_| copiable_identity::ValuesKey::of_card(card)),
-            index,
-        )),
-        None => txn
-            .copiable_values(last.view())?
-            .origin(copiable_identity::AbilityList::Mana, index),
-    }
-}
-
-/// CR 602.5b, 607.2a: a borrowed ability is keyed by the card it is printed
-/// on, as a copy-gained one is (CR 707.9a), a merged permanent's by the
-/// component that prints it (CR 702.140e), and a quoted one by its grant.
+/// CR 602.5c: the grant identifies each independently limited instance,
+/// even when multiple lenders read the same printed ability.
 fn first_mana_use(
     txn: &RulesTxn,
     source: ObjectId,
     slot: ManaSlot,
 ) -> Result<stack_costs::ActivationUse, String> {
-    let (key, ability) = match (slot, slot.printed()) {
-        (ManaSlot::Granted(grant), None) => {
+    let (key, ability) = match slot {
+        ManaSlot::Granted(grant) => {
             let (key, grant) = ability_layers::grant_origin(txn, grant)?;
             (key, stack_costs::UsedAbility::Given { grant })
         }
-        (_, index) => {
-            let index = index.ok_or("a printed mana ability has an index")?;
-            let (key, index) = match slot.borrowed_from() {
-                Some(card) => (
-                    txn.values_key(card)
-                        .unwrap_or_else(|_| copiable_identity::ValuesKey::of_card(card)),
-                    index,
-                ),
-                None => txn
-                    .copiable_values(copiable_identity::CopiableView::Live(source))?
-                    .origin(copiable_identity::AbilityList::Mana, index)?,
-            };
+        ManaSlot::Printed(index) => {
+            let (key, index) = txn
+                .copiable_values(copiable_identity::CopiableView::Live(source))?
+                .origin(copiable_identity::AbilityList::Mana, index)?;
             (key, stack_costs::UsedAbility::Mana { index })
         }
     };

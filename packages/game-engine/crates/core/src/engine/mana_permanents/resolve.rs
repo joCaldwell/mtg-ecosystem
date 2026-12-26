@@ -256,7 +256,9 @@ fn produce_mana_units(
         return txn.finish_mana_ability(a);
     };
     let last = &a.paid.as_deref().ok_or("unpaid mana ability")?.source;
-    let origin = query::mana_origin(txn, last, a.slot)?;
+    let origin = a
+        .printed_origin(txn)?
+        .ok_or("a quoted mana ability has no steps")?;
     let body = replacement::body::of_mana_ability(txn, a.player, source, origin, then, last)?;
     replacement::body::queue(txn, [body])?;
     a.stage = ManaStage::Steps;

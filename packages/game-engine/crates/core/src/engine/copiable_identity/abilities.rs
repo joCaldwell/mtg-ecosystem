@@ -105,7 +105,7 @@ impl RulesTxn {
     }
 
     /// CR 113.7a, 602.2a, 707.9a: the values that define `ability` of
-    /// `object` and the identity its stack item keeps: a printed ability
+    /// `object` and its identity for use limits: a printed ability
     /// keeps `object`'s values, a granted one its grantor's, and a gained one
     /// the face it is printed on, as that printed ability. No stack item
     /// holds a gained identity.
@@ -182,20 +182,6 @@ fn activated_origin(
                 .origin(AbilityList::Activated, index)?;
             (key, ActivatedAbilityIdentity::Printed { index })
         }
-        // CR 113.7a, 607.2a: a borrowed ability is the exiled card's printed
-        // one, as a copy-gained ability is its giver's.
-        ActivatedAbilityIdentity::Granted {
-            grant:
-                ability_layers::GrantKey::Borrowed {
-                    member,
-                    position: mtg_view::BorrowedPosition::Activated { index },
-                    ..
-                },
-        } => (
-            txn.values_key(member)
-                .unwrap_or_else(|_| ValuesKey::of_card(member)),
-            ActivatedAbilityIdentity::Printed { index },
-        ),
         ActivatedAbilityIdentity::Granted { grant } => {
             let (key, grant) = ability_layers::grant_origin(txn, grant)?;
             (key, ActivatedAbilityIdentity::Granted { grant })

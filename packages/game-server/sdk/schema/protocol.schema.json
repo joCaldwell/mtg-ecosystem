@@ -6692,6 +6692,12 @@
               "minimum": 0,
               "type": "integer"
             },
+            "effect": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "grant": {
               "const": "borrowed",
               "type": "string"
@@ -6710,6 +6716,10 @@
               "maximum": 9007199254740991,
               "minimum": 0,
               "type": "integer"
+            },
+            "via": {
+              "description": "CR 602.5c: the object that lent this instance, even when\nanother object or effect supplied the text.",
+              "type": "string"
             }
           },
           "required": [
@@ -6717,7 +6727,9 @@
             "grantor",
             "static_ability",
             "change",
+            "via",
             "member",
+            "effect",
             "position"
           ],
           "type": "object"

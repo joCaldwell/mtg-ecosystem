@@ -169,14 +169,36 @@ impl ManaActivation {
         self.paid.as_deref().map(|paid| &paid.source)
     }
 
-    /// The printed ability's index on [`Self::borrowed_from`] or the source;
-    /// none for a quoted or intrinsic one.
-    pub(crate) fn printed_index(&self) -> Option<u32> {
-        self.slot.printed()
-    }
-    /// CR 607.2a: the exiled card this ability is borrowed from.
-    pub(crate) fn borrowed_from(&self) -> Option<ObjectId> {
-        self.slot.borrowed_from()
+    /// CR 113.7a, 707.2: the face that printed this ability and its
+    /// position there, fixed before a cost can change the lender.
+    pub(in crate::engine) fn printed_origin(
+        &self,
+        txn: &RulesTxn,
+    ) -> Result<Option<(copiable_identity::ValuesKey, u32)>, String> {
+        use copiable_identity::{AbilityList, CopiableView};
+        match self.slot {
+            ManaSlot::Printed(index) => {
+                let view = self
+                    .paid_source()
+                    .map_or(CopiableView::Live(self.source), |last| last.view());
+                txn.copiable_values(view)?
+                    .origin(AbilityList::Mana, index)
+                    .map(Some)
+            }
+            ManaSlot::Granted(grant) => {
+                let (key, origin) = match self.paid.as_ref().and_then(|receipt| receipt.quoted) {
+                    Some(origin) => origin,
+                    None => ability_layers::grant_origin(txn, grant)?,
+                };
+                Ok(match origin {
+                    ability_layers::GrantKey::Borrowed {
+                        position: mtg_view::BorrowedPosition::Mana { index },
+                        ..
+                    } => Some((key, index)),
+                    _ => None,
+                })
+            }
+        }
     }
     fn slot(&self) -> ManaSlot {
         self.slot
@@ -214,31 +236,6 @@ impl ManaSlot {
     }
     fn is_first_printed(&self) -> bool {
         *self == Self::Printed(0)
-    }
-    /// The index of a printed ability, the source's own or borrowed.
-    pub(crate) fn printed(self) -> Option<u32> {
-        printed_mana_index(&self.identity())
-    }
-    fn borrowed_from(self) -> Option<ObjectId> {
-        match self {
-            Self::Granted(ability_layers::GrantKey::Borrowed { member, .. }) => Some(member),
-            Self::Printed(_) | Self::Granted(_) => None,
-        }
-    }
-}
-/// CR 113.7a, 607.2a: the index of a printed mana ability on its own face:
-/// the source's, or that of the exiled card it is borrowed from.
-fn printed_mana_index(ability: &ManaAbilityIdentity<ObjectId, crate::GrantEffect>) -> Option<u32> {
-    match *ability {
-        ManaAbilityIdentity::Printed { index }
-        | ManaAbilityIdentity::Granted {
-            grant:
-                ability_layers::GrantKey::Borrowed {
-                    position: mtg_view::BorrowedPosition::Mana { index },
-                    ..
-                },
-        } => Some(index),
-        ManaAbilityIdentity::Intrinsic { .. } | ManaAbilityIdentity::Granted { .. } => None,
     }
 }
 #[mtg_de::via_value]
@@ -298,7 +295,7 @@ testkit_fields! {
         pub energy_payment: Option<PaidEnergy>,
         /// CR 605.3a: the ability this receipt's activation used.
         pub ability: ManaAbilityIdentity<ObjectId, crate::GrantEffect>,
-        /// CR 113.7a: the face a quoted ability is written on, and the grant
+        /// CR 113.7a: the face a granted ability is written on, and the grant
         /// there, which outlast what gave it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub quoted: Option<(copiable_identity::ValuesKey, ability_layers::GrantKey)>,
@@ -529,16 +526,14 @@ fn mana_receipt_ability(txn: &RulesTxn, receipt: &ManaActivationReceipt) -> Opti
         };
         return Some(ability.clone());
     }
-    // CR 607.2a: a borrowed ability is on the exiled card's face, a printed
-    // one on its source's as it was activated.
-    let face = match receipt.ability {
-        ManaAbilityIdentity::Granted {
-            grant: ability_layers::GrantKey::Borrowed { member, .. },
-        } => txn.face_definition(copiable_identity::ValuesKey::of_card(member)),
-        _ => txn.fact_definition(&receipt.source),
+    let ManaAbilityIdentity::Printed { index } = receipt.ability else {
+        return None;
     };
-    let index = printed_mana_index(&receipt.ability)?;
-    (face.ok()?.mana_abilities.get(index as usize)).cloned()
+    txn.fact_definition(&receipt.source)
+        .ok()?
+        .mana_abilities
+        .get(index as usize)
+        .cloned()
 }
 fn validate_mana_receipt_ability(
     txn: &RulesTxn,

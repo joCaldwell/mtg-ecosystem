@@ -1343,11 +1343,9 @@ fn settle_mana_ability(
         counter_removal: None,
         energy_payment: None,
         ability: a.slot.identity(),
-        quoted: match (a.slot, a.printed_index()) {
-            (ManaSlot::Granted(grant), None) => {
-                Some(ability_layers::grant_origin(rules_txn, grant)?)
-            }
-            _ => None,
+        quoted: match a.slot {
+            ManaSlot::Granted(grant) => Some(ability_layers::grant_origin(rules_txn, grant)?),
+            ManaSlot::Printed(_) => None,
         },
         cost_events: vec![],
         replaced: false,

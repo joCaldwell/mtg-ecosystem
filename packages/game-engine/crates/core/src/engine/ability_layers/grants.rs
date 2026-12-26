@@ -279,6 +279,46 @@ pub(in crate::engine) fn grant_place(grant: GrantKey) -> (u8, u32, u32) {
     }
 }
 
+/// CR 113.7a, 113.10a: what supplied a quote before it was borrowed.
+/// The game keeps the lending instance for limits, but the stack records
+/// the actual object or effect that supplied the ability's text.
+pub(in crate::engine) fn quoted_origin(grant: GrantKey) -> Result<GrantKey, String> {
+    use mtg_view::{BorrowedPosition, GivenPlace, InnerGrant};
+    let GrantKey::Borrowed {
+        via,
+        member,
+        effect,
+        position:
+            BorrowedPosition::Given {
+                place,
+                change,
+                inner,
+            },
+        ..
+    } = grant
+    else {
+        return Ok(grant);
+    };
+    let inner = inner.map(|change| InnerGrant {
+        holder: via,
+        change,
+    });
+    Ok(match place {
+        GivenPlace::Static(static_ability) => GrantKey::Static {
+            grantor: member,
+            static_ability,
+            change,
+            inner,
+        },
+        GivenPlace::Effect(step) => GrantKey::Effect {
+            effect: effect.ok_or("missing borrowed effect")?,
+            step,
+            change,
+            inner,
+        },
+    })
+}
+
 /// CR 113.7a, 113.10a: the values of the face a live grant reads: the
 /// static grantor's now, the face whose program created the effect, or the
 /// face a borrowed ability is printed on (CR 607.2a); and the grant as a record of it names it on that face, which is one
@@ -323,11 +363,40 @@ pub(in crate::engine) fn grant_origin(
                 .ok_or("missing grant face")?,
             grant,
         ),
-        GrantKey::Borrowed { member, .. } => (
-            txn.values_key(member)
-                .unwrap_or_else(|_| copiable_identity::ValuesKey::of_card(member)),
-            grant,
-        ),
+        GrantKey::Borrowed {
+            member, position, ..
+        } => {
+            use copiable_identity::{AbilityList, CopiableView, ValuesKey};
+            use mtg_view::{BorrowedPosition, GivenPlace};
+            let mut normalized = grant;
+            let GrantKey::Borrowed { position: at, .. } = &mut normalized else {
+                unreachable!()
+            };
+            let key = match at {
+                BorrowedPosition::Given { place, .. } => {
+                    let (key, origin) = grant_origin(txn, quoted_origin(grant)?)?;
+                    if let GrantKey::Static { static_ability, .. } = origin {
+                        *place = GivenPlace::Static(static_ability);
+                    }
+                    key
+                }
+                BorrowedPosition::Activated { index } | BorrowedPosition::Mana { index }
+                    if txn.current(member)?.present_on_battlefield() =>
+                {
+                    let list = match position {
+                        BorrowedPosition::Mana { .. } => AbilityList::Mana,
+                        _ => AbilityList::Activated,
+                    };
+                    let (key, at) = txn
+                        .copiable_values(CopiableView::Live(member))?
+                        .origin(list, *index)?;
+                    *index = at;
+                    key
+                }
+                _ => ValuesKey::of_card(member),
+            };
+            (key, normalized)
+        }
     })
 }
 

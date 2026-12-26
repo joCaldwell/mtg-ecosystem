@@ -34,6 +34,10 @@ pub enum StackKind {
     },
     Activated {
         ability: ability_layers::ActivatedKey,
+        /// CR 602.5c: which lender gave this instance, apart from the
+        /// face and position that supply its program.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        borrowed: Option<Box<ability_layers::GrantKey>>,
         /// CR 113.7a, 113.10a: a granted ability's grantor as the ability
         /// was activated.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -100,6 +104,16 @@ impl StackKind {
         match self {
             Self::Activated { ability, .. } => Some(*ability),
             _ => None,
+        }
+    }
+    /// CR 602.5c: the identity that counts uses of this activation.
+    pub(super) fn used_activation(&self) -> Option<ability_layers::ActivatedKey> {
+        match self {
+            Self::Activated {
+                borrowed: Some(grant),
+                ..
+            } => Some(ActivatedAbilityIdentity::Granted { grant: **grant }),
+            _ => self.activated(),
         }
     }
     pub fn is_spell(&self) -> bool {

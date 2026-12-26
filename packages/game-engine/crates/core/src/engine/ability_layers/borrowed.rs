@@ -1,4 +1,4 @@
-//! CR 113.10a, 607.2a, 613.8: read a public set once per borrower in
+//! CR 113.10a, 607.2a, 613.8: read public sets of activated abilities in
 //! dependency order. A cycle uses timestamp order, never a fixed point.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
@@ -42,122 +42,144 @@ pub(super) fn grants<'a>(
         next += 1;
     }
     pending.sort_by_key(|b| (b.time, b.grantor, b.static_ability, b.change));
-    while !pending.is_empty() {
-        let first = pending
-            .iter()
-            .position(|b| {
-                !pending
-                    .iter()
-                    .any(|other| !std::ptr::eq(b, other) && b.members.contains(&other.recipient))
-            })
-            .unwrap_or(0);
-        let b = pending.remove(first);
-        let mut lent = vec![];
-        for &member in &b.members {
-            let mut lend = |member, position, ability| {
-                let grant = GrantKey::Borrowed {
-                    grantor: b.grantor,
-                    static_ability: b.static_ability,
-                    change: b.change,
-                    member,
-                    position,
-                };
-                lent.push((grant, ability));
+    // CR 613.8b-c: only ignore dependencies inside a loop, and
+    // reconsider them each time a member gains abilities.
+    layers::apply_in_dependency_order(
+        pending,
+        &mut held,
+        |borrow, held| borrowed(txn, borrow, held),
+        Vec::is_empty,
+        |borrow, lent, held| {
+            held.entry(borrow.recipient)
+                .or_default()
+                .extend_from_slice(lent);
+            Ok(())
+        },
+    )?;
+    Ok(held.remove(&object).unwrap_or_default())
+}
+
+/// CR 113.10a: which abilities this change would give at this point in layer 6.
+fn borrowed<'a>(
+    txn: &'a RulesTxn,
+    b: &Borrow,
+    held: &BTreeMap<ObjectId, Grants<'a>>,
+) -> Result<Grants<'a>, String> {
+    let mut lent = vec![];
+    for &member in &b.members {
+        let via = member;
+        let mut lend = |member, effect, position, ability| {
+            let grant = GrantKey::Borrowed {
+                grantor: b.grantor,
+                static_ability: b.static_ability,
+                change: b.change,
+                via,
+                member,
+                effect,
+                position,
             };
-            let object = txn.current(member)?;
-            if object.exiled_face_down.is_some() {
-                continue;
-            }
-            let permanent = object.present_on_battlefield();
-            let face = if permanent {
-                txn.copiable_definition(member)?
-            } else {
-                txn.face_definition(copiable_identity::ValuesKey::of_card(member))?
-            };
-            if !permanent || !txn.printed_abilities_lost(member)? {
-                for (index, a) in (0..).zip(&face.activated) {
-                    if mtg_contracts::kir::activated_apart(a).is_ok() {
-                        lend(
-                            member,
-                            BorrowedPosition::Activated { index },
-                            GrantedRef::Activated(a),
-                        );
-                    }
-                }
-                for (index, a) in (0..).zip(&face.mana_abilities) {
-                    if mtg_contracts::kir::mana_apart(a).is_ok() {
-                        lend(
-                            member,
-                            BorrowedPosition::Mana { index },
-                            GrantedRef::Mana(a),
-                        );
-                    }
+            lent.push((grant, ability));
+        };
+        let object = txn.current(member)?;
+        if object.exiled_face_down.is_some() {
+            continue;
+        }
+        let permanent = object.present_on_battlefield();
+        let face = if permanent {
+            txn.copiable_definition(member)?
+        } else {
+            txn.face_definition(copiable_identity::ValuesKey::of_card(member))?
+        };
+        if !permanent || !txn.printed_abilities_lost(member)? {
+            for (index, a) in (0..).zip(&face.activated) {
+                if mtg_contracts::kir::activated_apart(a).is_ok() {
+                    lend(
+                        member,
+                        None,
+                        BorrowedPosition::Activated { index },
+                        GrantedRef::Activated(a),
+                    );
                 }
             }
-            // CR 305.6: land types, not the text printed on that card.
-            if !permanent || !txn.intrinsic_mana_lost(member)? {
-                let values;
-                let c = if permanent {
-                    values = txn.structural_characteristics(member)?;
-                    &*values
-                } else {
-                    &face.characteristics
-                };
-                if c.has_type(CardKind::Land) {
-                    for color in c.subtypes.iter().filter_map(|s| basic_land_color(s)) {
-                        let position = BorrowedPosition::Intrinsic { color };
-                        lend(member, position, crate::query::ability_at(face, position)?);
-                    }
+            for (index, a) in (0..).zip(&face.mana_abilities) {
+                if mtg_contracts::kir::mana_apart(a).is_ok() {
+                    lend(
+                        member,
+                        None,
+                        BorrowedPosition::Mana { index },
+                        GrantedRef::Mana(a),
+                    );
                 }
-            }
-            for &(key, ability) in &held[&member] {
-                if !match ability {
-                    GrantedRef::Activated(a) => mtg_contracts::kir::activated_apart(a).is_ok(),
-                    GrantedRef::Mana(a) => mtg_contracts::kir::mana_apart(a).is_ok(),
-                    _ => false,
-                } {
-                    continue;
-                }
-                let (giver, position) = match key {
-                    GrantKey::Borrowed {
-                        member, position, ..
-                    } => (member, position),
-                    _ => {
-                        let Some(giver) = grant_source(txn, key) else {
-                            continue;
-                        };
-                        let (_, grant) = grant_origin(txn, key)?;
-                        let (place, change, inner) = match grant {
-                            GrantKey::Static {
-                                static_ability,
-                                change,
-                                inner,
-                                ..
-                            } => (GivenPlace::Static(static_ability), change, inner),
-                            GrantKey::Effect {
-                                step,
-                                change,
-                                inner,
-                                ..
-                            } => (GivenPlace::Effect(step), change, inner),
-                            _ => unreachable!(),
-                        };
-                        (
-                            giver,
-                            BorrowedPosition::Given {
-                                place,
-                                change,
-                                inner: inner.map(|i| i.change),
-                            },
-                        )
-                    }
-                };
-                lend(giver, position, ability);
             }
         }
-        held.entry(b.recipient).or_default().extend(lent);
+        // CR 305.6: land types, not the text printed on that card.
+        if !permanent || !txn.intrinsic_mana_lost(member)? {
+            let values;
+            let c = if permanent {
+                values = txn.structural_characteristics(member)?;
+                &*values
+            } else {
+                &face.characteristics
+            };
+            if c.has_type(CardKind::Land) {
+                for color in c.subtypes.iter().filter_map(|s| basic_land_color(s)) {
+                    let position = BorrowedPosition::Intrinsic { color };
+                    lend(
+                        member,
+                        None,
+                        position,
+                        crate::query::ability_at(face, position)?,
+                    );
+                }
+            }
+        }
+        for &(key, ability) in &held[&member] {
+            if !match ability {
+                GrantedRef::Activated(a) => mtg_contracts::kir::activated_apart(a).is_ok(),
+                GrantedRef::Mana(a) => mtg_contracts::kir::mana_apart(a).is_ok(),
+                _ => false,
+            } {
+                continue;
+            }
+            let given = |place, change, inner: Option<mtg_view::InnerGrant<ObjectId>>| {
+                BorrowedPosition::Given {
+                    place,
+                    change,
+                    inner: inner.map(|i| i.change),
+                }
+            };
+            let (giver, effect, position) = match key {
+                GrantKey::Borrowed {
+                    member,
+                    effect,
+                    position,
+                    ..
+                } => (member, effect, position),
+                GrantKey::Static {
+                    grantor,
+                    static_ability,
+                    change,
+                    inner,
+                } => (
+                    grantor,
+                    None,
+                    given(GivenPlace::Static(static_ability), change, inner),
+                ),
+                GrantKey::Effect {
+                    effect,
+                    step,
+                    change,
+                    inner,
+                } => (
+                    member,
+                    Some(effect),
+                    given(GivenPlace::Effect(step), change, inner),
+                ),
+            };
+            lend(giver, effect, position, ability);
+        }
     }
-    Ok(held.remove(&object).unwrap_or_default())
+    Ok(lent)
 }
 
 fn collect<'a>(

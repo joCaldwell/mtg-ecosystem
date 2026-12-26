@@ -710,16 +710,11 @@ fn direct_frame_provenance(
                 }
                 _ => None,
             };
-            // CR 607.2a: a borrowed ability is described from its own card.
-            let kept = match activation.borrowed_from().zip(activation.printed_index()) {
-                Some((card, _)) => {
-                    let key = copiable_identity::ValuesKey::of_card(card);
-                    match txn.face_definition(key).ok() {
-                        Some(def) => Some(def),
-                        None => return Some(None),
-                    }
-                }
-                None => kept,
+            // CR 113.7a: use the same face the mana ability resolves from.
+            let (kept, index) = match activation.printed_origin(txn) {
+                Ok(Some((key, index))) => (Some(txn.face_definition(key).ok()?), Some(index)),
+                Ok(None) => (kept, None),
+                Err(_) => return Some(None),
             };
             Some(
                 txn.described_face_source(
@@ -727,7 +722,7 @@ fn direct_frame_provenance(
                     activation.source,
                     kept,
                     DecisionSourceKind::ManaAbility,
-                    activation.printed_index(),
+                    index,
                 )
                 .map(|source| DecisionContext {
                     source: Some(source),
