@@ -52,7 +52,7 @@ pub(crate) use scope::{
     chosen_player, chosen_result, chosen_subtype, chosen_terms, counters_put_set, each_of,
     given_word, is_pile, is_set, kept_link, kept_links, kept_player_link, kept_rest, kept_word,
     names_chosen, next_link, open_choice, open_kept, open_value, picked_rest, read_die_result,
-    read_vote_count, reads_chosen, the_chosen_player,
+    read_vote_count, reads_chosen, the_chosen_player, tie_broken,
 };
 pub(crate) use subjects::{Subject, attached_host, lower_attack_subject};
 pub(crate) use targets::{

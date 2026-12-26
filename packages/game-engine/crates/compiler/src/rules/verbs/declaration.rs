@@ -20,6 +20,7 @@ pub(super) fn declare(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<bool, Fail
             return Ok(true);
         }
         ast::Effect::DeclareTarget(declaration) => declaration,
+        ast::Effect::ForEach(each) => return target_group::declare_each(cx, each),
         _ => return Ok(false),
     };
     reads_only(s, &["what"])?;

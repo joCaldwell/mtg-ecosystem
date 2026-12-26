@@ -729,9 +729,16 @@ pub(crate) fn names_chosen(what: &ast::ObjectRef) -> bool {
             | ast::ObjectRef::That(_)
             | ast::ObjectRef::Them(_)
             | ast::ObjectRef::ChoiceResult(_)
+            | ast::ObjectRef::Extremum(_)
     ) && crate::references::step_result(what).is_some_and(|result| {
         matches!(result, Left::Picked(at) if open_objects(|chosen| chosen.at(&at)) == Some(true))
     })
+}
+
+/// CR 608.2d: the open choice is the one that breaks a tie for `step`.
+pub(crate) fn tie_broken(step: &ast::Effect) -> bool {
+    crate::references::step_path(step)
+        .is_some_and(|at| open_objects(|chosen| chosen.at(&at)) == Some(true))
 }
 
 /// CR 608.2c: the open choice's own object, when the block account resolved a

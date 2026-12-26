@@ -419,17 +419,11 @@ pub(super) fn try_lower_resolution_choice<'a>(
 
 /// The extreme object `step` acts on, whose tie a player breaks.
 pub(crate) fn tied_operand(step: &ast::Effect) -> Option<&ast::ObjectRefExtremum> {
-    let what = match step {
-        ast::Effect::Damage(damage) => match damage.to.as_ref() {
-            ast::DamageTarget::Object(to) => &*to.r#ref,
-            _ => return None,
-        },
-        _ => acted_operand(step)?,
-    };
-    match what {
-        ast::ObjectRef::Extremum(one) if one.tie_chooser.is_some() => Some(one),
+    let mut objects = target_group::own_objects(step).into_iter();
+    objects.find_map(|object| match object {
+        ast::ObjectRef::Extremum(one) if one.tie_chooser.is_some() => Some(&**one),
         _ => None,
-    }
+    })
 }
 
 /// CR 608.2d: "[act on] the creature with the least power. If two or more
@@ -439,12 +433,12 @@ pub(super) fn tied(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Option<Instru
     let Some(one) = tied_operand(s) else {
         return Ok(None);
     };
+    // The action reads the one already chosen.
+    if crate::operands::tie_broken(s) {
+        return Ok(None);
+    }
     let step = |detail| step("choose-object", detail);
     let set = choose_object::public_pool(cx, &one.filter)?.ok_or_else(|| step("pool"))?;
-    let mut action = s.clone();
-    let operand = target_group::field(&mut action).ok_or_else(|| step("tied"))?;
-    *operand = ast::ObjectRef::It(Box::new(ast::ObjectRefIt {}));
-    let action = crate::references::copied(s, action);
     let bound = cx.vars.bind();
     let var = bound.id();
     let chosen = Named::Objects(crate::operands::ChosenObjects {
@@ -454,7 +448,7 @@ pub(super) fn tied(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Option<Instru
         ..Default::default()
     });
     let scope = crate::operands::open_choice(var, chosen, false);
-    let Instruction::Kernel { node, source_block } = lower_step(cx, &action)?;
+    let Instruction::Kernel { node, source_block } = lower_step(cx, s)?;
     drop(scope);
     Ok(Some(Instruction::Kernel {
         node: kir::Node::Choose {

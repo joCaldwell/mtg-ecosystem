@@ -166,11 +166,11 @@ impl TargetNumber {
             each: None,
         }
     }
-    /// One pick for each of `players`, which may be left out.
-    pub fn one_for_each(players: kir::PlayerExpr) -> Self {
+    /// One pick for each of `players`, or up to one where `least` is 0.
+    pub fn one_for_each(players: kir::PlayerExpr, least: u32) -> Self {
         Self {
             each: Some(players),
-            ..Self::up_to(1)
+            ..Self::between(least, 1)
         }
     }
 

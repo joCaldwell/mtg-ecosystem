@@ -916,13 +916,16 @@ fn round_feasible(
             });
             continue;
         }
-        let mut missing = least;
-        txn.visit_targets(by, spec, pick, &mut |_| {
-            missing -= 1;
-            missing != 0
-        })?;
-        if missing != 0 {
-            return Ok(false);
+        // CR 601.2c: each player of a number for each needs a pick of theirs.
+        for player in pick_players(txn, by.controller, spec)? {
+            let mut missing = least;
+            txn.visit_targets(by, spec, player.or(pick), &mut |_| {
+                missing -= 1;
+                missing != 0
+            })?;
+            if missing != 0 {
+                return Ok(false);
+            }
         }
     }
     if slots.is_empty() {
@@ -1031,6 +1034,25 @@ fn target_bounds(
     })
 }
 
+/// CR 601.2c: whom each pick of the group is for: the live players of a group
+/// with a number for each, in turn order from `controller`, else nobody.
+fn pick_players(
+    txn: &RulesTxn,
+    controller: PlayerId,
+    spec: &TargetSpec,
+) -> Result<Vec<Option<PlayerId>>, String> {
+    let Some(players) = &spec.number.each else {
+        return Ok(vec![None]);
+    };
+    let mut ranked = vec![];
+    for player in txn.live_players() {
+        let rank = described::per_player_rank(txn.seating(), controller, players, player)?;
+        ranked.extend(rank.map(|rank| (rank, player)));
+    }
+    ranked.sort();
+    Ok(ranked.into_iter().map(|(_, player)| Some(player)).collect())
+}
+
 fn target_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
     let entry = txn.top()?;
     let program = txn.program()?;
@@ -1073,24 +1095,7 @@ fn target_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
     for spec in round {
         // CR 601.2c: a group with a number for each player asks each live
         // one of them, in turn order from the controller.
-        let subjects = match &spec.number.each {
-            None => vec![None],
-            Some(players) => {
-                let mut ranked = vec![];
-                for player in txn.live_players() {
-                    if let Some(rank) = described::per_player_rank(
-                        txn.seating(),
-                        entry.controller,
-                        players,
-                        player,
-                    )? {
-                        ranked.push((rank, player));
-                    }
-                }
-                ranked.sort();
-                ranked.into_iter().map(|(_, player)| Some(player)).collect()
-            }
-        };
+        let subjects = pick_players(txn, entry.controller, spec)?;
         let mut own = vec![];
         for player in subjects {
             let subject =

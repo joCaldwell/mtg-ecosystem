@@ -404,14 +404,18 @@ pub(super) fn live(
     if let Ref::Target { slot, .. } = one
         && several
         && (named::plural(object) == Some(true)
-            || matches!(object, O::ChoiceResult(choice) if card_result::bare_card_filter(&choice.filter)))
+            || matches!(object, O::ChoiceResult(choice)
+                if choice.number == ast::ObjectRefCopyResultNumber::Plural))
     {
         if named::mover(cx, one, cx.program.instructions.len())?.is_some() {
             return Err(operand("object", "CR 400.7:moved"));
         }
         return Ok(Some(Referent::Group(SetExpr::group(slot))));
     }
-    if several {
+    // While one instruction is written for each pick, "it" is that pick.
+    let each = matches!((one, &cx.group), (Ref::Target { slot, .. }, Some((group, _)))
+        if cx.slots.get(group) == Some(&slot));
+    if several && !each {
         return Err(operand("object", "singular_group"));
     }
     found_now(cx, object, one).map(Some)

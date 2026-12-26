@@ -53,7 +53,7 @@ fn calculation<'a>(
         );
         let announces = sentence.steps.iter().any(|step| {
             matches!(target_group::divided_total(step), Some(ast::Amount::X(_)))
-                || target_group::field(&mut step.clone()).is_some_and(|object| {
+                || target_group::announced(step).is_some_and(|object| {
                     matches!(
                         target_group::printed_count(object),
                         Some((ast::Amount::X(_), _, _))

@@ -212,16 +212,17 @@ pub(super) fn describe(
                 commit = Some("Choose");
                 "Choose who picks the target".into()
             } else if one.is_some_and(|s| s.subject.is_some()) {
-                if matches!(
-                    (txn.program().ok())
-                        .and_then(|p| p.targets.iter().find_map(|spec| spec.number.each.as_ref())),
-                    Some(PlayerExpr::OpponentsOf { .. })
-                ) {
-                    "Up to 1 per opponent"
-                } else {
-                    "Up to 1 per player"
+                let number = (txn.program().ok()).and_then(|program| {
+                    (program.targets.iter().map(|spec| &spec.number)).find(|n| n.each.is_some())
+                });
+                let of = match number.and_then(|number| number.each.as_ref()) {
+                    Some(PlayerExpr::OpponentsOf { .. }) => "opponent",
+                    _ => "player",
+                };
+                match number.is_none_or(|number| number.is_optional()) {
+                    true => format!("Up to 1 per {of}"),
+                    false => format!("Choose 1 per {of}"),
                 }
-                .into()
             } else if slots.len() > 1 {
                 "Choose targets".into()
             } else {

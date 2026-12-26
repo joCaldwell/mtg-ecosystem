@@ -109,8 +109,8 @@ pub(in crate::kir) fn validate_resolution_targets(
 }
 
 /// CR 115.6, 601.2c: a printed number, "any number of", "one or more", X or
-/// a number the text defines, exactly or as the most; or one optional pick for
-/// each player, limited to what that player controls or owns.
+/// a number the text defines, exactly or as the most; or one pick, or up
+/// to one, for each player, limited to what that player controls or owns.
 fn validate_number(target: &TargetSpec) -> Result<(), String> {
     let number = &target.number;
     if let Some(players) = &number.each {
@@ -118,9 +118,8 @@ fn validate_number(target: &TargetSpec) -> Result<(), String> {
             return cell("target", "per_player_set");
         }
         let pick = target.pick_atom();
-        if *number != TargetNumber::one_for_each(players.clone())
-            || !target.things.iter().all(|kind| kind.is.0.contains(&pick))
-        {
+        let one = |least| *number == TargetNumber::one_for_each(players.clone(), least);
+        if !(one(0) || one(1)) || !target.things.iter().all(|kind| kind.is.0.contains(&pick)) {
             return cell("target", "per_player_pick_unbound");
         }
         return Ok(());

@@ -36,8 +36,17 @@ pub(super) fn lower(
     else {
         return Err(step("for_each", "conditional_body"));
     };
-    let [body] = steps.as_slice() else {
-        return Err(step("for_each", "instructions"));
+    let body = match (steps.as_slice(), each) {
+        ([body], _) => body,
+        (_, ast::ConditionTargetsTarget::PlayerRef(who)) => {
+            let players = cx.doer(who)?;
+            let picks = match crate::references::player_path(who) {
+                Some(path) => target_group::per_player(cx, &path, &players, steps)?,
+                None => None,
+            };
+            return picks.ok_or_else(|| step("for_each", "instructions"));
+        }
+        _ => return Err(step("for_each", "instructions")),
     };
     let object = match each {
         ast::ConditionTargetsTarget::PlayerRef(who) => return player_body(cx, who, body),
@@ -344,7 +353,8 @@ fn player_body(
     }
     let path = crate::references::player_path(who);
     if let Some(path) = &path
-        && let Some(instruction) = target_group::per_player(cx, path, &players, body)?
+        && let Some(instruction) =
+            target_group::per_player(cx, path, &players, std::slice::from_ref(body))?
     {
         return Ok(instruction);
     }
