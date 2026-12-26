@@ -684,9 +684,23 @@ pub(super) fn legal_prices(
             None => false,
         };
     let by = casting::permission_keyword(txn, cast.play_permission.as_ref());
+    // CR 118.6a, 118.9a: first choose the route. A card without a mana
+    // cost may use an alternative, including a resolving free cast.
+    let permission = cast.play_permission.as_ref();
+    let needs_alternative = !cast.face_down
+        && definition.characteristics.payable_cost().is_none()
+        && costs::base_price(
+            txn,
+            cast.source(),
+            cast.cast_from,
+            permission,
+            cast.price.as_ref(),
+            &[],
+        )?
+        .is_mana_cost(txn, permission);
     let mut legal = vec![];
-    if by.is_some() {
-        // CR 118.9a: only for the cost its permission names.
+    if by.is_some() || needs_alternative {
+        // Only an alternative can supply the price.
     } else if timed && own.is_none() {
         legal.push(None);
     } else if let Some((key, program)) = optional_costs::other_program(definition)

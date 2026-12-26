@@ -226,6 +226,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
             let c = &back.characteristics;
             (permanent(d) || d.characteristics.kind == CardKind::Sorcery)
                 && permanent(back)
+                && c.no_mana_cost
                 && c.mana_cost.is_zero()
                 && c.hybrid_mana.is_empty()
                 && !back.announces_x()
@@ -417,6 +418,7 @@ fn validate_room(d: &Definition, back: &Definition, room: &RoomStates) -> Result
         || locked.characteristics
             != (Characteristics {
                 hybrid_mana: vec![],
+                no_mana_cost: true,
                 mana_cost: ManaCost::default(),
                 mana_cost_x: 0,
                 colors: vec![],
@@ -499,6 +501,8 @@ fn validate_face(d: &Definition, source: Option<&serde_json::Value>) -> Result<(
     let c = &d.characteristics;
     if d.oracle_id.is_empty()
         || d.name.is_empty()
+        || source
+            .is_some_and(|s| c.no_mana_cost != s["mana_cost"].as_str().is_none_or(str::is_empty))
         || !c.mana_cost.is_valid()
         || c.colors.contains(&Color::C)
         || c.color_identity.contains(&Color::C)
@@ -632,7 +636,9 @@ pub(super) fn check_characteristics(d: &Definition) -> Result<(), String> {
     // below then requires the land's intrinsic mana (CR 305.6).
     // CR 107.4e-f: a two-color hybrid symbol names two distinct colors and a
     // Phyrexian symbol one color and its 2-life alternative.
-    if ((!c.hybrid_mana.is_empty() || d.announces_x()) && d.spell.is_none())
+    if (c.no_mana_cost
+        && (!c.mana_cost.is_zero() || !c.hybrid_mana.is_empty() || c.mana_cost_x != 0))
+        || ((!c.hybrid_mana.is_empty() || d.announces_x()) && d.spell.is_none())
         || !c.hybrid_mana.iter().all(hybrid_symbol)
         || (c.kind == CardKind::Planeswalker) != c.loyalty.is_some()
         || c.loyalty.as_ref().is_some_and(Quantity::is_negative)
@@ -798,6 +804,7 @@ pub(super) fn check_card_kind_shell(d: &Definition) -> Result<(), String> {
                 // CR 305.9: a land may also be exactly an artifact; it is
                 // still only played, never cast.
                 && matches!(c.additional_types.as_slice(), [] | [CardKind::Artifact])
+                && c.no_mana_cost
                 && c.mana_cost.is_zero()
                 && c.power.is_none()
                 && c.toughness.is_none()

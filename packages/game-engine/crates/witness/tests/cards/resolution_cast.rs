@@ -115,6 +115,36 @@ fn resolution_free_casts_exile_copies_suspend_and_time_travel() {
     );
     check(&g, "life 1=37; zone 0=E; zone 10=E");
 
+    run_cases(&[
+        (
+            "CR 118.6: a printed zero can be paid while an absent cost needs suspend",
+            &[
+                record!("04cf02dc-f053-414e-87d8-1537f25bcbf4"),
+                record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
+            ],
+            "any; 0H Lotus Bloom; 0H Ornithopter; libs Island*6",
+            "req; chk can_cast 0=n; chk can_cast 1=y; exile_hand 0; pay -; req",
+            "zone 0=E; ctr 0:time=3",
+        ),
+        (
+            "CR 118.6, 702.62a: a suspended mass return resolves from exile",
+            &[record!("3939fbe0-3be4-41ef-828d-c93f2cb33b4f")],
+            "any; 0H Living End; 0B Swamp*4; 1G Grizzly Bears; 0B Llanowar Elves; libs Island*7",
+            "req; chk can_cast 0=n; exile_hand 0; pay 1..=4; to_turn 0; to_turn 0; to_choice; cast 0; settle",
+            "zone 0=G0; zone 5=B; ctrl 5=1; zone 6=G0",
+        ),
+        (
+            "CR 118.6a, 702.62a: a tax applies to the free cast after suspend",
+            &[
+                record!("9728dec9-d482-4c7a-8cdc-44d010dc878d"),
+                record!("09c96077-3804-4f12-a613-5bebc5e0413f"),
+            ],
+            "any; 0H Ancestral Vision; 0B Island; 0B Sphere of Resistance; libs Island*9",
+            "req; chk can_cast 0=n; exile_hand 0; pay 1; to_turn 0; to_turn 0; to_turn 0; to_choice; recover; cast 0; t p1; pay 1; settle",
+            "zone 0=G0; lib 1=2; tap 1=y",
+        ),
+    ]);
+
     // Suspend from hand (Search for Tomorrow) & on death (Epochrasite).
     for (card, board, exile, upkeeps, outcome) in [
         (

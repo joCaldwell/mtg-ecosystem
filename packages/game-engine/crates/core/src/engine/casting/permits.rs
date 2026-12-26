@@ -382,6 +382,12 @@ pub(super) fn routes(
                 limited: leave.permit.uses.is_some(),
                 id: leave.id,
             };
+            if !land && object.face_down.is_none() {
+                let definition = txn.proposal_definition(ObjectId { face, ..object.id }, false)?;
+                if !permission_mana_payable(txn, Some(&route.id), definition) {
+                    return Ok(());
+                }
+            }
             if !matches.contains(&route) {
                 matches.push(route);
             }
@@ -683,9 +689,7 @@ pub(in crate::engine) fn permission_mana_payable(
 ) -> bool {
     !permission
         .and_then(|id| txn.permission_cost(id))
-        .is_some_and(|cost| {
-            cost.own_mana() && definition.characteristics.front_face_mana_value.is_some()
-        })
+        .is_some_and(|cost| cost.own_mana() && definition.characteristics.payable_cost().is_none())
 }
 /// CR 119.4, 601.2f-h: a route's life payment needs that much life, which
 /// mana abilities can still gain if the total `asks_mana`.

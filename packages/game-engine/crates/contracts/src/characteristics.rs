@@ -403,6 +403,9 @@ pub struct Characteristics {
     pub snow: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hybrid_mana: Vec<ColorHybridSymbol>,
+    /// CR 118.6: absent even though the symbol total is zero.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub no_mana_cost: bool,
     pub mana_cost: ManaCost,
     /// CR 107.3, 202.3e: the number of `{X}` symbols in the mana cost. Each
     /// is the announced X on the stack and 0 everywhere else. Omitted when 0.
@@ -434,6 +437,11 @@ pub fn x_part(count: u8, x: Option<&Quantity>) -> Quantity {
 }
 
 impl Characteristics {
+    /// CR 118.6a: a printed {0} can be paid, an absent mana cost cannot.
+    pub fn payable_cost(&self) -> Option<&ManaCost> {
+        (!self.no_mana_cost).then_some(&self.mana_cost)
+    }
+
     /// CR 202.3e: the mana value of this spell on the stack, where each X
     /// in its mana cost is the announced `x`.
     pub fn stack_mana_value(&self, x: Option<&Quantity>) -> Quantity {

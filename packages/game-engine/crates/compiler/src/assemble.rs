@@ -26,12 +26,7 @@ pub(crate) fn shell(
         ));
     }
     // CR 118.6: an absent mana cost is not {0}.
-    if kind != CardKind::Land && source.mana_cost.is_empty() && !transformed_back {
-        return Err(unsupported(
-            "source.mana_cost",
-            "nonland without a mana cost requires an explicit absent-cost representation",
-        ));
-    }
+    let no_mana_cost = source.mana_cost.is_empty();
     let printed_cost = spell_cost(&source.mana_cost)?;
     let power = source
         .power
@@ -98,6 +93,7 @@ pub(crate) fn shell(
             subtypes: types.subtypes,
             all_creature_types: false,
             hybrid_mana: printed_cost.hybrid,
+            no_mana_cost,
             mana_cost: printed_cost.base,
             mana_cost_x: printed_cost.x,
             colors,

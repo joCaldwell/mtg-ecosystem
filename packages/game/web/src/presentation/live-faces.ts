@@ -237,7 +237,7 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
     ...printingImage(printed, object, f, images),
     // CR 707.9b: the face a copy shows is worded from its published
     // characteristics once exceptions change them, mana cost included.
-    manaCost: object.copy_exceptions?.no_mana_cost ? null : selected ? costText(selected.mana_cost) : f.mana_cost ?? null,
+    manaCost: object.copy_exceptions?.no_mana_cost || (own && c?.no_mana_cost) ? null : selected ? costText(selected.mana_cost) : f.mana_cost ?? null,
     typeLine: own && typeLine && object.copy_exceptions ? typeLine
       : f.type_line ? exceptedTypeLine(f.type_line, object.copy_exceptions) : own ? typeLine : null,
     text: f.oracle_text != null ? exceptedText(f.oracle_text, object.copy_exceptions) : null,

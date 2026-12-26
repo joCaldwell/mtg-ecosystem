@@ -112,6 +112,7 @@ pub(super) fn states(root: &Definition, mut both: Definition) -> RoomStates {
             mana_cost: ManaCost::default(),
             mana_cost_x: 0,
             colors: vec![],
+            no_mana_cost: true,
             front_face_mana_value: None,
             ..shared.clone()
         },

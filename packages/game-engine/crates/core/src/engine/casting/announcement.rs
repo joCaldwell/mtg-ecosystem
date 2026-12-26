@@ -274,6 +274,20 @@ pub(super) fn begin_spell_announcement(
     // face-down characteristics once it is on the stack.
     let price = |txn: &RulesTxn, source| {
         let permission = play_permission.as_ref();
+        // A required alternative is still to be announced (CR 601.2b).
+        // There is no initial quote for a missing printed price.
+        if !face_down
+            && txn
+                .proposal_definition(source, false)?
+                .characteristics
+                .payable_cost()
+                .is_none()
+        {
+            let base = costs::base_price(txn, source, cast_from, permission, asked.as_ref(), &[])?;
+            if base.is_mana_cost(txn, permission) {
+                return Ok((base, Default::default()));
+            }
+        }
         let announced = Default::default();
         costs::price_cast(
             txn,

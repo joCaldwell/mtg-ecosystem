@@ -121,6 +121,7 @@ impl Definition {
         leaf.back_face = None;
         leaf.prototype = None;
         let c = &mut leaf.characteristics;
+        c.no_mana_cost = false;
         c.mana_cost.clone_from(&printed.cost);
         c.mana_cost_x = 0;
         c.hybrid_mana.clear();
@@ -346,6 +347,7 @@ impl Definition {
         };
         let right = &right.characteristics;
         let mut both = self.characteristics.clone();
+        both.no_mana_cost &= right.no_mana_cost;
         both.mana_cost.add(&right.mana_cost);
         both.hybrid_mana.extend_from_slice(&right.hybrid_mana);
         both.mana_cost_x += right.mana_cost_x;

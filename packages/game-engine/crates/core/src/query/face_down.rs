@@ -51,6 +51,7 @@ static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
         toughness: Some(Quantity::from(2)),
         loyalty: None,
         mana_cost_x: 0,
+        no_mana_cost: true,
         front_face_mana_value: None,
     },
     intrinsic_zone: None,

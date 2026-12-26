@@ -261,6 +261,7 @@ impl TokenRecipe {
             toughness: self.toughness.as_ref().and_then(Amount::as_fixed).cloned(),
             loyalty: None,
             mana_cost_x: 0,
+            no_mana_cost: true,
             front_face_mana_value: None,
         }
     }

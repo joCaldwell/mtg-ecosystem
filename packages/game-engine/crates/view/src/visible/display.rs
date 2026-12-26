@@ -432,6 +432,8 @@ pub struct VisibleCharacteristics {
     pub snow: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hybrid_mana: Vec<ColorHybridSymbol>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_mana_cost: bool,
     pub mana_cost: ManaCost,
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub mana_cost_x: u8,
@@ -512,6 +514,7 @@ impl VisibleCharacteristics {
             legendary: self.legendary,
             snow: self.snow,
             hybrid_mana: self.hybrid_mana.clone(),
+            no_mana_cost: self.no_mana_cost,
             mana_cost: self.mana_cost.clone(),
             mana_cost_x: self.mana_cost_x,
             colors: self.colors.clone(),
@@ -539,6 +542,7 @@ impl From<&Characteristics> for VisibleCharacteristics {
             legendary: c.legendary,
             snow: c.snow,
             hybrid_mana: c.hybrid_mana.clone(),
+            no_mana_cost: c.no_mana_cost,
             mana_cost: c.mana_cost.clone(),
             mana_cost_x: c.mana_cost_x,
             colors: c.colors.clone(),
