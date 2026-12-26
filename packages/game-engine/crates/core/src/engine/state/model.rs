@@ -226,6 +226,9 @@ pub struct Object {
     pub marked_damage: Quantity,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deathtouch_damage: bool,
+    /// CR 400.7: not cleared at cleanup, only on a new incarnation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dealt_damage: bool,
     /// CR 608.3, 614.1c, 702.109a: the keywords this incarnation entered
     /// with, or its resolving spell gave it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]

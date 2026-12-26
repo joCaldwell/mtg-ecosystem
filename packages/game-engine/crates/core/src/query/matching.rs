@@ -163,6 +163,7 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         }
         Atom::FaceDown => base.face_down(),
         Atom::FaceUp => base.face_down().negate(),
+        Atom::DealtDamage => base.dealt_damage(),
         Atom::Tapped => base.tapped(),
         Atom::Untapped => base.tapped().negate(),
         Atom::Attacking { defender } => attacking_matches(base.attacked(), defender.as_ref(), view),

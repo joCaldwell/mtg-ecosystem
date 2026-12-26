@@ -3,7 +3,7 @@
 //! triggers; reversing an announcement drops its captured matches.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::engine::deeds::{Reader, Watched};
+use crate::engine::deeds::Reader;
 use choices::TriggerInstance;
 use condition::TriggerStage;
 
@@ -101,7 +101,7 @@ pub(in crate::engine) fn finish_targeting(txn: &mut RulesTxn, id: StackId) -> Re
     let entry = txn.top()?;
     let player = entry.controller;
     let action = kir::EventAct::CommitsCrime;
-    if !txn.is_live(player) || !commits_crime(txn, entry) || !Watched::by(txn)?.has(action) {
+    if !txn.is_live(player) || !commits_crime(txn, entry) {
         return Ok(());
     }
     let cause = BatchCause::Payment {

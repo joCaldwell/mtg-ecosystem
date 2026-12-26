@@ -386,6 +386,7 @@ impl EventPattern {
     pub fn supplies_amount(&self, role: EventAmountRole) -> bool {
         match role {
             EventAmountRole::Occurrence => self.reads().amount,
+            EventAmountRole::Incoming => self.is(EventAct::DamagePrevented),
         }
     }
 }

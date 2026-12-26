@@ -298,7 +298,7 @@ pub(super) fn prevention_followup(
                 ) && matches!(
                     amount,
                     mtg_contracts::kir::Amount::Var {
-                        of: Ref::EventAmount
+                        of: Ref::EventAmount { .. }
                     }
                 ) =>
             {
@@ -324,7 +324,7 @@ pub(super) fn prevention_followup(
                 ) || !matches!(
                     p.amount,
                     mtg_contracts::kir::Amount::Var {
-                        of: Ref::EventAmount
+                        of: Ref::EventAmount { .. }
                     }
                 ) {
                     return more();

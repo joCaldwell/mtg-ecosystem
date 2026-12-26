@@ -5,64 +5,12 @@ use mtg_contracts::kir::{
     self, Cmp, Cond, HistoryAggregate, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow,
     HistoryZone, Ref,
 };
-use mtg_contracts::{CardKind, CastKeyword, Color, ManaTest, PaidOptions, SourceMark, SpendOnly};
+use mtg_contracts::{CastKeyword, Color, ManaTest, PaidOptions, SourceMark, SpendOnly};
 
 use super::{Check, fixed_comparison, happened};
-use crate::compose::{Pred, cast_options, condition, present_fields};
+use crate::compose::{cast_options, condition, present_fields};
 use crate::resolution::{RefEntry, ResolvedRef, object_role_label, printed_events};
 use crate::{Failure, ast, unsupported};
-
-// Restrict large object filters to the fields the ledger can distinguish.
-#[derive(Default, PartialEq, Eq)]
-struct Filter {
-    cls: Option<ast::ObjectFilterCls>,
-    types: Option<Vec<String>>,
-    non_types: Option<Vec<String>>,
-    all_of: Option<Vec<Self>>,
-    any_of: Option<Vec<Self>>,
-}
-
-impl Filter {
-    fn of(filter: &ast::ObjectFilter) -> Option<Self> {
-        if present_fields(filter)
-            .iter()
-            .any(|field| !matches!(*field, "cls" | "types" | "non_types" | "all_of" | "any_of"))
-        {
-            return None;
-        }
-        fn children(filters: Option<&[ast::ObjectFilter]>) -> Option<Option<Vec<Filter>>> {
-            match filters {
-                None => Some(None),
-                Some(filters) => filters
-                    .iter()
-                    .map(Filter::of)
-                    .collect::<Option<_>>()
-                    .map(Some),
-            }
-        }
-        Some(Self {
-            cls: filter.cls,
-            types: filter.types.clone(),
-            non_types: filter.non_types.clone(),
-            all_of: children(filter.all_of.as_deref())?,
-            any_of: children(filter.any_of.as_deref())?,
-        })
-    }
-
-    fn class(cls: ast::ObjectFilterCls) -> Self {
-        Self {
-            cls: Some(cls),
-            ..Self::default()
-        }
-    }
-
-    fn kind(kind: &str) -> Self {
-        Self {
-            types: Some(vec![kind.into()]),
-            ..Self::default()
-        }
-    }
-}
 
 /// CR 601.2i: spells cast, each as it was. A game keeps only how often its
 /// commanders were cast from the command zone (CR 903.8).
@@ -74,12 +22,17 @@ pub(super) fn cast(
     if let Some(sum) = other_casts_mana_value(said) {
         return Ok((sum, false));
     }
-    happened::only(said, &["who", "what", "from", "comparison"])?;
+    happened::only(said, &["who", "what", "from", "not_from", "comparison"])?;
     let (player, one) = happened::player(said.who.as_deref(), member).ok_or("who")?;
     let what = happened::described(said.what.as_deref()).ok_or("subject")?;
     let window = happened::window(said)?;
     let origin = printed_origin(said).ok_or("from")?;
     let from = origin.as_ref();
+    if said.not_from.is_some()
+        && (from.is_some() || window == HistoryWindow::Game || said.act == ast::HappenedAct::Warp)
+    {
+        return Err("not_from");
+    }
     let cast = if window == HistoryWindow::Game {
         let commanders = what.cls == Some(Spell)
             && what.commander.is_some()
@@ -105,9 +58,11 @@ pub(super) fn cast(
             ..HistoryCast::default()
         }
     } else {
-        spell_cast(what, from).ok_or("shape")?
+        spell_cast(what, from, said.not_from.as_deref()).ok_or("filter")?
     };
-    if cast.from == Some(HistoryZone::OwnHand) && player != HistoryPlayer::Controller {
+    if cast.from.or(cast.not_from) == Some(HistoryZone::OwnHand)
+        && player != HistoryPlayer::Controller
+    {
         return Err("from");
     }
     Ok((HistoryQuery::casts(window, player, cast), one))
@@ -158,71 +113,39 @@ pub(crate) fn command_casts_of(said: &ast::Happened) -> Option<&ast::ObjectRef> 
     (game && command).then(|| happened::named(said.what.as_deref()))?
 }
 
-/// The spells `what` describes, cast from the printed zone.
-fn spell_cast(what: &ast::ObjectFilter, from: Option<&ast::ZoneRef>) -> Option<HistoryCast> {
-    use ast::ObjectFilterCls::Spell;
-    let filter = Filter::of(what).unwrap_or_default();
-    Some(match from {
-        Some(ast::ZoneRef {
+/// CR 601.2i: the cast appearance and origin, excluding the invoking spell
+/// itself only when the printed filter says "other".
+fn spell_cast(
+    what: &ast::ObjectFilter,
+    from: Option<&ast::ZoneRef>,
+    not_from: Option<&ast::ZoneRef>,
+) -> Option<HistoryCast> {
+    let zone = |value: &ast::ZoneRef| match value {
+        ast::ZoneRef {
             zone: ast::Zone::Hand,
             owner: Some(owner),
             position: None,
             depth: None,
-        }) if matches!(owner.as_ref(), ast::ZoneRefOwner::Your)
-            && filter == Filter::class(Spell) =>
-        {
-            HistoryCast {
-                from: Some(HistoryZone::OwnHand),
-                ..HistoryCast::default()
-            }
-        }
-        zone if super::any_graveyard(zone) && filter == Filter::class(Spell) => HistoryCast {
-            from: Some(HistoryZone::Graveyard),
-            ..HistoryCast::default()
+        } if matches!(**owner, ast::ZoneRefOwner::Your) => Some(HistoryZone::OwnHand),
+        other => super::moves::card_origin(other),
+    };
+    let mut what = what.clone();
+    let other = what.other.take();
+    if other == Some(false) || what.cls != Some(ast::ObjectFilterCls::Spell) {
+        return None;
+    }
+    Some(HistoryCast {
+        from: match from {
+            Some(v) => Some(zone(v)?),
+            None => None,
         },
-        None if filter == Filter::class(Spell) => HistoryCast::default(),
-        None if filter
-            == (Filter {
-                non_types: Some(vec!["creature".into()]),
-                ..Filter::class(Spell)
-            }) =>
-        {
-            HistoryCast {
-                spell: Pred(vec![kir::Atom::isnt(kir::Atom::Type {
-                    kind: CardKind::Creature,
-                })]),
-                ..HistoryCast::default()
-            }
-        }
-        None if filter
-            == (Filter {
-                all_of: Some(vec![Filter {
-                    any_of: Some(vec![Filter::kind("instant"), Filter::kind("sorcery")]),
-                    ..Filter::default()
-                }]),
-                ..Filter::class(Spell)
-            }) =>
-        {
-            HistoryCast {
-                spell: Pred(vec![kir::Atom::AnyType {
-                    kinds: vec![CardKind::Instant, CardKind::Sorcery],
-                }]),
-                ..HistoryCast::default()
-            }
-        }
-        // "A blue spell", "a creature spell", "a red instant or sorcery spell".
-        None if (what.colors.is_some() || what.types.is_some())
-            && what.cls == Some(Spell)
-            && (present_fields(what).iter()).all(|field| {
-                matches!(*field, "cls" | "colors" | "types" | "all_of" | "any_of")
-            }) =>
-        {
-            HistoryCast {
-                spell: Printed::event().describe(what, Thing::Spell).ok()?,
-                ..HistoryCast::default()
-            }
-        }
-        _ => return None,
+        not_from: match not_from {
+            Some(v) => Some(zone(v)?),
+            None => None,
+        },
+        exclude_invocation: other.is_some(),
+        spell: Printed::event().describe(&what, Thing::Spell).ok()?,
+        ..HistoryCast::default()
     })
 }
 
@@ -483,6 +406,20 @@ pub(in super::super) fn trigger_cast(
                 HistoryZone::OwnHand,
             )))
         }
+        // CR 400.7d, 702.33f: own cast and later phase triggers
+        // can each name a particular one of this face's kickers.
+        ast::Condition::Kicked(_) | ast::Condition::KeywordChoice(_)
+            if let Some((Some(what), query)) = paid_cost_read(clause)
+                && (pattern.casts_source()
+                    && (condition::names_own_source(
+                        what,
+                        crate::operands::EventRoles::of(pattern),
+                    ) || matches!(reference(refs, &format!("{path}/what")), Some(ResolvedRef::EventObject(o)) if o.role == object_role_label(kir::EventObjectRole::Subject)))
+                    || pattern.is(kir::EventAct::StepBegins)
+                        && crate::references::names_source(what)) =>
+        {
+            Some(Check::occurred(query))
+        }
         ast::Condition::Kicked(kicked)
             if pattern.is(kir::EventAct::Casts)
                 && !pattern.casts_source()
@@ -512,21 +449,7 @@ pub(crate) fn paid_cost_read(
             kicked_cost(kicked).map(|c| (Some(&*kicked.what), c.query))
         }
         ast::Condition::KeywordChoice(k) => {
-            use ast::LinkedChoiceKeyword as Linked;
-            let keyword = match k.keyword {
-                Linked::Escape => CastKeyword::Escape,
-                Linked::Spectacle => CastKeyword::Spectacle,
-                Linked::Prowl => CastKeyword::Prowl,
-                Linked::Surge => CastKeyword::Surge,
-                Linked::Freerunning => CastKeyword::Freerunning,
-                Linked::Sneak => CastKeyword::Sneak,
-                Linked::Mayhem => CastKeyword::Mayhem,
-                Linked::Gift => CastKeyword::Gift,
-                Linked::Bargain => CastKeyword::Bargain,
-                Linked::Teamwork => CastKeyword::Teamwork,
-                Linked::CollectEvidence => CastKeyword::CollectEvidence,
-                _ => return None,
-            };
+            let keyword = cast_options::linked(k.keyword)?;
             Some((k.what.as_deref(), own_paid(keyword)))
         }
         // CR 701.4b: what was beheld had the quality as the cost was paid.

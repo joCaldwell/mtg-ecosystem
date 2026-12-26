@@ -18,6 +18,8 @@ pub(crate) struct VarIds<'b> {
     /// The printed block they are for, where a step lowers sentences of its
     /// own ([`super::control`]).
     pub(crate) block: Option<Block<'b>>,
+    /// CR 601.2i: the spell program collecting this block's cast-time tests.
+    pub(crate) as_cast: RefCell<Option<Vec<mtg_contracts::kir::Cond>>>,
     depth: Cell<u32>,
     named: RefCell<Vec<(String, u32)>>,
     chosen_opponents: RefCell<std::collections::BTreeMap<String, u32>>,

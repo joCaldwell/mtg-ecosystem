@@ -128,6 +128,33 @@ fn one_player(who: &ast::PlayerRef) -> Option<HistoryPlayer> {
     }
 }
 
+/// CR 603.2, 608.2h: resolve a pronoun where it was printed, before
+/// reading the ledger. A filter's candidate already has its own binding.
+fn participant(
+    said: &ast::Happened,
+    resolve: &mut dyn FnMut(&ast::PlayerRef) -> Result<PlayerExpr, Failure>,
+) -> Result<Option<HistoryPlayer>, Failure> {
+    let who = match said.who.as_deref() {
+        Some(ast::HappenedWho::PlayerRef(who)) => who.as_ref(),
+        _ => return Ok(None),
+    };
+    if !matches!(
+        who,
+        ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_) | ast::PlayerRef::ThePlayer(_)
+    ) {
+        return Ok(None);
+    }
+    Ok(match resolve(who)? {
+        PlayerExpr::Is {
+            who: kir::Ref::BoundVar { id },
+        } => Some(HistoryPlayer::BoundVar { id }),
+        PlayerExpr::Is {
+            who: kir::Ref::EventPlayer { role },
+        } => Some(HistoryPlayer::EventPlayer { role }),
+        _ => None,
+    })
+}
+
 /// What a clause, a description of a player or a number asks of the committed
 /// record, before anything is compared: the query, and whether it is said of
 /// some one of its players. `Ok(None)`: it asks about one thing the site names
@@ -206,12 +233,9 @@ fn recorded(
         // CR 701.21a, 608.2h: the sacrificed permanent as it last existed.
         Act::Sacrifice => {
             reads(&["who", "what", "comparison"])?;
-            if by()?.0 != HistoryPlayer::Controller {
-                return Err(refuse("who"));
-            }
             let what = described(what).ok_or_else(|| refuse("subject"))?;
             let object = Printed::event().describe(what, Thing::Permanent)?;
-            once(HistoryEvent::Sacrifice { object })
+            counted(HistoryEvent::Sacrifice { object })
         }
         // CR 122.1, 122.6, 608.2i: any counter on a permanent that matched as
         // it was just after the placement.
@@ -248,7 +272,30 @@ fn recorded(
             }
             moves::moved(said, member, &refuse).map(Some)
         }
-        // Cycling, crimes, energy, scrying and an event's first time.
+        // CR 700.13, 701.22a, 701.25a: one action regardless of how
+        // many targets it had or cards it looked at.
+        Act::CommitCrime | Act::Scry | Act::Surveil => {
+            reads(&["who", "comparison"])?;
+            let act = match said.act {
+                Act::CommitCrime => kir::EventAct::CommitsCrime,
+                Act::Scry => kir::EventAct::Scries,
+                _ => kir::EventAct::Surveils,
+            };
+            counted(HistoryEvent::Acted { act })
+        }
+        // CR 702.29a: the discard that paid the cycling cost.
+        Act::Cycle => {
+            reads(&["who", "what", "comparison"])?;
+            if what.is_some()
+                && !described(what).is_some_and(|f| unqualified(f, ast::ObjectFilterCls::Card))
+            {
+                return Err(refuse("subject"));
+            }
+            counted(HistoryEvent::Discard {
+                cycled: true,
+                card: Pred::default(),
+            })
+        }
         _ => Err(refuse("unrecorded")),
     }
 }
@@ -263,11 +310,12 @@ fn existing(query: HistoryQuery) -> HistoryQuery {
 /// CR 608.2i: a clause that something happened, or how much of it did.
 pub(super) fn lower(
     condition: &ast::Condition,
+    resolve: &mut dyn FnMut(&ast::PlayerRef) -> Result<PlayerExpr, Failure>,
     reject: &dyn Fn(&str) -> Failure,
 ) -> Result<Option<Check>, Failure> {
     use ast::Condition as C;
     match condition {
-        C::Happened(clause) => said(&clause.of, reject),
+        C::Happened(clause) => said(&clause.of, participant(&clause.of, resolve)?, reject),
         C::Conditions(group) if group.condition == ast::ConditionConditionsCondition::AnyOf => {
             let [C::Happened(a), C::Happened(b)] = group.conditions.as_slice() else {
                 return Ok(None);
@@ -282,7 +330,7 @@ pub(super) fn lower(
             if clause.of.act != ast::HappenedAct::Cast {
                 return Ok(None);
             }
-            Ok(said(&clause.of, reject)?
+            Ok(said(&clause.of, participant(&clause.of, resolve)?, reject)?
                 .filter(Check::at_all)
                 .map(|check| Check {
                     cmp: Cmp::Exactly,
@@ -294,13 +342,17 @@ pub(super) fn lower(
     }
 }
 
-fn said(said: &ast::Happened, reject: &dyn Fn(&str) -> Failure) -> Result<Option<Check>, Failure> {
+fn said(
+    said: &ast::Happened,
+    member: Option<HistoryPlayer>,
+    reject: &dyn Fn(&str) -> Failure,
+) -> Result<Option<Check>, Failure> {
     let refuse = |why: &str| reject(&happened::refusal(said, why));
     // "Each opponent lost life" is said of every one of them.
     if happened::together(said) {
         return Err(refuse("who"));
     }
-    let Some((query, one)) = recorded(said, None, reject)? else {
+    let Some((query, one)) = recorded(said, member, reject)? else {
         return Ok(None);
     };
     let mut check = Check::asked(query, said).map_err(refuse)?;
@@ -369,13 +421,21 @@ fn member_check(
 
 /// CR 608.2i: how many, or how much: the life you gained, the cards you've
 /// drawn, the creatures that attacked. Nobody named is everyone together.
-pub(crate) fn how_many(said: &ast::Happened) -> Result<HistoryQuery, Failure> {
+pub(crate) fn how_many(
+    said: &ast::Happened,
+    at: &mut dyn crate::operands::Place,
+) -> Result<HistoryQuery, Failure> {
     let reject = |why: &str| crate::operands::operand("amount", why);
     let refuse = |why: &str| reject(&happened::refusal(said, why));
     if said.comparison.is_some() {
         return Err(refuse("comparison"));
     }
-    let (query, one) = recorded(said, None, &reject)?.ok_or_else(|| refuse("subject"))?;
+    let (query, one) = recorded(
+        said,
+        participant(said, &mut |who| crate::operands::player(who, at))?,
+        &reject,
+    )?
+    .ok_or_else(|| refuse("subject"))?;
     // "An opponent" is no number until somebody says which.
     if one && query.player != HistoryPlayer::Controller {
         return Err(refuse("who"));

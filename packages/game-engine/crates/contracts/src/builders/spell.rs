@@ -25,6 +25,7 @@ impl SpellProgram {
             timing,
             resolution: SpellResolution::Instructions,
             functioning_zone: FunctioningZone::Stack,
+            as_cast: vec![],
             division: None,
             targets: vec![],
             instructions: vec![],

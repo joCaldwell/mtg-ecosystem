@@ -47,10 +47,13 @@ pub enum HistoryPlayer {
     Any,
     Controller,
     Opponents,
-    EventPlayer,
+    /// The participant whose ordinal the event itself tests.
+    EventParticipant,
+    EventPlayer {
+        role: EventPlayerRole,
+    },
     CandidateController,
-    /// CR 608.2h: the one member an enclosing [`PlayerExpr::Where`] binds
-    /// while its condition is tested. No other node binds it.
+    /// CR 608.2h: the player bound by a filter or instruction.
     BoundVar {
         id: u32,
     },
@@ -167,6 +170,8 @@ pub enum HistoryEvent {
 pub struct HistoryCast {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<HistoryZone>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_from: Option<HistoryZone>,
     #[serde(default, skip_serializing_if = "Pred::is_empty")]
     pub spell: Pred,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -253,7 +258,9 @@ pub enum HistoryAggregate {
     Sum {
         field: HistoryField,
     },
-    DistinctDefenders {},
+    DistinctDefenders {
+        current: bool,
+    },
     /// CR 400.7, 508.1, 509.1, 608.2i: distinct objects declared by one
     /// player, counting a participant only once across repeated combats.
     DistinctParticipants {},
@@ -421,6 +428,12 @@ impl HistoryQuery {
         }
     }
 
+    /// CR 400.7d: an entry can exclude the spell it was, even when
+    /// asking about other casts over the whole turn.
+    pub fn excludes_invocation(&self) -> bool {
+        matches!(&self.event, HistoryEvent::Cast { filter } if filter.exclude_invocation)
+    }
+
     pub fn casts(window: HistoryWindow, player: HistoryPlayer, filter: HistoryCast) -> Self {
         Self::count(window, HistoryEvent::Cast { filter }, player)
     }
@@ -449,7 +462,7 @@ impl HistoryQuery {
             return None;
         }
         let who = one.who.as_ref();
-        let acting = player == HistoryPlayer::EventPlayer;
+        let acting = player == HistoryPlayer::EventParticipant;
         let event = match one.act {
             _ if grouped => match one.act {
                 EventAct::Discards if who.is_some_and(counts) => HistoryEvent::Discard {
@@ -515,7 +528,6 @@ impl HistoryQuery {
                     counter: which.named().cloned(),
                 }
             }
-            // `HistoryCast.from` has no negation.
             EventAct::Casts
                 if one.not_from.is_none()
                     && !one.thing().reads_targets()
@@ -850,7 +862,10 @@ impl HistoryQuery {
             HistoryPlayer::BoundVar { id } => who.members.has(id),
             HistoryPlayer::CandidateController => who.candidate,
             // CR 603.2: the event itself says who it is counted for.
-            HistoryPlayer::EventPlayer => self.window == Window::EventPrefix,
+            HistoryPlayer::EventParticipant => self.window == Window::EventPrefix,
+            HistoryPlayer::EventPlayer { role } => {
+                who.event.is_some_and(|p| p.supplies_condition_player(role))
+            }
         };
         let own = || {
             self.paid_options()
@@ -940,15 +955,20 @@ impl HistoryQuery {
         if matches!(self.event, BecomeTarget { .. }) && (!who.source || self.window != Turn) {
             return Err(error("targets are counted for a source this turn"));
         }
-        if matches!(self.event, Sacrifice { .. })
-            && (self.aggregate != (Exists {}) || self.window != Turn)
+        if matches!(self.event, Sacrifice { .. }) && self.window != Turn {
+            return Err(error("sacrifices are kept this turn"));
+        }
+        if self.aggregate == (DistinctDefenders { current: true })
+            && !(self.window == Combat
+                && matches!(self.player, HistoryPlayer::Controller | HistoryPlayer::Any)
+                && matches!(&self.event, CombatDeclaration { role: HistoryCombatRole::Attacker, participant, defender: None, counterpart: None, candidate: false } if participant.is_empty()))
         {
-            return Err(error("sacrifice is read only as existence this turn"));
+            return Err(error("current defenders require this combat"));
         }
         match (&self.aggregate, &self.event) {
             (Count {} | Exists {}, _)
             | (
-                DistinctDefenders {},
+                DistinctDefenders { .. },
                 CombatDeclaration {
                     role: HistoryCombatRole::Attacker,
                     ..
@@ -1001,7 +1021,11 @@ impl HistoryQuery {
                 if matches!(&filter.paid_cost, Some(PaidOptions::Own(keys)) if keys.is_empty())
                     || self.window == CastInProgress && filter.paid_cost.is_some()
                     || filter.exclude_invocation && !matches!(self.window, Turn | EventPrefix)
-                    || filter.from.is_some_and(HistoryZone::is_askers)
+                    || filter
+                        .from
+                        .or(filter.not_from)
+                        .is_some_and(HistoryZone::is_askers)
+                    || filter.from.is_some() && filter.not_from.is_some()
                     || filter.of.is_some() && !self.cast_number() && !self.entry_cast()
                 {
                     return Err(error("cast selector is unavailable in this window"));
@@ -1104,7 +1128,11 @@ impl HistoryQuery {
                 if defender.is_some() && *role != HistoryCombatRole::Attacker
                     || matches!(
                         defender,
-                        Some(HistoryPlayer::EventPlayer | HistoryPlayer::CandidateController)
+                        Some(
+                            HistoryPlayer::EventPlayer { .. }
+                                | HistoryPlayer::EventParticipant
+                                | HistoryPlayer::CandidateController
+                        )
                     )
                 {
                     return Err(error("defender selector has no anchor"));
@@ -1150,7 +1178,7 @@ impl HistoryQuery {
         };
         let kept = Kept {
             source: who.source || who.announced,
-            moved: matches!(self.event, Move { .. }),
+            appearance: matches!(self.event, Move { .. } | Sacrifice { .. } | Cast { .. }),
             announced: who.announced && matches!(self.event, Damage { .. }),
         };
         if appearance.is_some_and(|is| described(&kept, is).is_err()) {
@@ -1168,7 +1196,7 @@ struct Kept {
     /// Which object it was, for whoever asks from its source.
     source: bool,
     /// CR 111.1: whether it was a token; only a move's record tells.
-    moved: bool,
+    appearance: bool,
     /// CR 702.76a, 702.173a: a source of damage as an announced spell reads
     /// it: under the caster's control as it dealt the damage, and a creature
     /// type of the spell or a commander.
@@ -1180,7 +1208,7 @@ impl Knows for Kept {
         FoundOn::NOWHERE
     }
     fn player(&self, player: &PlayerExpr) -> bool {
-        self.announced && player.is_you()
+        (self.announced || self.appearance) && player.is_you()
     }
     fn owner(&self, player: &PlayerExpr) -> bool {
         self.announced && *player == PlayerExpr::EachPlayer
@@ -1203,7 +1231,7 @@ impl Knows for Kept {
             | Atom::ControlledBy { .. }
             | Atom::CommanderOf { .. }
             | Atom::SharesValue { .. } => false,
-            Atom::Token => !self.moved,
+            Atom::Token | Atom::FaceDown | Atom::FaceUp => !self.appearance,
             atom => !atom.is_characteristic(),
         }
     }

@@ -457,6 +457,9 @@ impl crate::query::ObjectFacts for StaticObject<'_> {
     fn face_down(&self) -> crate::query::Tri {
         self.target.face_down.is_some().into()
     }
+    fn dealt_damage(&self) -> crate::query::Tri {
+        self.target.dealt_damage.into()
+    }
     fn tapped(&self) -> crate::query::Tri {
         self.target.tapped.into()
     }

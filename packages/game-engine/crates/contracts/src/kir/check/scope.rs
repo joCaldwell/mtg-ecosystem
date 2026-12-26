@@ -170,7 +170,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     Ref::EventPlayer { role } => {
                         reads.players.insert(*role);
                     }
-                    Ref::EventAmount => reads.amount = true,
+                    Ref::EventAmount { .. } => reads.amount = true,
                     Ref::EventStackObject => reads.stack = true,
                     _ => {}
                 }
@@ -236,7 +236,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 RefKind::StackObject
             }
-            Ref::EventAmount => {
+            Ref::EventAmount { role } => {
                 let Some(event) = self
                     .env
                     .event
@@ -244,7 +244,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 else {
                     return scope("event amount outside a triggered ability");
                 };
-                if !event.supplies_amount(EventAmountRole::Occurrence) {
+                if !event.supplies_amount(*role) {
                     return scope("event carries no amount");
                 }
                 RefKind::Number

@@ -208,6 +208,21 @@ impl<'a> Asker<'a> {
             } => (FoundOn::CARD, filter),
             _ => return Ok(()),
         };
+        if let SetExpr::Matching {
+            zone: ZoneExpr::Exile,
+            ..
+        } = set
+            && filter.is_ref(Ref::Source)
+            && self.source != Source::Unknown
+        {
+            let mut suspended = crate::kir::Pred::suspended();
+            suspended.0.push(Atom::Is {
+                object: Ref::Source,
+            });
+            if *filter == suspended {
+                return Ok(());
+            }
+        }
         described(&self.within(here), filter)
     }
 
@@ -231,6 +246,7 @@ pub(in crate::kir) fn event_object(event: &EventPattern, role: EventObjectRole) 
     Some(match role {
         // CR 400.7e: the card it became.
         EventObjectRole::ZoneChangeSuccessor => FoundOn::CARD,
+        EventObjectRole::Subject if event.is(EventAct::Discards) => FoundOn::CARD,
         _ if event.names_spell(role) => FoundOn::SPELL,
         // CR 120.1: a source of damage may be any object.
         EventObjectRole::Subject if event.any(|one| one.act == EventAct::DealsDamage) => anywhere(),
@@ -310,9 +326,9 @@ impl Knows for Asker<'_> {
                     Held::Number(Ref::AnnouncedX) => {
                         (self.event).is_some_and(|event| event.enters_itself())
                     }
-                    Held::Number(Ref::EventAmount) => (self.event).is_some_and(|event| {
-                        event.supplies_amount(crate::kir::EventAmountRole::Occurrence)
-                    }),
+                    Held::Number(Ref::EventAmount { role }) => {
+                        (self.event).is_some_and(|event| event.supplies_amount(*role))
+                    }
                     Held::Number(_)
                     | Held::Votes
                     | Held::Uses(_)
@@ -357,7 +373,7 @@ impl Knows for Asker<'_> {
                 return Ok(Answer::sure(!self.event_player(players)));
             }
             // CR 118.12: only a resolving instruction records decisions.
-            Fact::Decision { .. } => false,
+            Fact::AsCast | Fact::Decision { .. } => false,
             Fact::Attackers { defender } => {
                 (self.event).is_some_and(EventPattern::is_whole_declaration)
                     && defender.filter_readable()
@@ -420,6 +436,18 @@ impl Knows for Within<'_> {
 struct OneThing<'s>(Within<'s>, &'s Ref, bool);
 
 impl Knows for OneThing<'_> {
+    fn recorded_keywords(&self) -> bool {
+        matches!(
+            self.1,
+            Ref::EventObject {
+                role: EventObjectRole::Subject | EventObjectRole::ZoneChangeSuccessor
+            }
+        ) && self
+            .0
+            .asker
+            .event
+            .is_some_and(|event| event.is(EventAct::Discards))
+    }
     fn here(&self) -> FoundOn {
         self.0.here
     }

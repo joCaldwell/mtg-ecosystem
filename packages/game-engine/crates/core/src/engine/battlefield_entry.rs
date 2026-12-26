@@ -172,6 +172,7 @@ fn new_zone_object(
         exile_permission: None,
         marked_damage: Quantity::zero(),
         attack_ready: false,
+        dealt_damage: false,
         deathtouch_damage: false,
         entered_with: BTreeSet::new(),
     }

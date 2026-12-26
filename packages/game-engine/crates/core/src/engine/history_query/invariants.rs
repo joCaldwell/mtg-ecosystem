@@ -780,7 +780,18 @@ pub(super) fn validate_stack_cast_history(
         return Ok(());
     }
     let cast = txn.state.rules.history.cast(entry.id);
-    let valid = if entry.payment.paid.is_none() || txn.is_spell_copy(entry) {
+    let committed = entry.payment.paid.is_some() && !txn.is_spell_copy(entry);
+    if let Some(facts) = &entry.cast {
+        let expected = if committed {
+            txn.program_for(entry)?.as_cast.len()
+        } else {
+            0
+        };
+        if facts.as_cast.len() != expected {
+            return Err("snapshot cast answers".into());
+        }
+    }
+    let valid = if !committed {
         cast.is_none()
     } else {
         cast.is_some_and(|cast| {

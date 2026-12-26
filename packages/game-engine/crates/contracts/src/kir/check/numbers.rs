@@ -335,6 +335,7 @@ impl Knows for Counting<'_, '_, '_> {
                     false => Answer::Always,
                 });
             }
+            Fact::AsCast => walk.env.context == Context::Spell && !walk.nested_trigger,
             Fact::Attackers { defender } => {
                 walk.whole_declaration() && defender.filter_readable() && !defender.reads_chosen()
             }

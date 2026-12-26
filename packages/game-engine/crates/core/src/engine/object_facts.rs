@@ -221,6 +221,9 @@ impl ObjectFacts for DerivedObject<'_> {
             .ok()
             .map(Cow::Owned)
     }
+    fn dealt_damage(&self) -> Tri {
+        self.object.dealt_damage.into()
+    }
     fn has_keyword(&self, keyword: KeywordAbility) -> Tri {
         self.game
             .current_keywords(self.object.id)
@@ -384,6 +387,9 @@ impl ObjectFacts for BeforeFacts<'_> {
     }
     fn derived(&self) -> Option<Cow<'_, Characteristics>> {
         Some(Cow::Borrowed(&self.fact.characteristics))
+    }
+    fn dealt_damage(&self) -> Tri {
+        self.fact.dealt_damage.into()
     }
     fn has_keyword(&self, keyword: KeywordAbility) -> Tri {
         self.fact.keywords.has_any(keyword).into()

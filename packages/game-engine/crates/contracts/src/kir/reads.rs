@@ -50,6 +50,7 @@ impl Cond {
             }
             | Self::Marked { players, .. } => in_players(players, test),
             Self::Past { .. }
+            | Self::AsCast { .. }
             | Self::DeclaredAttackers { .. }
             | Self::CurrentPhase { .. }
             | Self::DayNight { .. }
@@ -161,6 +162,7 @@ fn in_pred(filter: &Pred, test: Test<'_>) -> bool {
                 | Atom::Chosen { .. }
                 | Atom::Marked { .. }
                 | Atom::Tapped
+                | Atom::DealtDamage
                 | Atom::Untapped
                 | Atom::FaceUp
                 | Atom::FaceDown

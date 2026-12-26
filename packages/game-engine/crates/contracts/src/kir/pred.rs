@@ -136,6 +136,9 @@ pub enum Atom {
     Tapped,
     #[serde(deserialize_with = "no_operands")]
     Untapped,
+    /// CR 120.4, 400.7: this incarnation has dealt damage.
+    #[serde(deserialize_with = "no_operands")]
+    DealtDamage,
     /// CR 110.5, 708.2: status of the permanent, independent of its copiable values.
     #[serde(deserialize_with = "no_operands")]
     FaceUp,

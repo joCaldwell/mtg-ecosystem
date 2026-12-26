@@ -308,11 +308,11 @@ impl<'a> Binder<'a> {
                 Some(x) => x,
                 None => return missing,
             },
-            Ref::EventAmount => {
+            Ref::EventAmount { role } => {
                 let event = self
                     .event()
                     .ok_or("an event's number outside its trigger")?;
-                match event.role_amount(mtg_contracts::kir::EventAmountRole::Occurrence) {
+                match event.role_amount(*role) {
                     Some(amount) => amount.clone(),
                     None => return Ok(Resolved::Absent(AbsentReason::NoEventMember)),
                 }
@@ -791,6 +791,7 @@ impl<'a> Binder<'a> {
             return kir::frame_history(txn, frame, query, bound_player);
         }
         let cast = match self.trigger {
+            Some(read) if query.excludes_invocation() => condition::entrant_cast(txn, read.deed),
             Some(read) if query.window == HistoryWindow::CommittedCast => {
                 if read.deed.cast().is_none()
                     && let Some(PaidOptions::Own(options)) = query.paid_options()
@@ -814,7 +815,9 @@ impl<'a> Binder<'a> {
                 spell: self.spell,
                 cast,
                 event: event.as_ref(),
-                event_player: self.trigger.and_then(|read| read.deed.event_player()),
+                event_player: self
+                    .trigger
+                    .and_then(|read| read.deed.event_player(query.player)),
                 bound_player,
                 ..HistoryContext::for_controller(self.you)
             },

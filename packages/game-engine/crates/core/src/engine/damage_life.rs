@@ -225,6 +225,7 @@ fn own_facts(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, String> {
         keyword_timestamp: o.keyword_timestamp,
         keyword_rank: o.keyword_rank,
         keywords: txn.current_keyword_values(object)?,
+        dealt_damage: o.dealt_damage,
         deathtouch_damage: o.deathtouch_damage,
         plus_one_counters: o.plus_one_counters.clone(),
         counters: o.counters.clone(),

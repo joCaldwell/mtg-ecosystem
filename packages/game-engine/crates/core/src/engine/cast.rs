@@ -260,6 +260,9 @@ impl Payment {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CastFacts {
+    /// CR 601.2i: the answers after payment. Copies have no cast facts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) as_cast: Vec<bool>,
     pub from: Zone,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) permission: Option<casting::PlayPermissionId>,
@@ -347,6 +350,7 @@ impl CastFacts {
             permission,
             then: vec![],
             base,
+            as_cast: vec![],
             option_condition: None,
             picked: None,
             late: false,

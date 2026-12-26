@@ -14,6 +14,15 @@ impl Binder<'_> {
     /// Whether a leaf holds; `None` when something it needs is missing.
     pub(super) fn leaf(&self, txn: &RulesTxn, cond: &Cond) -> Result<Option<bool>, String> {
         Ok(match cond {
+            Cond::AsCast { index } => {
+                Some(match self.entry.and_then(|entry| entry.cast.as_ref()) {
+                    Some(cast) => *cast
+                        .as_cast
+                        .get(usize::from(*index))
+                        .ok_or("missing cast answer")?,
+                    None => false,
+                })
+            }
             // CR 400.7, 603.4, 702.26b: no last known information of
             // whether something is still there.
             Cond::Exists {

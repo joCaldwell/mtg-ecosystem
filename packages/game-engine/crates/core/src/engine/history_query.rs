@@ -748,7 +748,9 @@ impl HistoryContext<'_> {
             HistoryPlayer::Controller => player == self.controller,
             // CR 800.4i: keep the departed seat's recorded history.
             HistoryPlayer::Opponents => player != self.controller,
-            HistoryPlayer::EventPlayer => Some(player) == self.event_player,
+            HistoryPlayer::EventPlayer { .. } | HistoryPlayer::EventParticipant => {
+                Some(player) == self.event_player
+            }
             HistoryPlayer::CandidateController => Some(player) == self.candidate_controller,
             HistoryPlayer::BoundVar { .. } => Some(player) == self.bound_player,
         }

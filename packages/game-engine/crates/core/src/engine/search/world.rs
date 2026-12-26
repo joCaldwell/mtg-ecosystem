@@ -478,6 +478,7 @@ impl SampleBuildWork {
                     merged: Vec::new(),
                     bestowed: history.bestowed,
                     reconfigured: history.reconfigured,
+                    dealt_damage: false,
                     deathtouch_damage: false,
                     entered_with: BTreeSet::new(),
                     id: object,

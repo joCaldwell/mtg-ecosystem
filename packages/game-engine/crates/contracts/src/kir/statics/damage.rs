@@ -173,6 +173,7 @@ impl EventRecipients {
 pub enum PreventionAmount {
     All,
     UpTo { amount: Amount },
+    AllBut { amount: Amount },
     Half { round_up: bool },
 }
 
@@ -273,7 +274,9 @@ pub(super) fn validate_damage_replacement(
             },
             EventChange::Prevent { amount } => match amount {
                 PreventionAmount::All | PreventionAmount::Half { .. } => true,
-                PreventionAmount::UpTo { amount } => Counting::cost().supplies(amount),
+                PreventionAmount::UpTo { amount } | PreventionAmount::AllBut { amount } => {
+                    Counting::cost().supplies(amount)
+                }
             },
             _ => true,
         }

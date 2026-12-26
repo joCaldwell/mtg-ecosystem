@@ -132,7 +132,11 @@ fn lower_history(
         cmp,
         value,
         one,
-    }) = turn_facts::lower(clause, site.reject)?
+    }) = turn_facts::lower(
+        clause,
+        &mut |who| players::player(site, &format!("{path}/of/who"), who),
+        site.reject,
+    )?
     else {
         return Ok(None);
     };
@@ -280,6 +284,21 @@ fn happened_to(site: &Site<'_>, path: &str, said: &ast::Happened) -> Result<Cond
         }
         // CR 120.3, 608.2i: what one thing dealt or was dealt.
         Act::DealDamage => {
+            if matches!(
+                said.during.as_deref(),
+                Some(ast::HappenedPeriod::ObjectLifetime)
+            ) {
+                turn_facts::happened::only(said, &["what"]).map_err(refuse)?;
+                let what = turn_facts::happened::named(said.what.as_deref())
+                    .ok_or_else(|| refuse("subject"))?;
+                return board::about(
+                    site,
+                    &format!("{path}/what"),
+                    what,
+                    Read::Now,
+                    kir::Pred(vec![Atom::DealtDamage]),
+                );
+            }
             let (at, what, did) = turn_facts::named_damage(said).ok_or_else(|| refuse("shape"))?;
             Ok(Cond::Satisfies {
                 object: board::named(site, &format!("{path}/{at}"), what, Read::Was)?,
@@ -332,12 +351,21 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
                 who,
                 what,
                 time,
-                as_of: None,
-            } = control.as_ref()
-            else {
-                return Err(reject("control"));
-            };
-            board::control_one(site, path, who, what, Read::at(time.is_some()))?
+                as_of,
+            } = control.as_ref();
+            let test = board::control_one(site, path, who, what, Read::at(time.is_some()))?;
+            match as_of {
+                None => test,
+                Some(ast::AnnouncementTime::Casting) if time.is_none() => {
+                    let mut pending = site.vars.as_cast.borrow_mut();
+                    let tests = pending.as_mut().ok_or_else(|| reject("control:casting"))?;
+                    let index =
+                        u8::try_from(tests.len()).map_err(|_| reject("control:too_many_tests"))?;
+                    tests.push(test);
+                    Cond::AsCast { index }
+                }
+                _ => return Err(reject("control:time")),
+            }
         }
         // CR 608.2: "if this is the second time this ability has resolved".
         C::AbilityResolutionOrdinal(time) => {
@@ -369,6 +397,17 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
             // CR 102.2-102.3: "an opponent has N or more cards in their
             // graveyard" is said of one of them.
             match zone_owner(of) {
+                _ if matches!(
+                    of.zone.as_ref().and_then(|zone| zone.owner.as_deref()),
+                    Some(ast::ZoneRefOwner::AnySingle)
+                ) =>
+                {
+                    players::those(
+                        site,
+                        crate::operands::Who::Some(PlayerExpr::EachPlayer),
+                        &|player| count(Some(player)),
+                    )?
+                }
                 Some(owner @ (ast::PlayerRef::AnOpponent(_) | ast::PlayerRef::APlayer(_))) => {
                     let owner = players::one_of(site, path, owner)?;
                     players::those(site, owner, &|player| count(Some(player)))?

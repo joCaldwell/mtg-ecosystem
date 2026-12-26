@@ -351,7 +351,7 @@ impl Knows for Announcing<'_> {
             Ask::Held(Held::Payments(options)) => {
                 self.context != Context::Activated && counts_repeatable(self.own, options)
             }
-            Ask::Held(Held::Number(Ref::EventAmount)) => triggered,
+            Ask::Held(Held::Number(Ref::EventAmount { .. })) => triggered,
             Ask::Held(Held::Number(of)) => self.taken.is_some_and(|taken| taken(of)),
             Ask::Held(Held::Votes | Held::Uses(_) | Held::Share) => false,
         };

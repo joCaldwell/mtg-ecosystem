@@ -239,6 +239,7 @@ struct Averted<'a> {
     applied: AppliedReplacement<'a>,
     hits: Vec<(&'a effects::PreparedDamage, DamageRecipient)>,
     amount: Quantity,
+    incoming: Quantity,
 }
 
 /// CR 614.6, 615.5, 615.13: the bodies of the effects that prevented or
@@ -281,12 +282,14 @@ pub(in crate::engine) fn damage_bodies(
             Some(of) => {
                 of.hits.push((hit, to));
                 of.amount.add(averted);
+                of.incoming.add(&a.before);
             }
             None => events.push(Averted {
                 effect: a.effect,
                 applied,
                 hits: vec![(hit, to)],
                 amount: averted.clone(),
+                incoming: a.before.clone(),
             }),
         }
     }
@@ -296,6 +299,7 @@ pub(in crate::engine) fn damage_bodies(
         applied,
         hits,
         amount,
+        incoming,
     } in events
     {
         let (hit, to) = hits[0];
@@ -319,11 +323,11 @@ pub(in crate::engine) fn damage_bodies(
         }
         let key = ReplacementKey::Effect { effect };
         bodies.extend(of_applied(txn, &key, &applied, vec![], |_| {
-            Ok(triggers::EventBinding::replaced(
-                player,
-                objects,
-                Some(amount),
-            ))
+            let mut binding = triggers::EventBinding::replaced(player, objects, Some(amount));
+            binding
+                .amounts
+                .insert(mtg_contracts::kir::EventAmountRole::Incoming, incoming);
+            Ok(binding)
         })?);
     }
     Ok(bodies)

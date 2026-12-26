@@ -206,6 +206,7 @@ impl RulesTxn {
                         bestowed: false,
                         reconfigured: false,
                         marked_damage: Quantity::zero(),
+                        dealt_damage: false,
                         deathtouch_damage: false,
                         entered_with: BTreeSet::new(),
                         attack_ready: c.zone == Zone::Battlefield,

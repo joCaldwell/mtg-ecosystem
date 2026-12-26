@@ -8,7 +8,7 @@ use crate::engine::{
     ActualDamage, CardId, CommanderDamageResult, CounterAmount, DamageGroup, DamageId, DamageKind,
     DamagePlacement, DamageRecipient, DamageResult, DamageSettlement, EventFacts, LifelinkGain,
     ObjectBefore, ObjectId, PlayerId, PreEventFacts, PreparedDamage, Quantity, RulesTxn,
-    TargetEntity,
+    TargetEntity, Zone,
 };
 
 impl RulesTxn {
@@ -303,6 +303,16 @@ fn apply_damage_settlement(
         }
     }
 
+    // CR 120.4, 400.7: damage from a departed source cannot mark
+    // the permanent its card may have become since.
+    for hit in &hits {
+        if let Some(source) = txn.rules_mut().objects.get_mut(&hit.source.object.card)
+            && source.id == hit.source.object
+            && source.zone == Zone::Battlefield
+        {
+            source.dealt_damage = true;
+        }
+    }
     for object in deathtouch {
         txn.rules_mut()
             .objects

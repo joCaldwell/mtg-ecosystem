@@ -269,3 +269,38 @@ pub(crate) fn player_filter_fields(filter: &ast::PlayerFilter) -> Vec<&'static s
     .filter_map(|(name, present)| present.then_some(name))
     .collect()
 }
+
+/// CR 506.4, 508.4: count distinct players still under attack when
+/// the number is read, whether the attacker was declared or entered.
+pub(crate) fn count(who: &ast::PlayerRef, at: &mut dyn Place) -> Result<kir::Amount, Failure> {
+    if let ast::PlayerRef::Filtered(players) = who
+        && players.random.is_none()
+        && player_filter_fields(&players.filter) == ["beingAttacked"]
+        && let Some(attacked) = &players.filter.being_attacked
+    {
+        let player = match (players.base.as_ref(), attacked.by.as_deref()) {
+            (ast::PlayerRef::EachPlayer(_), None) => kir::HistoryPlayer::Any,
+            (ast::PlayerRef::EachOpponent(_), Some(ast::PlayerRef::You(_))) => {
+                kir::HistoryPlayer::Controller
+            }
+            _ => return Err(operand("amount", "attacked_player")),
+        };
+        return Ok(kir::HistoryQuery {
+            window: kir::HistoryWindow::Combat,
+            player,
+            event: kir::HistoryEvent::CombatDeclaration {
+                role: kir::HistoryCombatRole::Attacker,
+                participant: Pred::default(),
+                defender: None,
+                counterpart: None,
+                candidate: false,
+            },
+            aggregate: kir::HistoryAggregate::DistinctDefenders { current: true },
+        }
+        .amount());
+    }
+
+    Ok(kir::Amount::CountPlayers {
+        players: player(who, at)?,
+    })
+}

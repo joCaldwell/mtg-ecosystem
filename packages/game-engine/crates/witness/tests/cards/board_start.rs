@@ -103,6 +103,7 @@ fn sent_as(config: &ScenarioConfig) -> BoardStart {
     };
     let on_battlefield = config.cards.iter().filter(|c| c.zone == Zone::Battlefield);
     let battlefield = on_battlefield.map(|card| BoardPermanent {
+        dealt_damage: false,
         handle: handle(card.id),
         kind: BoardPermanentKind::Card {
             oracle_id: card.oracle_id.clone(),

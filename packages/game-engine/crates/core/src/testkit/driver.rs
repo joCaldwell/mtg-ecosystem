@@ -73,6 +73,7 @@ impl Driver {
                 timing: SpellTiming::Instant,
                 resolution: SpellResolution::Instructions,
                 functioning_zone: FunctioningZone::Stack,
+                as_cast: vec![],
                 division: None,
                 targets: vec![TargetSpec::new(
                     0,

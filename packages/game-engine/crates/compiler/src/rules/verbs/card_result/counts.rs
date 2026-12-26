@@ -477,7 +477,9 @@ fn named_number(
         }
         return if cx.event.supplies_amount(kir::EventAmountRole::Occurrence) {
             Ok(Amount::Var {
-                of: Ref::EventAmount,
+                of: Ref::EventAmount {
+                    role: kir::EventAmountRole::Occurrence,
+                },
             })
         } else {
             Err(operand("amount", "quantity_event_unavailable"))

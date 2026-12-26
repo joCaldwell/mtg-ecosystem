@@ -16,7 +16,7 @@ pub struct EventBinding {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) objects: BTreeMap<EventObjectRole, EventObjectBinding>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(super) amounts: BTreeMap<EventAmountRole, Quantity>,
+    pub(in crate::engine) amounts: BTreeMap<EventAmountRole, Quantity>,
     /// CR 508.3d, 603.2c: the attackers a declaration counted, in its order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) attackers: Vec<ObjectId>,

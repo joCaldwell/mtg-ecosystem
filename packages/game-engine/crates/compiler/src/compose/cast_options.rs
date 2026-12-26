@@ -90,6 +90,14 @@ pub(super) fn named(costs: &[ast::Cost]) -> Option<CastKeyword> {
     }
 }
 
+/// CR 607.2i: a linked condition names the option on this face.
+pub(super) fn linked(keyword: ast::LinkedChoiceKeyword) -> Option<CastKeyword> {
+    match keyword {
+        ast::LinkedChoiceKeyword::CollectEvidence => Some(CastKeyword::CollectEvidence),
+        _ => keyword_place(keyword.as_str())?.1,
+    }
+}
+
 fn keyword_place(name: &str) -> Option<Place> {
     use CastKeyword as K;
     let (group, keyword) = match name {

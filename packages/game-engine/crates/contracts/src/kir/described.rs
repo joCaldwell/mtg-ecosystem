@@ -46,6 +46,10 @@ impl Members {
 pub(crate) trait Knows {
     /// Where the thing may be: a fact must exist in each such place.
     fn here(&self) -> FoundOn;
+    /// CR 603.2: a recorded discard knows the card's keyword abilities.
+    fn recorded_keywords(&self) -> bool {
+        false
+    }
     /// CR 613: when it is read.
     fn moment(&self) -> Moment {
         Moment::Now
@@ -169,7 +173,7 @@ fn terms(site: &impl Knows, is: &Pred, part: bool) -> Result<(), KirError> {
         }
         // An effect gives these to a card as leave to cast or use it, which a
         // reader of what the card has doesn't ask.
-        let given = matches!(atom, Atom::Keyword { keyword } if site.here().card && keyword.given_to_cards());
+        let given = matches!(atom, Atom::Keyword { keyword } if site.here().card && !site.recorded_keywords() && keyword.given_to_cards());
         if atom.unreadable_attack() || given || site.closed(atom, part) {
             return unread("closed term");
         }

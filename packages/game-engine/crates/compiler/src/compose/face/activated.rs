@@ -87,6 +87,10 @@ fn lower_spell_program(
     let refs = face.resolution.block_refs(block.block)?;
     let counted = control::counted_operand(refs)?;
     let binding = counted.map(|path| block.vars.bind_named(path));
+    block
+        .vars
+        .as_cast
+        .replace(Some(std::mem::take(&mut program.as_cast)));
     let base = lower_controlled(
         program,
         // CR 115.3: each printed block announces its own target occurrences.
@@ -105,6 +109,7 @@ fn lower_spell_program(
             )
         },
     )?;
+    program.as_cast = block.vars.as_cast.take().unwrap_or_default();
     if let Some((path, binding)) = counted.zip(binding) {
         if !peeled.is_plain() {
             return Err(unsupported("compose.control", "conditional_count"));

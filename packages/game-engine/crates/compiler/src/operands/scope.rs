@@ -43,7 +43,8 @@ pub(crate) struct EventRoles {
     source_card: bool,
     /// CR 607.2d: the answer whose color the event's mana has.
     chosen_mana: Option<Ref>,
-    amount: Option<kir::EventAmountRole>,
+    amount: bool,
+    incoming: bool,
 }
 
 impl EventRoles {
@@ -102,14 +103,16 @@ impl EventRoles {
             }),
             source_card: pattern.puts_source_card(),
             chosen_mana: pattern.produces_chosen(),
-            amount: pattern
-                .supplies_amount(kir::EventAmountRole::Occurrence)
-                .then_some(kir::EventAmountRole::Occurrence),
+            amount: pattern.supplies_amount(kir::EventAmountRole::Occurrence),
+            incoming: pattern.supplies_amount(kir::EventAmountRole::Incoming),
         }
     }
 
     pub(crate) fn supplies_amount(self, role: kir::EventAmountRole) -> bool {
-        self.amount == Some(role)
+        match role {
+            kir::EventAmountRole::Occurrence => self.amount,
+            kir::EventAmountRole::Incoming => self.incoming,
+        }
     }
 
     pub(crate) fn supplies_object(self, role: kir::EventObjectRole) -> bool {

@@ -238,7 +238,7 @@ pub(super) fn nth_cast(
         grant.from,
         None,
         HistoryWindow::EventPrefix,
-        HistoryPlayer::EventPlayer,
+        HistoryPlayer::EventParticipant,
     );
     let event = HistoryId::Cast(cast);
     let context = HistoryContext {

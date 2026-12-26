@@ -256,7 +256,8 @@ impl Walk<'_, '_, '_> {
                 }
                 .map(|value| value != Quantity::zero())
             }
-            Cond::Exists { .. }
+            Cond::AsCast { .. }
+            | Cond::Exists { .. }
             | Cond::Satisfies { .. }
             | Cond::Among { .. }
             | Cond::CompletedDungeon { .. }

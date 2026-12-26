@@ -21,6 +21,10 @@ pub use search::Search;
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "cond", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Cond {
+    /// CR 601.2i, 707.10: which of the spell's cast-time tests held.
+    AsCast {
+        index: u8,
+    },
     Compare {
         left: Amount,
         cmp: Cmp,

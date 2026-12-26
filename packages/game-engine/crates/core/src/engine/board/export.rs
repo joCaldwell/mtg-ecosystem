@@ -551,6 +551,7 @@ impl Export<'_> {
             copy: _,
             copy_ends: _,
             // The check before priority reads it (CR 704.5h).
+            dealt_damage,
             deathtouch_damage: _,
             // Only a card in exile has them.
             exiled_face_down: _,
@@ -752,6 +753,7 @@ impl Export<'_> {
             ready: *attack_ready,
             tapped: *tapped,
             damage: marked_damage.clone(),
+            dealt_damage: *dealt_damage,
             counters: counters(object),
             attached_to,
             marks: kept_marks,
