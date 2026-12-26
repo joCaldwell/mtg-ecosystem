@@ -264,6 +264,15 @@ impl<'a> Binder<'a> {
                     characteristic,
                     set,
                 } => Known::Shares(self.shared(txn, *characteristic, set)?),
+                // CR 113.7a, 607.2a, 607.5: also those of a source that left,
+                // read as the ability on the stack does.
+                exiled if *exiled == Atom::exiled_with_source() => match self.source {
+                    Some(source) => Known::Objects {
+                        named: txn.linked_cards(source, self.entry),
+                        other: false,
+                    },
+                    None => Known::Unknown,
+                },
                 Atom::AnyOf { .. } | Atom::Not { .. } => {
                     for alternative in atom.parts() {
                         if let Resolved::Absent(reason) = self.terms(txn, alternative, known)? {
@@ -716,6 +725,23 @@ impl<'a> Binder<'a> {
             } => return self.found_paid(txn, *term, filter),
             set => return self.found_before(txn, set),
         };
+        // CR 607.2a: a static ability reads them at its own moment.
+        if let (Some(holder), None) = (self.holder, zone) {
+            let cards = match self.entering {
+                // CR 601.2h, 607.2q, 614.12: as it enters, what its spell's
+                // cost exiled.
+                Some((_, spell)) => (spell.and_then(|spell| spell.payment.receipt.as_deref()))
+                    .map(|paid| paid.exiles.iter().map(|(id, _)| *id).collect())
+                    .unwrap_or_default(),
+                None => (self.source)
+                    .map(|source| txn.linked_cards(source, None))
+                    .unwrap_or_default(),
+            };
+            let exiled = txn.static_linked(holder, &cards, filter, self.at, self.vars)?;
+            return Ok(Resolved::Present(
+                exiled.into_iter().map(Found::Now).collect(),
+            ));
+        }
         if let (Some(holder), Some(zone)) = (self.holder, zone) {
             // CR 614.12: what is there before it enters.
             let members = match self.entering.is_some() && *zone == ZoneExpr::Battlefield {
@@ -767,7 +793,7 @@ impl<'a> Binder<'a> {
                 row.present_on_battlefield() && (!self.lasting || txn.duration_battlefield(row.id))
             }
             (Some(ZoneExpr::Exile), Zone::Exile) => {
-                card(row) && (row.exiled_face_down.is_none() || filter.asks_owner())
+                card(row) && (row.exiled_face_down.is_none() || filter.asks_public())
             }
             (Some(ZoneExpr::Graveyards), Zone::Graveyard { .. }) => card(row),
             (Some(ZoneExpr::Graveyard { .. }), Zone::Graveyard { owner }) => {

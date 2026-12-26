@@ -320,12 +320,12 @@ fn agreed(found: Earlier, plural: bool) -> Result<Earlier, Failure> {
     Ok(found)
 }
 
-/// CR 607.2a: the cards exiled with the source that match `cards`. "Other"
-/// ones are not those this ability exiled just now. Once it has moved one of
-/// them, every one still in exile is another.
-pub(super) fn linked(
+/// CR 607.2a: "other cards exiled with this" are not those this ability exiled
+/// just now. Once it has moved one of them, every one still in exile is
+/// another.
+pub(super) fn other_linked(
     cx: &mut StepCx<'_>,
-    mut cards: ast::ObjectFilter,
+    cards: &ast::ObjectFilter,
 ) -> Result<SetExpr, Failure> {
     let took = |Instruction::Kernel { node, .. }: &Instruction| {
         matches!(
@@ -342,9 +342,10 @@ pub(super) fn linked(
             }
         )
     };
-    let other = cards.other.take().is_some();
-    let set = SetExpr::linked(cx.cards(&cards)?);
-    if !other || cx.program.instructions.last().is_some_and(took) {
+    let mut all = cards.clone();
+    all.other = None;
+    let set = cx.set(&all, None)?;
+    if cx.program.instructions.last().is_some_and(took) {
         return Ok(set);
     }
     let mut own = vec![];
@@ -403,8 +404,8 @@ pub(super) fn name(
         return name(cx, all, want);
     }
     let group = |set| Ok(Some(Referent::Group(set)));
-    if let Some(cards) = links::cards(object) {
-        return group(linked(cx, cards)?);
+    if let Some(exiled) = links::linked(object) {
+        return group(cx.set(&exiled, None)?);
     }
     if is_set(object) {
         return Ok(card_result::set_this_way(cx, object)?.map(Referent::Group));

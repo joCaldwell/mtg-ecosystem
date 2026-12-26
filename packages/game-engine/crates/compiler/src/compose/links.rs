@@ -4,7 +4,7 @@
 //! (CR 603.2).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::operands::{Printed, Thing};
+use crate::operands::with_source;
 /// CR 607.2a, 607.3: link results only after every ability has lowered.
 /// An instruction that keeps a local result can also share it on the source.
 /// Until the source leaves is a separate return instruction (CR 610.3).
@@ -69,11 +69,7 @@ pub(super) fn bind(face: &mut Definition) -> Result<(), Failure> {
         .any(|Instruction::Kernel { node, .. }| {
             node.any_verb(&mut |v| matches!(v, Verb::CopyCard { what, .. } if what.reads_links()))
         });
-    if face.delve
-        || face
-            .required_objects()
-            .any(|term| term.act == kir::Act::Exile)
-    {
+    if face.exiles_as_paid() {
         if copies {
             return Err(unsupported("compose.block", "link:copy-payment"));
         }
@@ -176,194 +172,94 @@ pub(super) fn bind(face: &mut Definition) -> Result<(), Failure> {
     Ok(())
 }
 
-/// CR 607.2a, 607.3: in a reader block, "the exiled card" or "(all) cards
-/// exiled with this" names every card linked to the source.
-pub(crate) fn read(what: &ast::ObjectRef) -> bool {
-    cards(what).is_some_and(|rest| crate::operands::present_fields(&rest) == ["cls"])
-}
-
-/// CR 607.2a, 607.3: in a reader block, what a card linked to the source
-/// must also be for `what` to name it. `None` when `what` names no linked
-/// cards.
-pub(crate) fn cards(what: &ast::ObjectRef) -> Option<ast::ObjectFilter> {
-    match what {
-        ast::ObjectRef::Related(related) => (crate::references::object(what).is_none()
-            && exiled_card(related)
-            || linked_relation(&related.relation))
-        .then(|| (*related.filter).clone()),
-        ast::ObjectRef::All(all) => matching(&all.filter),
-        ast::ObjectRef::Each(each) => matching(&each.filter),
-        _ => None,
-    }
-}
-
-/// [`cards`], for "a [filter] card exiled with this".
-pub(crate) fn matching(filter: &ast::ObjectFilter) -> Option<ast::ObjectFilter> {
-    linked_filter(filter).then(|| {
-        let mut rest = filter.clone();
-        rest.relation = None;
-        rest
-    })
-}
-
-/// CR 607.2a: "[a number of] [filter] cards exiled with this", counted by a
-/// condition of a reader block.
-pub(crate) fn counted(filter: &ast::ObjectFilter) -> Result<Option<kir::SetExpr>, Failure> {
-    let Some(rest) = matching(filter) else {
-        return Ok(None);
+/// CR 607.2a, 607.3: what a card must be for `what` to name it among those
+/// exiled with the source: "the exiled card" in a reader block, or "(all)
+/// cards exiled with this". `None` when `what` names no such cards.
+pub(crate) fn linked(what: &ast::ObjectRef) -> Option<ast::ObjectFilter> {
+    let ast::ObjectRef::Related(related) = what else {
+        let filter = crate::operands::group_filter(what)?;
+        return crate::operands::exiled_with_this(filter).then(|| filter.clone());
     };
-    if rest.other.is_some() {
-        return Err(crate::operands::operand("filter", "linked_exile_other"));
+    let mut filter = (*related.filter).clone();
+    filter.relation = Some(related.relation.clone());
+    if contextual(related) && crate::references::object(what).is_none() {
+        let noun = "permanent".into();
+        let source = ast::ObjectRef::This(Box::new(ast::ObjectRefThis { noun }));
+        filter.relation = Some(Box::new(ast::ObjectRelation::LinkedExile(Box::new(
+            ast::ObjectRelationLinkedExile {
+                period: None,
+                who: None,
+                source: Box::new(source),
+            },
+        ))));
     }
-    Ok(Some(kir::SetExpr::linked(
-        Printed::event().describe(&rest, Thing::Card(None))?,
-    )))
+    filter
+        .relation
+        .as_deref()
+        .is_some_and(with_source)
+        .then_some(filter)
 }
 
-/// CR 607.2a, 607.3: in a reader block, the power, toughness or mana value
-/// of "the exiled card": the sum of the answers when there are several.
-pub(crate) fn measured(amount: &ast::Amount) -> Option<kir::Amount> {
-    let (what, stat) = crate::operands::measured_attribute(amount)?;
-    read(what).then(|| kir::Amount::Total {
-        set: linked_cards(),
-        stat,
-    })
-}
-
-/// CR 607.2a: in a reader block, "the exiled card's owner".
-pub(crate) fn owner_is_read(who: &ast::PlayerRef) -> bool {
-    matches!(who, ast::PlayerRef::Owner(owner) if read(&owner.of))
-}
-
-/// CR 108.3, 608.2f: `act` by [`owner_is_read`]'s player: each owner of a
-/// linked card once, whatever number of them they own.
-pub(crate) fn owner_acts(
-    vars: &super::vars::VarIds,
-    act: impl FnOnce(kir::PlayerExpr) -> kir::Verb,
-) -> kir::Node {
-    let var = vars.bind().id();
-    kir::Node::BindObjects {
-        var,
-        set: linked_cards(),
-        body: Box::new(kir::Node::Do(act(kir::PlayerExpr::OwnerOf {
-            object: kir::Ref::BoundVar { id: var },
-        }))),
-    }
-}
-
-fn linked_cards() -> kir::SetExpr {
-    kir::SetExpr::linked(kir::Pred::default())
-}
-
-/// CR 607.2a: in a reader block, "if a card is exiled with this".
-pub(crate) fn read_exists(condition: &ast::Condition) -> bool {
-    matches!(condition, ast::Condition::Count(count)
-            if linked_filter(&count.of)
-                && count.comparison.op == ast::ComparisonOp::Ge
-                && matches!(count.comparison.value.as_ref(), ast::Amount::Fixed(n) if n.value == 1))
+/// CR 607.2a: whether `what` is every card exiled with the source.
+pub(crate) fn every_linked(what: &ast::ObjectRef) -> bool {
+    linked(what)
+        .is_some_and(|filter| crate::operands::present_fields(&filter) == ["cls", "relation"])
 }
 
 /// The archive operand paths a reader block's linked reads take whole.
 pub(crate) fn read_operands(blocks: &[ast::Ability], index: usize) -> Vec<String> {
+    let read = operands(blocks, index).into_iter();
+    read.map(|(path, _)| path).collect()
+}
+
+/// [`read_operands`], but for the words that name the source themselves:
+/// "cards exiled with this creature" is a mention of it (CR 608.2c).
+pub(super) fn closed_operands(blocks: &[ast::Ability], index: usize) -> Vec<String> {
+    let read = operands(blocks, index).into_iter();
+    read.filter_map(|(path, mentions)| (!mentions).then_some(path))
+        .collect()
+}
+
+/// Each path, and whether its words name the source.
+fn operands(blocks: &[ast::Ability], index: usize) -> Vec<(String, bool)> {
     let Some(ability) = blocks.get(index) else {
         return vec![];
     };
     // CR 608.2c: leave local results to ordinary reference resolution.
     // Only an unbound "the exiled card" names a different ability.
     let mut local = matches!(ability, ast::Ability::Spell(_));
-    let mut paths = borrowed_operands(ability);
+    let mut paths = vec![];
     ability.visit_operands(|path, node| match node {
         ast::AbilityNode::Cost(ast::Cost::Exile(_))
         | ast::AbilityNode::Effect(ast::Effect::Exile(_) | ast::Effect::ExileUntil(_)) => {
             local = true
         }
-        // CR 400.3: "its owner" of the moved read names each card's owner.
         ast::AbilityNode::Object(ast::ObjectRef::Related(related))
-            if !local && exiled_card(related) || linked_relation(&related.relation) =>
+            if match contextual(related) {
+                true => !local,
+                false => with_source(&related.relation),
+            } =>
         {
-            paths.push(path.to_owned());
+            paths.push((path.to_owned(), !contextual(related)));
+            // CR 400.3: "its owner" of the moved read names each card's owner.
             if let Some(step) = path.strip_suffix("/what") {
-                paths.extend(["to", "controller"].map(|field| format!("{step}/{field}")));
+                paths.extend(["to", "controller"].map(|field| (format!("{step}/{field}"), false)));
             }
         }
-        ast::AbilityNode::Filter(filter) if linked_filter(filter) => {
-            paths.push(path.to_owned());
+        // Which cards "other" leaves out is the lowerer's to say.
+        ast::AbilityNode::Filter(filter)
+            if filter.other.is_some() && crate::operands::exiled_with_this(filter) =>
+        {
+            paths.push((path.to_owned(), false));
         }
         _ => {}
     });
     paths
 }
 
-/// CR 113.10, 607.2a: in a reader block, "all activated abilities of all
-/// [type] cards exiled with this": the linked cards of the listed card types,
-/// each read as its own printed characteristics (CR 205.2). `None` for every
-/// other set.
-pub(crate) fn borrowed(
-    grant: &ast::GainedAbilityAbilitiesOf,
-    subject: &ast::ObjectRef,
-) -> Result<Option<kir::SetExpr>, Failure> {
-    let Some(filter) = borrowed_cards(grant, subject) else {
-        return Ok(None);
-    };
-    let atoms = filter
-        .types
-        .iter()
-        .flatten()
-        .map(|name| crate::operands::card_kind(name, "filter").map(|kind| kir::Atom::Type { kind }))
-        .collect::<Result<_, _>>()?;
-    Ok(Some(kir::SetExpr::linked(kir::Pred(atoms))))
-}
-
-/// The linked cards whose activated abilities a static gives `subject`. "it"
-/// is the static's own source when that source is its subject (CR 608.2c).
-fn borrowed_cards<'a>(
-    grant: &'a ast::GainedAbilityAbilitiesOf,
-    subject: &ast::ObjectRef,
-) -> Option<&'a ast::ObjectFilter> {
-    let ast::ObjectRef::All(all) = &*grant.of else {
-        return None;
-    };
-    let filter = &all.filter;
-    let activated = grant.kinds == [ast::GainedAbilityAbilitiesOfKindsItem::Activated];
-    (activated
-        && grant.except.is_none()
-        && filter.cls == Some(ast::ObjectFilterCls::Card)
-        && crate::operands::present_fields(filter)
-            .iter()
-            .all(|field| ["cls", "relation", "types"].contains(field))
-        && filter.relation.as_deref().is_some_and(linked_relation)
-        && (source(subject) || !of_it(filter)))
-    .then_some(filter)
-}
-
-/// The operand paths of the sets a static `block` reads through
-/// [`borrowed_cards`].
-fn borrowed_operands(block: &ast::Ability) -> Vec<String> {
-    let ast::Ability::Static(ability) = block else {
-        return vec![];
-    };
-    let ast::StaticEffect::Modify(modify) = &*ability.effect else {
-        return vec![];
-    };
-    let mut paths = vec![];
-    for (m, modifier) in modify.modifiers.iter().enumerate() {
-        let ast::StaticModifier::Abilities(gained) = modifier else {
-            continue;
-        };
-        for (a, grant) in gained.abilities.iter().enumerate() {
-            if let ast::GainedAbility::AbilitiesOf(grant) = grant
-                && borrowed_cards(grant, &modify.what).is_some()
-            {
-                paths.push(format!("/effect/modifiers/{m}/abilities/{a}/of"));
-            }
-        }
-    }
-    paths
-}
-
 /// "the exiled card" or "the exiled cards": the cards the contextual exile
 /// put there (CR 607.2a).
-fn exiled_card(what: &ast::ObjectRefRelated) -> bool {
+fn contextual(what: &ast::ObjectRefRelated) -> bool {
     what.filter.cls == Some(ast::ObjectFilterCls::Card)
         && crate::operands::present_fields(&what.filter) == ["cls"]
         && matches!(what.relation.as_ref(), ast::ObjectRelation::EventResult(
@@ -373,42 +269,8 @@ fn exiled_card(what: &ast::ObjectRefRelated) -> bool {
             && relation.scope == ast::ObjectRelationEventResultScope::Contextual)
 }
 
-/// "[Filter] cards exiled with this <noun>" (CR 607.2a), saying no more of
-/// a card than what it is, whose it is and that it is another one.
-fn linked_filter(filter: &ast::ObjectFilter) -> bool {
-    let read = [
-        "cls",
-        "relation",
-        "types",
-        "all_of",
-        "permanent",
-        "own",
-        "other",
-    ];
-    filter.cls == Some(ast::ObjectFilterCls::Card)
-        && crate::operands::present_fields(filter)
-            .iter()
-            .all(|field| read.contains(field))
-        && filter.relation.as_deref().is_some_and(linked_relation)
-}
-
-/// "Exiled with this <noun>" or "exiled with it": no object but the source
-/// has cards exiled with it (CR 607.2a).
-fn linked_relation(relation: &ast::ObjectRelation) -> bool {
-    matches!(relation, ast::ObjectRelation::LinkedExile(linked)
-        if linked.period.is_none() && linked.who.is_none()
-            && (source(&linked.source) || matches!(&*linked.source, ast::ObjectRef::It(_))))
-}
-
 /// "Exiled with it", rather than with a named source.
-fn of_it(filter: &ast::ObjectFilter) -> bool {
+pub(crate) fn with_it(filter: &ast::ObjectFilter) -> bool {
     matches!(filter.relation.as_deref(), Some(ast::ObjectRelation::LinkedExile(linked))
         if matches!(&*linked.source, ast::ObjectRef::It(_)))
-}
-
-fn source(what: &ast::ObjectRef) -> bool {
-    matches!(
-        what,
-        ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_)
-    )
 }

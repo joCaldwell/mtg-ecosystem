@@ -36,12 +36,6 @@ pub(crate) fn public_set(
     controller: Option<PlayerExpr>,
     vars: &VarIds,
 ) -> Result<kir::SetExpr, Failure> {
-    // CR 607.2a: the cards exiled with the condition's own source.
-    if controller.is_none()
-        && let Some(set) = super::links::counted(filter)?
-    {
-        return Ok(set);
-    }
     let at = Printed::by(you.clone()).naming(vars);
     crate::operands::held(filter, controller, at)
 }

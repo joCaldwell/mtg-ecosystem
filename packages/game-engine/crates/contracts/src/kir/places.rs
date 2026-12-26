@@ -224,6 +224,14 @@ impl Atom {
                 card: false,
                 ..FoundOn::ALL
             },
+            // CR 607.2a: only a card is exiled with something.
+            Self::Related {
+                kind: crate::kir::LinkKind::Exiled,
+                ..
+            } => FoundOn {
+                card: true,
+                ..FoundOn::NOWHERE
+            },
             Self::Marked { .. }
             | Self::Tapped
             | Self::Untapped

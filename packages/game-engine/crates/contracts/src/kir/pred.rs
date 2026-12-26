@@ -45,6 +45,8 @@ pub enum AbilityTest {
 pub enum LinkKind {
     Paired,
     Encoded,
+    /// CR 607.2a: exiled with it.
+    Exiled,
 }
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
@@ -291,6 +293,15 @@ impl Atom {
     pub const BASIC: Self = Self::Supertype {
         supertype: Supertype::Basic,
     };
+
+    /// CR 607.2a: "exiled with this".
+    pub const fn exiled_with_source() -> Self {
+        Self::Related {
+            kind: LinkKind::Exiled,
+            ends: Ends::Other,
+            source: Some(Ref::Source),
+        }
+    }
 
     /// What this says of the object and another permanent, and which one.
     pub fn relation(&self) -> Option<(Relation, &Ref)> {
@@ -561,12 +572,12 @@ impl Pred {
         self.told_characteristics() && fixed(self)
     }
 
-    /// CR 109.3, 406.3a: whether it asks only who owns a card, which is
-    /// known of one exiled face down.
-    pub fn asks_owner(&self) -> bool {
+    /// CR 109.3, 406.3a: whether it asks only who owns a card and what it was
+    /// exiled with, which are known of one exiled face down.
+    pub fn asks_public(&self) -> bool {
         self.0
             .iter()
-            .all(|atom| matches!(atom, Atom::OwnedBy { .. }))
+            .all(|atom| matches!(atom, Atom::OwnedBy { .. }) || *atom == Atom::exiled_with_source())
     }
 
     /// True when the predicate has no atoms and admits every object.
@@ -1109,6 +1120,20 @@ impl SetExpr {
                 ..
             }
         )
+    }
+
+    /// The zone it describes the things of, and what each is: the cards
+    /// exiled with the source are in exile (CR 607.2a).
+    pub fn described_in(&self) -> Option<(&ZoneExpr, &Pred)> {
+        match self {
+            Self::Matching { zone, filter } => Some((zone, filter)),
+            Self::Past {
+                of: Past::Linked { link: 0 },
+                reached: None,
+                filter,
+            } => Some((&ZoneExpr::Exile, filter)),
+            _ => None,
+        }
     }
 
     /// The set a remainder is taken from, or the set itself.

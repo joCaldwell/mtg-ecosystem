@@ -131,16 +131,25 @@ impl Walk<'_, '_> {
             let single = self.single_vars.contains(&var);
             self.permanent_choices.push((var, from.clone(), single));
         }
+        let in_exile = matches!(
+            from,
+            SetExpr::Matching {
+                zone: ZoneExpr::Exile,
+                ..
+            }
+        );
         // `audit_control_set` admits targeted graveyard cards alone.
-        let pooled =
-            cards.is_some() || matches!(from, SetExpr::Targets { .. }) || self.earlier_cards(from);
+        let pooled = cards.is_some()
+            || in_exile
+            || matches!(from, SetExpr::Targets { .. })
+            || self.earlier_cards(from);
         if pooled {
             self.card_pools.push(CardPool {
                 var,
                 hand: cards.as_ref().is_some_and(CardPick::hidden),
                 command: (cards.as_ref())
                     .is_some_and(|pick| matches!(pick.zone, ZoneExpr::Command { .. })),
-                exiled: from.exiled_by_step(),
+                exiled: in_exile || from.exiled_by_step() || from.reads_links(),
                 taker: Some(chooser.clone()),
                 owner: match from {
                     SetExpr::Matching {
@@ -295,6 +304,16 @@ impl Walk<'_, '_> {
             // they control, read in the same frame as the choice.
             self.set(from)?;
             self.reads(&ZoneExpr::Battlefield, filter)?;
+        } else if let SetExpr::Matching {
+            zone: zone @ ZoneExpr::Exile,
+            filter,
+        } = from
+        {
+            // CR 406.3: exile is public but for what a card there is.
+            self.set(from)?;
+            if !self.scan {
+                self.reads(zone, filter)?;
+            }
         } else {
             self.control_set(from)?;
         }
@@ -386,6 +405,7 @@ impl Walk<'_, '_> {
                     | ZoneExpr::Hand { .. }
                     | ZoneExpr::Graveyard { .. }
                     | ZoneExpr::Graveyards
+                    | ZoneExpr::Exile
                     | ZoneExpr::Command { .. },
                 ..
             }

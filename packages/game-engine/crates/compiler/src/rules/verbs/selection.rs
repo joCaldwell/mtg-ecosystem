@@ -782,7 +782,9 @@ pub(super) fn earlier_move(
         }
         let hand = matches!(to.zone, ast::Zone::Hand);
         if hand && !yours {
-            return Err(step("move-zone", "milled_player"));
+            // CR 400.3: "into its owner's hand".
+            return moving::place(to, None, |owner| *owner == ast::ZoneRefOwner::ItsOwner)
+                .ok_or_else(|| step("move-zone", "milled_player"));
         }
         if !hand && to.zone != ast::Zone::Battlefield {
             return Err(step("move-zone", "milled_destination"));

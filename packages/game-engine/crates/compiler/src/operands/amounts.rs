@@ -313,17 +313,21 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
             stat: (measured_attribute(amount).map(|(_, stat)| stat))
                 .ok_or_else(|| operand("amount", "unsupported object measure"))?,
         },
-        A::Attribute(attribute) => match crate::compose::links::measured(amount) {
-            Some(exiled) => exiled,
-            None => {
-                let (_, stat) = measured_attribute(amount)
-                    .ok_or_else(|| operand("amount", "unsupported object measure"))?;
-                Amount::StatOf {
+        A::Attribute(attribute) => {
+            let (_, stat) = measured_attribute(amount)
+                .ok_or_else(|| operand("amount", "unsupported object measure"))?;
+            match crate::compose::links::linked(&attribute.of) {
+                // CR 607.3: the sum of the answers when there are several.
+                Some(exiled) => Amount::Total {
+                    set: set(&exiled, at)?,
+                    stat,
+                },
+                None => Amount::StatOf {
                     object: at.object(&attribute.of)?,
                     stat,
-                }
+                },
             }
-        },
+        }
         A::KickerCount(count) if at.object(&count.of)? == Ref::Source => Amount::CostPayments {
             options: crate::compose::cast_options::own(mtg_contracts::CastKeyword::Kicker),
         },

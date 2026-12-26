@@ -181,6 +181,7 @@ fn move_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrigin
         match zone {
             ZoneExpr::Hand { .. } => return Ok(MoveOrigin::Hand),
             ZoneExpr::Library { .. } => return Ok(MoveOrigin::Library),
+            ZoneExpr::Exile => return Ok(MoveOrigin::Exile),
             _ => {}
         }
     }
@@ -226,6 +227,10 @@ fn picked_from(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<Option<Mov
                     zone: ZoneExpr::Command { .. },
                     ..
                 } => Some(MoveOrigin::Command),
+                SetExpr::Matching {
+                    zone: ZoneExpr::Exile,
+                    ..
+                } => Some(MoveOrigin::Exile),
                 set if set.reads_links() => Some(MoveOrigin::Exile),
                 SetExpr::Past {
                     of: Past::Step { .. },

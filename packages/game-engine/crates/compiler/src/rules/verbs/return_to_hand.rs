@@ -154,8 +154,8 @@ pub(super) fn lower(
     }
     let what = what.as_ref();
     // CR 607.2a, 400.3: the cards linked to the source.
-    if let Some(cards) = crate::compose::links::cards(what) {
-        let what = named::linked(cx, cards)?;
+    if let Some(exiled) = crate::compose::links::linked(what) {
+        let what = cx.set(&exiled, None)?;
         return Ok(cx.act(Verb::Move {
             what,
             to: Destination::OwnerHand,

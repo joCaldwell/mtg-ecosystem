@@ -166,6 +166,7 @@ pub(super) fn terms(
         relation,
         from_among,
     } = filter;
+    let linked = of == Thing::Card(None) && exiled_with_this(filter);
     // Said of an ability, of where a thing isn't, or of an earlier step:
     // whoever reads those takes them first.
     for (term, said) in [
@@ -193,7 +194,8 @@ pub(super) fn terms(
         ("or_player", or_player.is_some() && !taken.first),
         ("or_opponent", or_opponent.is_some() && !taken.first),
         ("has_abilities", has_abilities.is_some()),
-        ("relation", relation.is_some()),
+        ("relation", relation.is_some() && !linked),
+        ("linked_exile_other", linked && other.is_some()),
         ("from_among", from_among.is_some()),
         ("depth", depth > 8),
         ("zone", zone.as_deref().is_some_and(|zone| !of.is_in(zone))),
@@ -365,6 +367,9 @@ pub(super) fn terms(
             defender: Some(attacked_player(defenders, &at.you())?),
         });
     }
+    if linked {
+        is.push(Atom::exiled_with_source());
+    }
     if ring_bearer.is_some() {
         is.push(Atom::Marked {
             name: kir::MarkName::RingBearer,
@@ -501,6 +506,21 @@ pub(super) fn terms(
         }
     }
     Ok(Pred(once))
+}
+
+/// Whether `filter` says "exiled with this" ([`with_source`]).
+pub(crate) fn exiled_with_this(filter: &ast::ObjectFilter) -> bool {
+    filter.relation.as_deref().is_some_and(with_source)
+}
+
+/// CR 607.2a: "exiled with this <noun>", or "with it": no object but the
+/// source has cards exiled with it.
+pub(crate) fn with_source(relation: &ast::ObjectRelation) -> bool {
+    matches!(relation, ast::ObjectRelation::LinkedExile(linked)
+        if linked.period.is_none() && linked.who.is_none()
+            && matches!(&*linked.source, ast::ObjectRef::This(_)
+                | ast::ObjectRef::SelfObject(_)
+                | ast::ObjectRef::It(_)))
 }
 
 fn not(atom: Atom) -> Atom {

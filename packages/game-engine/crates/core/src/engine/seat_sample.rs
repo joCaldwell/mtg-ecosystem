@@ -77,6 +77,37 @@ impl RulesTxn {
     }
 }
 
+impl RulesTxn {
+    /// One of `size` ranks, all as likely, drawn for `player` within this
+    /// step: a word outside the largest whole multiple of `size` is drawn
+    /// again.
+    pub(super) fn random_rank(&mut self, player: PlayerId, size: u32) -> Result<u32, String> {
+        if size < 2 {
+            return Err("invalid random sampling range".into());
+        }
+        let random = &mut self
+            .rules_mut()
+            .match_state
+            .as_mut()
+            .ok_or("random selection requires a seeded match")?
+            .random;
+        if random.open.is_some() {
+            return Err("a random rank inside an open random stream".into());
+        }
+        let seating = random.seat_random.seating();
+        let ordinal = &mut random.seat_random[player];
+        let stream = setup::stream_id(seating, setup::SEAT_RANDOM, player, *ordinal)?;
+        *ordinal += 1;
+        let rank = loop {
+            if let Some(rank) = setup::sample_bounded_word(random.word(stream)?, size) {
+                break rank;
+            }
+        };
+        random.open = None;
+        Ok(rank)
+    }
+}
+
 #[inline]
 fn validate_die_roll(
     txn: &RulesTxn,

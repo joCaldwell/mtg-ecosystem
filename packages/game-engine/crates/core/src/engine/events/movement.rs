@@ -446,7 +446,7 @@ fn settle_arrival(
         }
     }
     if entering.zone == Zone::Exile {
-        entering.exiled_face_down = face_down;
+        entering.exiled_face_down = face_down.map(|down| down.piled(txn.state.rules.next_batch_id));
     }
     // CR 400.7, 613.7d/m: only the final destination earns a time.
     // The new nonbattlefield object already has its owner's APNAP rank.

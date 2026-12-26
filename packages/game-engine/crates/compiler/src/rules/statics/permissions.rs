@@ -117,9 +117,7 @@ pub(super) fn exile_cast_spells(
 
 /// CR 113.10, 611.3a, 702.34a: cards in your graveyard have a keyword that
 /// lets them be cast from there. `None` for anything else a static gives.
-pub(super) fn given_casts(
-    x: &ast::StaticEffectModify,
-) -> Result<Option<StaticAbility>, Failure> {
+pub(super) fn given_casts(x: &ast::StaticEffectModify) -> Result<Option<StaticAbility>, Failure> {
     let [ast::StaticModifier::Abilities(m)] = x.modifiers.as_slice() else {
         return Ok(None);
     };

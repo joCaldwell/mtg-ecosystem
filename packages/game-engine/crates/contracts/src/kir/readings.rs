@@ -347,7 +347,7 @@ impl Site {
         if let SetExpr::Union { parts } = set {
             return parts.iter().all(|set| self.counts(set));
         }
-        let SetExpr::Matching { zone, filter } = set else {
+        let Some((zone, filter)) = set.described_in() else {
             return *set
                 == SetExpr::One {
                     object: Ref::Source,

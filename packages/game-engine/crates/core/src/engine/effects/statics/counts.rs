@@ -37,6 +37,28 @@ impl RulesTxn {
         static_members(self, source, set, at, bound)
     }
 
+    /// CR 607.2a: those of the exiled `cards` that `filter` describes, as
+    /// [`Self::static_members`] reads them.
+    pub(in crate::engine) fn static_linked<'a>(
+        &'a self,
+        source: Maker<'a>,
+        cards: &[ObjectId],
+        filter: &Pred,
+        at: ReadAt<'a>,
+        bound: Bound<'_>,
+    ) -> Result<Vec<&'a Object>, String> {
+        if cards.is_empty() {
+            return Ok(vec![]);
+        }
+        let set = SetExpr::Matching {
+            zone: ZoneExpr::Exile,
+            filter: filter.clone(),
+        };
+        let mut members = static_members(self, source, &set, at, bound)?;
+        members.retain(|row| cards.contains(&row.id));
+        Ok(members)
+    }
+
     /// CR 700.5, 700.5a: the mana symbols of `colors` among the mana costs
     /// of the permanents `player` controls; a hybrid symbol contributes at
     /// most one.
@@ -187,7 +209,7 @@ fn static_members<'a>(
             (ZoneExpr::Graveyards, Zone::Graveyard { .. }) => true,
             // CR 406.3a: only its owner is known of a card exiled face down.
             (ZoneExpr::Exile, Zone::Exile) => {
-                target.exiled_face_down.is_none() || shared.is_empty() && filter.asks_owner()
+                target.exiled_face_down.is_none() || shared.is_empty() && filter.asks_public()
             }
             (ZoneExpr::Graveyard { of }, Zone::Graveyard { owner })
             | (ZoneExpr::Hand { of }, Zone::Hand { owner }) => is(of, owner),

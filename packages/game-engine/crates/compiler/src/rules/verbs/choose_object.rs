@@ -360,7 +360,9 @@ pub(super) fn public_pool(
         SetExpr::Union { parts } => parts.as_slice(),
         one => std::slice::from_ref(one),
     };
-    let public = |part: &SetExpr| matches!(part, SetExpr::Matching { zone, .. } if !zone.hidden());
+    let public = |part: &SetExpr| {
+        part.reads_links() || matches!(part, SetExpr::Matching { zone, .. } if !zone.hidden())
+    };
     Ok(parts.iter().all(public).then_some(set))
 }
 

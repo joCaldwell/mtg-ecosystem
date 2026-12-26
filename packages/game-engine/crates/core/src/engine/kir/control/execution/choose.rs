@@ -248,6 +248,7 @@ pub(super) fn step_object_pick_answer(
     {
         return Err("invalid public object choice".into());
     }
+    let objects = txn.picked_from_piles(chooser, &offered, objects)?;
     if node.found_together().is_some() {
         let Stage::Ask(AskKind::Pick {
             maximum, picked, ..

@@ -738,3 +738,63 @@ fn a_word_means_what_its_own_sentence_is_about() {
         ),
     ]);
 }
+
+/// CR 406.3-4, 607.2a, 607.2q: a card in exile found by what put it there or
+/// by its owner, whether an ability counts, targets or picks it.
+#[test]
+fn cards_in_exile_are_found_like_those_of_any_other_place() {
+    run_cases(&[
+        (
+            "CR 607.2a: only a card exiled with it is a target",
+            &[record!("26e988da-52cf-4382-8646-a27c5ad1b92d"), PIKER],
+            "any; 0B Dino DNA; 1G Goblin Piker; 0E Goblin Piker; 0B Forest*7; libs Forest*8",
+            "act 0; t 1; pay 3; settle; act 0.1; chk has_offer=1; chk no_offer=2; t 1; pay 4..=9; settle",
+            "pt T0=6/6; zone 1=E",
+        ),
+        (
+            "CR 607.2q: it enters with a counter for each instant and sorcery delved for it",
+            &[record!("7f993ac7-c2cd-413c-a106-2c051a77ebf6"), BOLT, PIKER],
+            "any; 0H Murktide Regent; 0G Lightning Bolt*3; 0G Goblin Piker; 0B Island*4; libs Forest*8",
+            "cast 0; reserve 1,2,4; mana 5; mana 6; mana 7; mana 8; finish; settle",
+            "pt 0=5/5; zone 3=G0",
+        ),
+        (
+            "CR 607.2q, 603.10a: once dead, it still finds a card its additional cost exiled",
+            &[record!("04238d49-941e-4298-8ef6-8e8e723f4034"), BOLT, PIKER],
+            "any; 0H Gorex, the Tombshell; 0G Goblin Piker*2; 0E Goblin Piker; 0B Swamp*4; 0H Lightning Bolt*2; 0B Mountain*2; libs Forest*8",
+            "cast 0; add_cost 0; pickc 1,2; pay 4..=7; settle; play 8 t=0 pay=10; play 9 t=0 pay=11",
+            "hand 0=1; zone 3=E; zone 0=G0; exile=2",
+        ),
+        (
+            "CR 406.4: a player who can't look at a pile names the pile, and chance the card",
+            &[
+                record!("060076e7-3705-4f8e-8fac-59402835902b"),
+                record!("1fd5e5e7-f23d-4891-86c4-268195ea09fc"),
+                record!("af31febb-af53-4b48-b930-9e1f9e5d8f26"),
+                PIKER,
+            ],
+            "any; 0H Mind Raker; 0B Umbris, Fear Manifest; 1B Bottled Cloister; 1H Goblin Piker*3; 0B Swamp*4; libs Forest*20",
+            "to_turn 2; to Draw; chk exile=5; chk pt 1=6/6; chk sees 0:3=n; chk sees 1:3=n; to_turn 0; to PrecombatMain; cast 0; pay 6..=9; pass 4; to_choice; flag accept; to_choice; restore; pickc 3; settle",
+            "gy 1=1; exile=4; pt 1=5/5",
+        ),
+        (
+            "CR 608.2d: two cards can't be taken from exile when it holds one of an opponent's",
+            &[record!("bd213210-42d1-49af-9959-08188abe692a"), BOLT, PIKER],
+            "any; 0H Ulamog's Nullifier; 0H Lightning Bolt; 1E Goblin Piker; 0E Goblin Piker; 0B Island*2; 0B Swamp*2; 0B Mountain; libs Forest*8",
+            "cast 1; t p1; pay 8; cast 0; pay 4..=7; pass 4; t s0; settle",
+            "life 1=37; zone 2=E",
+        ),
+        (
+            "CR 205.2a, 611.3a: card types among what it exiled",
+            &[
+                record!("46ce3698-e4e6-44e9-8b99-2b12a703e91e"),
+                record!("1fd5e5e7-f23d-4891-86c4-268195ea09fc"),
+                BOLT,
+                PIKER,
+            ],
+            "any; 0B Keen-Eyed Curator; 1G Lightning Bolt; 1G Goblin Piker; 1G Forest; 1G Bottled Cloister; 0B Forest*4; 0E Goblin Piker; libs Forest*8",
+            "act 0; t 1; pay 5; settle; act 0; t 2; pay 6; settle; act 0; t 3; pay 7; settle; chk pt 0=3/3; act 0; t 4; pay 8; settle",
+            "pt 0=7/7; kw 0=trample",
+        ),
+    ]);
+}

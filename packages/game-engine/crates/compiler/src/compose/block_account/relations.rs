@@ -44,7 +44,7 @@ pub(super) fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
         | ("during" | "owner" | "turn" | "whose", "your") => Relation::Controller,
         ("owner", "its-owner") => Relation::ZoneOwner,
         ("to" | "controller", "owner") => Relation::MovedOwner,
-        ("control" | "turn", "opponent")
+        ("control" | "own" | "turn", "opponent")
         | ("owner", "an-opponent")
         | ("during" | "owner" | "whose", "each-opponent") => {
             Relation::Derived(PlayerRelation::Opponents)
@@ -177,6 +177,15 @@ impl Walker<'_> {
         ) && path.rsplit_once("/return/").is_some_and(|(effect, _)| {
             matches!(self.paths.effect(effect), Some(ast::Effect::ExileUntil(_)))
         }) {
+            return Ok(());
+        }
+        // CR 400.3: "that player's graveyard" is the moved card's owner's.
+        if (field, word) == ("owner", "that-player")
+            && path.strip_suffix("/to/owner").is_some_and(|step| {
+                matches!(self.paths.effect(step), Some(ast::Effect::MoveZone(moved))
+                    if crate::rules::owned_by_an_opponent(&moved.what))
+            })
+        {
             return Ok(());
         }
         match relation(field, word, self.pregame) {

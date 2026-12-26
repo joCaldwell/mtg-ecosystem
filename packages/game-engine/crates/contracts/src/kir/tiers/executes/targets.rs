@@ -102,6 +102,10 @@ pub(in crate::kir) fn validate_resolution_targets(
     }) {
         return cell("target", "resolution_trigger_announcement");
     }
+    // CR 607.2a: an ability created later is not one of the pair.
+    if crate::remembered::reads_linked_exile(&p.targets) {
+        return cell("target", "linked_exile");
+    }
     if !announced_x {
         reject_unannounced_search_x(p)?;
     }

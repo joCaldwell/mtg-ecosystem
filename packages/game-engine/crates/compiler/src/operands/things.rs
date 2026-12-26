@@ -17,6 +17,8 @@ enum Site<'a> {
     Outside,
     /// CR 702.62b: "suspended card".
     Suspended,
+    /// CR 607.2a: "card exiled with this".
+    Linked,
     /// CR 113.7, 609.7: "source", wherever it is.
     Source,
     /// The filter that says the zone.
@@ -30,7 +32,7 @@ impl<'a> Site<'a> {
             Self::Stack(_) => Thing::Ability,
             Self::Battlefield => Thing::Permanent,
             Self::Cards(of) => Thing::Card(of.zone.as_deref()),
-            Self::Outside | Self::Suspended => Thing::Card(None),
+            Self::Outside | Self::Suspended | Self::Linked => Thing::Card(None),
             Self::Source => Thing::Source,
         }
     }
@@ -128,7 +130,9 @@ pub(crate) fn things(
                 kinds.push(TargetKind::card(zone, is));
             }
             Site::Outside => kinds.push(TargetKind::card(kir::ZoneExpr::NotBattlefield, is)),
-            Site::Suspended => kinds.push(TargetKind::card(kir::ZoneExpr::Exile, is)),
+            Site::Suspended | Site::Linked => {
+                kinds.push(TargetKind::card(kir::ZoneExpr::Exile, is))
+            }
             Site::Source => return Err(refused("source")),
         }
     }
@@ -172,7 +176,13 @@ pub(crate) fn set(filter: &ast::ObjectFilter, at: &mut dyn Place) -> Result<SetE
                 } => kir::ZoneExpr::Stack,
                 _ => return Err(refused("set")),
             };
-            let filter = kind.is;
+            let mut filter = kind.is;
+            // CR 607.2a: a set of them is known by what exiled them.
+            let linked = Atom::exiled_with_source();
+            if zone == kir::ZoneExpr::Exile && filter.0.contains(&linked) {
+                filter.0.retain(|atom| *atom != linked);
+                return Ok(SetExpr::linked(filter));
+            }
             Ok(SetExpr::Matching { zone, filter })
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -187,9 +197,11 @@ pub(crate) fn your_graveyard_cards(
     filter: &ast::ObjectFilter,
     at: &mut dyn Place,
 ) -> Option<Result<SetExpr, Failure>> {
-    let yours = filter.zone.as_deref().map(crate::compose::costs::your_graveyard);
-    (yours == Some(true) && filter.cls == Some(ast::ObjectFilterCls::Card))
-        .then(|| set(filter, at))
+    let yours = filter
+        .zone
+        .as_deref()
+        .map(crate::compose::costs::your_graveyard);
+    (yours == Some(true) && filter.cls == Some(ast::ObjectFilterCls::Card)).then(|| set(filter, at))
 }
 
 /// CR 611.3a: whom a static ability reaches, for each zone `filter` names.
@@ -363,6 +375,9 @@ fn site<'a>(filter: &'a ast::ObjectFilter, around: Said<'a>) -> Result<Where<'a>
         .any(|status| status == "suspended")
     {
         return Ok(Where::One(Site::Suspended));
+    }
+    if exiled_with_this(filter) && said.cls == Some(Card) && said.zone.is_none() {
+        return Ok(Where::One(Site::Linked));
     }
     if said.zone.is_some() || filter.cls.is_some_and(|cls| cls != Ability && cls != Card) {
         return Ok(Where::One(match (said.zone, filter.cls) {

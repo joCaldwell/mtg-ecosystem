@@ -707,7 +707,7 @@ fn visible_links<O: for<'a> From<&'a HandleId<b'o'>>>(
             } => (
                 match kind {
                     LinkKind::Encoded => Kind::Encoded,
-                    LinkKind::Paired => continue,
+                    LinkKind::Paired | LinkKind::Exiled => continue,
                 },
                 txn.linked_object(*card, Zone::Exile),
                 txn.linked_permanent(*host),

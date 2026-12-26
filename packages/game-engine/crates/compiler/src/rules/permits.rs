@@ -398,8 +398,8 @@ fn zones_of_named(
 /// CR 607.2a, 404.1: the cards a static ability's words describe: the ones
 /// its pair exiled, or some in the graveyards.
 fn pool(cards: &ast::ObjectRef) -> Option<Result<SetExpr, Failure>> {
-    if let Some(rest) = crate::compose::links::cards(cards) {
-        return Some(statics::spells(&rest, false).map(SetExpr::linked));
+    if let Some(exiled) = crate::compose::links::linked(cards) {
+        return Some(crate::operands::set(&exiled, &mut Printed::rule()));
     }
     let ast::ObjectRef::Each(each) = cards else {
         return None;

@@ -30,9 +30,7 @@ pub use damage::{
 };
 use entry::validate_entry;
 pub(super) use entry::{answers_linked, entry_keywords, words_linked};
-pub(super) use grants::{
-    change_reads_linked, creates_trigger, granted_creator_refused, reads_linked,
-};
+pub(super) use grants::{creates_trigger, granted_creator_refused};
 use replacement::validate_replacement;
 pub use replacement::{ReplacementOrigin, TokenAugmentCount, TokenChange};
 pub(in crate::kir) use replacement::{counted_change, uncast_entrant};

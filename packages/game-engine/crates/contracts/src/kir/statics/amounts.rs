@@ -168,7 +168,7 @@ impl<'a> Counting<'a> {
             // CR 400.7: a card entering from the graveyard isn't the entrant,
             // so "other" there can't leave it out.
             Read::Entry(_) | Read::Give => {
-                matches!(set, SetExpr::Matching { .. })
+                set.described_in().is_some()
                     && (self.site.counts(set) || all_hands(set))
                     && !graveyard_other(set)
             }
@@ -216,7 +216,7 @@ impl<'a> Counting<'a> {
                     )
                 );
         }
-        let SetExpr::Matching { zone, .. } = set else {
+        let Some((zone, _)) = set.described_in() else {
             return false;
         };
         let board = *zone == ZoneExpr::Battlefield;

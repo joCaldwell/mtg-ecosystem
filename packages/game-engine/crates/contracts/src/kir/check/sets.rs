@@ -362,7 +362,6 @@ impl Walk<'_, '_> {
                     self.reads_cards(filter)?;
                 }
                 self.reads_links = true;
-                self.linked_cards = true;
                 Ok(())
             }
             SetExpr::Past {

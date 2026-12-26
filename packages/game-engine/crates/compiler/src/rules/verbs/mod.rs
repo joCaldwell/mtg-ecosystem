@@ -40,7 +40,7 @@ pub(crate) use continuous::{change_op, same_but_entry};
 pub(crate) use exile::exile_until_cast;
 pub(crate) use gain_abilities::keyword as gained_keyword;
 pub(crate) use install::cast_keyword_operands;
-pub(crate) use move_zone::fixed_entry_counters;
+pub(crate) use move_zone::{fixed_entry_counters, owned_by_an_opponent};
 mod emblem;
 mod for_each;
 mod gain_abilities;

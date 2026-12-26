@@ -263,7 +263,7 @@ fn apart(effect: &StaticEffect) -> Given {
     match effect {
         StaticEffect::DefinePowerToughness { .. } => refused("defining"),
         // CR 607.2a: the cards are its giver's.
-        effect if reads_exiled(effect) => refused("linked"),
+        effect if crate::remembered::reads_linked_exile(effect) => refused("linked"),
         StaticEffect::EntersTapped { affects, .. }
         | StaticEffect::EntersWithCounters { affects, .. }
             if *affects != Scope::Source =>
@@ -334,10 +334,6 @@ fn any_form(effect: &StaticEffect, wanted: &impl Fn(&str, &str) -> bool) -> bool
     })
 }
 
-fn reads_exiled(effect: &StaticEffect) -> bool {
-    any_form(effect, &|tag, name| (tag, name) == ("past", "linked"))
-}
-
 fn names_holder(effect: &StaticEffect) -> bool {
     any_form(effect, &|tag, name| match tag {
         "ref" => matches!(
@@ -353,13 +349,10 @@ fn names_holder(effect: &StaticEffect) -> bool {
 /// another object's. It works on the battlefield and reads nothing its own
 /// card's other abilities recorded.
 pub fn activated_apart(a: &crate::ActivatedAbility) -> Result<(), String> {
-    let conditions = (a.restriction.iter())
-        .filter_map(|r| r.condition.as_ref())
-        .chain(a.cost_changes.iter().filter_map(|c| c.when.as_ref()));
     if a.functioning_zone != FunctioningZone::Battlefield {
         return refused("zone");
     }
-    let links = conditions.into_iter().any(statics::reads_linked)
+    let links = crate::remembered::reads_linked_exile(a)
         || a.programs().any(|program| {
             (program.targets.iter())
                 .any(|target| (target.things.iter()).any(|kind| kind.is.reads_kept_answer()))
@@ -377,9 +370,7 @@ pub fn activated_apart(a: &crate::ActivatedAbility) -> Result<(), String> {
 pub fn mana_apart(a: &crate::ManaAbility) -> Result<(), String> {
     let links = a.production.reads_chosen_color()
         || a.production.counts_chosen()
-        || (a.production.conditions())
-            .chain(&a.condition)
-            .any(statics::reads_linked)
+        || crate::remembered::reads_linked_exile(a)
         || a.steps().any(uses_links)
         || (a.spend_restriction.as_ref()).is_some_and(|r| r.reads_choice());
     match (links, &a.spend_restriction) {

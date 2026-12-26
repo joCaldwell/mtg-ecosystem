@@ -160,6 +160,7 @@ const CLOSED: &[Closed] = {
             &[EXILES, LIBRARY, &[P::Hand, P::Graveyard]],
         ),
         (&[Pick], &[Public], &[&[P::ExileUntil, P::Graveyard]]),
+        (&[Pick], &[Exile], &[EXILES]),
         (
             &[Pick],
             &[Unproven],
@@ -370,7 +371,12 @@ impl Walk<'_, '_> {
         let place = self.place(to);
         if matches!(from.named, Named::Target | Named::Targets)
             && match from.at {
-                At::Exile => !matches!(to, Destination::OwnerHand | Destination::OwnerGraveyard),
+                At::Exile => !matches!(
+                    to,
+                    Destination::OwnerHand
+                        | Destination::OwnerGraveyard
+                        | Destination::Battlefield { .. }
+                ),
                 At::BattlefieldOrExile => !matches!(to, Destination::OwnerHand),
                 _ => false,
             }
@@ -389,9 +395,7 @@ impl Walk<'_, '_> {
             return Ok(Tiers::EXECUTES);
         }
         self.lawful(to, place, from, refused)?;
-        // CR 607.2a: a card picked from the linked ones is in exile.
-        let linked = from.named == Named::Pick && self.linked_pool.is_some();
-        if closed(from, place) && !(linked && place == Place::Graveyard) {
+        if closed(from, place) {
             return unaudited(refused);
         }
         if let Some(refusal) = &from.refusal {
@@ -682,7 +686,7 @@ impl Walk<'_, '_> {
             // CR 110.2a, 603.7c: under the owner of that same object;
             // `owner_return` audited its set.
             Named::Member => owner,
-            Named::Target => you && from.at == At::Graveyard,
+            Named::Target => you && matches!(from.at, At::Graveyard | At::Exile),
             // CR 110.2a, 400.7e, 603.7c: the card a death left.
             Named::Taken
                 if you

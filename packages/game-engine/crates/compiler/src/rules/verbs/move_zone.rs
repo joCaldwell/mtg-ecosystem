@@ -199,7 +199,7 @@ pub(super) fn lower(
             }
             return Ok(cx.act(Verb::Move { what: set, to }));
         }
-        if crate::compose::links::read(what) {
+        if crate::compose::links::every_linked(what) {
             // CR 603.6c: once the source has left, its leaves trigger returns
             // the cards as their links are released.
             if matches!(controller, Some(ast::EffectMoveZoneController::Owner))
@@ -323,6 +323,19 @@ pub(super) fn lower(
             return Ok(picked);
         }
     }
+    // CR 400.3, 608.2d: cards picked in exile, each into a zone of its owner's.
+    if who.is_none()
+        && controller.is_none()
+        && moved_in_exile(what).is_some()
+        && let Some(to) = moving::place(to, *order, |owner| match owner {
+            Owner::ItsOwner => true,
+            Owner::ThatPlayer => owned_by_an_opponent(what),
+            _ => false,
+        })
+        && let Some(picked) = moving::picked(cx, you.clone(), what, None, to)?
+    {
+        return Ok(picked);
+    }
     let mover = (who.as_deref().map(|who| cx.doer(who))).transpose()?;
     if controller.is_some() {
         return Err(step("move-zone", "mover"));
@@ -417,6 +430,21 @@ pub(super) fn lower(
         return Err(step("move-zone", "mover"));
     }
     Ok(cx.act(Verb::Move { what, to }))
+}
+
+/// What the cards in exile must be that `what` has someone pick.
+fn moved_in_exile(what: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
+    let ast::ObjectRef::Filter(selection) = what else {
+        return None;
+    };
+    let zone = selection.filter.zone.as_deref()?;
+    (zone.zone == ast::Zone::Exile).then_some(&selection.filter)
+}
+
+/// CR 608.2c: "a card an opponent owns from exile into that player's
+/// graveyard": the words "that player" name the card's owner.
+pub(crate) fn owned_by_an_opponent(what: &ast::ObjectRef) -> bool {
+    moved_in_exile(what).is_some_and(|filter| filter.own == Some(ast::ObjectFilterOwn::Opponent))
 }
 
 /// CR 400.3, 608.2c: cards of yours that "put into your hand" names without

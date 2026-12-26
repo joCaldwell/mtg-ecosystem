@@ -120,14 +120,8 @@ pub(super) fn lower(
             return Err(reject());
         }
     }
-    let condition = if links::read_exists(condition) {
-        // CR 607.2a: "if a card is exiled with this land".
-        kir::Cond::Exists {
-            set: kir::SetExpr::linked(kir::Pred::default()),
-        }
-    } else {
-        activation_restrictions::condition(path, condition, player).map_err(|_| reject())?
-    };
+    let condition =
+        activation_restrictions::condition(path, condition, player).map_err(|_| reject())?;
     ability.production.instead = Some(Box::new(ManaInstead {
         condition,
         production: replacement,

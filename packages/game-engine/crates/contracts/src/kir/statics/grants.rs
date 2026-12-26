@@ -1,51 +1,5 @@
 use super::*;
 
-/// CR 607.2a: a condition that asks about the cards linked to its source.
-pub(in crate::kir) fn reads_linked(condition: &Cond) -> bool {
-    condition.any_cond(&mut |condition| {
-        matches!(
-            condition,
-            Cond::Exists {
-                set: SetExpr::Past {
-                    of: Past::Linked { .. },
-                    ..
-                },
-            } | Cond::Compare {
-                left: Amount::Count {
-                    set: SetExpr::Past {
-                        of: Past::Linked { .. },
-                        ..
-                    },
-                },
-                ..
-            }
-        )
-    })
-}
-
-/// CR 607.2a: a static's change that reads the cards linked to its source.
-pub(in crate::kir) fn change_reads_linked(change: &Change) -> bool {
-    let total = |amount: &Amount| {
-        amount.any_ask(|ask| {
-            matches!(
-                ask,
-                Ask::Things {
-                    set: SetExpr::Past {
-                        of: Past::Linked { .. },
-                        ..
-                    },
-                    fact: OfThings::Total(_)
-                }
-            )
-        })
-    };
-    match change {
-        Change::AbilitiesOf { of } => of.reads_links(),
-        Change::PowerToughness { power, toughness } => total(power) || total(toughness),
-        _ => false,
-    }
-}
-
 /// CR 603.7, 603.12: whether a program creates a delayed or reflexive
 /// trigger.
 pub(in crate::kir) fn creates_trigger(program: &crate::SpellProgram) -> bool {

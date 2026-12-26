@@ -348,11 +348,11 @@ fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String>
 /// rejecting self-cast announcements with turn restrictions along the way.
 /// A producer is an ability whose program links any exile; the chapters
 /// one Saga block prints share its program and are one producer (CR 715.2c).
-pub(in crate::kir) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), String> {
+pub(in crate::kir) fn count_linked_exile(d: &Definition) -> Result<(usize, bool), String> {
     let mut chapters: Vec<&SpellProgram> = vec![];
-    if d.payment_link.is_some_and(|id| {
-        id != 0 || !d.delve && !d.required_objects().any(|term| term.act == kir::Act::Exile)
-    }) {
+    if d.payment_link
+        .is_some_and(|id| id != 0 || !d.exiles_as_paid())
+    {
         return cell("trigger", "unbound payment link");
     }
     let replacements = d.static_abilities.iter().filter(|a| {
@@ -361,7 +361,6 @@ pub(in crate::kir) fn count_linked_exile(d: &Definition) -> Result<(usize, usize
         } if replacement.link.is_some())
     });
     let mut linked_exiles = usize::from(d.payment_link.is_some()) + replacements.count();
-    let mut linked_reads = 0;
     let abilities = (d.triggered.iter())
         .map(|a| {
             (
@@ -388,44 +387,8 @@ pub(in crate::kir) fn count_linked_exile(d: &Definition) -> Result<(usize, usize
                 chapters.push(program);
             }
         }
-        linked_reads += nodes().filter(|node| kir::reads_linked_cards(node)).count();
     }
-    let conditions = d
-        .mana_abilities
-        .iter()
-        .flat_map(|ability| (ability.production.conditions()).chain(&ability.condition))
-        .chain(
-            d.activated
-                .iter()
-                .filter_map(|ability| ability.restriction.as_ref()?.condition.as_ref()),
-        )
-        .chain((d.triggered.iter()).filter_map(|ability| ability.condition.intervening_if()));
-    linked_reads += conditions
-        .filter(|condition| kir::statics::reads_linked(condition))
-        .count();
-    linked_reads += (d.static_abilities.iter())
-        .filter_map(|ability| match &ability.effect {
-            kir::StaticEffect::Continuous(kir::Lasting { changes, .. }) => Some(changes),
-            _ => None,
-        })
-        .flatten()
-        .filter(|change| kir::statics::change_reads_linked(change))
-        .count();
-    linked_reads += (d.static_abilities.iter())
-        .filter(|ability| {
-            matches!(&ability.effect, kir::StaticEffect::Rule {
-                rule: kir::Rule::Permit(permit),
-                ..
-            } if matches!(permit.cards, kir::SetExpr::Past { of: kir::Past::Linked { .. }, .. }))
-        })
-        .count();
     for ability in &d.triggered {
-        if let Some(event) = (ability.condition.event()).filter(|event| event.taps_for_mana())
-            && (event.object().into_iter())
-                .any(|object| object.0.iter().any(kir::Atom::shares_linked_name))
-        {
-            linked_reads += 1;
-        }
         if ability.condition.event().is_some_and(|event| {
             event.casts_source()
                 && (ability.condition.once_each_turn() || event.any(|one| one.when.is_some()))
@@ -433,7 +396,7 @@ pub(in crate::kir) fn count_linked_exile(d: &Definition) -> Result<(usize, usize
             return cell("trigger", "self-cast-announcement");
         }
     }
-    Ok((linked_exiles, linked_reads))
+    Ok((linked_exiles, d.reads_linked_exile()))
 }
 
 pub(super) fn check_granted_triggered(d: &Definition) -> Result<(), String> {

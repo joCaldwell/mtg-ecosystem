@@ -61,15 +61,6 @@ pub fn counts_its_uses(node: &Node) -> bool {
     })
 }
 
-/// CR 607.2a: whether a body reads the cards its source's linked ability
-/// exiled: as a verb's or binding's set, in a condition or in a number.
-pub(crate) fn reads_linked_cards(node: &Node) -> bool {
-    let env = scan_env();
-    let mut walk = Walk::scan(&env, None);
-    let _ = walk.node(node, false);
-    walk.linked_cards || node.any_verb(&mut |verb| *verb == Verb::ReturnFromLinkedExile)
-}
-
 /// CR 608.2b: what losing one announced pick does to this operand.
 /// A group can become empty. An independent sibling still resolves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

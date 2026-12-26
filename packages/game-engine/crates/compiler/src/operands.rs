@@ -36,7 +36,7 @@ pub(crate) use compare::{
 };
 pub(crate) use defenders::{attacked_planeswalker, attacked_player};
 use describe::{Taken, aims, everywhere, one_of, terms};
-pub(crate) use describe::{Thing, describe, printed_controller};
+pub(crate) use describe::{Thing, describe, exiled_with_this, printed_controller, with_source};
 use did::did;
 pub(crate) use extremum::names_extreme;
 use extremum::{greatest_term, least_or_greatest};

@@ -255,7 +255,8 @@ pub(super) fn aimed(
     };
     let mut things = crate::operands::things(printed, &mut at)?;
     for kind in &mut things {
-        // CR 406.3a: only a face-up card can have a printed keyword.
+        // CR 406.3a: only a face-up card can have a printed keyword, and
+        // the engine offers no card exiled face down as a target.
         // Consume explicit visibility here, not on untargeted sets.
         if matches!(
             kind.place,
@@ -265,12 +266,9 @@ pub(super) fn aimed(
         ) {
             if let Some(index) = kind.is.0.iter().position(|atom| *atom == Atom::FaceUp) {
                 kind.is.0.remove(index);
-            } else if !kind
-                .is
-                .0
-                .iter()
-                .any(|atom| matches!(atom, Atom::Keyword { .. }))
-            {
+            } else if !kind.is.0.iter().any(|atom| {
+                matches!(atom, Atom::Keyword { .. }) || *atom == Atom::exiled_with_source()
+            }) {
                 return Err(operand("target", "exile visibility"));
             }
         }

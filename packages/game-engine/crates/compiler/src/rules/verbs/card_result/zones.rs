@@ -242,16 +242,17 @@ pub(in super::super) fn public_cards(
 ) -> Result<Option<(SetExpr, ast::ObjectFilter, Option<PlayerExpr>)>, Failure> {
     use ast::ZoneRefOwner as Owner;
     // CR 607.2a: "a [filter] card exiled with this".
-    if let Some(cards) = crate::compose::links::matching(filter) {
-        let yours = cards.own == Some(ast::ObjectFilterOwn::You);
-        let mut plain = cards.clone();
+    if crate::operands::exiled_with_this(filter) {
+        let yours = filter.own == Some(ast::ObjectFilterOwn::You);
+        let mut plain = filter.clone();
+        plain.relation = None;
         plain.types = None;
         plain.all_of = None;
         plain.permanent = None;
         plain.own = None;
         plain.other = None;
         let owner = yours.then(|| PlayerExpr::you(cx.context));
-        return Ok(Some((named::linked(cx, cards)?, plain, owner)));
+        return Ok(Some((cx.set(filter, None)?, plain, owner)));
     }
     let mut rest = filter.clone();
     // CR 614.6: a card a replacement sent elsewhere isn't there.

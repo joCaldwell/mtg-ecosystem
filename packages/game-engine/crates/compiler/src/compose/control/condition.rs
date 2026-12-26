@@ -115,11 +115,7 @@ impl Site<'_> {
         let leaf = |at: &str, clause: &ast::Condition| self.leaf(at, path, clause, siblings);
         let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| match controller {
             Some(player) if filter.zone.is_none() => self.controlled(player, filter),
-            // CR 607.2a: the cards exiled with the source.
-            owner => match crate::compose::links::counted(filter)? {
-                Some(exiled) if owner.is_none() => Ok(exiled),
-                _ => crate::operands::held(filter, owner, self.place()),
-            },
+            owner => crate::operands::held(filter, owner, self.place()),
         };
         let resolved = |at: &str| self.named_player(at);
         // CR 608.2h: the thing the account says is named, as it is or, once

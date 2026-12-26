@@ -24,4 +24,4 @@ pub(crate) use verbs::{
     library_owner, member_placement, move_exile, move_replaced, named, object_choice,
     plain_distribution, shown_card, step_supply, tap_x, tied_operand,
 };
-pub(crate) use verbs::{dealt_this_way, same_but_entry};
+pub(crate) use verbs::{dealt_this_way, owned_by_an_opponent, same_but_entry};

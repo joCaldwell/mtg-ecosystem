@@ -118,7 +118,9 @@ pub(in crate::rules) fn lasting_cards(
         }
         Some(SetExpr::One {
             object: Ref::BoundVar { id },
-        }) if crate::operands::chosen_from().is_some_and(|from| from.exiled_by_step()) => {
+        }) if crate::operands::chosen_from()
+            .is_some_and(|from| from.exiled_by_step() || from.reads_links()) =>
+        {
             Ok(SetExpr::Pool {
                 pool: Ref::BoundVar { id },
             })

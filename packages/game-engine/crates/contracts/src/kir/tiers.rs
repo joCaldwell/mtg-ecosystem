@@ -18,7 +18,7 @@ mod executes;
 impl crate::Definition {
     /// CR 607.2a: whether any ability reads cards kept by this face.
     pub fn reads_exiled_cards(&self) -> Result<bool, String> {
-        executes::triggers::count_linked_exile(self).map(|(_, reads)| reads != 0)
+        executes::triggers::count_linked_exile(self).map(|(_, reads)| reads)
     }
 }
 pub(crate) use executes::labels_fit;

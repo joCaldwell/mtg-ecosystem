@@ -209,6 +209,7 @@ impl Walk<'_, '_> {
                 let at = match pool {
                     Some(pool) if pool.hand => At::Hand,
                     Some(pool) if pool.command => At::Command,
+                    Some(pool) if pool.exiled => At::Exile,
                     Some(_) => At::Public,
                     None => At::Unproven,
                 };

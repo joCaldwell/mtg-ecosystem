@@ -176,6 +176,17 @@ impl Definition {
         self.required_terms().filter_map(kir::CostTerm::things)
     }
 
+    /// CR 607.2q, 702.66a: whether casting this can exile cards that its
+    /// linked abilities name.
+    pub fn exiles_as_paid(&self) -> bool {
+        self.delve
+            || (self.cast_options.iter())
+                .filter(|option| option.required() || option.optional())
+                .flat_map(|option| option.cost().terms.iter())
+                .filter_map(kir::CostTerm::things)
+                .any(|term| term.act == kir::Act::Exile)
+    }
+
     /// The only one of them, whose object the card's rules can name.
     pub fn printed_cost_object(&self) -> Option<&kir::Things> {
         let mut costs = self.required_objects();

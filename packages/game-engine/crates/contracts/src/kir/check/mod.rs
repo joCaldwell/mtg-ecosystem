@@ -55,9 +55,7 @@ pub use queries::{
     references_moved_object, requires_target, target_need, target_slots, target_uses, uses_links,
     visit_verbs,
 };
-pub(crate) use queries::{
-    announced, reads_linked_cards, reads_recipient, reads_source, source_free_condition,
-};
+pub(crate) use queries::{announced, reads_recipient, reads_source, source_free_condition};
 pub use reads::{
     CostRead, EventReads, acts_without_source, cost_reads, event_players, event_reads,
     reads_event_subject,
@@ -350,8 +348,6 @@ struct Walk<'a, 'e> {
     /// Scan only: a body read a card linked to its source, or a value its
     /// source's other abilities chose or recorded ([`uses_links`]).
     reads_links: bool,
-    /// Scan only: a body read [`Past::Linked`] ([`reads_linked_cards`]).
-    linked_cards: bool,
     /// Scan only: a body read [`Cond::DeclaredAttackers`].
     reads_declaration: bool,
     /// CR 110.2a: the member variable of the enclosing owner return.
@@ -520,7 +516,6 @@ impl<'a, 'e> Walk<'a, 'e> {
             scan: false,
             required_target: None,
             reads_links: false,
-            linked_cards: false,
             reads_declaration: false,
             returned_member: None,
             nested_trigger: false,
@@ -606,6 +601,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 crate::kir::LinkKind::Encoded => {
                     last && self.env.context == Context::Spell && *node == Node::encode_choice()
                 }
+                // An exile records this itself ([`Node::share`]).
+                crate::kir::LinkKind::Exiled => false,
             };
             if !valid {
                 return unaudited("invalid relation producer");

@@ -276,7 +276,7 @@ impl RulesTxn {
         host: ObjectId,
         movement: Option<OccurrenceId>,
     ) -> bool {
-        if kind == LinkKind::Paired
+        if kind != LinkKind::Encoded
             || self.linked_permanent(host).is_none()
             || self
                 .linked_object(card, Zone::Exile)
@@ -329,8 +329,9 @@ impl RulesTxn {
             LinkKind::Paired => self
                 .partner(source)
                 .is_some_and(|other| same(other, id) || ends == Ends::Both && same(id, source)),
-            _ => ends==Ends::Other && self.state.rules.linked_exile.iter().any(|row|matches!(row,
+            LinkKind::Encoded => ends==Ends::Other && self.state.rules.linked_exile.iter().any(|row|matches!(row,
                 LinkRow::On{kind:held,host,card,..} if *held==kind && same(*host,id) && same(*card,source))),
+            LinkKind::Exiled => ends == Ends::Other && self.linked_to(source, id),
         }
     }
 

@@ -24,7 +24,20 @@ pub(super) fn lower(
             };
             let node = match who {
                 None => kir::Node::Do(make(PlayerExpr::you(cx.context))),
-                Some(actor) if links::owner_is_read(actor) => links::owner_acts(cx.vars, make),
+                // CR 108.3, 607.2a, 608.2f: each owner of an exiled card once,
+                // whatever number of them they own.
+                Some(ast::PlayerRef::Owner(owner))
+                    if let Some(exiled) = links::linked(&owner.of) =>
+                {
+                    let var = cx.vars.bind().id();
+                    kir::Node::BindObjects {
+                        var,
+                        set: cx.set(&exiled, None)?,
+                        body: Box::new(kir::Node::Do(make(PlayerExpr::OwnerOf {
+                            object: Ref::BoundVar { id: var },
+                        }))),
+                    }
+                }
                 Some(actor) => cx.acting(actor, None, |_, controller| {
                     Ok(kir::Node::Do(make(controller)))
                 })?,
@@ -71,8 +84,8 @@ pub(super) fn lower(
         )
     };
     // CR 607.2a, 607.3: "the exiled card" reads each linked card.
-    if let Some(cards) = links::cards(copy_of) {
-        let set = named::linked(cx, cards)?;
+    if let Some(exiled) = links::linked(copy_of) {
+        let set = cx.set(&exiled, None)?;
         let member = cx.vars.bind();
         let Instruction::Kernel { node, .. } = copy(cx, Ref::BoundVar { id: member.id() })?;
         return Ok(cx.act_node(kir::Node::ForEach {
@@ -133,11 +146,8 @@ pub(super) fn copying(
     ) else {
         return Err(operand(verb, "copy_of:original"));
     };
-    let set = match links::matching(&chosen.filter) {
-        Some(cards) if verb == "token" => named::linked(cx, cards)?,
-        _ => choose_object::public_pool(cx, &chosen.filter)?
-            .ok_or_else(|| operand(verb, "copy_of:original"))?,
-    };
+    let set = choose_object::public_pool(cx, &chosen.filter)?
+        .ok_or_else(|| operand(verb, "copy_of:original"))?;
     let picked = cx.vars.bind();
     let id = picked.id();
     let Instruction::Kernel { node, .. } = copy(cx, Ref::BoundVar { id })?;

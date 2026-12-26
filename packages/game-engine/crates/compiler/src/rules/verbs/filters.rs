@@ -111,6 +111,9 @@ impl StepCx<'_> {
         filter: &ast::ObjectFilter,
         subject: Option<&PlayerExpr>,
     ) -> Result<SetExpr, Failure> {
+        if crate::operands::exiled_with_this(filter) && filter.other.is_some() {
+            return named::other_linked(self, filter);
+        }
         let mut at = Step {
             mover: subject,
             ..self.at(subject)

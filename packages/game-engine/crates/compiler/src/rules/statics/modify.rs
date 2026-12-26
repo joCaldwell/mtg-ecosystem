@@ -273,19 +273,14 @@ fn abilities_modifier(
                 if grant.kinds == [ast::GainedAbilityAbilitiesOfKindsItem::Activated]
                     && grant.except.is_none() =>
             {
-                let of = match crate::compose::links::borrowed(grant, what)? {
-                    Some(linked) => linked,
-                    None if matches!(
-                        grant.of.as_ref(),
-                        ast::ObjectRef::All(_) | ast::ObjectRef::Each(_)
-                    ) =>
-                    {
-                        let filter = crate::operands::described(&grant.of)
-                            .ok_or_else(|| gap("modifier:abilities-of:set"))?;
-                        crate::operands::set(filter, &mut crate::operands::Printed::rule())?
-                    }
-                    _ => return Err(gap("modifier:abilities-of")),
-                };
+                let filter = crate::operands::group_filter(&grant.of)
+                    .ok_or_else(|| gap("modifier:abilities-of"))?;
+                // CR 608.2c: "it" is what the static changes.
+                if crate::compose::links::with_it(filter) && !crate::references::names_source(what)
+                {
+                    return Err(gap("modifier:abilities-of:it"));
+                }
+                let of = crate::operands::set(filter, &mut crate::operands::Printed::rule())?;
                 changes.push(Change::AbilitiesOf { of });
             }
             other => {

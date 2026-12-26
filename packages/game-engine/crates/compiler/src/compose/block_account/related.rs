@@ -57,6 +57,8 @@ impl Walker<'_> {
         printed_ref: Option<&str>,
     ) -> Proof<()> {
         match related {
+            // CR 607.2a: a description, whose source is a mention of its own.
+            _ if crate::operands::with_source(&related.relation) => {}
             _ if matches!(
                 related.relation.as_ref(),
                 ast::ObjectRelation::LinkedObject(_)

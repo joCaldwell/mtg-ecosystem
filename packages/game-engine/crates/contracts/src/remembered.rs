@@ -1,7 +1,7 @@
 //! What a card already on the battlefield reads that only its own past can
 //! tell: a game set up from a board has no such record.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use crate::kir::Past;
+use crate::kir::{Atom, Past};
 use crate::{
     Definition, FunctioningZone, TriggeredAbility,
     kir::{
@@ -77,6 +77,18 @@ impl Definition {
             back.collect_remembered(&mut facts);
         }
         facts
+    }
+
+    /// CR 607.2a: whether anything this face says asks for the cards exiled
+    /// with it.
+    pub(crate) fn reads_linked_exile(&self) -> bool {
+        reads_linked_exile(&(
+            &self.static_abilities,
+            &self.mana_abilities,
+            &self.activated,
+            &self.triggered,
+            (&self.spell, &self.modal_spell, &self.cast_options),
+        ))
     }
 
     fn collect_remembered(&self, facts: &mut BTreeSet<RememberedFact>) {
@@ -226,20 +238,51 @@ fn has_form(value: &Value, tag: &str, form: &impl Serialize) -> bool {
     any_object(value, &|object| object.get(tag) == Some(name))
 }
 
+/// CR 607.2a: whether anything inside `value` asks for the cards exiled with
+/// its source, wherever it stands: a target, a cost, an effect, a condition
+/// or a number. An ability it gives, or a token's, names its own holder.
+pub(crate) fn reads_linked_exile(value: &impl Serialize) -> bool {
+    fn within(value: &Value, reads: &impl Fn(&serde_json::Map<String, Value>) -> bool) -> bool {
+        match value {
+            Value::Object(object) => {
+                let is = |tag: &str, name: &str| object.get(tag).is_some_and(|held| held == name);
+                let own = |key: &str| match () {
+                    () if is("change", "grant_ability") => false,
+                    () if is("token", "recipe") => matches!(key, "power" | "toughness"),
+                    () => true,
+                };
+                reads(object) || (object.iter()).any(|(key, held)| own(key) && within(held, reads))
+            }
+            Value::Array(values) => values.iter().any(|value| within(value, reads)),
+            _ => false,
+        }
+    }
+    let forms = [
+        json(&Atom::exiled_with_source()),
+        json(&Past::Linked { link: 0 }),
+        json(&Verb::ReturnFromLinkedExile),
+        json(&Rule::LinkedExileLook),
+    ];
+    within(&json(value), &|object| {
+        forms.iter().any(|form| {
+            (form.as_object().into_iter().flatten())
+                .all(|(key, held)| object.get(key) == Some(held))
+        })
+    })
+}
+
 fn collect_linked(value: &Value, facts: &mut BTreeSet<RememberedFact>) {
     let until = has_form(value, "to", &Destination::ExileUntilSourceLeaves);
     if until {
         facts.insert(RememberedFact::ExiledUntilItLeaves);
     }
-    if !until && has_form(value, "past", &Past::Linked { link: 0 })
+    if !until && reads_linked_exile(value)
         || any_object(value, &|object| {
             object
                 .get("keep")
                 .and_then(|k| k.get("link"))
                 .is_some_and(|write| write.get("result").is_some())
         })
-        || has_form(value, "verb", &Verb::ReturnFromLinkedExile)
-        || has_form(value, "rule", &Rule::LinkedExileLook)
     {
         facts.insert(RememberedFact::LinkedExile);
     }

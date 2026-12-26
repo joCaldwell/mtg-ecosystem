@@ -90,6 +90,9 @@ fn in_view(set: &SetExpr) -> Option<&SetExpr> {
                 ZoneExpr::Battlefield
                 | ZoneExpr::Graveyard { .. }
                 | ZoneExpr::Graveyards
+                // CR 406.3: a face-down card there fits no words that ask more
+                // than whose it is.
+                | ZoneExpr::Exile
                 | ZoneExpr::Stack,
             ..
         }
@@ -100,7 +103,6 @@ fn in_view(set: &SetExpr) -> Option<&SetExpr> {
                 | ZoneExpr::Hand { .. }
                 | ZoneExpr::Library { .. }
                 | ZoneExpr::Command { .. }
-                | ZoneExpr::Exile
                 | ZoneExpr::NotBattlefield,
             ..
         }

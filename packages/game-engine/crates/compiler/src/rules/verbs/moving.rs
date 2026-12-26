@@ -88,8 +88,8 @@ pub(super) fn choice(
     }
 }
 
-/// CR 608.2c-d, 115.10: `player` picks cards of a hand or graveyard, or
-/// chance does, and they move together. `whose` is the player the printed
+/// CR 608.2c-d, 115.10: `player` picks cards of a hand, a graveyard or exile,
+/// or chance does, and they move together. `whose` is the player the printed
 /// "their" proved to be. `None` when `what` names no such pick.
 pub(super) fn picked(
     cx: &mut StepCx<'_>,
@@ -102,7 +102,7 @@ pub(super) fn picked(
         ast::ObjectRef::Filter(selection) => {
             let card = selection.filter.cls == Some(ast::ObjectFilterCls::Card);
             match selection.filter.zone.as_deref().map(|zone| zone.zone) {
-                Some(ast::Zone::Hand | ast::Zone::Graveyard) if card => {}
+                Some(ast::Zone::Hand | ast::Zone::Graveyard | ast::Zone::Exile) if card => {}
                 _ => return Ok(None),
             }
             let random = selection.random.is_some();

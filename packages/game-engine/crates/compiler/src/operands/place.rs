@@ -52,7 +52,9 @@ pub(crate) trait Place {
     }
     /// The set "among [objects]" names.
     fn among(&mut self, among: &ast::ObjectRef) -> Result<SetExpr, Failure> {
+        let linked = crate::compose::links::linked(among);
         let filter = match among {
+            _ if let Some(linked) = &linked => linked,
             ast::ObjectRef::Each(each) => &each.filter,
             ast::ObjectRef::All(all) => &all.filter,
             other => {
@@ -98,12 +100,13 @@ pub(crate) trait Place {
     }
     /// CR 201.2a, 105.2c, 205.3m: what a described thing shares a value with.
     fn shared(&mut self, with: &ast::CharacteristicOperand) -> Result<SetExpr, Failure> {
-        use crate::compose::links;
         use ast::CharacteristicOperandObjectWhat::{AffectedObject, ObjectRef};
         let refused = || operand("describe", "compared");
         match with {
             ast::CharacteristicOperand::Object(object) => match object.what.as_ref() {
-                ObjectRef(what) if links::read(what) => Ok(SetExpr::linked(Pred::default())),
+                ObjectRef(what) if let Some(exiled) = crate::compose::links::linked(what) => {
+                    counted(self.count(&exiled)?)
+                }
                 // CR 903.3, 702.124e: either one, with two.
                 ObjectRef(what)
                     if let ast::ObjectRef::Commander(yours) = &**what
@@ -125,10 +128,7 @@ pub(crate) trait Place {
             ast::CharacteristicOperand::MatchingSet(set)
                 if set.quantifier == ast::CharacteristicOperandMatchingSetQuantifier::Any =>
             {
-                match links::counted(&set.filter)? {
-                    Some(linked) => Ok(linked),
-                    None => counted(self.count(&set.filter)?),
-                }
+                counted(self.count(&set.filter)?)
             }
             _ => Err(refused()),
         }
