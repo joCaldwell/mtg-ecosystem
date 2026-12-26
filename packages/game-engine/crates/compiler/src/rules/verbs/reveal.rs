@@ -254,3 +254,112 @@ fn revealers_hand(what: &ast::ObjectRef) -> bool {
             )
         })
 }
+
+/// CR 400.11, 701.20: fold the printed offer into the bounds of the private pick.
+pub(super) fn outside(
+    cx: &mut StepCx<'_>,
+    step: &ast::Effect,
+    group: &ast::EffectOptionalGroup,
+) -> Result<Instruction, Failure> {
+    reads_only(step, &["who", "steps"])?;
+    let [
+        first @ ast::Effect::Reveal(reveal),
+        last @ ast::Effect::MoveZone(movement),
+    ] = group.steps.as_slice()
+    else {
+        return Err(reject("outside_steps"));
+    };
+    reads_only(first, &["who", "what"])?;
+    reads_only(last, &["what", "to"])?;
+    let ast::ObjectRef::Filter(pick) = &*reveal.what else {
+        return Err(reject("outside_pick"));
+    };
+    let mut filter = (*pick.filter).clone();
+    if !matches!(&*group.who, ast::PlayerRef::You(_))
+        || group.who != reveal.who
+        || filter.outside_game.take().is_none()
+        || filter.own.take() != Some(ast::ObjectFilterOwn::You)
+        || filter.cls != Some(ast::ObjectFilterCls::Card)
+        || !matches!(&*pick.count, ast::Amount::Fixed(n) if n.value == 1)
+        || pick.random.is_some()
+        || pick.up_to.is_some()
+        || pick.group_constraints.is_some()
+        || !matches!(&*movement.what, ast::ObjectRef::It(_))
+        || movement.to.zone != ast::Zone::Hand
+        || movement.to.position.is_some()
+        || movement.to.depth.is_some()
+        || movement.to.owner.as_deref() != Some(&Owner::Your)
+    {
+        return Err(reject("outside_shape"));
+    }
+    let path = references::step_path(first).ok_or_else(|| reject("outside_step"))?;
+    let past = references::step_result(&movement.what).ok_or_else(|| reject("outside_result"))?;
+    if !past
+        .objects()
+        .is_some_and(|at| at == path || at.strip_suffix("/what") == Some(&path))
+    {
+        return Err(reject("outside_binding"));
+    }
+    let filter = cx.cards(&filter)?;
+    Ok(cx.act_node(outside_pick(cx, filter)))
+}
+
+fn outside_pick(cx: &StepCx<'_>, filter: Pred) -> Node {
+    let [pool, pick, shown] = [(); 3].map(|()| cx.vars.bind().hold());
+    let you = PlayerExpr::you(cx.context);
+    let selected = SetExpr::shown(pick, Pred::default());
+    let reveal = Node::Inspect {
+        var: shown,
+        viewer: you.clone(),
+        source: kir::InspectSource::Objects {
+            set: selected.clone(),
+        },
+        visibility: kir::InspectVisibility::Public,
+        body: Box::new(Node::Do(Verb::Move {
+            what: selected,
+            to: Destination::OwnerHand,
+        })),
+    };
+    let choice = Node::Choose {
+        var: pick,
+        chooser: kir::ChoiceBy::decision(you.clone()),
+        domain: kir::ChoiceDomain::Objects {
+            set: SetExpr::shown(pool, filter),
+            minimum: Amount::fixed(0),
+            maximum: Amount::fixed(1),
+            together: None,
+        },
+        body: Box::new(reveal),
+        keep: None,
+    };
+    Node::Inspect {
+        var: pool,
+        viewer: you.clone(),
+        source: kir::InspectSource::Outside { owner: you },
+        visibility: kir::InspectVisibility::Private,
+        body: Box::new(choice),
+    }
+}
+
+/// CR 701.48a, 118.12: the discard is an optional cost. Its acceptance
+/// controls the draw even when a replacement changes the discard.
+pub(super) fn learn(cx: &StepCx<'_>) -> Instruction {
+    let you = PlayerExpr::you(cx.context);
+    let cost = kir::CostTerm::Things(kir::Things::new(kir::Act::Discard, Pred::default(), 1));
+    let pay = kir::Pay::may(you.clone(), cost);
+    let draw = Node::Do(Verb::Draw {
+        player: you,
+        amount: Amount::fixed(1),
+    });
+    let mut steps = Node::paying(cx.vars.names.next(), pay, true, draw);
+    let Node::If { otherwise, .. } = &mut steps[1] else {
+        unreachable!()
+    };
+    *otherwise = Some(Box::new(outside_pick(
+        cx,
+        Pred(vec![Atom::Subtype {
+            subtype: "Lesson".into(),
+        }]),
+    )));
+    cx.act_node(Node::Seq(steps.into()))
+}

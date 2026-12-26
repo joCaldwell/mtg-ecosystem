@@ -3,7 +3,7 @@
 //! `manifest.json` is that profile's `catalog_sha256`.
 use crate::start::MatchStart;
 use mtg_contracts::{
-    Catalog, Color, Sha256Sink, SourceProvenance,
+    Catalog, Color, Sha256Sink,
     bulk_catalog::{
         ARCHIVE_MAX_RECORDS, BulkArtifact, BulkManifest, MANIFEST_MAX_BYTES, ProvenanceText,
         read_bulk_file, read_card_names,
@@ -343,26 +343,7 @@ impl ProvenanceIndex {
                 .map_err(|e| format!("provenance read failed: {e}"))?;
             let slice = std::str::from_utf8(&buf).map_err(|_| "invalid provenance UTF-8")?;
             let text: ProvenanceText = strict_read(slice)?;
-            let faces = 1 + usize::from(definition.back_face.is_some());
-            if text.oracle_id != definition.oracle_id || text.abilities_json.len() != faces {
-                return Err(format!(
-                    "bulk provenance does not match {}",
-                    definition.oracle_id
-                ));
-            }
-            let mut abilities = text.abilities_json.into_iter();
-            let mut fill = |p: &mut SourceProvenance| {
-                if !p.source_json.is_empty() || !p.abilities_json.is_empty() {
-                    return Err("bulk catalog definition is not detached".to_owned());
-                }
-                p.source_json.clone_from(&text.source_json);
-                p.abilities_json = abilities.next().unwrap_or_default();
-                Ok(())
-            };
-            fill(&mut definition.provenance)?;
-            if let Some(back) = &mut definition.back_face {
-                fill(&mut back.provenance)?;
-            }
+            text.attach(definition)?;
         }
         Ok(())
     }

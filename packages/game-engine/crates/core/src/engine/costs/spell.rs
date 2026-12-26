@@ -268,12 +268,19 @@ fn base_mana(
     let no_mana_x = symbols.x > 0
         || definition.required_costs_announce_x()
         || (declared.x.as_ref()).is_none_or(|x| *x == Quantity::zero());
-    let printed = || definition.characteristics.mana_cost.clone();
+    let printed = || {
+        definition
+            .characteristics
+            .payable_cost()
+            .cloned()
+            .ok_or("the spell has no mana cost")
+    };
     Ok(match &cast.base {
-        BasePrice::Printed => printed(),
+        BasePrice::Printed => printed()?,
         BasePrice::Effect(_) if txn.is_face_down(source) || !no_mana_x => {
             return Err("a resolution cast pays an unasked X or a face-down cost".into());
         }
+        BasePrice::Effect(price) if price.own_mana() => printed()?,
         BasePrice::Effect(price) => price.cost().base_mana(),
         BasePrice::FaceDown if !no_mana_x => {
             return Err("a face-down cast announces no X".into());
@@ -291,10 +298,7 @@ fn base_mana(
                 }
                 return Ok(cost.cost().base_mana());
             }
-            if definition.characteristics.front_face_mana_value.is_some() {
-                return Err("a face without a mana cost pays none".into());
-            }
-            printed()
+            printed()?
         }
         BasePrice::Option { .. } if !no_mana_x => {
             return Err("a stated alternative cost announces no X".into());
@@ -528,7 +532,7 @@ pub(in crate::engine) fn stack_base_cost(
             choice.add_to(&mut base);
         }
     }
-    Ok((face_down || base != definition.characteristics.mana_cost).then_some(base))
+    Ok((face_down || Some(&base) != definition.characteristics.payable_cost()).then_some(base))
 }
 
 /// CR 601.2f: the lock and total for `entry` with `targets` announced.

@@ -3989,8 +3989,8 @@
           "type": "string"
         },
         {
-          "const": "adventurer_v1",
-          "description": "CR 716: an adventurer card and its Adventure spell.",
+          "const": "selectable_inset",
+          "description": "CR 716, 719, 721: selectable inset characteristics.",
           "type": "string"
         },
         {
@@ -7199,6 +7199,7 @@
             "devoid",
             "disguise",
             "disturb",
+            "dredge",
             "emerge",
             "enchant",
             "entwine",
@@ -7275,6 +7276,11 @@
           "type": "string"
         },
         {
+          "const": "phasing",
+          "description": "CR 502.1, 702.26a: the active player's phasing event.",
+          "type": "string"
+        },
+        {
           "const": "wither",
           "description": "CR 702.80c, 702.90e: wither and infect determine the results of\ndamage from any object, in any zone.",
           "type": "string"
@@ -7302,6 +7308,11 @@
         {
           "const": "read ahead",
           "description": "CR 702.155a: its Saga's chapters read the name the turn it enters.",
+          "type": "string"
+        },
+        {
+          "const": "prototype",
+          "description": "CR 702.160: the printed box supplies alternate characteristics.",
           "type": "string"
         },
         {
@@ -11867,12 +11878,16 @@
             "kind": {
               "const": "move",
               "type": "string"
+            },
+            "shuffles": {
+              "type": "boolean"
             }
           },
           "required": [
             "kind",
             "destination",
-            "grants_play"
+            "grants_play",
+            "shuffles"
           ],
           "type": "object"
         },
@@ -14407,6 +14422,8 @@
         "modal_double_faced",
         "transforming",
         "adventurer",
+        "omen",
+        "prototype",
         "preparation",
         "split"
       ],
@@ -14788,6 +14805,9 @@
           "maximum": 255,
           "minimum": 0,
           "type": "integer"
+        },
+        "no_mana_cost": {
+          "type": "boolean"
         },
         "power": {
           "anyOf": [

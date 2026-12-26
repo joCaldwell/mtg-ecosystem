@@ -256,10 +256,12 @@ fn viewer_candidate(
                 ReplacementOption::Move {
                     destination,
                     grants_play,
+                    shuffles,
                     effect,
                 } => ReplacementOption::Move {
                     destination,
                     grants_play,
+                    shuffles,
                     effect: (effect.map(|effect| txn.effect_handle(viewer, &effect)))
                         .transpose()?,
                 },

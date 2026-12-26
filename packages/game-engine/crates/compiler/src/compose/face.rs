@@ -43,6 +43,7 @@ pub(super) fn compose_face(
     mut deferred: Option<&mut Blockers>,
     // CR 702.102d: the lowered left half a fused lowering continues.
     seed: Option<&fuse::Seed<'_>>,
+    evidence: &mut keywords::Evidence,
 ) -> Result<Definition, Failure> {
     {
         binding_gate(
@@ -67,7 +68,7 @@ pub(super) fn compose_face(
     }
     let types = type_line::parse(
         &source.type_line,
-        card_source.layout == FaceLayout::Adventurer && part == 1,
+        card_source.layout.spell_subtype().filter(|_| part == 1),
         card_source.is_room(),
     )?;
     let kind = types.kind;
@@ -141,13 +142,17 @@ pub(super) fn compose_face(
     // choice and each optional cost to attack, by block.
     let mut anchor_choices = BTreeMap::new();
     let mut band: Option<gated::Gated> = None;
+    // CR 711.2, 722.2: the index includes level bands. Station bands
+    // grant their keywords conditionally and may omit them from the list.
+    let mut indexed = true;
     let mut backups = vec![];
     for (block, ability) in canonical.into_iter().enumerate() {
         let label = source_block(block)?;
-        if gated::symbol(&ability).is_some()
-            && let Some(previous) = band.take()
-        {
-            previous.close(&mut definition, &mut labels)?;
+        if let Some(symbol) = gated::symbol(&ability) {
+            indexed = matches!(symbol, gated::Symbol::Level(_));
+            if let Some(previous) = band.take() {
+                previous.close(&mut definition, &mut labels)?;
+            }
         }
         if let Some(symbol) = gated::Gated::symbol(&ability, &mut definition, label)? {
             band = Some(symbol);
@@ -203,6 +208,9 @@ pub(super) fn compose_face(
             }
             _ => Ok(()),
         });
+        if lowered.is_ok() && seed.is_none() {
+            evidence.block(&typed_blocks[block], indexed && anchors[block].is_none());
+        }
         backups.extend(gated::Backup::printed(&typed_blocks[block], &definition));
         if let Err(failure) = lowered {
             match deferred.as_deref_mut() {

@@ -73,8 +73,12 @@ pub(in crate::engine) fn apply(
     txn.rules_mut().players[usize::from(owner.0)]
         .steps
         .begin(next);
+    let mut facts = EventFacts {
+        expired_effects,
+        ..Default::default()
+    };
     let phased_in = if next.step == TurnStep::Untap {
-        txn.phase_in_for_next_untap(began)?
+        phasing::at_untap(txn, began, &mut facts)?
     } else {
         phasing::mark_due(txn, began);
         vec![]
@@ -87,8 +91,7 @@ pub(in crate::engine) fn apply(
             previous_owner,
             owner: *owner,
         }),
-        expired_effects,
-        ..Default::default()
+        ..facts
     })
 }
 

@@ -9,10 +9,9 @@ pub(crate) struct ParsedTypes {
     pub snow: bool,
     pub subtypes: Vec<String>,
 }
-/// `adventure`: the line belongs to an adventurer's inset part, whose only
-/// admitted subtype is Adventure on an instant or sorcery (CR 716.2).
+/// CR 716.2, 721.2: the spell inset must have exactly its printed subtype.
 /// `room` admits the Room subtype on a Room's halves (CR 709.5).
-pub(super) fn parse(line: &str, adventure: bool, room: bool) -> Result<ParsedTypes, Failure> {
+pub(super) fn parse(line: &str, inset: Option<&str>, room: bool) -> Result<ParsedTypes, Failure> {
     let (head, tail) = line.split_once(" — ").unwrap_or((line, ""));
     let mut types = BTreeSet::new();
     let mut supertypes = BTreeSet::new();
@@ -73,11 +72,12 @@ pub(super) fn parse(line: &str, adventure: bool, room: bool) -> Result<ParsedTyp
     if supertypes.contains("Basic") && kind != CardKind::Land {
         return Err(invalid("source.type_line", "basic requires land"));
     }
-    if adventure && (tail != "Adventure" || !matches!(kind, CardKind::Instant | CardKind::Sorcery))
-    {
+    if inset.is_some_and(|subtype| {
+        tail != subtype || !matches!(kind, CardKind::Instant | CardKind::Sorcery)
+    }) {
         return Err(unsupported(
             "source.type_line.subtypes",
-            "adventure part requires an instant or sorcery Adventure",
+            "mismatched spell inset subtype",
         ));
     }
     // CR 205.3m: "Time Lord" is the one subtype of two words.
@@ -90,7 +90,7 @@ pub(super) fn parse(line: &str, adventure: bool, room: bool) -> Result<ParsedTyp
     }
     for subtype in subtypes.iter().map(String::as_str) {
         if unsupported_rules_subtype(subtype)
-            && !adventure
+            && inset.is_none()
             && !matches!(subtype, "Saga" | "Class" | "Case" | "Spacecraft")
             && !(room && subtype == "Room")
         {

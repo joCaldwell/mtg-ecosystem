@@ -202,7 +202,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::ModalDoubleFacedV1
         | C::TransformingDoubleFacedV1
         | C::SplitV1
-        | C::AdventurerV1
+        | C::SelectableInset
         | C::PreparationV1
         | C::TransformSourceV1
         | C::PhaseOutV1

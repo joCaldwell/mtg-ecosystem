@@ -229,6 +229,7 @@ fn targeting_characteristics<'a>(
             power: None,
             toughness: None,
             loyalty: None,
+            no_mana_cost: true,
             front_face_mana_value: None,
         }));
     };

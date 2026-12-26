@@ -13,9 +13,11 @@ pub(crate) fn validate<T>(
 ) -> Result<T, String> {
     let p = &d.provenance;
     let source: serde_json::Value = strict_read(&p.source_json)?;
-    let abilities_json = match &d.back_face {
-        Some(back) => format!("[{},{}]", p.abilities_json, back.provenance.abilities_json),
-        None => format!("[{}]", p.abilities_json),
+    let abilities_json = if d.layout.raw_parts() == 2 {
+        let back = d.back_face.as_ref().ok_or("missing printed part")?;
+        format!("[{},{}]", p.abilities_json, back.provenance.abilities_json)
+    } else {
+        format!("[{}]", p.abilities_json)
     };
     let accepted = match archive {
         Some(archive) => {
@@ -64,17 +66,76 @@ fn admit(d: &Definition, source: Option<&serde_json::Value>) -> Result<(), Strin
     kir::definition_tiers(d).map(|_| ()).map_err(String::from)
 }
 
+/// CR 113.6n: a printed exception is one complete, indexed construction
+/// rule. The pinned AST supplies the amount, including spelled-out numbers.
+fn check_deck_limit(d: &Definition, source: Option<&serde_json::Value>) -> Result<(), String> {
+    let error = "invalid deck construction rule";
+    let Some(limit) = d.deck_limit else {
+        return if d.provenance.abilities_json.contains("\"deck-copy-limit\"") {
+            Err(error.into())
+        } else {
+            Ok(())
+        };
+    };
+    if !d.layout.is_single() {
+        return Err(error.into());
+    }
+    let labels = d.source_labels.as_ref().ok_or(error)?;
+    let block = limit.block as usize;
+    let label = labels.blocks.get(block).ok_or(error)?;
+    let name = serde_json::to_string(&d.name).map_err(|_| error)?;
+    let line = label.replace(&name, &d.name);
+    let wording = line
+        .strip_suffix('.')
+        .unwrap_or(&line)
+        .strip_prefix("A deck can have ")
+        .and_then(|rest| rest.strip_suffix(&format!(" cards named {}", d.name)))
+        .ok_or(error)?;
+    let matches = match limit.maximum {
+        None => wording == "any number of",
+        Some(n) => wording.strip_prefix("up to ").is_some_and(|count| {
+            let n = n.get();
+            count == n.to_string()
+                || n == 1 && count == "one"
+                || n.checked_sub(2)
+                    .and_then(|i| kir::nouns::COUNT_WORDS.get(i as usize))
+                    == Some(&count)
+        }),
+    };
+    if !matches || !labels.text.lines().any(|text| text == line) {
+        return Err(error.into());
+    }
+    if let Some(source) = source {
+        let ast: serde_json::Value = strict_read(&d.provenance.abilities_json)?;
+        let mut effect = serde_json::json!({"static":"deck-copy-limit","name":{"name":"literal","value":d.name},"during":"deck-construction"});
+        if let Some(n) = limit.maximum {
+            effect["maximum"] = n.get().into();
+        }
+        if source["name"] != d.name
+            || ast[block] != serde_json::json!({"kind":"static","effect":effect})
+        {
+            return Err(error.into());
+        }
+    }
+    Ok(())
+}
+
 fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(), String> {
+    check_deck_limit(d, source)?;
+    if d.layout.prototype() != d.prototype.is_some()
+        || d.back_face
+            .iter()
+            .chain(&d.fused)
+            .any(|part| part.prototype.is_some())
+        || source.is_some_and(|s| d.layout.raw_parts() == 1 && !s["card_faces"].is_null())
+    {
+        return Err("unexpected alternate characteristics".into());
+    }
     // Scryfall's layout names the printed relationship of the two parts
     // (https://scryfall.com/docs/api/layouts); every other layout rejects.
-    let layout = match source.map(|source| source["layout"].as_str()) {
+    let layout = match source {
+        Some(source) => FaceLayout::printed(source).ok_or("unsupported printed layout")?,
         None => d.layout,
-        Some(Some("modal_dfc")) => FaceLayout::ModalDoubleFaced,
-        Some(Some("transform")) => FaceLayout::Transforming,
-        Some(Some("adventure")) => FaceLayout::Adventurer,
-        Some(Some("prepare")) => FaceLayout::Preparation,
-        Some(Some("split")) => FaceLayout::Split,
-        Some(_) => FaceLayout::Single,
     };
     if d.layout != layout || d.back_face.is_some() == layout.is_single() {
         return Err("definition layout disagrees with its printed source".into());
@@ -90,15 +151,25 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
     {
         return Err("only a Room triggers on an unlocked door".into());
     }
+    if d.back_face
+        .iter()
+        .chain(&d.fused)
+        .any(|part| part.deck_limit.is_some())
+    {
+        return Err("construction rule on a secondary part".into());
+    }
     let Some(back) = &d.back_face else {
         if d.only_from_graveyard
             || d.characteristics.front_face_mana_value.is_some()
-            || adventure_subtype(d)
+            || spell_inset(d)
         {
             return Err("single-face definition has two-part characteristics".into());
         }
         return validate_face(d, source);
     };
+    if layout.prototype() {
+        return validate_prototype(d, back, source);
+    }
     let printed = source
         .map(|source| {
             source["card_faces"]
@@ -133,7 +204,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
                 || face.opening(CastZone::Graveyard).is_some()
         })
         || d.characteristics.front_face_mana_value.is_some()
-        || adventure_subtype(d)
+        || spell_inset(d)
     {
         return Err("unsupported or inconsistent two-part definition".into());
     }
@@ -145,7 +216,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
     };
     let shape = match d.layout {
         FaceLayout::ModalDoubleFaced => {
-            back.characteristics.front_face_mana_value.is_none() && !adventure_subtype(back)
+            back.characteristics.front_face_mana_value.is_none() && !spell_inset(back)
         }
         // CR 712.2, 712.6d, 202.3b: the back face of an admitted transforming
         // card is a permanent; it has no mana cost and takes its mana value
@@ -155,6 +226,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
             let c = &back.characteristics;
             (permanent(d) || d.characteristics.kind == CardKind::Sorcery)
                 && permanent(back)
+                && c.no_mana_cost
                 && c.mana_cost.is_zero()
                 && c.hybrid_mana.is_empty()
                 && !back.announces_x()
@@ -168,15 +240,18 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
                         }
                         .printed_mana_value(),
                     )
-                && !adventure_subtype(back)
+                && !spell_inset(back)
         }
         // CR 716.2–3, 723.2–3: the inset spell is an instant or sorcery spell
         // with no ability other than its spell effect; the card's normal
         // characteristics are a permanent's.
-        FaceLayout::Adventurer | FaceLayout::Preparation => {
+        FaceLayout::Inset(_) => {
             permanent(d)
                 && !permanent(back)
-                && adventure_subtype(back) == (layout == FaceLayout::Adventurer)
+                && layout.spell_subtype().map_or_else(
+                    || !spell_inset(back),
+                    |subtype| back.characteristics.subtypes == [subtype],
+                )
                 && back.spell.is_some()
                 && back.characteristics.front_face_mana_value.is_none()
                 && back.activated.is_empty()
@@ -209,7 +284,7 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
             fuse.is_none_or(|fuse| fuse == d.fused.is_some())
                 && [d, back].iter().all(|half| {
                     !permanent(half)
-                        && !adventure_subtype(half)
+                        && !spell_inset(half)
                         && half.characteristics.front_face_mana_value.is_none()
                         && half.spell.is_some()
                         && half.activated.is_empty()
@@ -240,6 +315,63 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
     d.fused
         .as_deref()
         .map_or(Ok(()), |fused| validate_fused(d, back, fused))
+}
+
+/// CR 719.2–5: a derived leaf cannot supply any independent text or ability.
+fn validate_prototype(
+    d: &Definition,
+    back: &Definition,
+    source: Option<&serde_json::Value>,
+) -> Result<(), String> {
+    let printed = d.prototype.as_ref().ok_or("missing prototype box")?;
+    let line = printed.line();
+    let block = printed.block as usize;
+    if d.characteristics.kind != CardKind::Creature
+        || d.only_from_graveyard
+        || d.characteristics.front_face_mana_value.is_some()
+        || !printed.cost.is_valid()
+        || printed.cost.is_zero()
+        || !d.source_labels.as_ref().is_some_and(|labels| {
+            labels.blocks.get(block) == Some(&line)
+                && labels
+                    .text
+                    .lines()
+                    .filter(|text| text.starts_with("Prototype "))
+                    .count()
+                    == 1
+                && labels
+                    .text
+                    .lines()
+                    .any(|text| text == line || text.starts_with(&format!("{line} (")))
+        })
+        || d.prototype_part().as_ref() != Some(back)
+    {
+        return Err("prototype differs from printed characteristics".into());
+    }
+    if let Some(source) = source {
+        let ast: serde_json::Value = strict_read(&d.provenance.abilities_json)?;
+        let text = printed.cost.symbols();
+        let symbols: Vec<_> = text
+            .trim_start_matches('{')
+            .trim_end_matches('}')
+            .split("}{")
+            .collect();
+        let expected = serde_json::json!({"kind":"keywords","keywords":[{
+            "keyword":"prototype","cost":[{"cost":"mana","symbols":symbols}],
+            "prototype":{"power":{"amount":"fixed","value":printed.power},
+                         "toughness":{"amount":"fixed","value":printed.toughness}}
+        }]});
+        if ast[block] != expected
+            || source["name"] != d.name
+            || source["color_identity"]
+                != serde_json::to_value(&d.characteristics.color_identity)
+                    .map_err(|e| e.to_string())?
+        {
+            return Err("prototype does not match source".into());
+        }
+    }
+    validate_face(d, source)?;
+    validate_face(back, source)
 }
 
 /// CR 709.5c, 709.5h: the doors whose unlocking `d`'s triggers watch.
@@ -286,6 +418,7 @@ fn validate_room(d: &Definition, back: &Definition, room: &RoomStates) -> Result
         || locked.characteristics
             != (Characteristics {
                 hybrid_mana: vec![],
+                no_mana_cost: true,
                 mana_cost: ManaCost::default(),
                 mana_cost_x: 0,
                 colors: vec![],
@@ -356,15 +489,20 @@ fn validate_fused(d: &Definition, back: &Definition, fused: &Definition) -> Resu
     validate_face(fused, None)
 }
 
-/// CR 716.2: the Adventure subtype marks an adventurer's inset spell.
-fn adventure_subtype(d: &Definition) -> bool {
-    d.characteristics.subtypes.iter().any(|s| s == "Adventure")
+/// CR 716.2, 721.2: the subtype is reserved for the matching spell inset.
+fn spell_inset(d: &Definition) -> bool {
+    d.characteristics
+        .subtypes
+        .iter()
+        .any(|s| matches!(s.as_str(), "Adventure" | "Omen"))
 }
 
 fn validate_face(d: &Definition, source: Option<&serde_json::Value>) -> Result<(), String> {
     let c = &d.characteristics;
     if d.oracle_id.is_empty()
         || d.name.is_empty()
+        || source
+            .is_some_and(|s| c.no_mana_cost != s["mana_cost"].as_str().is_none_or(str::is_empty))
         || !c.mana_cost.is_valid()
         || c.colors.contains(&Color::C)
         || c.color_identity.contains(&Color::C)
@@ -494,7 +632,9 @@ pub(super) fn check_characteristics(d: &Definition) -> Result<(), String> {
     // below then requires the land's intrinsic mana (CR 305.6).
     // CR 107.4e-f: a two-color hybrid symbol names two distinct colors and a
     // Phyrexian symbol one color and its 2-life alternative.
-    if ((!c.hybrid_mana.is_empty() || d.announces_x()) && d.spell.is_none())
+    if (c.no_mana_cost
+        && (!c.mana_cost.is_zero() || !c.hybrid_mana.is_empty() || c.mana_cost_x != 0))
+        || ((!c.hybrid_mana.is_empty() || d.announces_x()) && d.spell.is_none())
         || !c.hybrid_mana.iter().all(hybrid_symbol)
         || (c.kind == CardKind::Planeswalker) != c.loyalty.is_some()
         || c.loyalty.as_ref().is_some_and(Quantity::is_negative)
@@ -510,9 +650,9 @@ pub(super) fn check_characteristics(d: &Definition) -> Result<(), String> {
                     && c.subtypes.len() == 1
                     && d.layout == FaceLayout::Single
                     && d.back_face.is_none())
-                && !(s == "Adventure"
+                && !(matches!(s.as_str(), "Adventure" | "Omen")
                     && matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
-                    && c.subtypes == ["Adventure"])
+                    && c.subtypes.len() == 1)
                 // CR 709.5: a Room half or lock state; the split shell checks
                 // the Room itself.
                 && !(s == "Room"
@@ -661,6 +801,7 @@ pub(super) fn check_card_kind_shell(d: &Definition) -> Result<(), String> {
                 // CR 305.9: a land may also be exactly an artifact; it is
                 // still only played, never cast.
                 && matches!(c.additional_types.as_slice(), [] | [CardKind::Artifact])
+                && c.no_mana_cost
                 && c.mana_cost.is_zero()
                 && c.power.is_none()
                 && c.toughness.is_none()

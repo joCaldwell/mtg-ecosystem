@@ -353,8 +353,9 @@ pub enum MoveRule {
     Buyback {
         stack: StackId,
     },
-    Adventure {
+    Inset {
         stack: StackId,
+        finish: mtg_contracts::Finish,
     },
     /// CR 702.88a: the resolving spell's rebound static.
     Rebound {

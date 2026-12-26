@@ -320,21 +320,57 @@ fn admit_dynamic(request: AdmissionRequest, preloaded: Option<&BulkArtifact>) ->
     if !format.players.seats(request.decks.len()) {
         return rejected("format", "the format is not for this many players");
     }
+    let mut piles: Vec<_> = request
+        .decks
+        .iter()
+        .map(|seat| {
+            (
+                Decklist {
+                    commanders: seat.commanders.clone(),
+                    cards: seat.cards.clone(),
+                },
+                seat.sideboard.clone(),
+            )
+        })
+        .collect();
+    let conflicts = |piles: &[(Decklist, Vec<DeckEntry>)]| {
+        let rows: Vec<_> = piles
+            .iter()
+            .flat_map(|(deck, side)| crate::bulk::rows(deck, side))
+            .collect();
+        mtg_core::outside_with_sideboard(artifact, rows.iter())
+    };
+    // Never fill away a registration conflict. The same table-wide issue
+    // goes to everyone, without identifying a seat, a card or a pile.
+    let mut conflict = conflicts(&piles);
+    if !conflict {
+        for (seat, (deck, side)) in request.decks.iter().zip(&mut piles) {
+            if seat.fill
+                && unique_rows(deck)
+                && crate::bulk::fill(artifact, format, deck, side).is_err()
+            {
+                return rejected("unavailable", "basic lands unavailable");
+            }
+        }
+        conflict = conflicts(&piles);
+    }
     let mut seats = Vec::new();
-    for seat in &request.decks {
-        let mut deck = Decklist {
-            commanders: seat.commanders.clone(),
-            cards: seat.cards.clone(),
-        };
+    for (mut deck, mut sideboard) in piles {
+        if conflict {
+            seats.push(SeatAnswer::Rejected {
+                detail: "outside cards require empty sideboards",
+                inspection: Some(DeckInspection {
+                    deck_issues: vec![mtg_core::DeckGapCode::OutsideWithSideboard],
+                    ..Default::default()
+                }),
+            });
+            continue;
+        }
         if !unique_rows(&deck) {
             seats.push(seat_rejected(
                 "deck entries must use unique Oracle IDs and hold their commanders",
             ));
             continue;
-        }
-        let mut sideboard = seat.sideboard.clone();
-        if seat.fill && crate::bulk::fill(artifact, format, &mut deck, &mut sideboard).is_err() {
-            return rejected("unavailable", "basic lands unavailable");
         }
         let inspection =
             inspect_dynamic_deck(artifact, format, &crate::bulk::rows(&deck, &sideboard));

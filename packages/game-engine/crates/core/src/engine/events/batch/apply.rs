@@ -467,6 +467,14 @@ fn apply_leaf(
         authority,
         MoveContext {
             placer: counter_placement::placer(prior, cause, proposed)?,
+            settled: match authority {
+                BatchAuthority::Inset(redirect)
+                    if matches!(proposed, ProposedEvent::Move { .. }) =>
+                {
+                    Some(redirect)
+                }
+                _ => None,
+            },
             ..MoveContext::for_leaf(batch, path, cause, common)
         },
     )?;

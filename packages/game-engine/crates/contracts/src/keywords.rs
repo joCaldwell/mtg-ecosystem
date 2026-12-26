@@ -150,6 +150,8 @@ keywords! {
     /// It never works on the battlefield.
     Flash "flash" printed(Permanent, FlashV1);
     Hexproof "hexproof" counter(Permanent, AttachmentsV1);
+    /// CR 502.1, 702.26a: the active player's phasing event.
+    Phasing "phasing" whole(Permanent, PhaseOutV1);
     Shroud "shroud" whole(Permanent, AttachmentsV1);
     Defender "defender" whole(Creature, DefenderV1);
     Flying "flying" counter(Creature, FlyingV1);
@@ -193,6 +195,8 @@ keywords! {
     Decayed "decayed" KeywordFacts { capability: Some(DecayedV1), ..made() };
     /// CR 702.155a: its Saga's chapters read the name the turn it enters.
     ReadAhead "read ahead" printed(Permanent, SagaV1);
+    /// CR 702.160: the printed box supplies alternate characteristics.
+    Prototype "prototype" card();
     /// CR 702.62b: "suspended" reads the name in exile.
     Suspend "suspend" KeywordFacts { capability: Some(SuspendV1), ..card() };
     /// CR 702.164a-c, 120.3g: combat damage reads the total number.
@@ -297,6 +301,7 @@ keywords! {
     Devoid "devoid" card();
     Disguise "disguise" card();
     Disturb "disturb" card();
+    Dredge "dredge" card();
     Emerge "emerge" card();
     Enchant "enchant" card();
     Entwine "entwine" card();

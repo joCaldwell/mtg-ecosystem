@@ -39,22 +39,7 @@ fn move_and_shuffle_owner_library(
     let player = txn.state.rules.cards[&object.card].owner;
     let batch = txn.commit_batch(
         cause,
-        EventGroup::Ordered {
-            children: vec![
-                EventGroup::Occurrence {
-                    proposed: ProposedEvent::Move {
-                        object,
-                        destination,
-                    },
-                },
-                EventGroup::Occurrence {
-                    proposed: ProposedEvent::ShuffleLibrary {
-                        player,
-                        except: vec![],
-                    },
-                },
-            ],
-        },
+        EventGroup::move_and_shuffle(object, destination, player),
     )?;
     let Some(EventFacts {
         movement: Some(movement),

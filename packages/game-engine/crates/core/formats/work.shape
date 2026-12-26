@@ -116,6 +116,7 @@ $.data.task.builder.view.objects: []
 $.data.task.builder.view.objects[] {attack_ready,characteristics,controller,counters,entered_this_turn,handle,marked_damage,names,oracle_id,owner,tapped,zone}
 $.data.task.builder.view.objects[] {attack_ready,characteristics,controller,handle,marked_damage,names,oracle_id,owner,tapped,zone}
 $.data.task.builder.view.objects[].attack_ready: bool
+$.data.task.builder.view.objects[].characteristics {basic,colors,kind,legendary,mana_cost,no_mana_cost,power,subtypes,toughness}
 $.data.task.builder.view.objects[].characteristics {basic,colors,kind,legendary,mana_cost,power,subtypes,toughness}
 $.data.task.builder.view.objects[].characteristics.basic: bool
 $.data.task.builder.view.objects[].characteristics.colors: []
@@ -126,6 +127,7 @@ $.data.task.builder.view.objects[].characteristics.mana_cost {colored,generic}
 $.data.task.builder.view.objects[].characteristics.mana_cost.colored: []
 $.data.task.builder.view.objects[].characteristics.mana_cost.colored[]: string
 $.data.task.builder.view.objects[].characteristics.mana_cost.generic: string
+$.data.task.builder.view.objects[].characteristics.no_mana_cost: bool
 $.data.task.builder.view.objects[].characteristics.power: null
 $.data.task.builder.view.objects[].characteristics.power: string
 $.data.task.builder.view.objects[].characteristics.subtypes: []

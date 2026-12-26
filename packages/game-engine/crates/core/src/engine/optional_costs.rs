@@ -497,7 +497,18 @@ fn required_option(
         let names = options.into_iter().filter(is).map(|(name, _)| name);
         Ok(Some(names.collect()))
     };
-    if entry.cast.as_ref().is_some_and(|cast| cast.late) {
+    let late = entry.cast.as_ref().is_some_and(|cast| cast.late);
+    if definition.characteristics.payable_cost().is_none()
+        && entry
+            .cast_facts()?
+            .base
+            .is_mana_cost(txn, entry.permission())
+    {
+        return declared(&|(_, option)| {
+            option.alternative() && (!late || proposals::allows_late(option))
+        });
+    }
+    if late {
         return declared(&|(_, option)| proposals::allows_late(option));
     }
     // CR 118.9a: the way its permission says it is cast.

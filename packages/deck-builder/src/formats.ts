@@ -2,6 +2,7 @@
 // embeds, and what a deck must meet to be legal in one. Playable is another
 // question, which the engine answers for each card. Ask a row for its values;
 // never compare its id.
+import { printedCopyLimit } from "../../oracle-parser/src/deck-limit.ts";
 import ROWS from "../../game-engine/crates/contracts/formats.json" with { type: "json" };
 
 /** A card's status in a format: https://scryfall.com/docs/api/cards#gameplay-fields */
@@ -56,21 +57,15 @@ export const legalityIn = (format: Format, legalities: string): Legality | null 
 /** The legalities of a token, or of a card the data no longer has. */
 export const NEVER_LEGAL = JSON.stringify(Object.fromEntries(FORMATS.map(({ legality }) => [legality, "not_legal"])));
 
-const WORD_NUMBERS: Record<string, number> = {
-  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7,
-  eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
-};
 /** How many copies a card allows: a printed cap ("A deck can have up to seven
  * cards named..."), Infinity (basics, "A deck can have any number of cards
  * named..."), or else the format's number. Restricted beats a printed
  * exception (CR 113.6n). Only that sentence counts: "search your library for up
  * to three cards named Squadron Hawk" is an effect, not a deck-building rule. */
-export function copyLimit(card: { type_line: string; oracle_text?: string }, format: Format, legality?: Legality | null): number {
+export function copyLimit(card: { name: string; type_line: string; oracle_text?: string }, format: Format, legality?: Legality | null): number {
   if (/\bBasic\b/.test(card.type_line)) return Infinity;
   if (legality === "restricted") return 1;
-  const rule = (card.oracle_text ?? "").toLowerCase().match(/a deck can have (any number of|up to (\w+)) cards named/);
-  if (!rule) return format.copies;
-  return rule[2] ? WORD_NUMBERS[rule[2]] ?? format.copies : Infinity;
+  return printedCopyLimit(card.name, card.oracle_text ?? "") ?? format.copies;
 }
 
 /** `quantity` counts both piles for a copy limit and for the banned list. */
@@ -117,7 +112,7 @@ export function deckProblems(format: Format, cards: readonly CheckedCard[]): Dec
     const same = copies.get(name);
     if (same?.[0] === card) {
       const quantity = same.reduce((n, other) => n + owned(other), 0), limit = copyLimit(card, format, legality);
-      if (quantity > limit) problems.push({ code: legality === "restricted" ? "restricted" : "copies", ...facts, quantity, limit });
+      if (quantity > limit || same.some(other => other !== card && copyLimit(other, format, other.legality) !== limit)) problems.push({ code: legality === "restricted" ? "restricted" : "copies", ...facts, quantity, limit });
     }
     if (legality === "banned" || legality === "not_legal") problems.push({ code: legality, ...facts });
   }

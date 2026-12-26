@@ -250,26 +250,17 @@ fn collect_turn_transition_facts(
     collected: &mut CollectedFacts,
 ) {
     if let ProposedEvent::TurnTransition { advance } = event
-        && advance.next.step == TurnStep::Untap
+        && (advance.next.step == TurnStep::Untap || !advance.began.is_empty())
     {
-        let active = Some(advance.owner).filter(|owner| txn.is_live(*owner));
-        collected
-            .objects
-            .extend(
-                txn.installed_phasing()
-                    .phase_in_at_untap(txn, active, &advance.began),
-            );
-    }
-    if let ProposedEvent::TurnTransition { advance } = event
-        && !advance.began.is_empty()
-    {
+        // CR 502.1: membership is determined after step-start expirations.
+        // Preserve both directions and attachments of any controller here.
+        let rules = &txn.state.rules;
         collected.objects.extend(
-            txn.state
-                .rules
+            rules
                 .battlefield_cards()
                 .iter()
-                .filter_map(|c| txn.state.rules.objects.get(c))
-                .filter(|o| o.controller == advance.owner)
+                .filter_map(|card| rules.objects.get(card))
+                .filter(|o| advance.next.step == TurnStep::Untap || o.controller == advance.owner)
                 .map(|o| o.id),
         );
     }

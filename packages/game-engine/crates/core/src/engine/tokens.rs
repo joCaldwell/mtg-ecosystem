@@ -534,7 +534,7 @@ pub(super) fn settle_entry(txn: &mut RulesTxn, id: ObjectId, entry: Entry) -> Re
 /// exceptions to the copying process. Its printing is immutable.
 pub(super) fn prepare_spell(txn: &RulesTxn, source: ObjectId) -> Result<Option<String>, String> {
     let values = txn.copiable_values(CopiableView::Live(source))?;
-    if values.current()?.layout != FaceLayout::Preparation {
+    if values.current()?.layout != FaceLayout::Inset(mtg_contracts::Inset::Preparation) {
         return Ok(None);
     }
     txn.copied_oracle_id(&values)

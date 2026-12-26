@@ -204,6 +204,11 @@ fn keyword(keyword: KeywordAbility) -> String {
     keyword.name().replace('_', " ")
 }
 
+/// The printed numbers from two.
+pub const COUNT_WORDS: [&str; 9] = [
+    "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+];
+
 /// A small count in words.
 pub fn number(n: u32) -> String {
     match n {

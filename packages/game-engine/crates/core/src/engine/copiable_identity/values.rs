@@ -656,12 +656,16 @@ fn copiable_values<'txn: 'c, 'c>(
             lock,
         ));
     }
-    let keeps_faces = root.transforms()
-        && (permanent
-            || selected
-                .spell
-                .as_ref()
-                .is_some_and(|spell| spell.resolution == SpellResolution::Permanent));
+    // CR 707.10, 719.3c–d, 721.3c: a copy must retain the selected
+    // inset for its characteristics and its spell completion.
+    let keeps_faces = face == CardFace::Back
+        && (root.layout.prototype() || root.layout.finish().is_some())
+        || root.transforms()
+            && (permanent
+                || selected
+                    .spell
+                    .as_ref()
+                    .is_some_and(|spell| spell.resolution == SpellResolution::Permanent));
     Ok(if keeps_faces {
         CopiableValues {
             copied_face: false,

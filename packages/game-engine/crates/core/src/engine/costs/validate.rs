@@ -77,7 +77,13 @@ pub(in crate::engine) fn base_symbols<'d>(
         BasePrice::Option { face, option } => {
             PriceSymbols::option(base_option(txn, source, definition, (*face, option))?)
         }
-        _ if base.is_mana_cost(txn, permission) => PriceSymbols::mana_cost(definition),
+        _ if base.is_mana_cost(txn, permission) => {
+            definition
+                .characteristics
+                .payable_cost()
+                .ok_or("missing printed mana cost")?;
+            PriceSymbols::mana_cost(definition)
+        }
         BasePrice::Effect(price) => PriceSymbols::of(price.cost()),
         BasePrice::Permission => (permission.and_then(|id| txn.permission_cost(id)))
             .map_or_else(PriceSymbols::default, |price| {
@@ -103,6 +109,18 @@ pub(in crate::engine) fn entry_symbols<'d>(
             .map_or_else(|| PriceSymbols::mana_cost(definition), PriceSymbols::option));
     };
     let (source, permission) = (entry.source_id()?, cast.permission.as_ref());
+    // CR 601.2b: while the player is choosing the mandatory alternative
+    // there are no printed symbols to announce. No payment can lock yet.
+    if entry.declaration.options.is_none()
+        && entry.payment.lock.is_none()
+        && cast.base.is_mana_cost(txn, permission)
+        && definition.characteristics.payable_cost().is_none()
+        && txn
+            .required_option(entry)?
+            .is_some_and(|options| !options.is_empty())
+    {
+        return Ok(PriceSymbols::default());
+    }
     base_symbols(txn, source, definition, &cast.base, permission)
 }
 

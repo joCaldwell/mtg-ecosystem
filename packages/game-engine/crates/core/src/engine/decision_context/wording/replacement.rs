@@ -98,7 +98,14 @@ pub(in crate::engine::decision_context) fn moved(
     };
     match rule {
         Some(MoveRule::Rebound { .. }) => format!("{place} with rebound"),
-        Some(MoveRule::Adventure { .. }) => format!("{place} on an adventure"),
+        Some(MoveRule::Inset {
+            finish: mtg_contracts::Finish::ExileAndPlayFront,
+            ..
+        }) => format!("{place} on an adventure"),
+        Some(MoveRule::Inset {
+            finish: mtg_contracts::Finish::ShuffleOwner,
+            ..
+        }) => "Shuffle it into its owner’s library".into(),
         Some(MoveRule::Buyback { .. }) => format!("{place} (buyback)"),
         Some(MoveRule::Finality) => format!("{place} (finality counter)"),
         Some(MoveRule::StackDeparture { .. } | MoveRule::Commander) => place.into(),

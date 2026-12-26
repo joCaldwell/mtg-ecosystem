@@ -50,12 +50,12 @@ use activated::{
 };
 pub(super) use activated::{equip_quality, materials};
 use affinity::{affinity, affinity_atoms, only, split_second, undaunted};
-use cast_costs::{NUMBERS, casualty, suspended, teamwork};
 pub(super) use cast_costs::{
     alternative_cost, cast_option, discard_to_cast, escape, face_down, flashback, foretell,
     harmonize, keyword_mana, land_mayhem, later_cost, mode_cost, mode_cost_instance,
     numbered_alternative, optional_cost, permanent_cost, plot, suspend,
 };
+use cast_costs::{casualty, suspended, teamwork};
 pub(crate) use cast_costs::{escape_exile, given_option, printed_mana};
 use catalog::amount;
 pub(crate) use catalog::parameters;
@@ -65,7 +65,8 @@ pub(super) use catalog::{
 use enchant::enchant_restriction;
 pub(super) use enchant::{enchant, enchant_form};
 pub(super) use gift::{gift, gift_trigger};
-pub(super) use printed::{LineToken, lex_line, printed};
+use kir::nouns::COUNT_WORDS as NUMBERS;
+pub(super) use printed::{Evidence, LineToken, lex_line};
 pub(crate) use protection::protection;
 use recipes::Piece;
 pub(crate) use recipes::{Instance, Recipe, alone, expand, named};

@@ -96,6 +96,8 @@ pub(super) struct MoveContext<'a> {
     /// One timing boundary for library members, independent of replacement authority.
     pub(super) member_time: Option<u64>,
     pub(super) completing_spell: Option<StackId>,
+    /// The completion proposal was settled before constructing an ordered shuffle.
+    pub(super) settled: Option<&'a ZoneRedirect>,
     /// CR 702.143a: the player whose exile-from-hand special action this
     /// move is.
     pub(super) hand_exile: Option<PlayerId>,
@@ -148,6 +150,7 @@ impl MoveContext<'_> {
             member: 0,
             member_time: None,
             completing_spell,
+            settled: None,
             hand_exile,
             face_up,
             discard: false,
@@ -887,6 +890,7 @@ enum BoundBatch<'a> {
 #[derive(Clone, Copy)]
 pub(in crate::engine) enum BatchAuthority<'a> {
     Ordinary,
+    Inset(&'a ZoneRedirect),
     SpellToStack {
         player: PlayerId,
         face: CardFace,

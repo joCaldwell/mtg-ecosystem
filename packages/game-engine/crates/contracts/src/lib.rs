@@ -56,9 +56,9 @@ pub use canonical::{
 };
 pub use capability::Capability;
 pub use card_layout::{
-    CardFace, ClauseAt, ExileDesignation, FaceDownCast, FaceDownKind, FaceLayout, HandExileAction,
-    HandExileTiming, HandExiled, OpeningHandAction, RoomStates, SourceClause, SourceLabels,
-    SourceProvenance,
+    CardFace, ClauseAt, ExileDesignation, FaceDownCast, FaceDownKind, FaceLayout, Finish,
+    HandExileAction, HandExileTiming, HandExiled, Inset, OpeningHandAction, PrototypeBox,
+    RoomStates, SourceClause, SourceLabels, SourceProvenance,
 };
 pub use cast_option::{
     CastDeparture, CastForm, CastKeyword, CastOption, CastOptionKey, CastRole, CastTiming,
@@ -86,7 +86,7 @@ pub use kir::{
     Things,
 };
 
-pub use definition::Definition;
+pub use definition::{DeckLimit, Definition};
 pub(crate) use instruction::is_grant_step;
 pub use instruction::{Instruction, StaticAbility, StepAbility, grant_step_abilities, step_grants};
 pub(crate) use keywords::keywords_fit;

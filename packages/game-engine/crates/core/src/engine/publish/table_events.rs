@@ -1380,7 +1380,7 @@ fn move_reason(
             MoveRule::Commander => return VisibleMoveReason::Commander,
             MoveRule::StackDeparture { .. }
             | MoveRule::Buyback { .. }
-            | MoveRule::Adventure { .. }
+            | MoveRule::Inset { .. }
             | MoveRule::Rebound { .. } => None,
         },
         ReplacementKey::Effect { effect } => Some(effect),
