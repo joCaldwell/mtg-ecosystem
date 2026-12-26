@@ -34,7 +34,7 @@ interface NounSite {
   plain: boolean;
   /** Nothing but "legendary" and "other" does. It describes card types alike:
    * "legendary creatures and planeswalkers you control" are legendary
-   * creatures and legendary planeswalkers (CR 205.4e; Mox Amber rulings). */
+   * creatures and legendary planeswalkers (Mox Amber rulings). */
   legendary: boolean;
   /** "that's a Barbarian, a Warrior, or a Berserker" repeats its article. */
   predicate: boolean;
@@ -307,9 +307,13 @@ function unite(members: ObjectFilter[], articled: boolean): ObjectFilter | null 
 const onlyNouns = (filter: ObjectFilter): boolean => (Object.keys(filter) as (keyof ObjectFilter)[]).every(key =>
   key === "allOf" || key === "anyOf" ? filter[key]!.every(onlyNouns) : ["other", "cls", "types", "subtypes"].includes(key))
   && (filter.types?.length ?? 0) + (filter.subtypes?.length ?? 0) <= 1;
-/** The same card type again, under other words of its own. */
+/** At most one word describes the noun. In "tapped red creatures and white
+ * creatures" the outer word could describe both nouns or only the first. */
+const oneWord = ({ other: _other, cls: _cls, ...words }: ObjectFilter): boolean =>
+  Object.values(words).reduce((count, value) => count + (Array.isArray(value) ? value.length : 1), 0) - (words.types ? 1 : 0) <= 1;
+/** The same card type again, under another word of its own. */
 const describedAgain = (first: ObjectFilter, last: ObjectFilter): boolean => !!first.types && first.types.at(-1) === last.types?.at(-1)
-  && !qualifiersOf(first).length && last.types!.length + Object.keys(last).filter(key => !["types", "control"].includes(key)).length > 1;
+  && oneWord(first) && !qualifiersOf(first).length && last.types!.length + Object.keys(last).filter(key => !["types", "control"].includes(key)).length > 1;
 /** The first noun's own words can't describe the noun after "and": an
  * artifact Hero is an artifact creature already, so "artifact creatures and
  * Heroes" means every Hero, and only a creature is "equipped" (CR 301.5). */
@@ -395,15 +399,16 @@ export function parseKinds(c: Cursor, first: ObjectFilter, start: number): Objec
       kinds.push(kind);
     }
     if (join === "and") {
-      if (kinds.some(kind => Object.keys(kind).length === 1) || c.isWord("and")) return null;
+      if (kinds.some(kind => Object.keys(kind).length === 1) || !kinds.slice(0, -1).every(oneWord) || c.isWord("and")) return null;
       const end = c.pos;
       const qualifier = parseFilterQualifier(c, {});
       if (qualifier && !(sole(qualifier, "control") && !parseFilterQualifier(c, {}))) return null;
       c.pos = end;
     }
-    if (!first.cls) return c.mark({ anyOf: kinds }, start);
-    return c.mark({ cls: first.cls, anyOf: kinds.map(kind => {
-      const { cls: _cls, ...rest } = kind;
+    // A leading "other" excludes the source from every kind.
+    return c.mark({ ...(first.other ? { other: true } : {}), ...(first.cls ? { cls: first.cls } : {}), anyOf: kinds.map(kind => {
+      if (!kind.cls && !kind.other) return kind;
+      const { cls: _cls, other: _other, ...rest } = kind;
       c.foldOrigin(rest, kind);
       return rest;
     }) }, start);
