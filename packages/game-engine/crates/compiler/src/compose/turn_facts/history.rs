@@ -328,7 +328,7 @@ pub(crate) fn named_damage(said: &ast::Happened) -> Option<(&'static str, &ast::
     let term = Atom::History {
         query: Box::new(asked.query),
         cmp: asked.cmp,
-        value: asked.value.into(),
+        value: asked.value,
     };
     Some((at, thing, term))
 }
