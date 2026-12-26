@@ -232,6 +232,18 @@ fn another_counter_of_a_kind_already_there() {
             "stack=0; ctr 1:+1=0",
         ),
         (
+            "Ichormoon Gauntlet's kind is left over when its permanent leaves with its owner",
+            &[
+                record!("9fc7aba7-eda2-4134-9c10-31ee35201b72"),
+                record!("650bf82e-7f83-470c-bf4a-34281bfe9341"),
+                record!("a1f3da21-af6d-450e-bf0b-985d158418e6"),
+                counter_placements::DOUBLING_SEASON,
+            ],
+            "any; 0B Ichormoon Gauntlet; 0H Battlegrowth*2; 0B Forest*2; 2B Grizzly Bears; 2B Hardened Scales; 2B Doubling Season; libs Island*6",
+            "cast 1; t 5; pay 3; t 5; to_choice; pick 0; settle_stack; cast 2; t 5; pay 4; t 5; to_choice; pick 0; to_choice; concede 2; restore; settle_stack",
+            "stack=0; zone 2=G0",
+        ),
+        (
             "Contractual Safeguard leaves the chosen creature out",
             &[
                 record!("8ac43884-9f03-4945-98ea-c744d0403f32"),
