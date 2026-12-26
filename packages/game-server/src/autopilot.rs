@@ -406,7 +406,7 @@ pub(crate) fn named(entry: &VisibleStackEntry, view: &PermittedView) -> PilotNam
         named.source_name = t.source_name.clone();
         named.creator_oracle_id = t.creator_oracle_id.clone();
         match &t.ability {
-            VisibleTriggerAbility::Rule { label } => named.label = Some(label.clone()),
+            VisibleTriggerAbility::Rule { label, .. } => named.label = Some(label.clone()),
             VisibleTriggerAbility::Emblem { label } => named.emblem = Some(label.clone()),
             VisibleTriggerAbility::Intrinsic { .. } if t.oracle_id.is_none() => {
                 named.label = t.text.clone();
@@ -1137,7 +1137,7 @@ fn trigger_key(entry: &VisibleStackEntry, view: &PermittedView) -> Option<Trigge
             oracle: t.oracle_id.clone()?,
             index: *index,
         }),
-        VisibleTriggerAbility::Rule { label } => Some(TriggerKey::Rule {
+        VisibleTriggerAbility::Rule { label, .. } => Some(TriggerKey::Rule {
             label: label.clone(),
         }),
         VisibleTriggerAbility::Granted {

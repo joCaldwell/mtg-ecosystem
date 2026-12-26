@@ -86,7 +86,7 @@ fn token_creator_oracle_id<'t>(
                         (&token.origin, token.spec.creation_recipe())
                     else {
                         let board = txn.prepared.loaded_board();
-                        let loaded = board.and_then(|board| board.token(token.source.card));
+                        let loaded = board.and_then(|board| board.token(token.source?.card));
                         return Ok(loaded.and_then(|loaded| loaded.maker.clone()));
                     };
                     // CR 113.10a: a granted ability's key is its grantor's,
@@ -97,7 +97,10 @@ fn token_creator_oracle_id<'t>(
                     })? {
                         return Ok(None);
                     }
-                    origin.key
+                    let Some(key) = origin.key.face() else {
+                        return Ok(None);
+                    };
+                    key
                 };
                 match txn.state.rules.tokens.get(&key.card) {
                     Some(maker) if maker.spec.copied_oracle_id().is_none() => maker,

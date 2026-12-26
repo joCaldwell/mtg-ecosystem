@@ -163,6 +163,8 @@ pub enum ChooseValueKind {
     Colors,
     CardName,
     Instruction,
+    Dungeon,
+    Room,
     /// One of several printed words: a vote when the question names one.
     Word,
 }

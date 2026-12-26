@@ -1022,7 +1022,9 @@ fn access(
                 (keys.clone(), keys)
             }
         },
-        ProposedEvent::PlayerActed { player, .. } => {
+        ProposedEvent::Venture { player, .. }
+        | ProposedEvent::CompleteDungeon { player, .. }
+        | ProposedEvent::PlayerActed { player, .. } => {
             let keys = BTreeSet::from([FactKey::CompletedActions(*player)]);
             (keys.clone(), keys)
         }

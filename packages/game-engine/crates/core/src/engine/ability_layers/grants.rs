@@ -214,7 +214,13 @@ pub(in crate::engine) fn grant_origin(
                 },
             )
         }
-        GrantKey::Effect { effect, .. } => (grant_effect(txn, effect)?.origin.face_key(), grant),
+        GrantKey::Effect { effect, .. } => (
+            grant_effect(txn, effect)?
+                .origin
+                .face_key()
+                .ok_or("missing grant face")?,
+            grant,
+        ),
         GrantKey::Borrowed { member, .. } => (copiable_identity::ValuesKey::of_card(member), grant),
     })
 }
@@ -224,7 +230,7 @@ pub(in crate::engine) fn grant_origin(
 pub(in crate::engine) fn grant_source(txn: &RulesTxn, grant: GrantKey) -> Option<ObjectId> {
     match grant {
         GrantKey::Static { grantor, .. } | GrantKey::Borrowed { grantor, .. } => Some(grantor),
-        GrantKey::Effect { effect, .. } => Some(grant_effect(txn, effect).ok()?.origin.source),
+        GrantKey::Effect { effect, .. } => grant_effect(txn, effect).ok()?.origin.source,
     }
 }
 

@@ -3,6 +3,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { ServiceError } from "@mtg-ecosystem/deck-builder/application";
 import type { GameRecord } from "./game-records.ts";
 import {
+  FIRST_REPLAY_CURSOR,
   MAX_CHOICE_SUMMARY_CHARS,
   MAX_REPLAY_COMPRESSED_BYTES,
   MAX_REPLAY_EXPANDED_BYTES,
@@ -185,7 +186,7 @@ function validateReplay(json: string, game: ReplayOwner) {
     int(obs.observation_version, 1, 0xffff_ffff);
     if (!isRecord(obs.view) || obs.view.viewer !== game.seat || !isRecord(obs.view.turn)) invalid();
     const round = obs.view.setup ? 0 : int(obs.view.turn.round, 0, 10_000);
-    if (index === 0 && !obs.view.setup) partial = true;
+    if (index === 0 && cursor !== FIRST_REPLAY_CURSOR) partial = true;
     roundsSet.add(round);
     const view = obs.view as StoredReplayStep["observation"]["view"];
     for (const key of POOLED_KEYS) {

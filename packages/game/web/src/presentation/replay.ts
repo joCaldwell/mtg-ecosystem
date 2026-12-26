@@ -1,6 +1,6 @@
 import { facesOf } from './live-faces.ts';
 import { ownOriginImages, textOnlyImages, type Printings } from './live-printings.ts';
-import { REPLAY_SCHEMA_VERSION, MAX_REPLAY_WEIGHT, MAX_REPLAY_POOL, MAX_CHOICE_SUMMARY_CHARS, replayStepWeight, type StoredReplay as PackedReplay, type StoredReplayStep, type ReplayPools, POOLED_KEYS } from './replay-format.ts';
+import { FIRST_REPLAY_CURSOR, REPLAY_SCHEMA_VERSION, MAX_REPLAY_WEIGHT, MAX_REPLAY_POOL, MAX_CHOICE_SUMMARY_CHARS, replayStepWeight, type StoredReplay as PackedReplay, type StoredReplayStep, type ReplayPools, POOLED_KEYS } from './replay-format.ts';
 export type { StoredReplay as PackedReplay } from './replay-format.ts';
 import type { Answer, Observation, PrintedCard, SeatResume } from '@multiverse/game-server-sdk';
 import { observeLog, type LiveLog, type LogStep } from './live-log.ts';
@@ -413,7 +413,7 @@ export class Recording {
     recording.append(steps);
     // Keep `trimmed` only when `partial` isn't already explained by an in-band gap/missing opening,
     // so bridging a gap from the host ring clears `partial` while incomplete archives stay partial.
-    const hasOwnGap = !steps[0]?.observation.view.setup || steps.some((s, i) => i > 0 && s.events === undefined);
+    const hasOwnGap = steps[0]?.cursor !== FIRST_REPLAY_CURSOR || steps.some((s, i) => i > 0 && s.events === undefined);
     recording.trimmed ||= partial && !hasOwnGap;
     return recording;
   }
@@ -444,7 +444,7 @@ export class Recording {
 
   timeline() {
     const decisions: number[] = [], rounds = new Map<number, number>(), summaries = new Map<number, string>();
-    let partial = this.trimmed || !this.steps[0]?.observation.view.setup;
+    let partial = this.trimmed || this.steps[0]?.cursor !== FIRST_REPLAY_CURSOR;
     this.steps.forEach((step, index) => {
       const round = roundOf(step);
       if (!rounds.has(round)) rounds.set(round, index);

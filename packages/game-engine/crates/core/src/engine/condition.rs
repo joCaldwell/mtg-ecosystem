@@ -259,6 +259,7 @@ impl Walk<'_, '_, '_> {
             Cond::Exists { .. }
             | Cond::Satisfies { .. }
             | Cond::Among { .. }
+            | Cond::CompletedDungeon { .. }
             | Cond::Marked { .. }
             | Cond::Past { .. }
             | Cond::DayNight { .. }

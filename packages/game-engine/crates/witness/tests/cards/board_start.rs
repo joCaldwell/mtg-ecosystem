@@ -84,6 +84,8 @@ fn sent_as(config: &ScenarioConfig) -> BoardStart {
             mana: Default::default(),
             marks: Default::default(),
             ring_temptations: 0.into(),
+            dungeon: None,
+            completed: Default::default(),
             commanders: (command.iter())
                 .map(|card| BoardCommander {
                     card: card.handle.clone(),

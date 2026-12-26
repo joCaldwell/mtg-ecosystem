@@ -86,6 +86,7 @@ export default defineConfig({
         const local = relative(root, id).replaceAll('\\', '/');
         if (!(local === 'index.html' || local.startsWith('web/src/') || allowedRuntime.test(local)
           || local === '../game-server/sdk/dist/browser.js'
+          || local === '../game-server/sdk/generated/dungeons.ts'
           || local.startsWith('../game-ui/src/')
           || /^fixtures\/foundations-opening\/opening-seat0\.json$/.test(local))) {
           throw new Error(`Unreviewed browser runtime module: ${local}`);

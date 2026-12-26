@@ -232,12 +232,37 @@ pub fn protocol_schema() -> Value {
         }
     }
 
+    // CR 309.2, 309.5. These public plans are constant across games. Publish
+    // them once with the SDK instead of resending them with each view.
+    use mtg_contracts::dungeons::DungeonName;
+    let dungeons = DungeonName::OPEN
+        .iter()
+        .copied()
+        .chain([DungeonName::Undercity])
+        .map(|name| {
+            let rooms = name
+                .rooms()
+                .iter()
+                .map(|room| {
+                    serde_json::json!({
+                        "name": room.name, "text": room.text, "exits": room.exits,
+                    })
+                })
+                .collect::<Vec<_>>();
+            (
+                name,
+                serde_json::json!({ "name": name.title(), "rooms": rooms }),
+            )
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
+
     serde_json::json!({
         "$schema": outbound["$schema"],
         "$defs": Value::Object(defs),
         "protocol_version": PROTOCOL_VERSION,
         "roots": Value::Object(roots),
         "routes": ROUTES,
+        "dungeons": dungeons,
     })
 }
 

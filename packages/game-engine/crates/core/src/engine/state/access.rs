@@ -359,52 +359,6 @@ fn program_for<'a>(
     txn: &'a RulesTxn,
     stack: &'a StackInstance,
 ) -> Result<&'a SpellProgram, RuleError> {
-    if let StackKind::Triggered {
-        ability: EffectiveTriggerAbility::FaceDown { origin, index },
-        ..
-    } = stack.kind
-    {
-        if stack.source_key.is_some() {
-            return Err("face-down program with a printed key".into());
-        }
-        let ability = origin.trigger(txn, index)?;
-        return selected(
-            &ability.program,
-            ability.modal.as_ref(),
-            stack.declaration.modes,
-        );
-    }
-    if let StackKind::Triggered {
-        ability: EffectiveTriggerAbility::Rule { ability },
-        ..
-    } = &stack.kind
-    {
-        return Ok(ability.program());
-    }
-    if let StackKind::Triggered {
-        ability: EffectiveTriggerAbility::Emblem { emblem, index },
-        ..
-    } = &stack.kind
-    {
-        let ability = txn.emblem_trigger(*emblem, *index)?;
-        return selected(
-            &ability.program,
-            ability.modal.as_ref(),
-            stack.declaration.modes,
-        );
-    }
-    if let StackKind::Triggered {
-        ability: EffectiveTriggerAbility::Followup { creator, cursor },
-        ..
-    } = stack.kind
-    {
-        let (program, modal) =
-            txn.resolution_trigger_text(ResolutionTriggerKey { creator, cursor })?;
-        return selected(program, modal, stack.declaration.modes);
-    }
-    if let StackKind::Body { program, .. } = &stack.kind {
-        return Ok(program);
-    }
     if stack.kind.is_spell() {
         return Ok(spell_program(
             txn.stack_definition(stack)?,
@@ -412,12 +366,7 @@ fn program_for<'a>(
             stack.declaration.chosen(),
         )?);
     }
-    ability_program(
-        txn,
-        &stack.kind,
-        stack.program_key()?,
-        stack.declaration.modes,
-    )
+    ability_program(txn, &stack.kind, stack.source_key, stack.declaration.modes)
 }
 /// CR 113.7a: the face whose program `program_for` reads for an ability;
 /// none for a spell (`stack_definition`), a rule or an emblem ability.
@@ -460,9 +409,14 @@ fn program_labels<'a>(
 pub(in crate::engine) fn ability_program<'a>(
     txn: &'a RulesTxn,
     kind: &'a StackKind,
-    source: copiable_identity::ValuesKey,
+    source: Option<copiable_identity::ValuesKey>,
     mask: Option<u8>,
 ) -> Result<&'a SpellProgram, RuleError> {
+    let face = || {
+        kind.grantor_key()
+            .or(source)
+            .ok_or("this ability has no values key")
+    };
     match kind {
         StackKind::Spell => Err("a spell is not an ability".to_string().into()),
         StackKind::Triggered { ability, .. } => match ability {
@@ -474,18 +428,22 @@ pub(in crate::engine) fn ability_program<'a>(
                 selected(program, modal, mask)
             }
             EffectiveTriggerAbility::Gained { gained: origin } => {
-                if origin.key != source {
+                if origin.key != face()? {
                     return Err("gained trigger program key mismatch".to_string().into());
                 }
                 let a = origin.triggered(txn)?;
                 selected(&a.program, a.modal.as_ref(), mask)
             }
-            EffectiveTriggerAbility::FaceDown { .. } => {
-                Err("face-down ability cannot have a printed program key".into())
+            EffectiveTriggerAbility::FaceDown { origin, index } => {
+                if source.is_some() {
+                    return Err("face-down program with a printed key".into());
+                }
+                let ability = origin.trigger(txn, *index)?;
+                selected(&ability.program, ability.modal.as_ref(), mask)
             }
             EffectiveTriggerAbility::Intrinsic { index } => {
                 let ability = txn
-                    .face_definition(source)?
+                    .face_definition(face()?)?
                     .triggered
                     .get(*index as usize)
                     .ok_or_else(|| "missing triggered program".to_string())?;
@@ -508,7 +466,7 @@ pub(in crate::engine) fn ability_program<'a>(
         },
         StackKind::Body { program, .. } => Ok(program),
         StackKind::Activated { .. } => {
-            let ability = txn.kind_activated(kind, source)?;
+            let ability = txn.kind_activated(kind, face()?)?;
             selected(&ability.program, ability.modal.as_ref(), mask)
         }
     }

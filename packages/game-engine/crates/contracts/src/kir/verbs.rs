@@ -154,6 +154,11 @@ pub enum Verb {
     /// the turn goes straight to its cleanup step once the instructions after
     /// this one are done.
     EndTurn {},
+    /// CR 701.49. A named dungeon constrains only the initial entry.
+    Venture {
+        player: PlayerExpr,
+        into: Option<crate::dungeons::DungeonName>,
+    },
     /// CR 732.1: it becomes day or night for the whole game.
     SetDayNight {
         to: DayNight,
@@ -844,6 +849,7 @@ impl Verb {
             | Self::LoseMana { .. }
             | Self::Skip { .. }
             | Self::EndTurn {}
+            | Self::Venture { .. }
             | Self::SetDayNight { .. }
             | Self::Discard { .. } => F::Player,
             Self::LetLook { .. }

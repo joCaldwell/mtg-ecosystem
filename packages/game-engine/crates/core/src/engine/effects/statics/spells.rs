@@ -319,11 +319,10 @@ fn static_cost_changes(
                 let mana = change.mana_mut();
                 *mana = mana.times(times)?;
             }
-            changes.push(costs::LockedChange::installed(
-                txn.seating(),
-                &effect.origin,
-                change,
-            ));
+            changes.push(
+                costs::LockedChange::installed(txn.seating(), &effect.origin, change)
+                    .ok_or("missing cost source")?,
+            );
         }
     }
     Ok((changes, open))

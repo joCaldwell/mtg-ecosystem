@@ -266,11 +266,10 @@ export function boardStart({ frame: f, cards, starting_life }: Session, tokens: 
     say((opponent ? opponent.opening : f.opening)?.stage === "choosing", "opening_hand");
     say(emblems.length > ring.length, "emblem");
     say(own("companion").length, "companion");
-    say(state.initiative, "initiative");
     return {
       life: amount(opponent ? opponent.life : f.life), starting_life: amount(starting_life), counters: Object.fromEntries(Object.entries(state.counters).flatMap(([name, n]) => (n ? [[name, amount(n)]] : []))),
       mana: Object.fromEntries(Object.entries(state.mana ?? {}).map(([color, n]) => [color, amount(n)])),
-      marks: [...(state.citys_blessing ? [{ name: "citys_blessing" as const }] : []), ...(state.monarch ? [{ name: "monarch" as const }] : [])], ring_temptations: amount(Math.max(state.temptations ?? 0, ring.length ? 1 : 0)),
+      marks: [...(state.initiative ? [{ name: "initiative" as const }] : []), ...(state.citys_blessing ? [{ name: "citys_blessing" as const }] : []), ...(state.monarch ? [{ name: "monarch" as const }] : [])], ring_temptations: amount(Math.max(state.temptations ?? 0, ring.length ? 1 : 0)),
       commanders, ...zones, unexplained,
     };
   }

@@ -2113,6 +2113,32 @@
           },
           "type": "array"
         },
+        "completed": {
+          "additionalProperties": false,
+          "properties": {
+            "dungeon_of_the_mad_mage": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "lost_mine_of_phandelver": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tomb_of_annihilation": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "undercity": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
         "counters": {
           "additionalProperties": false,
           "description": "CR 122.1.",
@@ -2131,6 +2157,16 @@
             }
           },
           "type": "object"
+        },
+        "dungeon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Dungeon"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "exile": {
           "items": {
@@ -2239,6 +2275,36 @@
           },
           "type": "array"
         },
+        "completed": {
+          "additionalProperties": false,
+          "properties": {
+            "dungeon_of_the_mad_mage": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "lost_mine_of_phandelver": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tomb_of_annihilation": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "undercity": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
         "counters": {
           "additionalProperties": false,
           "description": "CR 122.1.",
@@ -2257,6 +2323,16 @@
             }
           },
           "type": "object"
+        },
+        "dungeon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Dungeon"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "exile": {
           "items": {
@@ -4501,7 +4577,9 @@
             "parity",
             "colors",
             "card_name",
-            "instruction"
+            "instruction",
+            "dungeon",
+            "room"
           ],
           "type": "string"
         },
@@ -6052,6 +6130,34 @@
           "type": "string"
         }
       ]
+    },
+    "Dungeon": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/DungeonName"
+        },
+        "room": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "room"
+      ],
+      "type": "object"
+    },
+    "DungeonName": {
+      "enum": [
+        "lost_mine_of_phandelver",
+        "dungeon_of_the_mad_mage",
+        "tomb_of_annihilation",
+        "undercity"
+      ],
+      "type": "string"
     },
     "EffectMark": {
       "additionalProperties": false,
@@ -8176,6 +8282,11 @@
         {
           "const": "monarch",
           "description": "CR 726.1.",
+          "type": "string"
+        },
+        {
+          "const": "initiative",
+          "description": "CR 727.1–3.",
           "type": "string"
         }
       ]
@@ -13649,9 +13760,7 @@
         "blocking",
         "opening_hand",
         "emblem",
-        "companion",
-        "initiative",
-        "dungeon"
+        "companion"
       ],
       "type": "string"
     },
@@ -16191,6 +16300,36 @@
           "description": "CR 119.8: a static rule forbids this player from losing/paying life.",
           "type": "boolean"
         },
+        "completed": {
+          "additionalProperties": false,
+          "properties": {
+            "dungeon_of_the_mad_mage": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "lost_mine_of_phandelver": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tomb_of_annihilation": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "undercity": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
         "counters": {
           "additionalProperties": false,
           "description": "CR 122.1: a kind this player has none of has no entry.",
@@ -16209,6 +16348,16 @@
             }
           },
           "type": "object"
+        },
+        "dungeon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Dungeon"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "exile": {
           "description": "Public viewer handles, grouped by physical owner (CR406.1–3).",
@@ -17016,6 +17165,56 @@
             "kind",
             "player",
             "change"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 309.4, 701.49: the marker entered this room.",
+          "properties": {
+            "destination": {
+              "$ref": "#/$defs/Dungeon"
+            },
+            "kind": {
+              "const": "ventured",
+              "type": "string"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "player",
+            "destination"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 309.7, 704.5t: the dungeon left the command zone.",
+          "properties": {
+            "dungeon": {
+              "$ref": "#/$defs/DungeonName"
+            },
+            "kind": {
+              "const": "completed_dungeon",
+              "type": "string"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "player",
+            "dungeon"
           ],
           "type": "object"
         },
@@ -18471,6 +18670,17 @@
         {
           "additionalProperties": false,
           "properties": {
+            "designation": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MarkName"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "CR 726–727: the designation whose inherent ability triggered."
+            },
             "label": {
               "type": "string"
             },
@@ -19101,6 +19311,240 @@
     }
   },
   "$schema": "http://json-schema.org/draft-07/schema#",
+  "dungeons": {
+    "dungeon_of_the_mad_mage": {
+      "name": "Dungeon of the Mad Mage",
+      "rooms": [
+        {
+          "exits": [
+            1
+          ],
+          "name": "Yawning Portal",
+          "text": "You gain 1 life."
+        },
+        {
+          "exits": [
+            2,
+            3
+          ],
+          "name": "Dungeon Level",
+          "text": "Scry 1."
+        },
+        {
+          "exits": [
+            4
+          ],
+          "name": "Goblin Bazaar",
+          "text": "Create a Treasure token."
+        },
+        {
+          "exits": [
+            4
+          ],
+          "name": "Twisted Caverns",
+          "text": "Target creature can't attack until your next turn."
+        },
+        {
+          "exits": [
+            5,
+            6
+          ],
+          "name": "Lost Level",
+          "text": "Scry 2."
+        },
+        {
+          "exits": [
+            7
+          ],
+          "name": "Runestone Caverns",
+          "text": "Exile the top two cards of your library. You may play them."
+        },
+        {
+          "exits": [
+            7
+          ],
+          "name": "Muiral's Graveyard",
+          "text": "Create two 1/1 black Skeleton creature tokens."
+        },
+        {
+          "exits": [
+            8
+          ],
+          "name": "Deep Mines",
+          "text": "Scry 3."
+        },
+        {
+          "exits": [],
+          "name": "Mad Wizard's Lair",
+          "text": "Draw three cards and reveal them. You may cast one of them without paying its mana cost."
+        }
+      ]
+    },
+    "lost_mine_of_phandelver": {
+      "name": "Lost Mine of Phandelver",
+      "rooms": [
+        {
+          "exits": [
+            1,
+            2
+          ],
+          "name": "Cave Entrance",
+          "text": "Scry 1."
+        },
+        {
+          "exits": [
+            3,
+            4
+          ],
+          "name": "Goblin Lair",
+          "text": "Create a 1/1 red Goblin creature token."
+        },
+        {
+          "exits": [
+            4,
+            5
+          ],
+          "name": "Mine Tunnels",
+          "text": "Create a Treasure token."
+        },
+        {
+          "exits": [
+            6
+          ],
+          "name": "Storeroom",
+          "text": "Put a +1/+1 counter on target creature."
+        },
+        {
+          "exits": [
+            6
+          ],
+          "name": "Dark Pool",
+          "text": "Each opponent loses 1 life and you gain 1 life."
+        },
+        {
+          "exits": [
+            6
+          ],
+          "name": "Fungi Cavern",
+          "text": "Target creature gets -4/-0 until your next turn."
+        },
+        {
+          "exits": [],
+          "name": "Temple of Dumathoin",
+          "text": "Draw a card."
+        }
+      ]
+    },
+    "tomb_of_annihilation": {
+      "name": "Tomb of Annihilation",
+      "rooms": [
+        {
+          "exits": [
+            1,
+            3
+          ],
+          "name": "Trapped Entry",
+          "text": "Each player loses 1 life."
+        },
+        {
+          "exits": [
+            2
+          ],
+          "name": "Veils of Fear",
+          "text": "Each player loses 2 life unless they discard a card."
+        },
+        {
+          "exits": [
+            4
+          ],
+          "name": "Sandfall Cell",
+          "text": "Each player loses 2 life unless they sacrifice a creature, artifact, or land of their choice."
+        },
+        {
+          "exits": [
+            4
+          ],
+          "name": "Oubliette",
+          "text": "Discard a card and sacrifice a creature, an artifact, and a land."
+        },
+        {
+          "exits": [],
+          "name": "Cradle of the Death God",
+          "text": "Create The Atropal, a legendary 4/4 black God Horror creature token with deathtouch."
+        }
+      ]
+    },
+    "undercity": {
+      "name": "Undercity",
+      "rooms": [
+        {
+          "exits": [
+            1,
+            2
+          ],
+          "name": "Secret Entrance",
+          "text": "Search your library for a basic land card, reveal it, put it into your hand, then shuffle."
+        },
+        {
+          "exits": [
+            3,
+            4
+          ],
+          "name": "Forge",
+          "text": "Put two +1/+1 counters on target creature."
+        },
+        {
+          "exits": [
+            4,
+            5
+          ],
+          "name": "Lost Well",
+          "text": "Scry 2."
+        },
+        {
+          "exits": [
+            6
+          ],
+          "name": "Trap!",
+          "text": "Target player loses 5 life."
+        },
+        {
+          "exits": [
+            6,
+            7
+          ],
+          "name": "Arena",
+          "text": "Goad target creature."
+        },
+        {
+          "exits": [
+            7
+          ],
+          "name": "Stash",
+          "text": "Create a Treasure token."
+        },
+        {
+          "exits": [
+            8
+          ],
+          "name": "Archives",
+          "text": "Draw a card."
+        },
+        {
+          "exits": [
+            8
+          ],
+          "name": "Catacombs",
+          "text": "Create a 4/1 black Skeleton creature token with menace."
+        },
+        {
+          "exits": [],
+          "name": "Throne of the Dead Three",
+          "text": "Reveal the top ten cards of your library. Put a creature card from among them onto the battlefield with three +1/+1 counters on it. It gains hexproof until your next turn. Then shuffle."
+        }
+      ]
+    }
+  },
   "protocol_version": 2,
   "roots": {
     "autopilot": {

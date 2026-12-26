@@ -24,7 +24,10 @@ pub(super) fn validate_exchange_control(
     // controller; a player who has left is still named.
     once && e.duration.until == Until::Indefinite
         && targets.len() == 2
-        && (!what.parts().contains(&SetExpr::source()) || targets.contains(&e.origin.source))
+        && (!what.parts().contains(&SetExpr::source())
+            || e.origin
+                .source
+                .is_some_and(|source| targets.contains(&source)))
         && txn.valid_set_effect_targets(e, targets)
         && matches!(
             saved,
@@ -356,9 +359,7 @@ pub(super) fn valid_resolved_changes(
                 }
                 // CR 113.10a, 611.2c: the saved step is this instruction
                 // on the effect's face.
-                (Change::GrantAbility { .. }, ResolvedChange::GrantAbility { step }) => txn
-                    .face_definition(effect.origin.face_key())
-                    .is_ok_and(|face| {
+                (Change::GrantAbility { .. }, ResolvedChange::GrantAbility { step }) => effect.origin.face_key().and_then(|key|txn.face_definition(key).ok()).is_some_and(|face| {
                         matches!(
                             face.grant_steps().get(*step as usize),
                             Some((_, Verb::Continuous(Lasting { changes: own, .. }))) if own == changes
@@ -383,7 +384,10 @@ fn created_by_step(
             .and_then(|token| token.origin.as_ref())
             .is_some_and(|created| {
                 created.stack_id == origin.stack_id
-                    && created.key == origin.face_key()
+                    && created.key
+                        == origin
+                            .face_key()
+                            .map_or(origin.source_key, crate::engine::emblems::ProgramKey::Face)
                     && (created.instruction, &created.path) == (step.cursor, &step.path)
             })
 }
@@ -469,7 +473,9 @@ fn battlefield_capture(
             txn,
             &tokens::TokenOrigin {
                 stack_id: origin.stack_id,
-                key: origin.face_key(),
+                key: origin
+                    .face_key()
+                    .map_or(origin.source_key, crate::engine::emblems::ProgramKey::Face),
                 instruction: cursor,
                 path,
             },
@@ -570,7 +576,7 @@ pub(super) fn valid_continuous_capture(
         && match what {
             SetExpr::One {
                 object: Ref::Source,
-            } => targets == [effect.origin.source],
+            } => targets == effect.origin.source.as_slice(),
             // CR 603.2, 608.2c: the one object a trigger's event
             // names ("whenever a creature attacks, it gets ...").
             SetExpr::One {

@@ -45,7 +45,10 @@ impl Cond {
             Self::Among { player, players } => {
                 in_players(player, test) || in_players(players, test)
             }
-            Self::Marked { players, .. } => in_players(players, test),
+            Self::CompletedDungeon {
+                player: players, ..
+            }
+            | Self::Marked { players, .. } => in_players(players, test),
             Self::Past { .. }
             | Self::DeclaredAttackers { .. }
             | Self::CurrentPhase { .. }

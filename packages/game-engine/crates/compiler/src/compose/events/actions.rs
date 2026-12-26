@@ -799,8 +799,8 @@ pub(super) fn player_action(
                 Does::Proliferates => Action::Proliferate,
                 Does::SearchesLibrary => Action::Search,
                 Does::ShufflesLibrary => Action::Shuffle,
+                Does::CompletesDungeon => Action::CompleteDungeon,
                 Does::Investigates
-                | Does::CompletesDungeon
                 | Does::LosesGame
                 | Does::BecomesMonarch
                 | Does::CollectsEvidence

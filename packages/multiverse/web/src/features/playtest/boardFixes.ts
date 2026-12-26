@@ -250,8 +250,6 @@ const FACTS: { [F in Fact]: (s: Subject) => Answer } = {
     const { frame: f } = s.view.session;
     return { reason: "The game can't use a companion yet.", fixes: [{ label: "Put companion in hand", act: { type: "move", ids: f.zones.companion.filter((id) => f.objects[id]!.owner === s.seat), zone: "hand" } }] };
   },
-  initiative: (s) => ({ reason: "The game can't use the initiative yet.", fixes: [{ label: "Clear initiative", act: { type: "designation", name: "initiative", value: false, ...seatArg(s) } }] }),
-  dungeon: (s) => remove(s, "The game can't use dungeons yet."),
 };
 
 /** Every refusal the engine has. A new one fails the typecheck here. */

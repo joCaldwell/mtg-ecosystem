@@ -58,6 +58,7 @@ impl VerbDesc for Player {
             } => walk.single_player(player),
             Verb::GameResult { player, .. }
             | Verb::AddTurns { player, .. }
+            | Verb::Venture { player, .. }
             | Verb::LoseMana { player }
             | Verb::Skip { player, .. } => walk.player(player),
             // CR 114.4: each ability functions in the command zone.
@@ -184,7 +185,7 @@ impl VerbDesc for Player {
                     // CR 702.131a, 726.2: only an instruction to one player.
                     Verb::Mark {
                         on: MarkHolder::Player(holder),
-                        name: MarkName::Monarch | MarkName::CitysBlessing,
+                        name: MarkName::Monarch | MarkName::Initiative | MarkName::CitysBlessing,
                         change: MarkChange::Give,
                     } if !holder.is_group() => walk.names(holder),
                     // CR 702.179d.
@@ -212,6 +213,8 @@ impl VerbDesc for Player {
                     Verb::AddPhases { .. } => kind("no phase added"),
                     Verb::AddTurns { player, count } if *count > 0 => walk.names(player),
                     Verb::AddTurns { .. } => kind("no turn added"),
+                    Verb::Venture { player, .. } if !player.is_group() => walk.names(player),
+                    Verb::Venture { .. } => unaudited("venture by a group"),
                     Verb::LoseMana { player } => walk.names(player),
                     Verb::Skip {
                         player,
@@ -229,7 +232,7 @@ impl VerbDesc for Player {
 
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
         match verb {
-            Verb::Mark { .. } => {
+            Verb::Venture { .. } | Verb::Mark { .. } => {
                 out.insert(Capability::PlayerDesignationV1);
             }
             Verb::GainLife { player, .. } => life_capabilities(true, player, out),
