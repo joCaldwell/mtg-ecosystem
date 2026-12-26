@@ -21,6 +21,7 @@ function runRejects(cases: [text: string, typeLine?: string][]): void {
 
 test("ability grants, keyword riders, creature types, licids, causatives, and subject lists", () => {
   runCases([
+    ["This creature has flying unless you control a Forest.", ([a]) => assert.ok(a.kind === "static"), "Creature"],
     ['Equipped creature has "{T}, Unattach Leonin Bola: Tap target creature."', ([a]) => assert.ok(a.kind === "static"), "Artifact — Equipment", "Leonin Bola"],
     ['White legendary creatures you control have "bands with other legendary creatures."', ([a]) => assert.ok(a.kind === "static"), "Land"],
     ['This creature can\'t have counters put on it.', ([a]) => assert.ok(a.kind === "static"), "Artifact Creature — Scarecrow"],
@@ -38,6 +39,7 @@ test("ability grants, keyword riders, creature types, licids, causatives, and su
     ["When this creature enters, draw cards equal to the number of opponents you have.", ([a]) => assert.ok(a.kind === "triggered")],
   ]);
   runRejects([
+    ["This creature has flying unless you pay {2}.", "Creature"],
     ['Equipped creature has "{T}, Unattach an Equipment you control: Tap target creature."', "Artifact — Equipment"],
     ["Target creature loses all creature types and abilities until end of turn."],
     ["When you lose control, draw two cards."],

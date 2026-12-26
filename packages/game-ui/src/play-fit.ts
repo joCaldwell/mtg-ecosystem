@@ -310,23 +310,23 @@ function fitFronted(lanes: FitInput['rows'], width: number, height: number, own:
   return { card, rows: rows.length, ...gaps, heights: rows.map((row) => ownHeight(row, card)) };
 }
 
-/** Keep opponents at the height their rows allow until overlap runs out.
+/** Keep the upper mats at the height their rows allow until overlap runs out.
  * Their attackers keep FIT.attackerShown in view down to FIT.least cards, or
- * all of them as `text`, whose name is at a tapped card's far edge. The viewer
- * keeps full faces down to FIT.min, like the focused board; a `fronted` row
+ * all of them as `text`, whose name is at a tapped card's far edge. The lower
+ * mat keeps full faces down to FIT.min, like the focused board; a `fronted` row
  * (PlayTableModel.fronted) goes through fitFronted. */
-export function fitMat(lanes: FitInput['rows'], width: number, height: number, setting: FitInput['rowSetting'], opponent: boolean, text = false, fronted = false): Pick<FitResult, 'card' | 'rows' | 'gaps' | 'attackerGaps' | 'wraps'> & { readonly heights?: readonly number[] } {
+export function fitMat(lanes: FitInput['rows'], width: number, height: number, setting: FitInput['rowSetting'], upper: boolean, text = false, fronted = false): Pick<FitResult, 'card' | 'rows' | 'gaps' | 'attackerGaps' | 'wraps'> & { readonly heights?: readonly number[] } {
   const count = setting === 3 ? 3 : 2;
-  if (fronted) return fitFronted(lanes, width, height, fitMat(lanes.slice(1), width, height, setting, opponent, text).card, count + 1);
+  if (fronted) return fitFronted(lanes, width, height, fitMat(lanes.slice(1), width, height, setting, upper, text).card, count + 1);
   const rows = joinRows(lanes, count);
   const limit = Math.floor((rowShare(height, rows.length) - FIT.laneBlock) / RATIO);
   const least = 32;
   let card = Math.max(least, limit);
   while (card > least && rowsHeight(rows, card) > height) card--;
-  if (!opponent) while (card > FIT.min && rows.some(row => across(row, card) > width)) card--;
-  let gaps = laneGaps(rows, width, card, opponent);
+  if (!upper) while (card > FIT.min && rows.some(row => across(row, card) > width)) card--;
+  let gaps = laneGaps(rows, width, card, upper);
   const covered = () => rows.some((row, r) => row.some((lane, i) => lane.attackerJoins && gaps.attackerGaps[r]![i]! < (text ? 0 : -card * (1 - FIT.attackerShown))));
-  while (card > least && (gaps.wraps.some(Boolean) || card > FIT.least && covered())) gaps = laneGaps(rows, width, --card, opponent);
+  while (card > least && (gaps.wraps.some(Boolean) || card > FIT.least && covered())) gaps = laneGaps(rows, width, --card, upper);
   return { card, rows: rows.length, ...gaps };
 }
 

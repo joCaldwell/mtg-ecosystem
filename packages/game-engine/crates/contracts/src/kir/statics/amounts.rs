@@ -1,38 +1,5 @@
 use super::*;
 
-/// CR 301.5, 303.4: a battlefield count whose filter names one top-level
-/// attachment host, the source or what the source is attached to ("each
-/// Aura attached to it"), without that atom; `None` for any other set.
-/// Attachment is public battlefield state, not a characteristic, so the
-/// host adds no layer read to the count.
-pub(super) fn attachment_count(set: &SetExpr) -> Option<SetExpr> {
-    let SetExpr::Matching {
-        zone: ZoneExpr::Battlefield,
-        filter,
-    } = set
-    else {
-        return None;
-    };
-    let host = |atom: &Atom| {
-        matches!(
-            atom,
-            Atom::AttachedTo {
-                host: Ref::Source | Ref::AttachedTo
-            }
-        )
-    };
-    (filter.0.iter().filter(|atom| host(atom)).count() == 1).then(|| {
-        SetExpr::battlefield(Pred(
-            filter
-                .0
-                .iter()
-                .filter(|atom| !host(atom))
-                .cloned()
-                .collect(),
-        ))
-    })
-}
-
 pub(in crate::kir) fn condition_supported(condition: &Cond, moment: Moment) -> bool {
     Counting::condition(Site::permanents(moment)).asks(condition)
 }
@@ -73,6 +40,8 @@ pub(in crate::kir) enum Read<'a> {
     Give,
     /// CR 604.3, 613.4a: power or toughness its card defines.
     Define,
+    /// CR 613.4b: a live base, before modifiers or counters apply.
+    Set(Option<u32>),
     /// CR 613.4c: a change to power or toughness, for the member bound as
     /// this.
     Modify(Option<u32>),
@@ -120,6 +89,12 @@ impl<'a> Counting<'a> {
         Self::layered(Read::Define, Layer::PowerToughnessSet, source)
     }
 
+    pub fn setting(source: Option<&crate::Definition>, member: Option<u32>) -> Self {
+        let mut read = Self::layered(Read::Set(member), Layer::PowerToughnessSet, source);
+        read.site.changing = Some(member);
+        read
+    }
+
     pub fn modifying(source: Option<&crate::Definition>, member: Option<u32>) -> Self {
         let mut read = Self::layered(Read::Modify(member), Layer::PowerToughnessModify, source);
         read.site.changing = Some(member);
@@ -146,8 +121,48 @@ impl<'a> Counting<'a> {
                 && filter.is_empty();
         }
         let counted = || {
-            attachment_count(set)
-                .map_or_else(|| self.site.counts(set), |set| self.site.counts(&set))
+            // CR 303.4: identity needs no layer. A described host uses
+            // only public type and control after both have settled.
+            let SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } = set
+            else {
+                return self.site.counts(set);
+            };
+            if !filter
+                .0
+                .iter()
+                .any(|a| matches!(a, Atom::AttachedTo { .. } | Atom::Attached { .. }))
+            {
+                return self.site.counts(set);
+            }
+            let (hosts, rest): (Vec<_>, Vec<_>) =
+                filter.0.iter().cloned().partition(|atom| {
+                    matches!(atom, Atom::AttachedTo { .. } | Atom::Attached { .. })
+                });
+            let host_ok = match hosts.as_slice() {
+                [
+                    Atom::AttachedTo {
+                        host: Ref::Source | Ref::AttachedTo,
+                    },
+                ] => true,
+                [Atom::Attached { to }] => {
+                    !to.is_empty()
+                        && self.site.moment.supplies(Some(Layer::Type))
+                        && to.0.iter().all(|atom| {
+                            matches!(
+                                atom,
+                                Atom::Type {
+                                    kind: CardKind::Creature
+                                } | Atom::ControlledBy { .. }
+                            )
+                        })
+                        && self.site.answers(to)
+                }
+                _ => false,
+            };
+            host_ok && self.site.answers(&Pred(rest))
         };
         match self.read {
             // CR 400.7: a card entering from the graveyard isn't the entrant,
@@ -161,7 +176,7 @@ impl<'a> Counting<'a> {
             Read::Condition if self.site.entering => {
                 (self.site.counts(set) || all_hands(set)) && !graveyard_other(set)
             }
-            Read::Condition | Read::Define | Read::Modify(_) => counted(),
+            Read::Condition | Read::Define | Read::Set(_) | Read::Modify(_) => counted(),
         }
     }
 
@@ -207,13 +222,13 @@ impl<'a> Counting<'a> {
         let board = *zone == ZoneExpr::Battlefield;
         let known = match (self.read, fact) {
             (
-                Read::Condition | Read::Cost | Read::Define | Read::Modify(_),
+                Read::Condition | Read::Cost | Read::Define | Read::Set(_) | Read::Modify(_),
                 OfThings::Distinct(what),
             ) => {
                 let needs = what.needs();
                 !needs.stats && self.site.moment.supplies(needs.settled)
             }
-            (Read::Define | Read::Modify(_), OfThings::Greatest(stat)) => {
+            (Read::Define | Read::Set(_) | Read::Modify(_), OfThings::Greatest(stat)) => {
                 stat == Stat::ManaValue
                     || !board
                         && stat == Stat::Power
@@ -223,10 +238,13 @@ impl<'a> Counting<'a> {
                             ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. } | ZoneExpr::Exile
                         )
             }
-            (Read::Define | Read::Modify(_), OfThings::Total(Stat::ManaValue)) => true,
+            (Read::Define | Read::Set(_) | Read::Modify(_), OfThings::Total(Stat::ManaValue)) => {
+                true
+            }
             (Read::Condition, OfThings::Alike(_)) => board,
             (Read::Cost | Read::Entry(_) | Read::Give, OfThings::Total(Stat::ManaValue)) => true,
             (Read::Cost | Read::Entry(_) | Read::Give, OfThings::Total(_)) => board,
+            (Read::Cost, OfThings::Greatest(Stat::ManaValue)) => true,
             (Read::Cost | Read::Entry(_) | Read::Give, OfThings::Greatest(stat)) => {
                 board && stat != Stat::ManaValue
             }
@@ -237,7 +255,7 @@ impl<'a> Counting<'a> {
 
     fn of_thing(&self, object: &Ref, fact: OfThing<'_>) -> bool {
         let member = match self.read {
-            Read::Modify(member) => member,
+            Read::Set(member) | Read::Modify(member) => member,
             _ => None,
         };
         let member = matches!(object, Ref::BoundVar { id } if Some(*id) == member);
@@ -247,10 +265,12 @@ impl<'a> Counting<'a> {
             // CR 202.3b: settled before any effect in layer 7.
             OfThing::Stat(stat) => match self.read {
                 Read::Give => *object == Ref::Source,
-                Read::Define | Read::Modify(_) => {
+                Read::Cost => *object == Ref::Source && stat == Stat::Power,
+                Read::Define | Read::Set(_) | Read::Modify(_) => {
                     (member
                         || *object == Ref::Source
-                        || matches!(self.read, Read::Modify(_)) && *object == Ref::AttachedTo)
+                        || matches!(self.read, Read::Modify(_) | Read::Set(_))
+                            && *object == Ref::AttachedTo)
                         && stat == Stat::ManaValue
                 }
                 _ => false,
@@ -267,7 +287,13 @@ impl<'a> Counting<'a> {
             OfPlayer::Life | OfPlayer::StartingLife => {
                 you && matches!(
                     self.read,
-                    Read::Condition | Read::Define | Read::Modify(_) | Read::Entry(_) | Read::Give
+                    Read::Condition
+                        | Read::Cost
+                        | Read::Define
+                        | Read::Set(_)
+                        | Read::Modify(_)
+                        | Read::Entry(_)
+                        | Read::Give
                 )
             }
             OfPlayer::Counters => {
@@ -322,7 +348,7 @@ impl Knows for Counting<'_> {
     }
     fn fixed(&self, value: &Quantity) -> Result<(), KirError> {
         read(match self.read {
-            Read::Condition | Read::Cost => true,
+            Read::Condition | Read::Cost | Read::Set(_) => true,
             Read::Entry(_) | Read::Give => value.is_positive(),
             Read::Define | Read::Modify(_) => !value.is_negative(),
         })
@@ -341,12 +367,11 @@ impl Knows for Counting<'_> {
                 matches!(self.read, Read::Entry(own) if counts_repeatable(own, options))
             }
             // CR 702.155b: "the chosen number of lore counters".
+            Ask::Held(Held::Number(Ref::AnnouncedX)) => matches!(self.read, Read::Entry(_)),
             Ask::Held(Held::Number(of)) if matches!(self.read, Read::Entry(_)) => {
                 self.site.links.answers(of, ValueKind::Number)
             }
-            Ask::Held(
-                Held::Number(_) | Held::Votes | Held::Uses(_) | Held::Share | Held::Targets,
-            ) => false,
+            Ask::Held(Held::Number(_) | Held::Votes | Held::Uses(_) | Held::Share) => false,
         })
     }
     fn binding(&self, var: u32) -> Option<Self> {
@@ -378,15 +403,22 @@ impl Knows for Counting<'_> {
         read(match (self.read, math) {
             (_, Math::Among(players)) => player_is_bound(players),
             // CR 613.4c: "-1/-1 for each" is a change of its own.
-            (Read::Modify(_), Math::Times(factor)) => !factor.is_zero(),
+            (Read::Set(_) | Read::Modify(_), Math::Times(factor)) => !factor.is_zero(),
             (Read::Define | Read::Entry(_) | Read::Give, Math::Times(factor)) => {
                 factor.is_positive()
             }
             (
-                Read::Condition | Read::Define | Read::Modify(_) | Read::Entry(_) | Read::Give,
+                Read::Condition
+                | Read::Cost
+                | Read::Define
+                | Read::Set(_)
+                | Read::Modify(_)
+                | Read::Entry(_)
+                | Read::Give,
                 Math::Sum(n),
             ) => n >= 2,
-            (Read::Condition, Math::Fraction | Math::Difference) => true,
+            (Read::Cost, Math::Difference) => true,
+            (Read::Condition | Read::Set(_), Math::Fraction | Math::Difference) => true,
             _ => false,
         })
     }
@@ -408,10 +440,4 @@ pub fn size_reads(amount: &Amount, source: Option<&crate::Definition>, defines: 
         false => Counting::modifying(source, None),
     }
     .supplies(amount)
-}
-
-pub(in crate::kir) fn member_mana_value(affects: &Scope, amount: &Amount) -> bool {
-    let member = affects.member();
-    matches!(amount, Amount::StatOf { object: Ref::BoundVar { id }, stat: Stat::ManaValue }
-        if Some(*id) == member)
 }

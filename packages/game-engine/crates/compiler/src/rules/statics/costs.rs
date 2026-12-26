@@ -1,5 +1,6 @@
 //! Spell and activation cost modification statics (CR 601.2f, 602.2b).
 use super::*;
+use kir::{AbilitySort, TargetMeasure};
 
 /// CR 118.7: one rule for each part of the scope.
 pub(super) fn cost_modification(
@@ -43,14 +44,13 @@ fn changes(
     }
     let mut change = match (x.bindings.as_deref(), x.multiplier.as_deref(), &of) {
         (None, Some(ast::Amount::TargetCount(count)), Priced::Spells { affects, .. }) => {
-            CostChange::of(
-                cost_change(&x.change)?,
-                Some(spell_targets(count, affects)?),
-            )
+            let mut change = CostChange::of(cost_change(&x.change)?, None);
+            change.targets.push(spell_targets(count, affects)?);
+            change
         }
         (bindings, multiplier, _) => bound_cost_change(&x.change, bindings, multiplier)?,
     };
-    change.targets = targets;
+    change.targets.extend(targets.map(TargetMeasure::Any));
     // CR 601.2f: "This effect can't reduce the mana in that cost to less
     // than one mana."; CR 118.7b-c: "This effect reduces only the amount of
     // colored mana you pay."
@@ -100,11 +100,15 @@ fn targeting(
 
 /// "A [quality]" as a target: a permanent, a spell or a graveyard card.
 fn one_target(f: &ast::ObjectRefFilter) -> Result<Scope, Failure> {
-    let one = matches!(f.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1);
+    let one = matches!(f.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1)
+        || matches!(f.count.as_ref(), ast::Amount::Chosen(n) if n.minimum == 1 && n.maximum.is_none());
     if !one || f.up_to.is_some() || f.group_constraints.is_some() || f.random.is_some() {
         return Err(gap("cost-modification:targets"));
     }
-    let filter = &*f.filter;
+    target_scope(&f.filter)
+}
+
+fn target_scope(filter: &ast::ObjectFilter) -> Result<Scope, Failure> {
     let (of, zone) = match filter.cls {
         _ if on_battlefield(filter) => (Thing::Permanent, ZoneExpr::Battlefield),
         Some(ast::ObjectFilterCls::Spell) => (Thing::Spell, ZoneExpr::Stack),
@@ -124,10 +128,16 @@ fn spell_cost(
     x: &ast::StaticEffectCostModification,
     scope_data: &ast::CostModificationScopeCast,
 ) -> Result<Vec<StaticAbility>, Failure> {
+    let mut paid = None;
     let (affects, targets) = match scope_data.spells.as_ref() {
         ast::ObjectRef::Each(each) => {
             let (filter, targets) = targeting(&each.filter)?;
-            (matching(&filter, true)?, targets)
+            let mut spell = (*filter).clone();
+            if spell.kicked.take().is_some() {
+                paid = Some(mtg_contracts::CastKeyword::Kicker);
+            }
+            let spell = crate::references::copied(each.filter.as_ref(), spell);
+            (matching(&spell, true)?, targets)
         }
         other => (scope(other, true)?, None),
     };
@@ -142,11 +152,13 @@ fn spell_cost(
         .map(whom)
         .transpose()?
         .unwrap_or(PlayerExpr::EachPlayer);
-    let cast_if = scope_data
-        .occurrence
-        .as_deref()
-        .map(|occurrence| cast_ordinal(occurrence, &affects, &caster))
-        .transpose()?;
+    let casts = match scope_data.occurrence.as_deref() {
+        None => SpellCasts::Every,
+        Some(ast::CostModificationOccurrence::Ordinal(n)) if (1..=4).contains(&n.ordinal) => {
+            SpellCasts::Nth(n.ordinal as u32)
+        }
+        _ => return Err(gap("cost-modification:occurrence")),
+    };
     let origins = cast_origins(scope_data)?.into_iter();
     origins
         .map(|cast_from| {
@@ -154,7 +166,8 @@ fn spell_cost(
                 affects: affects.clone(),
                 caster: caster.clone(),
                 cast_from,
-                cast_if: cast_if.clone(),
+                casts,
+                paid,
             };
             changes(x, zone, of, targets.clone())
         })
@@ -209,43 +222,6 @@ fn cast_origin(scope: &ast::CostModificationScopeCast) -> Result<Option<kir::Cas
     }
 }
 
-/// CR 601.2f: "the Nth [spell] you cast each turn": the caster's casts
-/// this turn the scope matches number N-1, read as a trigger ordinal is.
-/// The cast being determined is recorded only once it is paid for.
-fn cast_ordinal(
-    occurrence: &ast::CostModificationOccurrence,
-    affects: &Scope,
-    caster: &PlayerExpr,
-) -> Result<Cond, Failure> {
-    let reject = || gap("cost-modification:occurrence");
-    let ast::CostModificationOccurrence::Ordinal(ordinal) = occurrence else {
-        return Err(reject());
-    };
-    let ast::CostModificationOccurrenceOrdinal {
-        ordinal,
-        period: ast::LitTurn::Turn,
-    } = ordinal.as_ref();
-    let earlier = ordinal
-        .checked_sub(1)
-        .filter(|n| (0..=3).contains(n))
-        .ok_or_else(reject)?;
-    let Scope::Matching { filter, .. } = affects else {
-        return Err(reject());
-    };
-    if *caster != PlayerExpr::static_controller() {
-        return Err(gap("cost-modification:occurrence:caster"));
-    }
-    let query = kir::HistoryQuery::casts(
-        kir::HistoryWindow::Turn,
-        kir::HistoryPlayer::Controller,
-        kir::HistoryCast {
-            spell: filter.clone(),
-            ..kir::HistoryCast::default()
-        },
-    );
-    Ok(query.compare(kir::Cmp::Exactly, earlier.into()))
-}
-
 /// CR 601.2c, 601.2f, 602.2b: "if it targets [an object]": the spell or
 /// ability whose total cost is being determined chose some object target
 /// the filter matches. It reads the targets the announcement chose, so
@@ -296,17 +272,22 @@ fn activation_cost(
         activator,
         abilities,
         keyword,
-        loyalty: None,
+        loyalty,
         occurrence: None,
     } = scope_data
     else {
         return Err(reject());
     };
-    let affects = match source {
-        Some(source) => match scope(source, false)? {
-            Scope::Source => return Err(reject()),
-            affects => affects,
-        },
+    let mut targets = None;
+    let affects = match source.as_deref() {
+        Some(ast::ObjectRef::Each(each))
+            if each.filter.targets.is_some() && abilities.is_none() =>
+        {
+            let (filter, wanted) = targeting(&each.filter)?;
+            targets = wanted;
+            matching(&filter, false)?
+        }
+        Some(source) => scope(source, false)?,
         None => Scope::Matching {
             filter: Pred(vec![]),
             member: None,
@@ -322,11 +303,15 @@ fn activation_cost(
         Some(K::PowerUp) => Some(KeywordAbility::PowerUp),
         Some(K::Ninjutsu) => Some(KeywordAbility::Ninjutsu),
     };
-    let mut targets = None;
-    // Every keyword named here is on no mana ability.
-    let mut which = match keyword {
-        Some(_) => ActivationBan::NonMana,
-        None => ActivationBan::All,
+    let sort = match (keyword, loyalty) {
+        (Some(_), Some(_)) => return Err(reject()),
+        (None, Some(_)) => Some(AbilitySort::Loyalty),
+        (name, None) => name.map(AbilitySort::Keyword),
+    };
+    let mut which = if sort.is_some() || targets.is_some() {
+        ActivationBan::NonMana
+    } else {
+        ActivationBan::All
     };
     if let Some(abilities) = abilities {
         let ast::ObjectRef::Each(each) = abilities.as_ref() else {
@@ -350,7 +335,7 @@ fn activation_cost(
         affects,
         abilities: which,
         activator: (activator.as_deref()).map_or(Ok(PlayerExpr::EachPlayer), whom)?,
-        keyword,
+        sort,
     };
     changes(x, FunctioningZone::Battlefield, of, targets)
 }
@@ -358,28 +343,25 @@ fn activation_cost(
 /// CR 601.2c, 601.2f, 115.3: "for each target [beyond the first]" of the
 /// spell being cast. "This spell" names it when the rule changes the
 /// source's own cost, the affected object when it changes other spells'
-/// costs; a filtered count ("for each creature it targets")
-/// counts objects, not target instances, and rejects.
-pub(super) fn spell_targets(
+/// costs. A filtered count measures distinct objects instead.
+fn spell_targets(
     count: &ast::AmountTargetCount,
     affects: &Scope,
-) -> Result<Amount, Failure> {
+) -> Result<TargetMeasure, Failure> {
     let reject = || gap("cost-modification:target-count");
-    if count.matching.is_some() {
-        return Err(reject());
-    }
-    let beyond = u32::try_from(count.beyond.unwrap_or(0)).map_err(|_| reject())?;
     match count.of.as_ref() {
         ast::AmountTargetCountOf::ObjectRef(object)
             if *affects == Scope::Source
-                && matches!(object.as_ref(), ast::ObjectRef::This(this) if this.noun == "spell") =>
-        {
-            Ok(Amount::SpellTargets { beyond })
+                && matches!(object.as_ref(), ast::ObjectRef::This(this) if this.noun == "spell") => {
         }
-        // "For each target": each spell the rule adjusts.
-        ast::AmountTargetCountOf::AffectedObject(_) if *affects != Scope::Source => {
-            Ok(Amount::SpellTargets { beyond })
-        }
+        ast::AmountTargetCountOf::AffectedObject(_) if *affects != Scope::Source => {}
+        _ => return Err(reject()),
+    }
+    match (&count.matching, count.beyond) {
+        (Some(filter), None) => Ok(TargetMeasure::Distinct(target_scope(filter)?)),
+        (None, beyond) => Ok(TargetMeasure::Occurrences {
+            beyond: u32::try_from(beyond.unwrap_or(0)).map_err(|_| reject())?,
+        }),
         _ => Err(reject()),
     }
 }
@@ -405,7 +387,7 @@ pub(crate) fn activation_cost_change(
     };
     let mut made = bound_cost_change(change, bindings.as_deref(), multiplier.as_deref())?;
     match clause.as_deref().and_then(own_targets) {
-        Some(targets) => made.targets = Some(targets?),
+        Some(targets) => made.targets.push(TargetMeasure::Any(targets?)),
         None => made.when = clause.as_deref().map(condition).transpose()?,
     }
     Ok(made)

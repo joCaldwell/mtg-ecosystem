@@ -15,7 +15,7 @@ import { PlayBlockLines, PlayFundLines } from './PlayBlockLines.tsx';
 import { PlayStackArrows, type PlayStackDot, type PlayStackOrder } from './PlayStack.tsx';
 import { FIT } from './play-fit.ts';
 import { PlayAnswer } from './PlayAnswer.tsx';
-import { PlayStackButton, type StackPeek } from './PlayStackButton.tsx';
+import { PlayStackButton, StackFlight, useStackArrivals, type StackPeek } from './PlayStackButton.tsx';
 import { PlayManaPoolView } from './PlayMana.tsx';
 import mana from './PlayMana.module.css';
 import { useRailNames, useSlide } from './play-table-motion.ts';
@@ -58,6 +58,8 @@ export interface PlayTableProps {
   stackAction?: ReactNode;
   /** The live table's pass dots in the stack header, in priority order. */
   stackDots?: readonly PlayStackDot[] | null | undefined;
+  /** How long a new stack object travels from its player, in ms; 0 puts it there at once. */
+  stackFlight?: number | undefined;
   /** The viewer may answer the stack now: its top object stands open by
    * itself, until this ends or they put that object away. */
   answering?: boolean | undefined;
@@ -94,7 +96,7 @@ export interface PlayTableProps {
   rollNotice?: { outcome: PlayRollOutcome; early: boolean; clear?: boolean; onLand?: (id: number) => void; onDone: (id: number) => void } | null | undefined;
   /** Cards a player revealed, shown under their seat chip after any roll. */
   revealNotice?: { reveal: PlayReveal; onDone: (id: number) => void } | null | undefined;
-  /** What other players cast: a row over the felt, then a list beside the hand. */
+  /** What other players cast, listed beside the hand. */
   casts?: PlayCasts | null | undefined;
   /** The viewer puts that list away. */
   onCastsDismiss?: (() => void) | undefined;
@@ -127,7 +129,7 @@ export interface PlayStage {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, choosing = false, alternate = false, renderText,
-  label = 'Table', stackSlot, stackOrder, stackAction, stackDots, answering = false, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, panorama, focus, onFocusChange, keepFocus = false, highlight, rollNotice, revealNotice, casts, onCastsDismiss, onTableMenu, stage: given_stage = null }: PlayTableProps) {
+  label = 'Table', stackSlot, stackOrder, stackAction, stackDots, stackFlight = 320, answering = false, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, panorama, focus, onFocusChange, keepFocus = false, highlight, rollNotice, revealNotice, casts, onCastsDismiss, onTableMenu, stage: given_stage = null }: PlayTableProps) {
   const root = useRef<HTMLDivElement>(null), stageRef = useRef<HTMLDivElement>(null), listedRef = useRef<PlayZone | null>(null);
   const [draggedSeat, setDraggedSeat] = useState<string | null>(null);
   const [peek, setPeek] = useState<StackPeek | null>(null);
@@ -208,7 +210,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   // Put away by hand, an object stays away, also when it is on top again.
   const [away, setAway] = useState<readonly string[]>([]);
   const top = stack?.cards.at(-1);
-  const answer = answering && top && !listed && !opening && !staged && !away.includes(top.id) ? top : null;
+  const answerable = answering && top && !listed && !opening && !staged && !away.includes(top.id) ? top : null;
+  const { arrivals, landed } = useStackArrivals(stack?.cards ?? [], stackFlight, listed ? 'list' : answerable ? 'answer' : 'button');
+  const answer = arrivals.flying.length && arrivals.place !== 'answer' ? null : answerable;
   const opened = drawer?.open ? drawer : null, aside = Boolean(opened || listed), leaving = staged && !given_stage;
   useStageBox({ layout, stageBarRef, promptRef, staged, leaving, origin, box, model, setStageBox });
   const covered = Boolean(opened) || Boolean(overlay);
@@ -289,11 +293,12 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         alternate={alternate} hold={hold} setFrameHeight={setFrameHeight} />
       {!opening && <PlayBlockLines table={root} blocks={model.blocks ?? NO_BLOCKS} />}
       {!opening && model.funds && <PlayFundLines table={root} funds={model.funds} />}
-      {answer && <PlayAnswer key={answer.id} table={root} layout={layout} zone={stack!} card={answer} lines={!peek}
+      {answer && <PlayAnswer key={answer.id} table={root} layout={layout} zone={stack!} card={answer} lines={!peek && !arrivals.flying.length}
         onClose={() => setAway([...away, answer.id])} onOpen={() => setListOpen(true)} />}
       {peek && stack && <PlayStackArrows table={root} source={peek.source} cards={[...stack.cards, ...stackOrder?.cards ?? []]} shown={[peek.shown]} />}
     </div>
-    {stack && stackSlot?.(<PlayStackButton zone={stack} order={stackOrder} open={Boolean(listed)} list={listId} button={stackButton} action={stackAction}
-      onPeek={setPeek} onToggle={(keyboard) => { focusList.current = keyboard && !listed; setListOpen(!listed); }} />)}
+    {stack && stackSlot?.(<><PlayStackButton zone={stack} order={stackOrder} arrivals={arrivals} open={Boolean(listed)} list={listId} button={stackButton} action={stackAction}
+      onPeek={setPeek} onToggle={(keyboard) => { focusList.current = keyboard && !listed; setListOpen(!listed); }} />
+      {arrivals.flying.map(({ key, card }) => <StackFlight key={key} table={root} button={stackButton} id={key} card={card} own={mine(card.seat)} ms={stackFlight} onLand={landed} />)}</>)}
   </PlayContext.Provider>;
 }

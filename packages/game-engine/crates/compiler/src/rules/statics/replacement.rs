@@ -23,6 +23,9 @@ pub(in crate::rules) trait Replacing {
         &self,
         occurrence: ast::EffectCreateDelayedTriggerOccurrence,
     ) -> Option<kir::ReplacementUses>;
+    /// CR 609.7a: a source named now or chosen on resolution.
+    fn dealer(&mut self, by: &ast::DamagePreventionBy) -> Result<Scope, Failure>;
+    fn destination(&mut self, to: &ast::ConditionTargetsTarget) -> Result<Ref, Failure>;
     /// Where its words about players stand.
     fn people(&mut self) -> Box<dyn crate::operands::Place + '_>;
     /// The players whose event it watches.
@@ -104,6 +107,24 @@ impl Replacing for &StaticSite<'_> {
             .then_some(kir::ReplacementUses::Each)
     }
 
+    fn dealer(&mut self, by: &ast::DamagePreventionBy) -> Result<Scope, Failure> {
+        match by {
+            ast::DamagePreventionBy::ObjectRef(what) => self.source(what),
+            _ => Err(gap("damage:source-choice")),
+        }
+    }
+
+    fn destination(&mut self, to: &ast::ConditionTargetsTarget) -> Result<Ref, Failure> {
+        let ast::ConditionTargetsTarget::ObjectRef(what) = to else {
+            return Err(gap("redirect:destination"));
+        };
+        match scope(what, false)? {
+            Scope::Source => Ok(Ref::Source),
+            on if on.attachment().is_some() => Ok(Ref::AttachedTo),
+            _ => Err(gap("redirect:destination")),
+        }
+    }
+
     fn people(&mut self) -> Box<dyn crate::operands::Place + '_> {
         Box::new(Printed::rule().naming(self.vars))
     }
@@ -163,11 +184,12 @@ fn damage_replacement(
     by: &mut dyn Replacing,
 ) -> Result<Replacement, Failure> {
     let uses = by.uses(r.occurrence);
-    let (Some(uses), None, None) = (uses, &r.optional, &event.quantity) else {
+    let (Some(uses), None) = (uses, &r.optional) else {
         return Err(gap("replacement:damage:qualifier"));
     };
     use ast::ReplacementInstructionReplace as R;
     let of_event = kir::DamageEvent {
+        incoming: prevention::threshold(event.quantity.as_deref())?,
         by: (event.source.as_deref())
             .map(|what| by.source(what))
             .transpose()?
@@ -203,12 +225,13 @@ fn damage_replacement(
             factor: Quantity::from(x.factor),
         },
         M::Half(x) => half(x),
-        M::Amount(x)
-            if x.operation
-                == ast::ReplacementInstructionReplaceModifyQuantityChangeAmountOperation::Add =>
-        {
-            QuantityModification::Add {
-                amount: fixed_positive_amount(&x.amount)?,
+        M::Amount(x) => {
+            use ast::ReplacementInstructionReplaceModifyQuantityChangeAmountOperation as Op;
+            let amount = fixed_positive_amount(&x.amount)?;
+            match x.operation {
+                Op::Set => QuantityModification::Set { amount },
+                Op::Add => QuantityModification::Add { amount },
+                Op::Subtract => QuantityModification::Subtract { amount },
             }
         }
         _ => return Err(gap("replacement:damage:change")),

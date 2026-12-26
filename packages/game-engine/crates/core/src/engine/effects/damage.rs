@@ -257,13 +257,16 @@ fn damage_application(
         .iter()
         .find(|d| d.id == pair.damage)
         .ok_or("unknown original damage occurrence")?;
-    if d.amount <= Quantity::zero()
-        || d.applied.contains(&pair.effect)
-        || txn.recipient_chooser(&d.recipient)?.is_none()
-    {
+    let Some(ref joined) = tx.combined(d, Some(pair.effect)) else {
+        return Ok(None);
+    };
+    let d = joined.as_ref();
+    if txn.recipient_chooser(&d.recipient)?.is_none() {
         return Ok(None);
     }
     let mut qualification = None;
+    let mut relative = None;
+    let mut limit = None;
     let mut recipient_after = None;
     let (after, prevented) = match &pair.effect {
         EffectKey::Delayed { .. } | EffectKey::Emblem { .. } => {
@@ -370,13 +373,12 @@ fn damage_application(
                 .ok_or("missing resolved effect")?;
             match &effect.kind {
                 ResolvedEffectKind::Replacement { .. } => {
-                    let Some((after, prevented, recipient)) =
-                        txn.installed_damage_application(tx, d, effect)?
-                    else {
+                    let Some(read) = txn.installed_damage_application(tx, d, effect)? else {
                         return Ok(None);
                     };
-                    recipient_after = recipient;
-                    (after, prevented)
+                    recipient_after = read.recipient;
+                    relative = read.relative;
+                    (read.after, read.prevented)
                 }
 
                 ResolvedEffectKind::Rule { .. } if protects_hit(txn, d, pair.effect)? => {
@@ -425,13 +427,13 @@ fn damage_application(
             {
                 (Quantity::zero(), d.amount.clone())
             } else {
-                let Some((after, prevented, recipient)) =
-                    txn.static_damage_application(tx.kind, d, *ability)?
-                else {
+                let Some(read) = txn.static_damage_application(tx.kind, d, *ability)? else {
                     return Ok(None);
                 };
-                recipient_after = recipient;
-                (after, prevented)
+                recipient_after = read.recipient;
+                relative = read.relative;
+                limit = read.limit;
+                (read.after, read.prevented)
             }
         }
     };
@@ -442,7 +444,10 @@ fn damage_application(
     }
     Ok(Some(DamageApplication {
         qualification,
+        relative,
+        limit,
         damage: d.id,
+        recipient: d.recipient,
         effect: pair.effect,
         before: d.amount.clone(),
         after,
@@ -455,22 +460,9 @@ fn damage_offer(
     txn: &RulesTxn,
     tx: &DamageGroup,
 ) -> Result<Option<(PlayerId, TargetEntity, Vec<DamageEffectCandidate>)>, String> {
-    // CR 616.1f, 616.2: finish the choices for the affected recipient
-    // that just applied an effect before selecting another in APNAP order.
-    // A redirect can expose a new shield (CR 615.7) while other simultaneous
-    // hits still need the original recipient's choices. The application
-    // prefix identifies that recipient even after its hit has moved.
-    let continuing = tx.applications.split_last().and_then(|(last, prior)| {
-        let hit = tx.entries.get(last.damage.0 as usize)?;
-        Some(
-            prior
-                .iter()
-                .rev()
-                .filter(|application| application.damage == last.damage)
-                .find_map(|application| application.recipient_after)
-                .unwrap_or(hit.original_recipient),
-        )
-    });
+    // CR 615.7, 616.1: a simultaneous redirect can add another
+    // source to the same controller's shield. Resolve that recipient's
+    // competing choices before spending a shield at its destination.
     let mut recipients: Vec<_> = vec![];
     for d in &tx.entries {
         if let Some(p) = txn.recipient_chooser(&d.recipient)? {
@@ -479,7 +471,6 @@ fn damage_offer(
     }
     recipients.sort_by_key(|(p, r)| {
         (
-            continuing != Some(*r),
             txn.apnap_rank(*p),
             match r {
                 DamageRecipient::Player { player } => (0, u32::from(player.0), 0),
@@ -490,7 +481,12 @@ fn damage_offer(
     recipients.dedup();
     let mut keys = txn.live_effect_keys();
     keys.extend(txn.static_damage_keys()?);
+    let mut pending = None;
     for (player, recipient) in recipients {
+        if pending.as_ref().is_some_and(|(who, _, _)| *who != player) {
+            break;
+        }
+        let mut redirects = false;
         let intrinsic = txn.intrinsic_protection_keys(&recipient)?;
         let mut pairs = vec![];
         for d in tx.entries.iter().filter(|d| d.recipient == recipient) {
@@ -499,7 +495,8 @@ fn damage_offer(
                     effect: *effect,
                     damage: d.id,
                 };
-                if txn.damage_application(tx, &pair)?.is_some() {
+                if let Some(application) = txn.damage_application(tx, &pair)? {
+                    redirects |= application.recipient_after.is_some();
                     pairs.push(pair);
                 }
             }
@@ -515,10 +512,155 @@ fn damage_offer(
                 }
             }
             pairs = whole;
-            return Ok(Some((player, recipient.entity(), pairs)));
+            let offer = (player, recipient.entity(), pairs);
+            if redirects {
+                return Ok(Some(offer));
+            }
+            pending.get_or_insert(offer);
         }
     }
-    Ok(None)
+    Ok(pending)
+}
+
+impl DamageGroup {
+    // CR 614.5, 614.9, 615.10: a redirect can join pieces that have
+    // already used different effects. Each effect sees the sum of only
+    // the pieces it has yet to change. Deal their final sum as one hit.
+    pub(in crate::engine) fn combined<'a>(
+        &'a self,
+        hit: &'a PreparedDamage,
+        effect: Option<EffectKey>,
+    ) -> Option<std::borrow::Cow<'a, PreparedDamage>> {
+        if !hit.amount.is_positive() || effect.is_some_and(|key| hit.applied.contains(&key)) {
+            return None;
+        }
+        let mut joined = std::borrow::Cow::Borrowed(hit);
+        if self
+            .applications
+            .iter()
+            .any(|a| a.recipient_after.is_some())
+        {
+            let belongs = hit.same_event(effect);
+            for part in self.entries.iter().filter(|part| belongs(part)) {
+                if part.id.0 < hit.id.0 {
+                    return None;
+                }
+                if part.id != hit.id {
+                    let event = joined.to_mut();
+                    event.amount.add(&part.amount);
+                    if effect.is_none() {
+                        event.original_amount.add(&part.original_amount);
+                        for key in &part.applied {
+                            if !event.applied.contains(key) {
+                                event.applied.push(*key);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Some(joined)
+    }
+
+    pub(in crate::engine) fn apply_hit(
+        &mut self,
+        txn: &RulesTxn,
+        application: DamageApplication,
+    ) -> Result<(), String> {
+        let change = live_replacement(txn, &application.effect)?.map(|rule| &rule.change);
+        self.apply_recorded_hit(application, change)
+    }
+
+    pub(super) fn apply_recorded_hit(
+        &mut self,
+        application: DamageApplication,
+        change: Option<&EventChange>,
+    ) -> Result<(), String> {
+        let index = application.damage.0 as usize;
+        let hit = self.entries.get(index).ok_or("missing damage occurrence")?;
+        let combined = self
+            .combined(hit, Some(application.effect))
+            .ok_or("repeated/out-of-order damage effect")?;
+        if combined.amount != application.before || hit.recipient != application.recipient {
+            return Err("invalid damage application prefix".into());
+        }
+        let update = |part: &mut PreparedDamage| {
+            part.applied.push(application.effect);
+            if let Some(to) = application.recipient_after {
+                part.recipient = to;
+            }
+        };
+        if matches!(combined, std::borrow::Cow::Borrowed(_)) {
+            let hit = &mut self.entries[index];
+            update(hit);
+            hit.amount = application.after.clone();
+        } else {
+            // CR 614.5, 615.10, 616.1: each share keeps its own history.
+            // Transform running totals, so every share scales and rounding
+            // or a fixed adjustment is charged only once across the event.
+            let belongs = hit.same_event(Some(application.effect));
+            let mut before = Quantity::zero();
+            let mut after = Quantity::zero();
+            for part in self.entries[index..].iter_mut().filter(|p| belongs(p)) {
+                update(part);
+                before.add(&part.amount);
+                let next = application.changed_prefix(change, &before)?;
+                part.amount = next.clone();
+                part.amount.subtract(&after);
+                after = next;
+            }
+            if after != application.after {
+                return Err("inconsistent joined damage".into());
+            }
+        }
+        self.applications.push(application);
+        Ok(())
+    }
+}
+
+impl DamageApplication {
+    fn changed_prefix(
+        &self,
+        change: Option<&EventChange>,
+        before: &Quantity,
+    ) -> Result<Quantity, String> {
+        match change {
+            // A fixed result changes the joined amount once. Apply its
+            // difference in assignment order, as for a limited shield.
+            Some(EventChange::Amount {
+                change: mtg_contracts::QuantityModification::Set { .. },
+            })
+            | Some(EventChange::Redirect { .. })
+            | None => {
+                let mut result = before.clone();
+                result.add(&self.after);
+                result.subtract(&self.before);
+                Ok(result.max(Quantity::zero()))
+            }
+            Some(change) => Ok(damage_rules::changed_amounts(
+                change,
+                before,
+                Some(self.prevented.clone()),
+                self.limit.as_ref(),
+            )?
+            .map_or_else(|| before.clone(), |(after, _)| after)),
+        }
+    }
+}
+
+impl PreparedDamage {
+    fn same_event(&self, effect: Option<EffectKey>) -> impl Fn(&Self) -> bool + use<> {
+        let source = self.source.object;
+        let recipient = self.recipient;
+        let unpreventable = self.unpreventable;
+        move |part| {
+            part.source.object == source
+                && part.recipient == recipient
+                && part.unpreventable == unpreventable
+                && part.amount.is_positive()
+                && effect.is_none_or(|key| !part.applied.contains(&key))
+        }
+    }
 }
 
 /// CR 616.1: the pairs among `pairs` that leave their player a choice. An
@@ -535,7 +677,12 @@ fn contested(
     }
     let mut open = vec![];
     for pair in &pairs {
-        let alone = pairs.iter().filter(|p| p.damage == pair.damage).count() == 1;
+        // A different first eligible piece can still compete for the
+        // same source's damage to this recipient.
+        let hit = &tx.entries[pair.damage.0 as usize];
+        let alone = !pairs.iter().any(|p| {
+            p.effect != pair.effect && hit.same_event(None)(&tx.entries[p.damage.0 as usize])
+        });
         // A redirected hit asks its new recipient (CR 616.1f).
         let settles = alone
             && !used_up(txn, &pair.effect)
@@ -580,10 +727,11 @@ pub(in crate::engine) fn chosen_hits(
     Ok(hits)
 }
 
-/// Whether the effect takes all the damage dealt at once to a recipient as
-/// one event and changes all of it alike.
-fn whole_event(txn: &RulesTxn, effect: &EffectKey) -> Result<bool, String> {
-    let replacement = match effect {
+fn live_replacement<'a>(
+    txn: &'a RulesTxn,
+    effect: &EffectKey,
+) -> Result<Option<&'a mtg_contracts::kir::Replacement>, String> {
+    Ok(match effect {
         EffectKey::StaticAbility { ability } => {
             txn.live_damage_rule(*ability)?.map(|(_, rule)| rule)
         }
@@ -594,8 +742,13 @@ fn whole_event(txn: &RulesTxn, effect: &EffectKey) -> Result<bool, String> {
                 _ => None,
             }),
         _ => None,
-    };
-    let Some(replacement) = replacement else {
+    })
+}
+
+/// Whether the effect takes all the damage dealt at once to a recipient as
+/// one event and changes all of it alike.
+fn whole_event(txn: &RulesTxn, effect: &EffectKey) -> Result<bool, String> {
+    let Some(replacement) = live_replacement(txn, effect)? else {
         return whole_protection(txn, effect);
     };
     let one = matches!(&replacement.event, ReplacedEvent::Damage(event) if !event.each_source);

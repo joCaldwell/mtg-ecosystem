@@ -59,8 +59,6 @@ export function PlayAnswer({ table, layout, zone, card, lines, onClose, onOpen }
     for (const element of [root.current, layout.current, ...layout.current?.querySelectorAll('[data-play-field], [data-play-hand], [data-play-prompt]') ?? []]) if (element) observer?.observe(element);
     return () => observer?.disconnect();
   }, [layout]);
-  // The row of what others cast may still show this very card: it moves here.
-  useLayoutEffect(() => { if (root.current && layout.current) arrive(root.current, layout.current, card.id); }, [card.id, layout]);
   const under = zone.cards.length - 1;
   return <>
     <div ref={root} className={styles.answer} role="group" aria-label={`Top of the stack: ${stackName(card)}`} data-play-answer="">
@@ -97,14 +95,4 @@ function stand(element: HTMLElement, frame: HTMLElement, targets: readonly strin
     return;
   }
   element.setAttribute('data-away', '');
-}
-
-/** It comes from the card's place in the row over the felt when that still shows it, else it fades in where it stands. */
-function arrive(element: HTMLElement, frame: HTMLElement, id: string) {
-  if (element.hasAttribute('data-away') || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const shown = frame.querySelector<HTMLElement>(`[data-cast-row] [data-cast="${CSS.escape(id)}"]`), from = shown?.getBoundingClientRect(), to = element.getBoundingClientRect();
-  if (!shown || !from?.width) { element.animate([{ opacity: 0, transform: 'translateY(-.5rem)' }, { opacity: 1, transform: 'none' }], { duration: 160, easing: 'ease-out' }); return; }
-  shown.style.visibility = 'hidden';
-  element.animate([{ transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width})`, transformOrigin: 'top left' }, { transform: 'none', transformOrigin: 'top left' }],
-    { duration: 260, easing: 'cubic-bezier(.2, .7, .3, 1)' });
 }

@@ -88,12 +88,13 @@ pub(super) fn prohibition(action: &ast::CantAction) -> Result<Vec<CombatRule>, F
 /// "can't be blocked as long as defending player ...": a ban for each
 /// defending player the condition is about.
 pub(super) fn against_defenders(
-    x: &ast::StaticEffectCant,
+    action: &ast::CantAction,
+    condition: Option<&ast::Condition>,
+    holds: bool,
 ) -> Option<Result<Vec<CombatRule>, Failure>> {
-    let condition = x.condition.as_deref()?;
-    let rules = banned(&x.action)?;
-    let unless = x.condition_kind == Some(ast::SentenceConditionKind::Unless);
-    let players = defenders(condition, !unless).ok()?;
+    let condition = condition?;
+    let rules = banned(action)?;
+    let players = defenders(condition, holds).ok()?;
     let against = |rule| match rule {
         CombatRule::Declare {
             act: act @ (CombatAct::Attack | CombatAct::BeBlocked),

@@ -279,6 +279,27 @@ impl Replacing for StepCx<'_> {
         Some(prevention::each_or_next(occurrence))
     }
 
+    fn dealer(&mut self, by: &ast::DamagePreventionBy) -> Result<Scope, Failure> {
+        prevention::source(self, by)
+    }
+
+    fn destination(&mut self, to: &ast::ConditionTargetsTarget) -> Result<kir::Ref, Failure> {
+        match to {
+            ast::ConditionTargetsTarget::PlayerRef(who)
+                if matches!(**who, ast::PlayerRef::You(_)) =>
+            {
+                Ok(kir::Ref::controller(self.context))
+            }
+            ast::ConditionTargetsTarget::ObjectRef(what) => {
+                match prevention::any_target(self, what)? {
+                    Some(slot) => Ok(kir::Ref::Target { slot, member: None }),
+                    None => prevention::object(self, what),
+                }
+            }
+            _ => Err(step("redirect-damage", "destination")),
+        }
+    }
+
     fn people(&mut self) -> Box<dyn crate::operands::Place + '_> {
         Box::new(self.at(None))
     }
@@ -320,8 +341,11 @@ impl Replacing for StepCx<'_> {
         replacement: Replacement,
         sentences: &[ast::Sentence],
     ) -> Result<Replacement, Failure> {
-        crate::rules::statics::plain_steps(sentences)
-            .ok_or_else(|| step("create-replacement", "control"))?;
+        // CR 615.5: with_body also reads "if damage is prevented this way".
+        if !matches!(replacement.change, kir::EventChange::Prevent { .. }) {
+            crate::rules::statics::plain_steps(sentences)
+                .ok_or_else(|| step("create-replacement", "control"))?;
+        }
         with_body(
             replacement,
             sentences,

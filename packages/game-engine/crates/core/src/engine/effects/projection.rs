@@ -625,6 +625,11 @@ fn visible_damage_effect_candidate(
         .iter()
         .find(|d| d.id == pair.damage)
         .ok_or("missing damage occurrence")?;
+    let classification = |change: &EventChange| match change {
+        EventChange::Amount { .. } => DamageEffectKind::ModifyDamage,
+        EventChange::Redirect { .. } => DamageEffectKind::RedirectDamage,
+        _ => DamageEffectKind::PreventDamage,
+    };
     let kind = match pair.effect {
         EffectKey::IntrinsicProtectionFromEverything { .. } => {
             DamageEffectKind::ProtectionFromEverything
@@ -640,9 +645,7 @@ fn visible_damage_effect_candidate(
         }
         EffectKey::StaticAbility { ability } => {
             match txn.live_damage_rule(ability)?.map(|(_, r)| &r.change) {
-                Some(EventChange::Amount { .. }) => DamageEffectKind::ModifyDamage,
-                Some(EventChange::Redirect { .. }) => DamageEffectKind::RedirectDamage,
-                Some(_) => DamageEffectKind::PreventDamage,
+                Some(change) => classification(change),
                 None => DamageEffectKind::ProtectionFromQuality,
             }
         }
@@ -661,10 +664,7 @@ fn visible_damage_effect_candidate(
                     mtg_contracts::kir::ReplacedEvent::Damage(_)
                 ) =>
             {
-                match replacement.change {
-                    EventChange::Redirect { .. } => DamageEffectKind::RedirectDamage,
-                    _ => DamageEffectKind::PreventDamage,
-                }
+                classification(&replacement.change)
             }
 
             ResolvedEffectKind::Rule { .. } => DamageEffectKind::ProtectionFromEverything,

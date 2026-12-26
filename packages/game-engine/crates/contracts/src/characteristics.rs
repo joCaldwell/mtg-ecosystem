@@ -608,6 +608,8 @@ pub enum Duration {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum QuantityModification {
+    /// CR 614.1a: a fixed amount of damage instead.
+    Set { amount: Quantity },
     /// "that many plus N"
     Add { amount: Quantity },
     /// CR 107.1b, 614.6: "that many minus N", with a floor of zero.
@@ -621,6 +623,7 @@ pub enum QuantityModification {
 impl QuantityModification {
     pub fn validate(&self) -> Result<(), String> {
         let valid = match self {
+            Self::Set { amount } => !amount.is_negative(),
             Self::Add { amount } | Self::Subtract { amount } => *amount > Quantity::zero(),
             Self::Multiply { factor } => *factor >= Quantity::from(2),
             Self::Half { .. } => true,
@@ -634,6 +637,7 @@ impl QuantityModification {
     pub fn apply(&self, value: &Quantity) -> Quantity {
         let mut result = value.clone();
         match self {
+            Self::Set { amount } => return amount.clone(),
             Self::Add { amount } => result.add(amount),
             Self::Subtract { amount } => {
                 result.subtract(amount);
@@ -653,7 +657,7 @@ impl QuantityModification {
             (Self::Add { .. }, Self::Add { .. })
                 | (Self::Subtract { .. }, Self::Subtract { .. })
                 | (Self::Multiply { .. }, Self::Multiply { .. })
-        ) || (matches!(self, Self::Half { .. }) && self == other)
+        ) || self == other
     }
 }
 

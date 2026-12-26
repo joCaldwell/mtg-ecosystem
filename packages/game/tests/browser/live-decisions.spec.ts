@@ -284,6 +284,21 @@ test('in Panorama a creature dropped on a player\'s mat attacks them; a mat it c
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[4], []] }]);
 });
 
+test('in Panorama the last shown opponent takes the lower place once the viewer is out, and seats swap to and from it', async ({ page }) => {
+  const proof = await host(page, 'priority', { leaves: true });
+  await page.keyboard.press('v');
+  const mats = page.locator('[data-play-field] > div > button');
+  await expect(mats).toHaveText(['Seat 2', 'Seat 3', 'Seat 4', 'You']);
+  proof.release();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await menuItem(page, 'Concede…').click();
+  await page.getByRole('dialog', { name: 'Concede this game?' }).getByRole('button', { name: 'Concede', exact: true }).click();
+  await expect(mats).toHaveText(['Seat 2', 'Seat 3', 'Seat 4']);
+  await page.getByRole('button', { name: 'Choose opponent for bottom mat, currently Seat 4' }).click();
+  await page.getByRole('menuitemradio', { name: /^Seat 2/ }).click();
+  await expect(mats).toHaveText(['Seat 4', 'Seat 3', 'Seat 2']);
+});
+
 test('a creature picked after another was placed holds Space until it is placed too; the button still sends', async ({ page }) => {
   const proof = await host(page, 'attack'), attack = page.getByRole('button', { name: 'Attack', exact: true });
   await page.getByRole('button', { name: /^Choosable: Attack\b/ }).nth(1).click();

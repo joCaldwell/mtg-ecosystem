@@ -642,7 +642,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             } => named("Skip the next untap of", affects)
                 .unwrap_or_else(|| "Skip the next untap".into()),
             Rule::SpellAbility(rule) if rule.caster.is_you() => match &rule.gives {
-                SpellRuleGift::AsThoughFlash => "Cast as though with flash",
+                SpellRuleGift::AsThoughFlash { .. } => "Cast as though with flash",
                 SpellRuleGift::CantBeCountered => "Next spell can't be countered",
                 SpellRuleGift::Cost(CostChange {
                     by: ManaChange::Reduce { .. },
