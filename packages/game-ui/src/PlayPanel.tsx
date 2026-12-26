@@ -120,7 +120,7 @@ export function PlayPanelCounts({ children, ...rest }: { children: ReactNode } &
 /** Consecutive actions by another player, named once. */
 export function PlayPanelRun({ seat, name, children }: { seat: number; name: string; children: ReactNode }) {
   return <div className={styles.run} style={seatTone(seat)} role="group" aria-label={name}>
-    <span className={styles.who} aria-hidden="true">{name}</span>{children}
+    <span className={styles.who} aria-hidden="true" title={name}>{name}</span>{children}
   </div>;
 }
 

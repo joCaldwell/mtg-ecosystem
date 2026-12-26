@@ -46,6 +46,9 @@
 .log:hover span { color: var(--game-text); text-decoration: underline; }
 .list .more[data-long] { inline-size: max-content; block-size: auto; line-height: 20px; white-space: normal; }
 .list .more[data-over] { inline-size: max-content; padding-inline: 5px; border-radius: 5px; background: rgb(16 17 16 / .9); }
+/* Beside a bar, show the whole action or leave it to the Log. Compare
+   the actual line width including its padding, even for wide letters. */
+.list .more[data-over]:not([data-long]) { clip-path: inset(0 clamp(0%, (100% - var(--game-cast-room, 100vw)) * 9999, 100%) 0 0); }
 .head b { display: flex; align-items: center; font-weight: 600; }
 .name {
   position: relative;

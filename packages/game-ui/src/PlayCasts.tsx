@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
 import { usePlay } from './play-context.ts';
+import { settledBox } from './bar-flow.ts';
 import type { PlayCard } from './play-model.ts';
 import { PlayFaceView, useTextFace } from './PlayCardFace.tsx';
 import { PlayImg, seatTone } from './PlayPanel.tsx';
@@ -121,6 +122,7 @@ function leave(row: HTMLElement, layer: HTMLElement, list: HTMLElement | null, m
 const LIST = { name: 28, least: 26, head: 20, gap: 8, wide: 230, narrow: 120, side: 14 };
 /** The least height for a title, earlier actions, a player and one name. */
 const LEAST = 3 * LIST.head + 2 * LIST.gap + LIST.least;
+const BAR = '[data-play-prompt] [data-play-keep]';
 
 function CastList({ ref, groups, log, layout, onDismiss }: { log: PlayCasts['log']; ref: RefObject<HTMLElement | null>; groups: PlayCasts['groups']; layout: RefObject<HTMLDivElement | null>; onDismiss: (() => void) | undefined }) {
   const play = usePlay();
@@ -138,7 +140,7 @@ function CastList({ ref, groups, log, layout, onDismiss }: { log: PlayCasts['log
     if (!frame) return;
     // The hand, the board and the decision bar each move what is free.
     const observer = new ResizeObserver(() => measure.current());
-    for (const element of [frame, ...frame.querySelectorAll('[data-play-hand], [data-play-field], [data-home] [data-play-slot], [data-home-label], [data-play-prompt]')]) observer.observe(element);
+    for (const element of [frame, ...frame.querySelectorAll(`[data-play-hand], [data-play-field], [data-home] [data-play-slot], [data-home-label], [data-play-prompt], ${BAR}`)]) observer.observe(element);
     return () => observer.disconnect();
   }, [layout, play.cards]);
   const total = groups.reduce((n, g) => n + g.casts.length, 0);
@@ -165,7 +167,8 @@ function CastList({ ref, groups, log, layout, onDismiss }: { log: PlayCasts['log
     }
   }
   const line = kept.length ? Math.min(LIST.name, Math.floor(available / (total - more))) : LIST.name;
-  const told = more > 0 && !kept.length ? toldShort(groups, room?.across ?? 0) : null;
+  const told = more > 0 && !kept.length && room ? toldShort(groups, room.across, room.byBar) : null;
+  if (none && !told) return null;
   const title = room && room.width < 170 ? 'Since your turn' : 'Actions since your last turn';
   const show = (card: PlayCard, element: HTMLElement) => play.hover(card, element, true);
   return <section ref={ref} className={styles.list} aria-label="Actions since your last turn" data-cast-list=""
@@ -177,7 +180,8 @@ function CastList({ ref, groups, log, layout, onDismiss }: { log: PlayCasts['log
       </button>
       : <>
         {!none && !told?.long && <p className={styles.title} aria-hidden="true">{title}</p>}
-        {told && <p className={styles.more} data-over={none || undefined} data-long={told.long || undefined} style={{ maxInlineSize: room?.across }}>{told.text}</p>}
+        {told && <p className={styles.more} data-over={none || undefined} data-long={told.long || undefined}
+          style={room?.byBar ? { '--game-cast-room': `${room.across}px` } as CSSProperties : { maxInlineSize: room?.across }}>{told.text}</p>}
       </>}
     {kept.map((g) => <div key={g.name} role="group" aria-label={g.name} style={seatTone(g.tone)}>
       <p className={styles.head}><b>{g.name}</b></p>
@@ -196,15 +200,23 @@ function CastList({ ref, groups, log, layout, onDismiss }: { log: PlayCasts['log
 }
 
 /** Who did what, where no name has a row of its own: each player's latest, as many as fit one line of
- * `width`, and how many more. `long` where one each still takes a second line. */
-function toldShort(groups: PlayCasts['groups'], width: number): { readonly text: string; readonly long: boolean } {
+ * `width`, and how many more. Beside the bar, give way instead of wrapping. */
+function toldShort(groups: PlayCasts['groups'], width: number, byBar: boolean) {
+  const limit = (width - (byBar ? 10 : 0)) / 7; // allow for the plate's padding
   const kept = groups.map((g) => g.casts.length);
+  const action = (cast: PlayCast) => [cast.name.split(',')[0]!, ...words(cast)].join(' ');
   const line = () => groups.map((g, i) => {
     const from = g.casts.length - kept[i]!, rest = g.casts.slice(0, from).reduce((n, cast) => n + cast.count, 0);
-    return `${g.name}: ${g.casts.slice(from).map((cast) => [cast.name.split(',')[0]!, ...words(cast)].join(' ')).join(', ')}${rest ? ` and ${rest} more` : ''}`;
+    return `${g.name}: ${g.casts.slice(from).map(action).join(', ')}${rest ? ` and ${rest} more` : ''}`;
   }).join(' · ');
-  while (line().length * 7 > width && Math.max(...kept) > 1) kept[kept.indexOf(Math.max(...kept))]!--;
-  return { text: line(), long: line().length * 7 > width };
+  while (line().length > limit && Math.max(...kept) > 1) kept[kept.indexOf(Math.max(...kept))]!--;
+  const text = line();
+  if (!byBar || text.length <= limit) return { text, long: text.length > limit };
+  for (const group of groups.toReversed()) {
+    const one = `${group.name}: ${action(group.casts.at(-1)!)}`;
+    if (one.length <= limit) return { text: one, long: false };
+  }
+  return null;
 }
 
 /** A name whole in its row: a legend goes by its short name, then the size gives way. */
@@ -234,9 +246,14 @@ function listRoom(frame: HTMLElement, was: { readonly width: number; readonly be
   const top = Math.max(0, ...[...over('[data-play-field] [data-play-card], [data-play-seats], [data-home-label]'), ...bars].filter((b) => b.top < floor).map((b) => b.bottom));
   // With no room for a name the one line that says so goes right over the hand.
   const none = floor - top < LEAST;
-  // One line of words runs on over the hand, up to the piles.
-  const across = Math.floor((frame.querySelector('[data-play-field]')?.getBoundingClientRect().right ?? outer.right) - outer.left - LIST.side);
-  return { across, beside: fits, width: Math.floor(width), height: none ? 0 : Math.round(floor - top), bottom: Math.round(outer.height - (none ? foot : floor)) };
+  // The line stays at the foot, ending before the piles or the decision
+  // bar's rim. Use the settled bar, not each frame of its width animation.
+  const piles = frame.querySelector('[data-play-field]')?.getBoundingClientRect().right ?? outer.right;
+  const edge = outer.top + foot;
+  const prompts = none ? [...frame.querySelectorAll<HTMLElement>(BAR)].map(settledBox) : [];
+  const end = Math.min(piles, ...prompts.filter((b) => b.top - 10 < edge && b.bottom + 10 > edge - LIST.head).map((b) => b.left - 32));
+  const across = Math.max(0, Math.floor(end - outer.left - LIST.side));
+  return { across, byBar: end < piles, beside: fits, width: Math.floor(width), height: none ? 0 : Math.round(floor - top), bottom: Math.round(outer.height - (none ? foot : floor)) };
 }
 
 /** The left edge the hand's cards come to rest at, whatever slides now, and how far apart they stand. */
