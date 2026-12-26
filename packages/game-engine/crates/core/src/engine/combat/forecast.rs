@@ -265,10 +265,16 @@ fn deal(
         .levels()
         .flat_map(|(_, parents)| parents)
         .any(|f| matches!(f, Frame::Stabilize { .. }));
+    let mut open = OpenCheck {
+        allow_legends: checking,
+        can_defer: checking,
+        deferred: Vec::new(),
+    };
     let copy = &mut outcome.after;
     let mut left = STEP_LIMIT;
     for &step in steps {
-        settle_state_based_actions(copy, &mut left, checking)?;
+        settle_state_based_actions(copy, &mut left, &mut open)?;
+        open.can_defer = false;
         if step == TurnStep::FirstStrikeDamage {
             // CR 510.4: without one of these this step doesn't happen.
             let strikers = copy.first_strikers()?;
@@ -319,7 +325,7 @@ fn deal(
     if spares || !creatures.is_empty() {
         let later = guarded(|| {
             let mut later = scratch(copy);
-            settle_state_based_actions(&mut later, &mut left, checking)?;
+            settle_state_based_actions(&mut later, &mut left, &mut open)?;
             if learned_something(txn, &later) {
                 return Err("the next check shows a hidden card".into());
             }
@@ -392,25 +398,37 @@ fn run(copy: &mut RulesTxn, left: &mut u32) -> Result<Stop, String> {
     }
 }
 
+/// Only the wave waiting on the live table may be left unresolved. Later
+/// sweeps still have to settle new events, e.g. deaths from first strike.
+struct OpenCheck {
+    allow_legends: bool,
+    can_defer: bool,
+    deferred: Vec<ProposedEvent>,
+}
+
 /// CR 704.3, except that nobody loses the game, no commander is offered its
 /// return and no trigger is placed.
 fn settle_state_based_actions(
     copy: &mut RulesTxn,
     left: &mut u32,
-    checking: bool,
+    open: &mut OpenCheck,
 ) -> Result<(), String> {
     loop {
         let mut found = find_state_based_actions(copy)?;
         // The sweep already leaves unchosen legends in play. Still settle
         // other actions, including deaths between the two damage steps.
-        if !checking && !found.legends.is_empty() {
+        if !open.allow_legends && !found.legends.is_empty() {
             return Err("the legend rule waits for a choice".into());
         }
-        (found.occurrences).retain(|event| !matches!(event, ProposedEvent::Lose { .. }));
+        found.occurrences.retain(|event| {
+            !matches!(event, ProposedEvent::Lose { .. }) && !open.deferred.contains(event)
+        });
         if found.occurrences.is_empty() {
             return copy.consume_checked_deathtouch(&found.checked_deathtouch);
         }
-        let before = checking.then(|| scratch(copy));
+        let before = open
+            .can_defer
+            .then(|| (scratch(copy), found.occurrences.clone()));
         let parent = copy.save_frame(Frame::Priority);
         let resume = copy.save_frame(Frame::Stabilize {
             resume: parent,
@@ -435,9 +453,11 @@ fn settle_state_based_actions(
         if matches!(stop, Stop::Choice) {
             // A replacement or other question can interrupt the batch. No
             // part of that wave counts, nor may we use a reveal it made.
-            let Some(before) = before.filter(|old| !learned_something(old, copy)) else {
+            let Some((before, wave)) = before.filter(|(old, _)| !learned_something(old, copy))
+            else {
                 return Err("a state-based action waits for a choice".into());
             };
+            open.deferred = wave;
             *copy = before;
             return Ok(());
         }
