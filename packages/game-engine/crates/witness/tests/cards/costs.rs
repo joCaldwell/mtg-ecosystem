@@ -33,6 +33,7 @@ mod monocolored_hybrid;
 mod offers;
 mod printed_alternatives;
 mod resolving_prices;
+mod source_pays;
 mod spell_additions;
 mod target_counts;
 mod vehicles;

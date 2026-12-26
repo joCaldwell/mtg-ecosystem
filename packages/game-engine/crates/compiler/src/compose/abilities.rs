@@ -6,10 +6,9 @@ pub(super) fn activation(
     effects: &[ast::Sentence],
     timing: SpellTiming,
     block: usize,
-    printed: costs::PrintedCosts<'_>,
     vars: &VarIds,
 ) -> Result<ActivatedAbility, Failure> {
-    let mut ability = activation_header(costs, timing, printed)?;
+    let mut ability = activation_header(costs, timing)?;
     let own_zone = own_card_zone(effects);
     if let Some(zone) = own_zone {
         if ability.functioning_zone != FunctioningZone::Battlefield {
@@ -82,21 +81,8 @@ fn own_card_zone(effects: &[ast::Sentence]) -> Option<FunctioningZone> {
 pub(super) fn activation_header(
     costs: &[ast::Cost],
     timing: SpellTiming,
-    printed: costs::PrintedCosts<'_>,
 ) -> Result<ActivatedAbility, Failure> {
-    costs::printed(costs, printed)?;
-    let waterbend = costs::waterbend(costs);
-    let costs = waterbend.as_deref().unwrap_or(costs);
-    let (mut cost, functioning_zone) = match costs::source_zone(costs)? {
-        Some(cost) => cost,
-        None => (
-            costs::announced_number(costs::activation(costs)?),
-            FunctioningZone::Battlefield,
-        ),
-    };
-    if let (true, Some(mana)) = (waterbend.is_some(), &mut cost.mana) {
-        mana.by_tapping = true;
-    }
+    let (cost, functioning_zone) = costs::from_any_zone(costs)?;
     Ok(ActivatedAbility {
         keyword: None,
         name: None,
@@ -104,7 +90,7 @@ pub(super) fn activation_header(
         cost_changes: vec![],
         functioning_zone,
         restriction: None,
-        price: cost.into(),
+        price: costs::announced_number(cost).into(),
         program: SpellProgram::instructions(timing),
     })
 }

@@ -219,7 +219,6 @@ pub(super) fn part_line(
     rooted: impl Fn(&str) -> Option<String>,
 ) -> SourceLine {
     SourceLine {
-        recorded_costs: Default::default(),
         node_starts: line
             .node_starts
             .iter()
@@ -325,13 +324,7 @@ pub(super) fn nested_line(
         let rest = key.strip_prefix(prefix)?;
         (rest.is_empty() || rest.starts_with('/')).then(|| rest.to_owned())
     };
-    let mut part = part_line(line, text, shift, rooted);
-    part.recorded_costs = (line.recorded_costs.iter())
-        .filter_map(|(key, at)| {
-            let at = at.start.checked_sub(shift)?..at.end.checked_sub(shift)?;
-            Some((rooted(key)?, at))
-        })
-        .collect();
+    let part = part_line(line, text, shift, rooted);
     shifted(part, shift)
 }
 

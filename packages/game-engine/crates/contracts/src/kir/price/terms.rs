@@ -539,6 +539,23 @@ impl Things {
         self.any_of.iter().all(|part| part.another)
     }
 
+    /// CR 118.10: whether a chosen one leaves the zone its source is in.
+    pub(crate) fn empties(&self, zone: FunctioningZone) -> bool {
+        use CostCardZone::{Battlefield, BattlefieldOrGraveyard, Graveyard, Hand};
+        self.act.gives_up()
+            && !self.takes_all()
+            && self.any_of.iter().any(|part| match zone {
+                FunctioningZone::Battlefield => {
+                    matches!(part.zone, Battlefield | BattlefieldOrGraveyard)
+                }
+                FunctioningZone::Graveyard => {
+                    matches!(part.zone, Graveyard | BattlefieldOrGraveyard)
+                }
+                FunctioningZone::Hand => part.zone == Hand,
+                _ => false,
+            })
+    }
+
     /// No part says anything about the things.
     pub fn any_kind(&self) -> bool {
         self.any_of.iter().any(|part| part.filter.is_empty())
@@ -709,6 +726,21 @@ impl<A> Terms<A> {
     /// CR 601.2h: paying it moves the source to another zone.
     pub fn moves_source(&self) -> bool {
         self.source_acts().any(Act::gives_up)
+    }
+
+    /// CR 118.10, 601.2h: its source is in `zone` and pays with itself once,
+    /// so nothing chosen beside it that leaves that zone is the source.
+    pub fn apart_from_source(mut self, zone: FunctioningZone) -> Self {
+        if self.moves_source() {
+            for term in self.0.iter_mut() {
+                if let CostTerm::Things(things) = term
+                    && things.empties(zone)
+                {
+                    *things = things.clone().another(true);
+                }
+            }
+        }
+        self
     }
 
     /// The secret choosing abilities whose answers paying this shows.

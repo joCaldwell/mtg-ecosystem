@@ -72,63 +72,6 @@ pub(crate) fn adds_mana(ability: &ast::Ability) -> Result<bool, Failure> {
     Ok(adds && !targets)
 }
 
-/// CR 107.1c, 601.2b, 602.1a: the cost names the source and one counter kind.
-/// A chosen count is announced at activation. Other variable forms and
-/// counters distributed among several permanents are separate costs.
-pub(crate) fn lower_remove_counter_cost(
-    cost: &ast::CostRemoveCounters,
-) -> Result<kir::CostTerm, Failure> {
-    let ast::CostRemoveCounters {
-        counter,
-        count,
-        from,
-        distributed,
-    } = cost;
-    let ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) = &**counter else {
-        return Err(unsupported(
-            "cost",
-            "source counter removal of any counter kind",
-        ));
-    };
-    let count = match &**count {
-        ast::CostRemoveCountersCount::Amount(count) => Some(&**count),
-        ast::CostRemoveCountersCount::All => None,
-    };
-    let amount =
-        match count {
-            None => kir::CostN::All,
-            Some(ast::Amount::Chosen(chosen)) if chosen.maximum.is_some() => {
-                return Err(operand("amount", "chosen_counter_removal_maximum"));
-            }
-            // CR 107.1c: "any number of", none too, or "one or more".
-            Some(ast::Amount::Chosen(chosen)) if chosen.minimum == 0 => kir::CostN::X,
-            Some(ast::Amount::Chosen(chosen)) if chosen.minimum == 1 => kir::CostN::Any,
-            Some(ast::Amount::Chosen(_)) => {
-                return Err(operand("amount", "chosen_counter_removal_minimum"));
-            }
-            Some(ast::Amount::X(_)) => kir::CostN::X,
-            Some(count) => kir::CostN::of(i64::from(fixed_count(count).ok_or_else(|| {
-                unsupported("cost", "source counter removal of a variable count")
-            })?)),
-        };
-    if distributed.is_some() {
-        return Err(unsupported("cost", "distributed source counter removal"));
-    }
-    let source = match &**from {
-        ast::ObjectRef::SelfObject(_) => !crate::references::in_quoted(),
-        from => crate::references::names_source(from),
-    };
-    if source && amount.fixed().is_none_or(|count| count > &Quantity::zero()) {
-        return Ok(kir::CostTerm::Counters {
-            put: false,
-            on: kir::On::The(kir::Ref::Source),
-            kind: kir::CounterPick::Named(crate::operands::object_counter_kind(&counter.r#type)?),
-            n: amount,
-        });
-    }
-    Err(unsupported("cost", "unsupported source counter removal"))
-}
-
 /// What gates a mana ability beside its costs (CR 602.5, 602.5b).
 #[derive(Default)]
 pub(crate) struct ManaGate {

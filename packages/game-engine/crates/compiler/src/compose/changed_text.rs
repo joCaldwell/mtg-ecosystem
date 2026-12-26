@@ -116,11 +116,8 @@ fn rewritten(line: &SourceLine, edits: &[(Range<usize>, &str)], ability: Value) 
         .filter(|(at, _)| kept(&(**at - 1..**at)))
         .map(|(at, owner)| (moved(*at), owner.clone()))
         .collect();
-    line.recorded_costs.retain(|_, range| kept(range));
     line.printed_names.retain(|(range, _)| kept(range));
-    for range in (line.recorded_costs.values_mut())
-        .chain(line.printed_names.iter_mut().map(|(range, _)| range))
-    {
+    for (range, _) in &mut line.printed_names {
         *range = moved(range.start)..moved(range.end);
     }
     for (range, text) in edits.iter().rev() {

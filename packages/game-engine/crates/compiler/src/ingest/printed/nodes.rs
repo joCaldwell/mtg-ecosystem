@@ -108,47 +108,6 @@ impl<'a> BlockNodes<'a> {
         })
     }
 
-    /// Keep the ability path on each single-run cost and its object (CR
-    /// 602.1a). A quoted ability can begin after the block's first line.
-    pub(super) fn recorded_costs(
-        &self,
-        first: usize,
-        offset: usize,
-        lines: &[Line<'_>],
-    ) -> std::collections::BTreeMap<String, Range<usize>> {
-        self.entries
-            .iter()
-            .filter_map(|node| {
-                let PrintedNode::Recorded(node) = node else {
-                    return None;
-                };
-                let (ability, term) = node.path.rsplit_once("/costs/").or_else(|| {
-                    node.path
-                        .strip_prefix("/keywords/0/cost/")
-                        .map(|term| ("", term))
-                })?;
-                term.strip_suffix("/what")
-                    .unwrap_or(term)
-                    .parse::<usize>()
-                    .ok()?;
-                let [TokenRun([line, start, end])] = node.span.as_slice() else {
-                    return None;
-                };
-                if (ability.is_empty() && *line as usize != first)
-                    || node.folds.as_ref().is_some_and(|folds| !folds.is_empty())
-                {
-                    return None;
-                }
-                let tokens = &lines[*line as usize].tokens;
-                Some((
-                    node.path.clone(),
-                    (tokens[*start as usize].n[0] as usize - offset)
-                        ..(tokens[*end as usize - 1].n[1] as usize - offset),
-                ))
-            })
-            .collect()
-    }
-
     /// CR 608.2c ("in the order written"): each AST node's printed start,
     /// as a byte offset into the block's text. A recorded or hull node
     /// starts at its first token; an alias where the node it repeats

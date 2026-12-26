@@ -24,8 +24,6 @@ pub(in crate::ingest) struct ArchivedResult {
 #[serde(deny_unknown_fields)]
 pub(in crate::ingest) struct ArchivedLine {
     #[serde(skip)]
-    recorded_costs: std::collections::BTreeMap<String, std::ops::Range<usize>>,
-    #[serde(skip)]
     node_starts: std::collections::BTreeMap<String, Option<usize>>,
     #[serde(skip)]
     node_ends: std::collections::BTreeMap<String, usize>,
@@ -78,7 +76,6 @@ impl ArchivedResult {
                     text: line.text.clone(),
                     ok: line.ok,
                     ability: line.ability.clone().unwrap_or(Value::Null),
-                    recorded_costs: line.recorded_costs.clone(),
                     node_starts: line.node_starts.clone(),
                     node_ends: line.node_ends.clone(),
                     stops: line.stops.clone(),
@@ -304,7 +301,6 @@ fn verify_face(
                     .ok_or_else(|| reject("P6", "missing legacy block"))?;
                 let nodes = nodes::BlockNodes::verify(ast, &block.nodes, first..end, &lines)?;
                 facts::verify(&block.facts, &nodes, &lines, first..end)?;
-                legacy.recorded_costs = nodes.recorded_costs(first, n_start, &lines);
                 legacy.node_starts = nodes.starts(n_start, &lines);
                 legacy.node_ends = nodes.ends(n_start, &lines);
                 legacy.stops = facts::stops(&block.facts, n_start, &lines);

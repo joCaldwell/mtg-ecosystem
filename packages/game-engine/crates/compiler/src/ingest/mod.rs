@@ -55,8 +55,6 @@ pub(crate) struct ParseResult {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SourceLine {
-    #[serde(skip)]
-    pub(crate) recorded_costs: std::collections::BTreeMap<String, std::ops::Range<usize>>,
     /// CR 608.2c: each AST node's printed start in `text`, from the
     /// verified printed evidence (`None`: unlocated); empty without it.
     #[serde(skip)]

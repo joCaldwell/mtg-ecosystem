@@ -656,11 +656,10 @@ impl Backup {
 /// is level N-1 and only as a sorcery."
 pub(super) fn activation(
     bar: &ast::AbilityClassLevelBar,
-    printed: costs::PrintedCosts<'_>,
     source_block: u32,
 ) -> Result<ActivatedAbility, Failure> {
     let level = level(bar.level)?;
-    let mut ability = activation_header(&bar.costs, SpellTiming::MainPhase, printed)?;
+    let mut ability = activation_header(&bar.costs, SpellTiming::MainPhase)?;
     if ability.functioning_zone != FunctioningZone::Battlefield {
         return Err(unsupported("class", "class:activation-zone"));
     }

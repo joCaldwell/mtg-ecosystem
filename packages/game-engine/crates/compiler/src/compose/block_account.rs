@@ -638,37 +638,6 @@ fn spent_symbols(node: ast::AbilityNode<'_>) -> Option<String> {
     }
 }
 
-/// CR 107.14. Prove the whole Pay clause independently of any award.
-pub(super) fn energy_clause(term: &str, cost: &ast::CostEnergy) -> bool {
-    let Some(body) = term.strip_prefix("Pay ") else {
-        return false;
-    };
-    let ast::Amount::Fixed(n) = cost.amount.as_ref() else {
-        return matches!(*cost.amount, ast::Amount::X(_)) && body == "X {E}";
-    };
-    let Some((word, rest)) = body.split_once("{E}") else {
-        return false;
-    };
-    let count = if word.is_empty() {
-        if !rest.trim_start_matches("{E}").is_empty() {
-            return false;
-        }
-        1 + (rest.len() / 3) as u64
-    } else {
-        let Ok(factor) = symbol_factor(word) else {
-            return false;
-        };
-        if !rest.is_empty()
-            || factor == 1
-            || !word.trim_end().bytes().all(|b| b.is_ascii_alphabetic())
-        {
-            return false;
-        }
-        factor
-    };
-    u64::try_from(n.value) == Ok(count)
-}
-
 /// An exact printed count word immediately before a symbol. For non-ASCII
 /// boundaries, require a printed space or a punctuation mark used in clauses.
 fn symbol_factor(before_brace: &str) -> Proof<u64> {

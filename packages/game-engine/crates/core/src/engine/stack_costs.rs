@@ -1118,8 +1118,8 @@ fn validate_activated_entry(
 }
 
 /// CR 602.2b, 601.2h–i, 707.10: a copy keeps the source and original
-/// payer. Of these terms only the departure writes history, immediately
-/// before the completed activation. Its successor may since have moved.
+/// payer. The departure is in the history of the turn, before the completed
+/// activation. Its successor may since have moved.
 /// The entry's values may be another card's (CR 607.2a, 707.9a), so they
 /// prove nothing about the source.
 fn validate_source_exile(
@@ -1151,8 +1151,8 @@ fn validate_source_exile(
     }
 
     let before = history_query::HistoryAppearance::from(fact);
-    let paid = rules.history.records.windows(2).rev().any(|rows| {
-        let (movement, activation) = (&rows[0], &rows[1]);
+    let records = &rules.history.records;
+    let paid = (records.iter().enumerate().rev()).any(|(at, activation)| {
         let HistoryId::Activation(id) = activation.id else {
             return false;
         };
@@ -1160,16 +1160,6 @@ fn validate_source_exile(
             id < entry.id
         } else {
             id == entry.id
-        };
-        let HistoryFact::Moved {
-            from: Some(Zone::Battlefield),
-            to: Some(Zone::Exile),
-            appearance,
-            exiling_instruction: None,
-            ..
-        } = &movement.fact
-        else {
-            return false;
         };
         original
             && activation.player == activator
@@ -1181,9 +1171,18 @@ fn validate_source_exile(
                     payment: None,
                 }
             )
-            && movement.turn == activation.turn
-            && movement.player == activator
-            && **appearance == before
+            && (records[..at].iter().rev())
+                .take_while(|row| row.turn == activation.turn)
+                .any(|movement| {
+                    movement.player == activator
+                        && matches!(&movement.fact, HistoryFact::Moved {
+                            from: Some(Zone::Battlefield),
+                            to: Some(Zone::Exile),
+                            appearance,
+                            exiling_instruction: None,
+                            ..
+                        } if **appearance == before)
+                })
     });
     let departed = match rules.objects.get(&source.card) {
         Some(live) => {
