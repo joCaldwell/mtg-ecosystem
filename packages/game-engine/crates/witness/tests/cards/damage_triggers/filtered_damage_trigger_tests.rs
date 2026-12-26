@@ -63,9 +63,14 @@ fn grouped_combat_damage_and_stack_capacity_rollback() {
         .iter_mut()
         .find(|d| d.name == "Research Thief")
         .unwrap();
-    let one = (def.triggered[0].condition.event().unwrap().happening().unwrap()).clone();
-    def.triggered[0].condition =
-        TriggerCondition::on(one.together(EventGroupBy::Recipient).into());
+    let one = (def.triggered[0]
+        .condition
+        .event()
+        .unwrap()
+        .happening()
+        .unwrap())
+    .clone();
+    def.triggered[0].condition = TriggerCondition::on(one.together(EventGroupBy::Recipient).into());
     def.capabilities = def.requirements();
     let b = Board::from_catalog(cat, "grouped-combat-damage")
         .battlefield(0, "Research Thief")

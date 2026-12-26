@@ -1869,7 +1869,8 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     row["binding"]["objects"]["subject"]["handles"] = row["source_handles"].clone();
     row["match_condition"] = json!({"passed": true, "observed": [{"read": "value", "value": "1"}]});
     out.push(jstr(&ts));
-    let ch: MoveOutcome = jval(ts["state"]["pending_triggers"][0]["deed"]["moved"]["change"].clone());
+    let ch: MoveOutcome =
+        jval(ts["state"]["pending_triggers"][0]["deed"]["moved"]["change"].clone());
     let bg = mk_new(M.get().clone(), "0:Grizzly Bears");
     let atk = bg.object_before(bg.obj(0)).unwrap();
     let m =

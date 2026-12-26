@@ -49,9 +49,7 @@ fn simultaneous_deaths_enters_rollback_and_overflow_trigger_collection() {
         let id = TriggerOccurrenceId::Batch(occ.id);
         let sub = |e: &Event| match e {
             Event::TriggerCollected {
-                occurrence,
-                deed,
-                ..
+                occurrence, deed, ..
             } if *occurrence == id => deed.subject(),
             _ => None,
         };
@@ -157,7 +155,13 @@ fn grouped_entry_spanning_simultaneous_occurrences_restores() {
         .iter_mut()
         .find(|d| d.name == "Essence Warden")
         .unwrap();
-    let mut one = (def.triggered[0].condition.event().unwrap().happening().unwrap()).clone();
+    let mut one = (def.triggered[0]
+        .condition
+        .event()
+        .unwrap()
+        .happening()
+        .unwrap())
+    .clone();
     one.together = Some(EventGroupBy::Event);
     def.triggered[0].condition = TriggerCondition::on(one.into());
     def.capabilities = def.requirements();

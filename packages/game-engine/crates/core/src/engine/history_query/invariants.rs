@@ -349,7 +349,7 @@ fn validate_moved_fact<'a>(
     Ok(())
 }
 
-fn validate_keyword_action_fact<'a>(
+fn validate_action_fact<'a>(
     txn: &RulesTxn,
     record: &'a HistoryRecord,
     action: mtg_contracts::kir::EventAct,
@@ -358,6 +358,9 @@ fn validate_keyword_action_fact<'a>(
     action_placements: &mut BTreeMap<&'a crate::engine::StepInstance, (&'a ActionBinding, EventId)>,
 ) -> Result<(), String> {
     let invalid = || "snapshot history occurrence invariant".to_owned();
+    if !action.is_action() {
+        return Err(invalid());
+    }
     if let Some(CompletedAction::Player {
         origin,
         player,
@@ -713,7 +716,7 @@ pub(super) fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                     HistoryFact::Discarded { .. } => 4,
                     HistoryFact::CreatedToken {} => 5,
                     HistoryFact::Did { action, completion } => {
-                        validate_keyword_action_fact(
+                        validate_action_fact(
                             txn,
                             record,
                             *action,

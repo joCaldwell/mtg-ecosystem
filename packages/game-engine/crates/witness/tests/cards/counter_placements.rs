@@ -50,9 +50,12 @@ fn nest_of_scarabs_and_hapatra_counter_placement_bindings() {
                 t[0]["binding"].as_object_mut().unwrap().remove("amounts");
             }
             "holder" => {
-                t[0]["deed"]["proof"]["counters"]["change"]["holder"] = t[1]["deed"]["proof"]["counters"]["change"]["holder"].clone()
+                t[0]["deed"]["proof"]["counters"]["change"]["holder"] =
+                    t[1]["deed"]["proof"]["counters"]["change"]["holder"].clone()
             }
-            "placer" => t[0]["deed"]["proof"]["counters"]["change"]["placed_by"] = serde_json::json!([1]),
+            "placer" => {
+                t[0]["deed"]["proof"]["counters"]["change"]["placed_by"] = serde_json::json!([1])
+            }
             "missing_receipt" => j["state"]["history"]["records"]
                 .as_array_mut()
                 .unwrap()
