@@ -6,9 +6,9 @@ use mtg_contracts::{
 
 use super::{AnnouncedTarget, Copied, Copies, CopyProgress, updates_for};
 use crate::engine::{
-    Answer, Binder, Candidate, Decision, Frame, InstructionOutcome, JointRule, ObjectId, Pick,
-    PlayerId, Quantity, Reason, ResolutionChoice, Resolving, Rules, RulesTxn, Shape, Slot,
-    SlotRole, StackId, StackKind, copiable_identity, modal,
+    Answer, Binder, Candidate, Decision, Flag, Frame, InstructionOutcome, JointRule, ObjectId,
+    PendingInput, Pick, PlayerId, Quantity, Reason, ResolutionChoice, Resolving, Rules, RulesTxn,
+    Shape, Slot, SlotRole, StackId, StackKind, candidate_index, copiable_identity, modal,
     targets::{Targeting, must_differ},
 };
 
@@ -99,7 +99,7 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
         definition
     };
     let operand = txn.stack_operand(frame, *what)?;
-    let (copied, announcement) = if let Some((cast, spell)) = operand.event_cast {
+    let (copied, announcement, controller) = if let Some((cast, spell)) = operand.event_cast {
         let mut announcement = cast
             .announcement
             .clone()
@@ -116,6 +116,7 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
                 definition: changed(txn.fact_definition(spell)?),
             },
             announcement,
+            spell.controller,
         )
     } else if let Some(live) = txn.live_stack_operand(&operand) {
         let copied = match live.kind {
@@ -134,18 +135,44 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
             },
             StackKind::Body { .. } => return Err("a body is not on the stack".into()),
         };
-        (copied, txn.freeze_spell_announcement(live)?)
+        (
+            copied,
+            txn.freeze_spell_announcement(live)?,
+            live.controller,
+        )
     } else {
         return Ok(None);
     };
-    Ok(Some(Copies {
+    let mut copy = Copies {
         copied,
         exceptions,
         announcement,
         copier,
         count,
         may_retarget: *may_retarget,
-    }))
+    };
+    // CR 102.2–3, 601.2c, 707.10: the number of targets is fixed, but
+    // "each opponent" is relative to the copy. Everyone else keeps their
+    // pick. The original controller takes the copier's place, even if the
+    // old target is now illegal (CR 115.7d). Never fill an omitted pick.
+    if controller != copier {
+        let mut targets = std::mem::take(&mut copy.announcement.targets);
+        for (spec, group) in copy.program()?.targets.iter().zip(&mut targets.0) {
+            let Some(each) = &spec.number.each else {
+                continue;
+            };
+            if each.is_opponents_of_you() {
+                for pick in group.iter_mut() {
+                    if pick.player == Some(copier) {
+                        pick.player = Some(controller);
+                    }
+                }
+            }
+            group.sort_by_key(|pick| pick.player.map(|p| txn.seating().distance(copier, p)));
+        }
+        copy.announcement.targets = targets;
+    }
+    Ok(Some(copy))
 }
 
 fn copy_operand_present(txn: &RulesTxn, frame: &Resolving, what: Ref) -> Result<bool, String> {
@@ -192,6 +219,7 @@ fn validate_copy_choice(
             &copy.announcement.targets.retargeted(&targets),
             copy.announcement.declaration.x.as_ref(),
             None,
+            copy.copier,
             limit,
         )
     };
@@ -330,10 +358,8 @@ fn copy_target_request(
         .then(|| txn.pick(copy.copier, Reason::ResolveEntityChoice, candidates, 0, 1)))
 }
 
-/// The joint choice of new targets. A slot left empty keeps its target, legal
-/// or not (CR 707.10c): the way to keep one its chooser may not see, one that
-/// has left, or one of a group that no longer satisfies its own condition,
-/// which then reads only what is picked.
+/// CR 115.7d–e, 707.10c: judge the final set together. Even when
+/// the old set no longer fits, keeping the entire set is legal.
 pub(super) fn tuple_offer(
     txn: &RulesTxn,
     chooser: PlayerId,
@@ -346,47 +372,57 @@ pub(super) fn tuple_offer(
     let mut candidates = Vec::new();
     let mut slots = Vec::new();
     let mut rules = Vec::new();
-    let mut broken = std::collections::BTreeSet::new();
-    for spec in &program.targets {
-        let kept = (original.iter())
-            .filter(|(slot, pick)| {
-                (*slot == spec.slot || spec.related_player() == Some(*slot))
-                    && stands(txn, &pick.target)
+    let keep = mode == RetargetMode::ChooseNew;
+    let mut unchanged = vec![];
+    for spec in program
+        .targets
+        .iter()
+        .filter(|s| keep && s.together.is_some())
+    {
+        let group: Vec<u32> = (0..)
+            .zip(original)
+            .filter_map(|(i, (slot, _))| {
+                (*slot == spec.slot || spec.related_player() == Some(*slot)).then_some(i)
             })
-            .map(|(_, pick)| pick.target.candidate())
             .collect();
-        if spec.together.is_some() && !txn.holds_together(by, spec, kept)? {
-            broken.insert(spec.slot);
+        let kept = group
+            .iter()
+            .map(|&i| original[i as usize].1.target.candidate())
+            .collect();
+        if !txn.holds_together(by, spec, kept)? {
+            unchanged.push(group);
         }
     }
+    // A former target without a current handle can still constrain the
+    // others through its last known information. Only show "keep" for it.
+    let mut hidden = vec![];
     for (index, ((slot, old), mut choices)) in
         (original.iter().zip(options.iter().cloned())).enumerate()
     {
         let together = (program.targets.get(*slot as usize)).is_some_and(|s| s.together.is_some());
         let left = together && !stands(txn, &old.target);
         let old = old.target.candidate();
-        let keep = mode == RetargetMode::ChooseNew;
         let unseen = keep && txn.viewer_candidate(chooser, old.clone()).is_err();
         if unseen && options.iter().any(|choices| choices.contains(&old)) {
             return Err("a legal alternative has no permitted target handle".into());
         }
-        if keep && !unseen && !left {
-            choices.push(old);
+        let implicit = keep && (unseen || left);
+        let optional = (implicit && !together)
+            || unchanged
+                .iter()
+                .any(|group| group.contains(&(index as u32)));
+        if keep && !implicit {
+            choices.push(old.clone());
         }
-        let optional = keep && (unseen || left || broken.contains(slot));
-        let allowed = choices
+        let mut allowed: Vec<u32> = choices
             .into_iter()
-            .map(|choice| {
-                let index = candidates
-                    .iter()
-                    .position(|candidate| *candidate == choice)
-                    .unwrap_or_else(|| {
-                        candidates.push(choice);
-                        candidates.len() - 1
-                    });
-                index as u32
-            })
+            .map(|choice| candidate_index(&mut candidates, choice))
             .collect();
+        if implicit && together {
+            let at = candidate_index(&mut candidates, old);
+            hidden.push(at as usize);
+            allowed.push(at);
+        }
         slots.push(Slot {
             role: SlotRole::Target { spec: index as u32 },
             subject: None,
@@ -401,6 +437,27 @@ pub(super) fn tuple_offer(
                     slots: vec![other as u32, index as u32],
                 });
             }
+        }
+    }
+    // CR 115.7d: either explicitly pick every member (including the
+    // kept ones), or leave the whole group alone. No partial bypass.
+    for group in unchanged {
+        let index = candidate_index(&mut candidates, Candidate::Flag { flag: Flag::Keep });
+        let keep_slot = slots.len() as u32;
+        slots.push(Slot {
+            role: SlotRole::Choice,
+            subject: None,
+            allowed: vec![index],
+            min: 0,
+            max: 1,
+            repeat: false,
+        });
+        for target in group {
+            rules.push(JointRule::Filled {
+                slots: vec![target, keep_slot],
+                min: 1,
+                max: 1,
+            });
         }
     }
     for spec in program
@@ -420,6 +477,11 @@ pub(super) fn tuple_offer(
             .map(|index| index as u32)
             .collect();
         rules.extend(txn.together_rule(by, spec, own, &candidates, &members)?);
+    }
+    for index in hidden {
+        candidates[index] = Candidate::Flag {
+            flag: Flag::Decline,
+        };
     }
     Ok(txn.decision(
         chooser,
@@ -455,15 +517,46 @@ fn stands(txn: &RulesTxn, target: &AnnouncedTarget) -> bool {
         .is_none_or(|object| txn.current(object).is_ok())
 }
 
-pub(super) fn changed_target(
+/// The leading slots answer one target each. Any trailing choices
+/// enforce keeping an entire group and never become targets themselves.
+pub(super) fn chosen_targets<'a>(
     txn: &mut RulesTxn,
-    original: &AnnouncedTarget,
-    candidate: Option<&Candidate<Rules>>,
-) -> Result<AnnouncedTarget, String> {
-    match candidate.filter(|candidate| **candidate != original.candidate()) {
-        Some(candidate) => txn.capture_target(candidate),
-        None => Ok(original.clone()),
+    pending: &PendingInput,
+    originals: impl ExactSizeIterator<Item = &'a AnnouncedTarget>,
+) -> Result<Vec<AnnouncedTarget>, String> {
+    txn.validate_pending(pending)?;
+    let (Answer::Pick { picks }, Shape::Pick { slots, .. }) =
+        (&pending.answer, &pending.decision.shape)
+    else {
+        return Err("expected target picks".into());
+    };
+    let Some(extra) = slots.get(originals.len()..) else {
+        return Err("missing retarget slot".into());
+    };
+    if picks.len() != slots.len() || extra.iter().any(|s| s.role != SlotRole::Choice) {
+        return Err("incorrect retarget tuple length".into());
     }
+    originals
+        .zip(picks)
+        .map(|(old, picked)| {
+            let candidate = match picked.as_slice() {
+                [] => return Ok(old.clone()),
+                [i] => pending.decision.candidate(*i)?,
+                _ => return Err("too many replacement targets for slot".into()),
+            };
+            if matches!(
+                candidate,
+                Candidate::Flag {
+                    flag: Flag::Decline
+                }
+            ) || *candidate == old.candidate()
+            {
+                Ok(old.clone())
+            } else {
+                txn.capture_target(candidate)
+            }
+        })
+        .collect()
 }
 
 /// Whether some of the picks must differ from others, so that they are
@@ -501,23 +594,9 @@ fn copy_target_step(
             .pending
             .take()
             .ok_or("missing copy target choice")?;
-        txn.validate_pending(&pending)?;
-        let Answer::Pick { picks } = &pending.answer else {
-            return Err("expected copy target picks".into());
-        };
-        if picks.len() != originals.len() {
-            return Err("incorrect copy target slot count".into());
-        }
-        for (original, pick) in originals.into_iter().zip(picks) {
-            let candidate = match pick.as_slice() {
-                [] => None,
-                [index] => Some(pending.decision.candidate(*index)?),
-                _ => return Err("too many replacement targets for slot".into()),
-            };
-            progress
-                .selected
-                .push(changed_target(txn, &original, candidate)?);
-        }
+        progress
+            .selected
+            .extend(chosen_targets(txn, &pending, originals.iter())?);
     } else {
         progress.selected.extend(originals);
     }

@@ -700,10 +700,11 @@ impl RulesTxn {
         picks: &Picks,
         x: Option<&Quantity>,
         original: Option<PlayerId>,
+        controller: PlayerId,
         limit: StackId,
     ) -> bool {
         picks.groups().len() == program.targets.len()
-            && valid_picks(self, program, picks, x, original, limit)
+            && valid_picks(self, program, picks, x, original, controller, limit)
     }
 
     /// Restore validation of an entry whose targets are announced.
@@ -1218,6 +1219,7 @@ fn valid_picks(
     picks: &Picks,
     x: Option<&Quantity>,
     original: Option<PlayerId>,
+    controller: PlayerId,
     limit: StackId,
 ) -> bool {
     let groups = picks.groups();
@@ -1245,7 +1247,7 @@ fn valid_picks(
                     && group.len() >= least as usize
                     && most.is_none_or(|most| group.len() <= most as usize)
             }
-            Some(players) => valid_pick_players(txn.seating(), players, group, original),
+            Some(players) => valid_pick_players(txn.seating(), players, group, controller),
         };
         counted && group.iter().all(|pick| known(spec, &pick.target))
     });
@@ -1278,30 +1280,24 @@ fn valid_picker(
         }
 }
 
-/// CR 601.2c, 800.4a: one distinct seat for each pick, in turn order from the
-/// player who announced them, even after a departure. An ability's copy keeps
-/// that player. A spell's copy may have another controller (CR 707.10), so
-/// there only the seats themselves can be checked.
+/// CR 601.2c, 707.10, 800.4a: one pick per seat, in turn order
+/// from this spell or ability's controller, even after a departure.
 fn valid_pick_players(
     seating: Seating,
     players: &PlayerExpr,
     group: &[Pick],
-    original: Option<PlayerId>,
+    controller: PlayerId,
 ) -> bool {
     let mut last = None;
-    let mut seen = BTreeSet::new();
     group.iter().all(|pick| {
         let Some(player) = pick.player.filter(|player| seating.has(*player)) else {
             return false;
         };
-        let ordered = original.is_none_or(|controller| {
-            let Ok(Some(rank)) = described::per_player_rank(seating, controller, players, player)
-            else {
-                return false;
-            };
-            last.replace(rank).is_none_or(|previous| previous < rank)
-        });
-        seen.insert(player) && ordered
+        let Ok(Some(rank)) = described::per_player_rank(seating, controller, players, player)
+        else {
+            return false;
+        };
+        last.replace(rank).is_none_or(|previous| previous < rank)
     })
 }
 
@@ -1343,7 +1339,17 @@ fn validate_targets(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String>
             && choosing_targets(txn, entry)?
             && (program.targets.get(groups - 1..=groups))
                 .is_some_and(|two| !same_picker(&two[0], &two[1]));
-    if !whole || !valid_picks(txn, program, &entry.targets, x.as_ref(), original, limit) {
+    if !whole
+        || !valid_picks(
+            txn,
+            program,
+            &entry.targets,
+            x.as_ref(),
+            original,
+            entry.controller,
+            limit,
+        )
+    {
         return Err("snapshot announced target invariant".into());
     }
     for (spec, group) in program.targets.iter().zip(entry.targets.groups()) {

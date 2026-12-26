@@ -366,6 +366,11 @@ pub(super) fn originals(
             None => ctx.detail = Some(whole),
         }
     }
+    // A group that no longer fits has one additional, all-or-nothing choice.
+    for label in ctx.slots.iter_mut().skip(originals.len()) {
+        label.name = "Original targets".into();
+        label.empty = Some("Use selected targets".into());
+    }
     for ((slot, label), (old, mode)) in slots.iter().zip(&mut ctx.slots).zip(originals) {
         label.mode = mode;
         if slot.min == 0 {

@@ -269,24 +269,9 @@ fn retarget_step(txn: &mut RulesTxn, frame: Resolving, affected: StackId) -> Res
             .pending
             .take()
             .ok_or("missing retarget choice")?;
-        txn.validate_pending(&pending)?;
-        let Answer::Pick { picks } = &pending.answer else {
-            return Err("expected retarget picks".into());
-        };
-        let entry = txn.entry(affected)?;
-        let before = txn.freeze_spell_announcement(entry)?;
-        if picks.len() != before.targets.count() {
-            return Err("incorrect retarget tuple length".into());
-        }
-        let mut after = Vec::with_capacity(picks.len());
-        for (old, picks) in before.targets.iter().zip(picks) {
-            let candidate = match picks.as_slice() {
-                [] => None,
-                [index] => Some(pending.decision.candidate(*index)?),
-                _ => return Err("too many replacement targets for slot".into()),
-            };
-            after.push(changed_target(txn, &old.target, candidate)?);
-        }
+        let before = txn.freeze_spell_announcement(txn.entry(affected)?)?;
+        let originals: Vec<_> = before.targets.iter().map(|pick| &pick.target).collect();
+        let after = chosen_targets(txn, &pending, originals.into_iter())?;
         let after = before.targets.retargeted(&after);
         if after != before.targets {
             commit_target_update(txn, &frame, affected, before, after)?;
@@ -531,7 +516,16 @@ pub(in crate::engine) fn valid_target_update(
                 .map(|cast| cast.spell.controller),
         };
         let x = update.before.declaration.x.as_ref();
-        let valid = |picks, limit| txn.valid_picks(program, picks, x, original, limit);
+        let valid = |picks, limit| {
+            txn.valid_picks(
+                program,
+                picks,
+                x,
+                original,
+                update.affected_controller,
+                limit,
+            )
+        };
         if !valid(&update.before.targets, upper_before) {
             return Ok(false);
         }

@@ -129,6 +129,7 @@ fn validate_frozen_announcement(
             &announcement.targets,
             declared.x.as_ref(),
             Some(caster),
+            caster,
             cast.stack_id,
         ))
 }

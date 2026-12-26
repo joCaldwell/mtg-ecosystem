@@ -38,6 +38,35 @@ fn a_thing_of_two_types_shares_one_with_things_that_share_none() {
 
 #[test]
 fn targets_compared_when_chosen_and_again_on_resolution() {
+    // CR 115.7d–e: a broken pair may stay as it is or be repaired.
+    let mut g = setup(
+        &[
+            RUN_AWAY_TOGETHER,
+            BLIND_WITH_ANGER,
+            record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb"),
+        ],
+        "any; 0H Run Away Together; 0B Grizzly Bears; 0B Island*4; 1B Grizzly Bears*2; 1H Blind with Anger; 1B Mountain*4; 0H Twincast; 0B Grizzly Bears",
+    );
+    exec(
+        &mut g,
+        "cast 0; t 1,6; pay 2,3; pass; play 8 t=1 pay=9..=12 prio; pass 4; cast 13; t s0; pay 4,5; choice; restore",
+    );
+    let d = g.req();
+    let third = d.index(&Candidate::Object { object: g.obj(7) }).unwrap();
+    let bad = Answer::Pick {
+        picks: vec![vec![], vec![third], vec![]],
+    };
+    assert!(g.respond(d.player, d.id, bad).is_err());
+    let keep = d.index(&Candidate::Flag { flag: Flag::Keep }).unwrap();
+    let all = Answer::Pick {
+        picks: vec![vec![], vec![], vec![keep]],
+    };
+    g.check_response(d.player, d.id, all).unwrap();
+    exec(
+        &mut g,
+        "t 1|14|-; settle; recover; chk zone 1=H0; chk zone 14=H0; chk zone 6=B",
+    );
+
     let own = "any; 0H Run Away Together; 0B Grizzly Bears; 0B Island*2; 1B Grizzly Bears; 1H Unsummon; 1H Blind with Anger; 1B Island; 1B Mountain*4; libs Forest*4";
     run_cases(&[
         (

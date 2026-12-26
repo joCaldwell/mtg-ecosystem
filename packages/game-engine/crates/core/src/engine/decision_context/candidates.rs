@@ -666,6 +666,12 @@ pub(super) fn candidate_label(
         }
         Candidate::Flag { flag } => match flag {
             Flag::CommandZone => "Command zone",
+            Flag::Keep if matches!(txn.state.rules.frame, Frame::ResolutionChoice { .. }) => {
+                "Keep all original targets"
+            }
+            Flag::Decline if matches!(txn.state.rules.frame, Frame::ResolutionChoice { .. }) => {
+                "Keep original target"
+            }
             // The frame supplies the outcome for each of these flags.
             Flag::Accept | Flag::Decline | Flag::Destination | Flag::Keep | Flag::Mulligan => "",
         }

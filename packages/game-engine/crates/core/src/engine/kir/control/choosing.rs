@@ -395,6 +395,19 @@ pub(super) fn stand_in(txn: &RulesTxn, player: PlayerId) -> Result<Option<Player
     })
 }
 
+/// CR 800.4g: a substitute decides for an absent opponent, never
+/// for a player who is still able to decide.
+pub(super) fn optional_chooser(
+    txn: &RulesTxn,
+    named: PlayerId,
+    by: PlayerId,
+) -> Result<bool, String> {
+    Ok(
+        txn.is_live(by)
+            && (by == named || (!txn.is_live(named) && stand_ins(txn)?.1.contains(&by))),
+    )
+}
+
 /// CR 800.4g: asks the controller who makes the choice `gone` was to make.
 pub(super) fn name_stand_in(txn: &mut RulesTxn, mut task: Task, gone: PlayerId) {
     task.stage = Stage::Ask(AskKind::Choosing {
@@ -456,6 +469,11 @@ fn answer_naming(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), 
         },
     };
     match node {
+        Node::Optional { up_to: false, .. } => {
+            task.stage = Stage::Ask(AskKind::Optional { chooser: by });
+            txn.install_kernel(task);
+            Ok(())
+        }
         Node::Choose {
             chooser: ChoiceBy::Decision { .. },
             domain: ChoiceDomain::Objects { .. } | ChoiceDomain::Division { .. },
