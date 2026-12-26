@@ -1,6 +1,12 @@
 //! Stack entry and pending trigger projection.
 use super::*;
 
+/// CR 400.7: an alias for a departed choice never links to a current row.
+fn current_handle(txn: &RulesTxn, viewer: PlayerId, id: ObjectId) -> Option<&StoredObjectHandle> {
+    txn.current_opt(id)?;
+    txn.object_handle_id(viewer, id).ok()
+}
+
 impl RulesTxn {
     #[cfg(feature = "testkit")]
     #[inline]
@@ -71,7 +77,7 @@ fn visible_pending_trigger(
                     .get(viewer.0 as usize)
                     .ok_or("missing trigger source reference")?
                     .into(),
-                current: txn.handle_for(viewer, source).ok(),
+                current: current_handle(txn, viewer, source).map(ObjectHandle::from),
             })
         })
         .transpose()?;
@@ -457,7 +463,7 @@ pub(in crate::engine::publish) fn stack_identity<
                                 .get(viewer.0 as usize)
                                 .ok_or("missing triggered source reference")?
                                 .into(),
-                            current: txn.object_handle_id(viewer, source).map(O::from).ok(),
+                            current: current_handle(txn, viewer, source).map(O::from),
                         })
                     })
                     .transpose()?,
@@ -483,10 +489,7 @@ pub(in crate::engine::publish) fn stack_identity<
                         .get(viewer.0 as usize)
                         .ok_or("missing announced ability source")?
                         .into(),
-                    current: txn
-                        .object_handle_id(viewer, instance.source_id()?)
-                        .map(O::from)
-                        .ok(),
+                    current: current_handle(txn, viewer, instance.source_id()?).map(O::from),
                 },
                 oracle_id: oracle_id.ok_or("this ability has no source")?,
                 source_oracle_id,
@@ -591,7 +594,7 @@ fn project_stack_entry<
                     announced: (handles.get(viewer.0 as usize))
                         .ok_or("missing announced target handle")?
                         .into(),
-                    current: txn.object_handle_id(viewer, *object).map(O::from).ok(),
+                    current: current_handle(txn, viewer, *object).map(O::from),
                 },
             },
             AnnouncedTarget::Stack { stack, handles } => VisibleStackTarget::Stack {

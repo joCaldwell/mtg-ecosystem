@@ -152,6 +152,17 @@ impl EventBinding {
         }
     }
 
+    /// CR 609.7a: public objects named by a trigger, as last seen.
+    pub(in crate::engine) fn named_sources(&self) -> impl Iterator<Item = &ObjectBefore> {
+        self.objects
+            .values()
+            .map(|row| row.last_known.as_deref().unwrap_or(&row.facts))
+            .filter(|facts| {
+                !matches!(facts.zone, Zone::Hand { .. } | Zone::Library { .. })
+                    && facts.exiled_face_down.is_none()
+            })
+    }
+
     pub(in crate::engine) fn all_facts(&self) -> impl Iterator<Item = &ObjectBefore> {
         (self.objects.values())
             .flat_map(|row| [Some(&row.facts), row.last_known.as_ref()])

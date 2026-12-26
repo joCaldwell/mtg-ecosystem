@@ -263,6 +263,17 @@ fn created_preventions_and_redirections_do_the_rest_of_their_effect() {
             "life 1=39; life 0=40",
         ),
         (
+            "the entering creature named by a trigger can be chosen after it leaves",
+            &[
+                PALM,
+                record!("42fb1a1c-ab3d-4cdc-a6ff-a591f7481583"),
+                record!("837182db-1bf3-4a2c-bd01-1af9d9873561"),
+            ],
+            "any; 0B Warstorm Surge; 0H Grizzly Bears; 0H Unsummon; 0B Forest*2; 0B Island; 1H Deflecting Palm; 1B Mountain; 1B Plains; libs Forest*6",
+            "play 1 pay=3,4 prio; choice; t p1; pass; play 6 pay=7,8 prio; pass 3; play 2 t=1 pay=5 prio; to_choice; chk seen 1,0=0; recover; chk offer_count=8; pick 7; settle_stack",
+            "life 1=40; life 0=38",
+        ),
+        (
             "beside Inkshield it is a choice only for the hit both can stop",
             &[INKSHIELD, PALM],
             "any; 0B Grizzly Bears; 0B Llanowar Elves; 1H Inkshield; 1H Deflecting Palm; 1B Plains*4; 1B Swamp*2; 1B Mountain; libs Forest*6",
