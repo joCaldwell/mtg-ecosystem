@@ -632,7 +632,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
               <TableAction tone="go" disabled={back.rematch.busy} onClick={back.rematch.join}>Rematch</TableAction>
             </> : <><TableAction tone={back.recap || (match?.sideboard && !decided) ? undefined : 'go'} onClick={back.go}>{back.label}</TableAction>{match?.sideboard && !decided ? <TableAction tone="go" onClick={match.sideboard}>Sideboard</TableAction>
               : back.recap ? <TableAction tone="go" onClick={() => back.recap?.(winner)}>View recap</TableAction> : null}</>} />
-        : band)} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} answering={answering} turn={view.turn.number} casts={replay || over === null || limit ? casts : null} onCastsDismiss={onCastsSeen}
+        : band)} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} answering={answering} turn={view.turn.number} casts={casts && (replay || over === null || limit) ? { ...casts, log: drawers.logBar } : null} onCastsDismiss={onCastsSeen}
         selected={NONE} onSelectionChange={() => {}} drawer={drawers.drawer} highlight={drawers.highlight}
         panorama={panorama} focus={focus} onFocusChange={setFocus} keepFocus={pickedHere} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
         stage={stage.buildStage(stackDecision.stage)}
