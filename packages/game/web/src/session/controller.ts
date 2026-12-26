@@ -301,7 +301,8 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
               return await this.#ended(run);
             }
             const bf = run.backfill;
-            const commandBusy = this.#snapshot.command.phase === 'sending' || this.#snapshot.command.phase === 'unresolved';
+            // After the end no command matters any more: one whose answer was lost (a concession cut off) must not hold the missed steps back.
+            const commandBusy = !current.outcome && (this.#snapshot.command.phase === 'sending' || this.#snapshot.command.phase === 'unresolved');
             if (bf && !bf.cancelled && !commandBusy && Date.now() >= bf.retryAt) {
               let page: ResolvedPage | null = null;
               let failed = false;
@@ -366,11 +367,11 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
                 backfillRan = true;
               }
             } else if (current.outcome) {
-              if (bf && !bf.cancelled && !commandBusy && Date.now() < bf.retryAt) {
+              if (bf && !bf.cancelled && Date.now() < bf.retryAt) {
                 await this.#effects.wait(Math.min(endRemaining!, Math.max(100, bf.retryAt - Date.now())), signal);
                 continue;
               }
-              if ((bf && !bf.cancelled && commandBusy) || run.backfillHolds > 0) {
+              if (run.backfillHolds > 0) {
                 const holdCancel = this.#effects.cancellation();
                 await new Promise<void>(resolve => {
                   const done = () => {

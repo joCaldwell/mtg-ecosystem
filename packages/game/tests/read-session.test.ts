@@ -354,7 +354,7 @@ test('backfill pages ring entries inside the single poll loop without overlappin
     r2.controller.stop(); await run2;
   } finally { Date.now = origNow; }
 
-  // C: Game ends while an async restore holds the loop -> backfill still runs before closing.
+  // C: Game ends while an async restore holds the loop, and the answer to the concession is lost -> backfill still runs before closing.
   {
     const endPoll = deferred<StreamPage>();
     const asked3: string[] = [], r3 = rig({
@@ -366,7 +366,12 @@ test('backfill pages ring entries inside the single poll loop without overlappin
         return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
       },
     });
+    const lost = async (): Promise<never> => { throw new SessionFailure('disconnected'); };
+    r3.effects.authorize = async () => ({ binding, transport: r3.transport, commands: { codec: { prepare: prepareCommand, parse: parsePreparedCommand }, protocol: '4'.repeat(64), protocolVersion: 2, newId: () => 'a'.repeat(32),
+      journal: { unresolved: async () => [], persist: async () => {}, resolve: async () => {} }, transport: { execution: lost, cancelQueued: lost, submitExact: lost } } });
     const run3 = r3.controller.join('seat0'); await flush();
+    await r3.controller.concede('100'); await flush();
+    assert.equal(r3.controller.getSnapshot().command.phase, 'unresolved');
     const release = r3.controller.holdForBackfill();
     endPoll.resolve({ protocol_version: 2, next: '101', has_more: false, entries: [{ cursor: '101', publication: { kind: 'outcome', result: { outcome: 'win', player: 0 } } }] });
     await flush();
