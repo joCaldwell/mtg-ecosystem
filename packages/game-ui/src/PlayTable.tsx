@@ -125,6 +125,9 @@ export interface PlayStage {
   readonly origin?: string | null | undefined;
 }
 
+/** A shown board's name while a question is open: it stays a button, and the board stays. */
+const stay = () => {};
+
 /** The interactive single-seat table: battlefield lanes, hand, piles, player
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
@@ -251,8 +254,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         {seats.length > 0 && <div ref={band} className={styles.seats} role="group" aria-label="Players" data-play-seats="">
           {seats.map(({ seat, shown, readOnly, self, player, handle }, i) => <PlaySeatView key={seat.id} seat={seat} attached={attached.filter((on) => on.seat === seat.id)}
             width={fit?.seatWidths[i]} cells={fit?.seatCells} plain={plain} lit={lit?.includes(seat.id) || selectedSeats.has(seat.id) || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
-            visible={panorama?.seats.includes(seat.id) ?? false} onDragSeat={panorama && !self && seat.battlefield ? setDraggedSeat : undefined}
-            onShow={shown && (self || player) ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />)}
+            visible={!!panorama && (self || panorama.seats.includes(seat.id))} onDragSeat={panorama && !self && seat.battlefield ? setDraggedSeat : undefined}
+            onShow={shown && (self || player) ? undefined : shown && adapter.deciding && !panorama ? stay : self || shown && !adapter.deciding ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />)}
         </div>}
         {seats.length > 0 && <PlayHorizon band={band}
           layoutKey={seats.map(({ seat }, i) => `${seat.id}:${seat.active ? 1 : 0}:${fit?.seatWidths[i] ?? ''}`).join()} />}
