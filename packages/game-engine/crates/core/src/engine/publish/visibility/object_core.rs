@@ -751,7 +751,7 @@ fn limited_abilities(
         };
         let Some((once, used)) = txn
             .activation_limit(&first)
-            .and_then(|limit| visible_limit(txn, first, limit))
+            .and_then(|limit| visible_limit(txn, first.clone(), limit))
         else {
             continue;
         };

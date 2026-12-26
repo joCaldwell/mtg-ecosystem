@@ -247,11 +247,16 @@ fn abilities_of_public_objects() {
             "limited 0=used,used; can_act_grant 0=n",
         ),
         (
-            "CR 602.5c: two Oozes give Kraj independent uses of the same mana ability",
-            &[KRAJ, OOZE, record!("0452be2a-e97a-4269-a9e3-b616265ecb2e")],
-            "any; 0B Experiment Kraj; 0B Necrotic Ooze*2; 1G Vivi Ornitier; libs Forest*12",
-            "use 0 t=1; settle; to_main 0; use 0 t=2; settle; mana 0; pick 0; cols U,U,U,U; req; recover; mana 0; pick 0; cols R,R,R,R; req",
-            "mana 0=U:4,R:4; can_mana 0=n",
+            "CR 602.5c: two Oozes lend separate uses to Kraj and on to the Mercenaries",
+            &[
+                OOZE,
+                KRAJ,
+                MERCENARIES,
+                record!("0452be2a-e97a-4269-a9e3-b616265ecb2e"),
+            ],
+            "any; 0B Necrotic Ooze*2; 0B Experiment Kraj; 0B Robaran Mercenaries; 1G Vivi Ornitier; libs Forest*12",
+            "use 2 t=0; settle; to_main 0; use 2 t=1; settle; mana 2; pick 0; cols U,U,U,U; req; recover; mana 2; pick 0; cols R,R,R,R; req; chk can_mana 2=n; mana 3; pick 0; cols U,U,U; req; recover; mana 3; pick 0; cols R,R,R; req",
+            "mana 0=U:7,R:7; can_mana 3=n",
         ),
         (
             "CR 113.10: the graveyard card lends its ability, the borrower gains the bonus",

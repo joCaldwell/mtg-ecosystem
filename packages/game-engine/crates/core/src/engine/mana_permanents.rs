@@ -591,7 +591,12 @@ fn validate_mana_receipt_ability(
             }
         }
     };
-    if !named || (receipt.ability_use).is_some_and(|used| !stack_costs::within_limit(txn, &used)) {
+    if !named
+        || receipt
+            .ability_use
+            .as_ref()
+            .is_some_and(|used| !stack_costs::within_limit(txn, used))
+    {
         return Err("mana receipt ability evidence".into());
     }
     Ok(())

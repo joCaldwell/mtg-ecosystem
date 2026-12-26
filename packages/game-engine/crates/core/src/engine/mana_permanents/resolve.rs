@@ -598,8 +598,8 @@ fn apply_mana_reversal(
     }
     // The ledger inverse was checked by validate_mana_condition_receipt.
     r.ledger.revert(&mut txn.rules_mut().history)?;
-    if let Some(k) = r.ability_use {
-        txn.rules_mut().activation_uses.remove(&k);
+    if let Some(k) = &r.ability_use {
+        txn.rules_mut().activation_uses.remove(k);
     }
     // A reversed cost's triggers never triggered, so their once-each-turn
     // uses are released with them (CR 734.1). Undo synthesizes nothing.

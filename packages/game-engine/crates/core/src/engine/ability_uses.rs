@@ -23,6 +23,8 @@ pub struct AbilityUses {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<copiable_identity::ValuesKey>,
     pub ability: UsedAbility,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lenders: Vec<ability_layers::GrantKey>,
     #[serde(default, skip_serializing_if = "state::is_zero_count")]
     pub activated: u32,
     #[serde(default, skip_serializing_if = "state::is_zero_count")]
@@ -45,6 +47,7 @@ impl AbilityUses {
             source: entry.source?,
             key: entry.source_key,
             ability,
+            lenders: entry.kind.lenders().to_vec(),
             activated: 0,
             resolved: 0,
         })
@@ -52,6 +55,7 @@ impl AbilityUses {
 
     fn names(&self, other: &Self) -> bool {
         (self.source, self.key, self.ability) == (other.source, other.key, other.ability)
+            && self.lenders == other.lenders
     }
 }
 

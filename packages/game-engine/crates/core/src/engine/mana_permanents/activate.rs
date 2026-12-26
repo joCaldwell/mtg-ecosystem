@@ -1482,7 +1482,7 @@ fn settle_mana_ability(
     if receipt.sacrificed {
         receipt.sacrifice_destination()?;
     }
-    if let Some(k) = receipt.ability_use {
+    if let Some(k) = receipt.ability_use.clone() {
         rules_txn.rules_mut().activation_uses.insert(k);
     }
     a.paid = Some(Box::new(receipt));

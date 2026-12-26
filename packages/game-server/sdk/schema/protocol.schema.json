@@ -6708,6 +6708,16 @@
             "member": {
               "type": "string"
             },
+            "parent": {
+              "description": "CR 113.2c: when borrowing a borrowed ability, which grant\non the lender supplied this instance in the current layer.",
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "position": {
               "$ref": "#/$defs/BorrowedPosition"
             },

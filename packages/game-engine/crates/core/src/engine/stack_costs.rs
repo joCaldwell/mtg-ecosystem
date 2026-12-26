@@ -19,13 +19,16 @@ impl AnnouncementOrigin {
 /// incarnation through control changes. A zone change creates a new object;
 /// a transformed permanent's other face has its own abilities (CR 712.15).
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActivationUse {
     pub source: ObjectId,
     /// CR 113.7a: the values the ability was activated from.
     pub key: copiable_identity::ValuesKey,
     pub ability: UsedAbility,
+    /// CR 602.5c: earlier grants through which the ability was borrowed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lenders: Vec<ability_layers::GrantKey>,
     /// CR 602.5b: the zero-based use of a limited ability.
     #[serde(default, skip_serializing_if = "is_zero_use")]
     pub nth: u32,
@@ -42,6 +45,19 @@ pub enum UsedAbility {
 }
 
 impl ActivationUse {
+    /// The recorded instance, even if the cost changed what is lent.
+    fn announced(
+        source: ObjectId,
+        key: copiable_identity::ValuesKey,
+        kind: &StackKind,
+    ) -> Option<Self> {
+        let mut first = Self::first(source, (key, kind.used_activation()?))?;
+        first
+            .lenders
+            .extend_from_slice(kind.lenders().get(1..).unwrap_or_default());
+        Some(first)
+    }
+
     /// The first use of the stack ability `origin` names on its face
     /// (`activated_origin`) by `source`; none for a copy exception's.
     pub(super) fn first(
@@ -57,6 +73,7 @@ impl ActivationUse {
             source,
             key,
             ability,
+            lenders: vec![],
             nth: 0,
         })
     }
@@ -139,11 +156,13 @@ impl RulesTxn {
         source: ObjectId,
         grant: ability_layers::GrantKey,
     ) -> Result<ActivationUse, String> {
-        let (key, grant) = ability_layers::grant_origin(self, grant)?;
+        let (key, mut grant) = ability_layers::grant_origin(self, grant)?;
+        let lenders = ability_layers::lending_chain(self, source, &mut grant)?;
         Ok(ActivationUse {
             source,
             key,
             ability: UsedAbility::Given { grant },
+            lenders,
             nth: 0,
         })
     }
@@ -157,7 +176,8 @@ impl RulesTxn {
     /// The row the ability's next activation writes. A reversed use leaves
     /// its number free, which the next one takes.
     pub(super) fn next_activation_use(&self, first: ActivationUse) -> ActivationUse {
-        let taken = (use_rows(self, first).zip(0..)).take_while(|(row, nth)| row.nth == *nth);
+        let taken =
+            (use_rows(self, first.clone()).zip(0..)).take_while(|(row, nth)| row.nth == *nth);
         let nth = taken.count() as u32;
         ActivationUse { nth, ..first }
     }
@@ -383,16 +403,23 @@ fn activation_restriction_allows(
             .as_ref()
             .is_none_or(|c| txn.activation_condition_check(player, source, c).is_ok())
         && restriction.limit.is_none_or(|limit| {
-            let origin = txn.activated_origin(source, ability).ok();
-            (origin.and_then(|origin| ActivationUse::first(source, origin)))
-                .is_some_and(|first| txn.activation_use_count(first) < limit.uses())
+            let first = match ability {
+                ActivatedAbilityIdentity::Granted { grant } => {
+                    txn.first_granted_use(source, grant).ok()
+                }
+                _ => txn
+                    .activated_origin(source, ability)
+                    .ok()
+                    .and_then(|origin| ActivationUse::first(source, origin)),
+            };
+            first.is_some_and(|first| txn.activation_use_count(first) < limit.uses())
         })
 }
 /// The rows of the same ability as `first`, in order.
 fn use_rows(txn: &RulesTxn, first: ActivationUse) -> impl Iterator<Item = &ActivationUse> {
     let last = ActivationUse {
         nth: u32::MAX,
-        ..first
+        ..first.clone()
     };
     txn.state.rules.activation_uses.range(first..=last)
 }
@@ -449,7 +476,10 @@ pub(super) fn install_use(
         LimitedAbilityId::Mana { index } => {
             let first = txn.first_mana_use(source, mana_permanents::ManaSlot::Printed(index))?;
             let uses = txn.activation_limit(&first).map_or(1, Limit::uses);
-            let rows = (0..uses).map(|nth| ActivationUse { nth, ..first });
+            let rows = (0..uses).map(|nth| ActivationUse {
+                nth,
+                ..first.clone()
+            });
             txn.rules_mut().activation_uses.extend(rows);
             return Ok(());
         }
@@ -480,9 +510,9 @@ fn record_ability_activated(
         .ok_or("missing activated source facts")?
         .zone;
     let payment = chosen_cost::contribution::record(txn, entry, ability)?;
-    let used = entry.kind.used_activation().ok_or("missing activation")?;
+    let first = ActivationUse::announced(source, key, &entry.kind);
     modal::keep_activated_modes(txn)?;
-    if let Some(first) = ActivationUse::first(source, (key, used))
+    if let Some(first) = first
         && let Some(limit) = txn.activation_limit(&first)
         && txn.current(source).is_ok()
     {
@@ -670,8 +700,13 @@ fn announce_ability(
     let (stacked, borrowed) = match origin {
         ActivatedAbilityIdentity::Granted {
             grant: grant @ ability_layers::GrantKey::Borrowed { .. },
-        } => (borrowed_program(grant)?, Some(Box::new(grant))),
-        _ => (origin, None),
+        } => {
+            let mut grant = grant;
+            let mut chain = ability_layers::lending_chain(txn, object, &mut grant)?;
+            chain.insert(0, grant);
+            (borrowed_program(grant)?, chain)
+        }
+        _ => (origin, vec![]),
     };
     let condition = txn
         .activated_condition(defining, stacked)?
@@ -886,13 +921,13 @@ fn validate_activated_entry(
     if !ability_layers::valid_grant_record(txn, ability.granted().copied(), record) {
         return Err("snapshot granted activation grantor invariant".into());
     }
-    let used = entry.kind.used_activation().ok_or("missing activation")?;
-    if let StackKind::Activated {
-        borrowed: Some(grant),
-        ..
-    } = &entry.kind
-        && (!matches!(**grant, ability_layers::GrantKey::Borrowed { .. })
-            || borrowed_program(**grant)? != ability)
+    if let Some(&grant) = entry.kind.lenders().first()
+        && (!entry
+            .kind
+            .lenders()
+            .iter()
+            .all(|g| matches!(g, ability_layers::GrantKey::Borrowed { parent: None, .. }))
+            || borrowed_program(grant)? != ability)
     {
         return Err("snapshot borrowed activation invariant".into());
     }
@@ -929,7 +964,7 @@ fn validate_activated_entry(
     {
         let source = entry.source_id()?;
         let key = entry.program_key()?;
-        let uses = ActivationUse::first(source, (key, used))
+        let uses = ActivationUse::announced(source, key, &entry.kind)
             .map_or(0, |first| txn.activation_use_count(first));
         // Every paid activation of this ability still on the stack
         // recorded one use; resolved ones may account for the rest.
@@ -943,7 +978,8 @@ fn validate_activated_entry(
                     && e.copy_of.is_none()
                     && e.source == entry.source
                     && e.source_key == entry.source_key
-                    && e.kind.used_activation() == Some(used)
+                    && e.kind.activated() == Some(ability)
+                    && e.kind.lenders() == entry.kind.lenders()
             })
             .count();
         let paid_waiting = u32::try_from(paid_waiting).unwrap_or(u32::MAX);

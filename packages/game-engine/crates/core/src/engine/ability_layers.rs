@@ -44,6 +44,7 @@ use mtg_contracts::kir::{Change, Layer};
 
 pub(in crate::engine) use crate::query::GrantedRef;
 pub(super) use abilities::suspected_cant_block;
+pub(super) use borrowed::lending_chain;
 pub use grants::granted_triggered;
 pub(super) use grants::order_grant_offers;
 pub(in crate::engine) use grants::{

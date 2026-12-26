@@ -164,6 +164,10 @@ pub enum GrantedAbilityId<O = ObjectHandle, E = EffectHandle> {
         /// CR 602.5c: the object that lent this instance, even when
         /// another object or effect supplied the text.
         via: O,
+        /// CR 113.2c: when borrowing a borrowed ability, which grant
+        /// on the lender supplied this instance in the current layer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<u32>,
         member: O,
         effect: Option<E>,
         position: BorrowedPosition,
@@ -251,6 +255,7 @@ impl<O, E> GrantedAbilityId<O, E> {
                 static_ability,
                 change,
                 via,
+                parent,
                 member,
                 effect: from,
                 position,
@@ -259,6 +264,7 @@ impl<O, E> GrantedAbilityId<O, E> {
                 static_ability: *static_ability,
                 change: *change,
                 via,
+                parent: *parent,
                 member,
                 effect: from.as_ref(),
                 position: *position,
@@ -319,6 +325,7 @@ impl<O, E> GrantedAbilityId<O, E> {
                 static_ability,
                 change,
                 via,
+                parent,
                 member,
                 effect: from,
                 position,
@@ -327,6 +334,7 @@ impl<O, E> GrantedAbilityId<O, E> {
                 static_ability,
                 change,
                 via: convert(via)?,
+                parent,
                 member: convert(member)?,
                 effect: from.map(effect).transpose()?,
                 position,

@@ -68,7 +68,7 @@ impl ChosenSacrifice {
                 .activation_uses
                 .iter()
                 .filter(|key| key.source == object)
-                .copied()
+                .cloned()
                 .collect(),
             released_links: txn.mana_sacrifice_released_links(prior, object)?,
             other_departure_changes: false,
@@ -131,7 +131,7 @@ impl ChosenSacrifice {
         rules
             .objects
             .insert(self.object.card, before.restored_object());
-        rules.activation_uses.extend(self.uses.iter().copied());
+        rules.activation_uses.extend(self.uses.iter().cloned());
         txn.reconcile_controllers()
     }
 

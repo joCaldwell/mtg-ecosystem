@@ -334,6 +334,7 @@ fn first_mana_use(
         source,
         key,
         ability,
+        lenders: vec![],
         nth: 0,
     })
 }
@@ -663,6 +664,7 @@ fn validate_mana_receipt_conditions(
         txn.validate_mana_condition_receipt(receipt.player, receipt.source.object, receipt)?;
         if receipt
             .ability_use
+            .as_ref()
             .is_some_and(|key| !ability_uses.insert(key))
         {
             return Err("duplicate mana receipt ability use".into());

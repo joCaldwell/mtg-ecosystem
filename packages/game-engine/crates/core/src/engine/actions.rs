@@ -36,8 +36,8 @@ pub enum StackKind {
         ability: ability_layers::ActivatedKey,
         /// CR 602.5c: which lender gave this instance, apart from the
         /// face and position that supply its program.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        borrowed: Option<Box<ability_layers::GrantKey>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        borrowed: Vec<ability_layers::GrantKey>,
         /// CR 113.7a, 113.10a: a granted ability's grantor as the ability
         /// was activated.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -106,14 +106,19 @@ impl StackKind {
             _ => None,
         }
     }
+    /// CR 602.5c: the grants that passed this ability to its source.
+    pub(super) fn lenders(&self) -> &[ability_layers::GrantKey] {
+        match self {
+            Self::Activated { borrowed, .. } => borrowed,
+            _ => &[],
+        }
+    }
+
     /// CR 602.5c: the identity that counts uses of this activation.
     pub(super) fn used_activation(&self) -> Option<ability_layers::ActivatedKey> {
-        match self {
-            Self::Activated {
-                borrowed: Some(grant),
-                ..
-            } => Some(ActivatedAbilityIdentity::Granted { grant: **grant }),
-            _ => self.activated(),
+        match self.lenders().first() {
+            Some(&grant) => Some(ActivatedAbilityIdentity::Granted { grant }),
+            None => self.activated(),
         }
     }
     pub fn is_spell(&self) -> bool {

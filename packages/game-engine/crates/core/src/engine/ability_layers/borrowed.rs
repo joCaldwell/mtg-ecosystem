@@ -30,6 +30,16 @@ pub(super) fn grants<'a>(
     if pending.is_empty() {
         return Ok(own);
     }
+    let mut held = apply(txn, object, own, pending)?;
+    Ok(held.remove(&object).unwrap_or_default())
+}
+
+fn apply<'a>(
+    txn: &'a RulesTxn,
+    object: ObjectId,
+    own: Grants<'a>,
+    mut pending: Vec<Borrow>,
+) -> Result<BTreeMap<ObjectId, Grants<'a>>, String> {
     let mut held = BTreeMap::from([(object, own)]);
     let mut next = 0;
     while next < pending.len() {
@@ -56,7 +66,45 @@ pub(super) fn grants<'a>(
             Ok(())
         },
     )?;
-    Ok(held.remove(&object).unwrap_or_default())
+    Ok(held)
+}
+
+/// CR 602.5c: expand the current layer's indices before paying a cost.
+/// Only the chain of lending incarnations and ability places survives a
+/// change in the set of grants. Rows only append in dependency order,
+/// so even a dependency loop has a finite chain of earlier grants.
+pub(in crate::engine) fn lending_chain(
+    txn: &RulesTxn,
+    object: ObjectId,
+    grant: &mut GrantKey,
+) -> Result<Vec<GrantKey>, String> {
+    let GrantKey::Borrowed { via, parent, .. } = grant else {
+        return Ok(vec![]);
+    };
+    let Some(mut index) = parent.take() else {
+        return Ok(vec![]);
+    };
+    let mut lender = *via;
+    let mut pending = Vec::new();
+    let own = collect(txn, object, txn.ability_rows(object, None)?.0, &mut pending)?;
+    let held = apply(txn, object, own, pending)?;
+    let mut chain = vec![];
+    loop {
+        let mut prior = held
+            .get(&lender)
+            .and_then(|rows| rows.get(index as usize))
+            .ok_or("missing lending ability")?
+            .0;
+        let GrantKey::Borrowed { via, parent, .. } = &mut prior else {
+            return Err("invalid lending ability".into());
+        };
+        lender = *via;
+        let next = parent.take();
+        chain.push(prior);
+        let Some(at) = next else { break };
+        index = at;
+    }
+    Ok(chain)
 }
 
 /// CR 113.10a: which abilities this change would give at this point in layer 6.
@@ -68,12 +116,13 @@ fn borrowed<'a>(
     let mut lent = vec![];
     for &member in &b.members {
         let via = member;
-        let mut lend = |member, effect, position, ability| {
+        let mut lend = |member, effect, parent, position, ability| {
             let grant = GrantKey::Borrowed {
                 grantor: b.grantor,
                 static_ability: b.static_ability,
                 change: b.change,
                 via,
+                parent,
                 member,
                 effect,
                 position,
@@ -96,6 +145,7 @@ fn borrowed<'a>(
                     lend(
                         member,
                         None,
+                        None,
                         BorrowedPosition::Activated { index },
                         GrantedRef::Activated(a),
                     );
@@ -105,6 +155,7 @@ fn borrowed<'a>(
                 if mtg_contracts::kir::mana_apart(a).is_ok() {
                     lend(
                         member,
+                        None,
                         None,
                         BorrowedPosition::Mana { index },
                         GrantedRef::Mana(a),
@@ -127,13 +178,14 @@ fn borrowed<'a>(
                     lend(
                         member,
                         None,
+                        None,
                         position,
                         crate::query::ability_at(face, position)?,
                     );
                 }
             }
         }
-        for &(key, ability) in &held[&member] {
+        for (index, &(key, ability)) in (0u32..).zip(&held[&member]) {
             if !match ability {
                 GrantedRef::Activated(a) => mtg_contracts::kir::activated_apart(a).is_ok(),
                 GrantedRef::Mana(a) => mtg_contracts::kir::mana_apart(a).is_ok(),
@@ -176,7 +228,8 @@ fn borrowed<'a>(
                     given(GivenPlace::Effect(step), change, inner),
                 ),
             };
-            lend(giver, effect, position, ability);
+            let parent = matches!(key, GrantKey::Borrowed { .. }).then_some(index);
+            lend(giver, effect, parent, position, ability);
         }
     }
     Ok(lent)
