@@ -205,28 +205,43 @@ fn legendary(types: &str) -> bool {
             .any(|t| matches!(t, "Creature" | "Planeswalker"))
 }
 
-fn short_name<'a>(name: &'a str, type_line: &str) -> Option<(&'a str, EditSelfNameForm)> {
+/// CR 201.5c: `spelling` is a shortened form of `name` of the claimed kind.
+fn short_name(spelling: &str, form: &EditSelfNameForm, name: &str, type_line: &str) -> bool {
     use EditSelfNameForm::*;
-    if let Some((before, _)) = name
+    let before_comma = name
         .split_once(',')
-        .filter(|(before, _)| !before.is_empty())
-    {
-        return Some((before.trim(), BeforeComma));
-    }
-    let first = name.split(' ').next()?;
+        .map(|(before, _)| before)
+        .filter(|before| !before.is_empty());
+    let mut words = before_comma.unwrap_or(name).trim().split(' ');
+    let first = words.next().unwrap_or("");
     let (types, subtypes) = type_parts(type_line);
     let subtype = subtypes.split_whitespace().any(|t| t == first);
-    if types.split_whitespace().any(|t| t == "Planeswalker") {
-        return (name != first && subtype).then_some((first, PlaneswalkerSubtype));
+    let planeswalker = types.split_whitespace().any(|t| t == "Planeswalker");
+    let epithet = EPITHET
+        .captures(name)
+        .filter(|_| before_comma.is_none() && !planeswalker && legendary(types));
+    match form {
+        BeforeComma => before_comma.is_some_and(|before| before.trim() == spelling),
+        PlaneswalkerSubtype => {
+            before_comma.is_none() && planeswalker && subtype && name != first && spelling == first
+        }
+        BeforeEpithet => epithet.is_some_and(|epithet| &epithet[1] == spelling),
+        // The first word, alone or with one later word of the name.
+        FirstWord => {
+            legendary(types)
+                && !planeswalker
+                && epithet.is_none()
+                && first.starts_with(char::is_uppercase)
+                && match spelling.strip_prefix(first) {
+                    Some("") => before_comma.is_none() && !subtype && name != first,
+                    Some(rest) => rest
+                        .strip_prefix(' ')
+                        .is_some_and(|later| words.any(|word| word == later)),
+                    None => false,
+                }
+        }
+        Full | Article => false,
     }
-    if !legendary(types) {
-        return None;
-    }
-    if let Some(captures) = EPITHET.captures(name) {
-        return Some((captures.get(1)?.as_str(), BeforeEpithet));
-    }
-    (name != first && !subtype && first.starts_with(char::is_uppercase))
-        .then_some((first, FirstWord))
 }
 
 fn pronoun(printed: &str, suffix: &str) -> Option<EditPronounRole> {
@@ -350,14 +365,12 @@ pub(super) fn verify(
                     && printed != expected
             }
             Edit::SelfName(edit) => {
-                let spelling = match edit.form {
-                    EditSelfNameForm::Full => Some(name.as_str()),
-                    EditSelfNameForm::Article => article.as_deref(),
-                    _ => short_name(&name, type_line)
-                        .filter(|(_, form)| *form == edit.form)
-                        .map(|(spelling, _)| spelling),
+                let spelled = match &edit.form {
+                    EditSelfNameForm::Full => canonical == name,
+                    EditSelfNameForm::Article => article.as_deref() == Some(&canonical),
+                    form => short_name(&canonical, form, &name, type_line),
                 };
-                spelling == Some(canonical.as_str())
+                spelled
                     && bounded(before, after, false)
                     && !NAMED.is_match(prefix)
                     && replacement == "~"
