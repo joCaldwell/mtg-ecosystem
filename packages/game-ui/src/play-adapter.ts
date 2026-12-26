@@ -151,6 +151,9 @@ export interface PlayAdapter {
    * `choose` before anything else, even on a card or seat the viewer may not
    * act for: choosing an opponent's creature as a target is the viewer's own act. */
   candidate?(id: string): PlayCandidate | null;
+  /** The candidates are only what the viewer may do now, not a decision the
+   * host asks for: a player's chip neither counts them nor lights for them. */
+  readonly optional?: boolean;
   /** `'menu'`: the card's choices open in its menu, at the card. `group` is
    * the stack clicked. */
   choose?(id: string, group?: readonly string[]): void | 'menu';

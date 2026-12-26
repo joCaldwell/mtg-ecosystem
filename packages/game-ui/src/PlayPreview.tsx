@@ -6,7 +6,7 @@ import type { PlayCard } from './play-model.ts';
 import { limitedState, limitedText } from './play-badges.ts';
 import { PlayFaceView, useTextFace } from './PlayCardFace.tsx';
 import { PlayBadgeView, PlayDoors } from './PlayCardBadges.tsx';
-import { PlayLinks } from './PlayLinks.tsx';
+import { fitLinkRows, PlayLinks } from './PlayLinks.tsx';
 import { PlayEffectLines } from './PlayEffects.tsx';
 import { PlayArrowText } from './PlayArrow.tsx';
 import { PlayManaText } from './PlayMana.tsx';
@@ -69,12 +69,12 @@ export interface PreviewDock {
 }
 
 /** On an open stage, places the lines that find no room under the face clear
- * of the choices, else over their faces, the pointed card's last; never over words. */
-function placeClear(lines: HTMLElement, { left, top, width, most, card, stage }: PreviewDock, height: number) {
+ * of the choices, else over their faces, the pointed card's last; never over words. With `spare`, clear of the choices or nowhere. */
+function placeClear(lines: HTMLElement, { left, top, width, most, card, stage }: PreviewDock, height: number, spare = false) {
   if (!stage) return false;
   const face = boxAt({ left, top }, width, height);
   lines.dataset.beside = '';
-  for (const avoid of [[stage.group], [card], []]) for (const wide of [most, most * .75, most / 2, PREVIEW_W / 2]) {
+  for (const avoid of spare ? [[stage.group]] : [[stage.group], [card], []]) for (const wide of [most, most * .75, most / 2, PREVIEW_W / 2]) {
     lines.style.inlineSize = `${wide}px`;
     const spot = freeSpot(stage.area, [...stage.words, ...avoid, face], wide, lines.offsetHeight, { left: face.right + FIT.rowGap, top }, FIT.rowGap);
     if (!spot) continue;
@@ -115,50 +115,37 @@ function placeBeside(lines: HTMLElement, { left, top, width, most, floor, bounds
   at(first.fits ? narrow : wide);
 }
 
-/** Keep whole rows above the hand and decision bar. A stage also reserves
- * its choices. If the full list won't fit, try the existing side panel
+/** Keep whole rows above the hand and decision bar. An open stage veils the
+ * table, so there only its own words, bar and choices are kept clear. If the full list won't fit, try the existing side panel
  * before counting the remaining cards. */
 function fitLinks(frame: HTMLElement, lines: HTMLElement, dock: PreviewDock) {
   const list = lines.querySelector<HTMLElement>('[data-links]');
   if (!list) return false;
   const { top, floor, bounds, stage, width } = dock;
-  const end = Math.min(floor, bounds.bottom, stage ? roomUnder({ ...stage, words: [...stage.words, stage.group] }, boxAt(dock, width, 0)) : Infinity);
-  const rows = [...list.querySelectorAll<HTMLElement>('[data-link-row]')];
-  const more = list.querySelector<HTMLElement>('[data-link-more]')!;
-  const total = Number(list.dataset.links);
-  const count = () => {
-    more.hidden = rows.length === total;
-    more.textContent = more.hidden ? '' : `+${total - rows.length} more`;
-  };
+  const end = Math.min(bounds.bottom, stage ? roomUnder({ ...stage, words: [...stage.words, stage.group] }, boxAt(dock, width, 0)) : floor);
   if (stage?.over) { list.hidden = true; return false; }
-  list.hidden = false;
-  delete list.dataset.compact;
-  rows.forEach((row) => { row.hidden = false; });
-  count();
   const table = frame.closest('[data-play-table]');
-  const avoid = [...table?.querySelectorAll('[data-play-card][data-candidate], [data-play-card][data-linked]') ?? []].map(el => el.getBoundingClientRect());
+  const avoid = stage ? [] : [...table?.querySelectorAll('[data-play-card][data-candidate], [data-play-card][data-linked]') ?? []].map(el => el.getBoundingClientRect());
   const clear = () => {
     const box = list.getBoundingClientRect();
     return !avoid.some(card => meets(box, card));
   };
-  const fits = () => top + frame.offsetHeight <= end && clear();
-  if (fits()) return true;
-  list.dataset.compact = '';
-  if (fits()) return true;
-  if (!stage && !table?.querySelector('[data-play-prompt]')) {
-    placeBeside(lines, { ...dock, bounds: { ...bounds, bottom: end } });
-    if (!lines.hasAttribute('data-over') && clear()) return true;
+  const beside = () => {
+    if (!stage && table?.querySelector('[data-play-prompt]')) return false;
+    if (stage) {
+      if (placeClear(lines, dock, frame.offsetHeight - lines.offsetHeight, true)) return true;
+    } else {
+      placeBeside(lines, { ...dock, bounds: { ...bounds, bottom: end } });
+      if (!lines.hasAttribute('data-over') && clear()) return true;
+    }
     delete lines.dataset.beside;
     delete lines.dataset.over;
     lines.removeAttribute('style');
-  }
-  while (rows.length > 1) {
-    rows.pop()!.hidden = true;
-    count();
-    if (fits()) return true;
-  }
-  list.hidden = true;
-  return false;
+    return false;
+  };
+  const fitted = fitLinkRows(list, () => top + frame.offsetHeight <= end && clear(), beside);
+  list.hidden = !fitted;
+  return fitted;
 }
 
 /** A large, readable view of the hovered or focused card, placed by PlayTable

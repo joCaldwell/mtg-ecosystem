@@ -177,7 +177,15 @@ fn delayed_event(
             // The watched object is the first entry the trigger takes.
             Watched::Taken(_) => kir::Ref::kept(0, kir::StepRole::Objects),
         };
-        event.each_subject(&mut |subject| *subject = kir::Pred(vec![kir::Atom::Is { object }]));
+        // The object replaces the noun it was read as. CR 400.3: whose
+        // graveyard it reaches is the event's own.
+        let noun = kir::Atom::Type {
+            kind: CardKind::Creature,
+        };
+        event.each_subject(&mut |subject| {
+            subject.0.retain(|atom| *atom != noun);
+            subject.0.insert(0, kir::Atom::Is { object });
+        });
     }
     let next = effect.occurrence == ast::EffectCreateDelayedTriggerOccurrence::Next;
     if next && effect.next_only.is_none() {

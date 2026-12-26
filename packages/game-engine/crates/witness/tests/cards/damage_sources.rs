@@ -116,5 +116,24 @@ fn each_creature_deals_its_own_damage_in_one_event() {
             "cast 0; t 4; pay 1,2,3; settle",
             "tap 4=y; life 1=38",
         ),
+        (
+            "CR 120.3f, 608.2f: one creature deals its damage to both targets at once",
+            &[
+                r7!(witness_only "f1dce3f0-30c8-488f-bbeb-b0533886c655"),
+                r7!("95e94dea-5ac0-4d6f-adec-ca147aee861f"),
+            ],
+            "any; 0H Betrayal at the Vault; 0B Forest*6; 0B Vampire Nighthawk; 1B Grizzly Bears*2; \
+             0B Ajani's Pridemate; libs Plains*4",
+            "cast 0; t 7|8,9; pay 1..=6; settle",
+            "zone 8=G1; zone 9=G1; life 0=44; ctr 10:+1=1",
+        ),
+        (
+            "CR 608.2b: a dealer that is no longer a legal target deals nothing",
+            &[r7!(witness_only "f1dce3f0-30c8-488f-bbeb-b0533886c655")],
+            "any; 0H Betrayal at the Vault; 0B Forest*6; 0B Vampire Nighthawk; 1B Grizzly Bears*2; \
+             0H Unsummon; 0B Island; libs Plains*4",
+            "cast 0; t 7|8,9; pay 1..=6; play 10 t=7 pay=11 prio; settle",
+            "zone 7=H0; dmg 8=0; dmg 9=0; life 0=40",
+        ),
     ]);
 }
