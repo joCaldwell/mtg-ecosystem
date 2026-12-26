@@ -233,6 +233,14 @@ impl<'a> Binder<'a> {
 
     /// CR 301.5, 303.4: what the source is attached to.
     pub(super) fn host(&self, txn: &RulesTxn) -> Result<Option<ObjectId>, String> {
+        // CR 613.1: don't compute the holder's final characteristics
+        // to read an attachment while applying a layer.
+        if let Some(holder) = self.holder {
+            return Ok(holder
+                .object()
+                .and_then(|row| row.attached_to)
+                .and_then(AttachmentHost::object));
+        }
         // CR 603.4, 608.2h: a trigger's source may have left before its
         // condition is checked again.
         if let Some(read) = &self.trigger {

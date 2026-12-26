@@ -533,6 +533,9 @@ impl<'a> Binder<'a> {
     ) -> Result<Option<&'t Object>, String> {
         Ok(match object {
             Ref::Source => self.holder.and_then(Maker::object),
+            Ref::AttachedTo if self.holder.is_some() => {
+                self.host(txn)?.and_then(|id| txn.current_opt(id))
+            }
             Ref::BoundVar { id } => match self.var(*id) {
                 Some(Named::Object(id)) => Some(txn.current(id)?),
                 _ => None,

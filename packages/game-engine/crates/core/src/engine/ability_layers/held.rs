@@ -163,6 +163,16 @@ impl RulesTxn {
         Ok(read_given(self, given(self)?)?.into_iter())
     }
 
+    /// CR 614.12: the entrant isn't in the battlefield index yet. Fold
+    /// its own rows for static abilities only, as for a permanent in play.
+    pub(in crate::engine) fn given_to_entrant(
+        &self,
+        entrant: &Object,
+    ) -> Result<Vec<HeldStatic<'_>>, String> {
+        let rows = abilities::all_rows(self, entrant.id, None)?.0;
+        read_given(self, &survivors(entrant, &rows)?)
+    }
+
     /// Those given by what doesn't wait for other abilities: only they may
     /// change abilities themselves (CR 613.8b).
     pub(super) fn early_statics(&self) -> Result<Vec<HeldStatic<'_>>, String> {

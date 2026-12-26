@@ -13,7 +13,6 @@ use crate::engine::{
     ResolvedEffectKind, RuleError, RulesTxn, StackInstance, TargetEntity, Zone, condition,
     copiable_identity, effects, history_query, kir, replacement, tokens,
 };
-use crate::query::GrantedRef;
 
 impl RulesTxn {
     /// CR 614.12: evaluate just this entrant on the common prior battlefield.
@@ -443,13 +442,11 @@ fn given_entry_statics(
         return Ok(vec![]);
     }
     let preview = entry_preview(txn, entrant, token)?;
-    let given = preview.granted_abilities(entrant.id, None)?;
-    Ok(given
+    Ok(preview
+        .given_to_entrant(entrant)?
         .into_iter()
-        .filter_map(|(_, ability)| match ability {
-            GrantedRef::Static(a) if a.effect.replaces_only_own_entry() => Some(a.clone()),
-            _ => None,
-        })
+        .filter(|held| held.effect().replaces_only_own_entry())
+        .map(|held| held.ability.clone())
         .collect())
 }
 
