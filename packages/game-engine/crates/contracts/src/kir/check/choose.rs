@@ -139,7 +139,7 @@ impl Walk<'_, '_> {
                 && minimum.as_fixed() == Some(&Quantity::from(1))
                 && maximum == minimum =>
             {
-                self.choose_each_objects(*var, *member, players, None, domain, true, body)
+                self.choose_each_objects(*var, *member, players, None, domain, body)
             }
             // CR 101.4, 608.2d, 608.2f: "each player may [act]". Each live
             // member says yes or no in APNAP order; the members who said
@@ -214,7 +214,7 @@ impl Walk<'_, '_> {
                         member,
                         players,
                         decider,
-                        start: None,
+                        start,
                         vote: false,
                         ..
                     },
@@ -222,15 +222,18 @@ impl Walk<'_, '_> {
                 body,
                 ..
             } => {
+                if let Some(start) = start {
+                    self.control_player(start, true)?;
+                }
                 let decider = decider.as_ref();
-                self.choose_each_objects(*var, *member, players, decider, domain, false, body)
+                self.choose_each_objects(*var, *member, players, decider, domain, body)
             }
             Node::Choose {
                 domain: ChoiceDomain::PerType { .. },
                 ..
             } => kind("a per-type choice is made for each player"),
             Node::Choose {
-                chooser: ChoiceBy::Each { vote: true, .. } | ChoiceBy::Each { start: Some(_), .. },
+                chooser: ChoiceBy::Each { vote: true, .. },
                 ..
             }
             | Node::Choose {

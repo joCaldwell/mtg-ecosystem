@@ -5,7 +5,8 @@ use super::{Anaphor, Named};
 use crate::ast;
 use crate::compose::block_account::{
     EventObjectRole, Proof, RefEntry, ResolvedRef, ResolvedRefAttachedTo, Walker, after,
-    alternative, event_mention, event_object, in_scope, no, source, steps, target_ref,
+    alternative, event_mention, event_object, in_scope, no, object_choice, source, steps,
+    target_ref,
 };
 use crate::resolution;
 
@@ -123,6 +124,15 @@ impl Walker<'_> {
                 crate::operands::group_filter(self.paths.object(object)?)?,
             ))
         });
+        // CR 608.2c: "each player chooses six lands. Destroy all other
+        // permanents": other than the chosen ones, whatever the source is.
+        if set.is_some()
+            && self.kind != "spell"
+            && let Some(chosen) = object_choice::left_out(self.paths, path)
+        {
+            self.refer(path.to_owned(), chosen);
+            return Ok(());
+        }
         if let Some((object, filter)) = set
             && self.source_is_only_set_antecedent(object, filter)
         {

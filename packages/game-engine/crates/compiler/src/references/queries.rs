@@ -345,7 +345,25 @@ pub(crate) fn removed_as_cost(
 pub(crate) fn paid(node: &ast::ObjectFilter) -> Option<Paid> {
     BLOCK.with(|block| {
         let block = block.borrow();
-        block.as_ref()?.held(Node::Filter(node))?.paid
+        let table = block.as_ref()?;
+        table.payment(table.held(Node::Filter(node))?.this_way.as_ref()?)
+    })
+}
+
+/// CR 608.2c: the choice whose objects a filter's "chosen this way" names.
+pub(crate) fn chosen_this_way(node: &ast::ObjectFilter) -> Option<Past> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let held = block.as_ref()?.held(Node::Filter(node))?;
+        let RefEntry::Ref(entry) = &held.this_way.as_ref()?.entry else {
+            return None;
+        };
+        let event = match node.relation.as_deref()? {
+            ast::ObjectRelation::EventResult(result) => result.event,
+            _ => return None,
+        };
+        (entry.r#ref.past().cloned())
+            .filter(|_| event == ast::ObjectRelationEventResultEvent::Choose)
     })
 }
 

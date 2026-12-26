@@ -182,11 +182,13 @@ fn printed_choice(effect: &ast::Effect) -> Option<(&ast::EffectChooseObject, Obj
         return None;
     };
     let found = ObjectChoice { what, members, at };
+    // "From among permanents your opponents control" is a description.
+    let is_group = |among: &ast::ObjectRef| crate::operands::group_filter(among).is_some();
     (choice.secret.is_none()
         && (found.pool().is_some()
             || found
                 .filter()
-                .is_some_and(|filter| filter.from_among.is_none())))
+                .is_some_and(|filter| filter.from_among.as_deref().is_none_or(is_group))))
     .then_some((choice, found))
 }
 
@@ -219,9 +221,16 @@ pub(super) fn keep(
         return Ok(None);
     }
     // CR 608.2d: "you may choose" takes none to decline.
-    let may = printed.members.is_none() && choice.optional.is_some();
+    let may = choice.optional.is_some();
+    // CR 101.4: "starting with you" asks in turn order from you.
+    let start = match choice.starting_with.as_deref() {
+        None => None,
+        Some(first) if printed.members.is_some() => Some(cx.doer(first)?),
+        Some(_) => return Err(reject("startingWith")),
+    };
     if printed.at.is_empty() {
-        reads_besides_offer(s, &["who", "what", "for", "perPermanentType"])?;
+        let read = ["who", "what", "for", "perPermanentType", "startingWith"];
+        reads_besides_offer(s, &read)?;
     } else {
         reads_only(s, &["each", "effects", "processing"])?;
         if choice.optional.is_some() || choice.decided_by.is_some() || choice.for_each.is_some() {
@@ -268,6 +277,7 @@ pub(super) fn keep(
         return Err(reject("chooser"));
     }
     let path = crate::references::player_path(members).ok_or_else(|| reject("chooser"))?;
+    // One player picks among what everyone sees.
     if printed.single()
         && filter.controlled_by.is_none()
         && let Some(set) = public_pool(cx, filter)?
@@ -294,13 +304,13 @@ pub(super) fn keep(
             member: member.hold(),
             players: players.clone(),
             decider: you_choose.then(|| PlayerExpr::you(cx.context)),
-            start: None,
+            start,
             vote: false,
             secret: false,
         },
         domain,
         crate::operands::ChosenObjects {
-            rest: rest.map(SetExpr::battlefield),
+            rest,
             single: printed.single(),
             whose: (players != PlayerExpr::EachPlayer).then_some(players),
             step,
@@ -374,7 +384,7 @@ pub(super) fn member_pool(
     members: &ast::PlayerRef,
     players: &PlayerExpr,
     subject: &PlayerExpr,
-) -> Result<(SetExpr, Option<Pred>), Failure> {
+) -> Result<(SetExpr, Option<SetExpr>), Failure> {
     use ast::PlayerRef as P;
     if filter.zone.is_some() {
         if referent::zone_owner(cx, filter)?.as_ref() != Some(subject) {
@@ -387,16 +397,15 @@ pub(super) fn member_pool(
         else {
             return Err(reject("pool"));
         };
+        let graveyards = |filter| SetExpr::Matching {
+            zone: kir::ZoneExpr::Graveyards,
+            filter,
+        };
+        let rest = graveyards(filter.clone());
         filter.0.push(Atom::OwnedBy {
             player: subject.clone(),
         });
-        return Ok((
-            SetExpr::Matching {
-                zone: kir::ZoneExpr::Graveyards,
-                filter,
-            },
-            None,
-        ));
+        return Ok((graveyards(filter), Some(rest)));
     }
     // CR 608.2c: "they" is the choosing member of a printed group, or the
     // one player the instruction names.
@@ -410,6 +419,14 @@ pub(super) fn member_pool(
         player: subject.clone(),
     };
     let pool = cx.permanents(filter, Some(subject))?;
+    // CR 608.2d: "each player chooses a creature": all of them choose among
+    // the same permanents, and two may choose the same one.
+    if filter.controlled_by.is_none() {
+        return Ok((
+            SetExpr::battlefield(pool.clone()),
+            Some(SetExpr::battlefield(pool)),
+        ));
+    }
     if !pool.0.contains(&own) {
         return Err(reject("pool"));
     }
@@ -420,7 +437,8 @@ pub(super) fn member_pool(
             .cloned()
             .collect(),
     );
-    Ok((SetExpr::battlefield(pool), (!extreme).then_some(rest)))
+    let rest = (!extreme).then_some(SetExpr::battlefield(rest));
+    Ok((SetExpr::battlefield(pool), rest))
 }
 
 /// The printed quantity of a choice among `set`, or one per listed type.

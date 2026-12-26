@@ -1007,6 +1007,12 @@ impl<'a> Walker<'a> {
         {
             self.refer(format!("{path}/relation"), paid);
         }
+        // CR 608.2c: "each creature chosen this way" is what the choice took.
+        if let Some(object) = path.strip_suffix("/filter")
+            && let Some(choice) = object_choice::this_way(self.paths, object)
+        {
+            self.refer(format!("{path}/relation"), choice);
+        }
         // CR 400.3: "its owner's hand" names the owner of the moved object;
         // CR 110.2a: so does "under its owner's control".
         for key in owners {

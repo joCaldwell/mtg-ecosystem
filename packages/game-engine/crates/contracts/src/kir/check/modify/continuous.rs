@@ -152,6 +152,12 @@ impl Walk<'_, '_> {
                         ..
                     },
                 ] => Ok(Tiers::EXECUTES),
+                // CR 611.2c: "gain control of those creatures".
+                [Change::Controller { .. }]
+                    if self.counted_permanents(what) || self.chosen_permanents(what) =>
+                {
+                    Ok(Tiers::EXECUTES)
+                }
                 [change]
                     if change.grants_unquoted()
                         && self.counted_permanents(what)

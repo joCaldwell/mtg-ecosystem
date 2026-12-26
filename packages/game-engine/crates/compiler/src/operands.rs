@@ -47,12 +47,12 @@ pub(crate) use players::{
     Who, event_player, named_player_counter, player, player_filter_fields, players, selector,
 };
 pub(crate) use scope::{
-    ChoiceScope, ChosenObjects, EventRoles, Floor, Named, Scope, as_member, chosen_card_type,
-    chosen_cards_of, chosen_color, chosen_from, chosen_number, chosen_objects, chosen_one,
-    chosen_player, chosen_result, chosen_subtype, chosen_terms, counters_put_set, each_of,
-    given_word, is_pile, is_set, kept_link, kept_links, kept_player_link, kept_rest, kept_word,
-    names_chosen, next_link, open_choice, open_kept, open_value, picked_rest, read_die_result,
-    read_vote_count, reads_chosen, the_chosen_player, tie_broken,
+    ChoiceScope, ChosenObjects, EventRoles, Floor, Named, Scope, as_member, choosers,
+    chosen_card_type, chosen_cards_of, chosen_color, chosen_from, chosen_number, chosen_objects,
+    chosen_one, chosen_player, chosen_result, chosen_subtype, chosen_terms, counters_put_set,
+    each_of, given_word, is_pile, is_set, kept_link, kept_links, kept_player_link, kept_rest,
+    kept_word, names_chosen, next_link, open_choice, open_kept, open_value, picked_rest,
+    read_die_result, read_vote_count, reads_chosen, the_chosen_player, tie_broken,
 };
 pub(crate) use subjects::{Subject, attached_host, lower_attack_subject};
 pub(crate) use targets::{

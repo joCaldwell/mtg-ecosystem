@@ -135,6 +135,7 @@ pub(crate) fn acted_operand(step: &ast::Effect) -> Option<&ast::ObjectRef> {
     match step {
         ast::Effect::CombatRule(e) => Some(&e.what),
         ast::Effect::Destroy(e) => Some(&e.what),
+        ast::Effect::Exile(e) => Some(&e.what),
         ast::Effect::Goad(e) => Some(&e.what),
         ast::Effect::MoveZone(e) => Some(&e.what),
         ast::Effect::PutCounters(e) => Some(&e.on),

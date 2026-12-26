@@ -645,9 +645,12 @@ pub(crate) fn picked_rest(what: &ast::ObjectRef, sacrificed: bool) -> Option<Set
     let (var, chosen) = read_objects()?;
     let mut pool = chosen.rest?;
     if let Some(player) = chosen.whose.filter(|_| !sacrificed)
-        && let SetExpr::Matching { filter, .. } = &mut pool
+        && let SetExpr::Matching { zone, filter } = &mut pool
     {
-        filter.0.push(Atom::ControlledBy { player });
+        filter.0.push(match zone {
+            kir::ZoneExpr::Battlefield => Atom::ControlledBy { player },
+            _ => Atom::OwnedBy { player },
+        });
     }
     without_chosen(pool, var)
 }
@@ -722,6 +725,10 @@ pub(crate) fn names_chosen(what: &ast::ObjectRef) -> bool {
     if let ast::ObjectRef::VoteLeaders(_) = what {
         return open_objects(|_| ()).is_some();
     }
+    if let Some(choice) = group_filter(what).and_then(crate::references::chosen_this_way) {
+        return (choice.objects())
+            .is_some_and(|at| open_objects(|chosen| chosen.at(at)) == Some(true));
+    }
     let what = each_of(what).unwrap_or(what);
     matches!(
         what,
@@ -731,7 +738,7 @@ pub(crate) fn names_chosen(what: &ast::ObjectRef) -> bool {
             | ast::ObjectRef::ChoiceResult(_)
             | ast::ObjectRef::Extremum(_)
     ) && crate::references::step_result(what).is_some_and(|result| {
-        matches!(result, Left::Picked(at) if open_objects(|chosen| chosen.at(&at)) == Some(true))
+        (result.objects()).is_some_and(|at| open_objects(|chosen| chosen.at(at)) == Some(true))
     })
 }
 
@@ -745,6 +752,11 @@ pub(crate) fn tie_broken(step: &ast::Effect) -> bool {
 /// mention of one object to that choice's step.
 pub(crate) fn chosen_one(result: &Left) -> Option<Ref> {
     chosen_result(result, true)
+}
+
+/// The players whose own objects the open choice was made among.
+pub(crate) fn choosers() -> Option<PlayerExpr> {
+    open_objects(|chosen| chosen.whose.clone()).flatten()
 }
 
 /// The set the open choice of objects was made from.

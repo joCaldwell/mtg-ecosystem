@@ -122,7 +122,7 @@ impl<T> Copied<T> {
                     zone_owner: held.zone_owner.clone().filter(|_| unchanged),
                     distinct_target: held.distinct_target.filter(|_| unchanged),
                     // Nor does what "this way" names.
-                    paid: held.paid.filter(
+                    this_way: held.this_way.clone().filter(
                         |_| matches!(at, Node::Filter(filter) if filter.relation.is_some()),
                     ),
                     // What "other" excludes does not hang on the other words.
