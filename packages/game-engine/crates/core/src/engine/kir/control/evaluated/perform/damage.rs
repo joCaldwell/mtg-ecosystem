@@ -643,6 +643,19 @@ fn complete_evaluated_damage(
     let [receipt] = batch.occurrences.as_slice() else {
         return Err("unexpected kernel damage receipt".into());
     };
+    // CR 614.9: saved rows precede replacements. Several sources can
+    // name the same recipient, whose combined excess is on its last hit.
+    let named = match &task.stage {
+        Stage::Step(StepProgress::Damage { recipients, .. }) => recipients
+            .first()
+            .filter(|first| {
+                recipients
+                    .iter()
+                    .all(|row| row.recipient == first.recipient)
+            })
+            .map(|first| first.recipient),
+        _ => None,
+    };
     let mut result = StepResult {
         events: vec![receipt.id.clone()],
         amount: Some(Quantity::zero()),
@@ -664,6 +677,9 @@ fn complete_evaluated_damage(
                 }
             }
             DamageRecipient::Permanent { object } => {
+                if named == Some(TargetEntity::Object { object }) {
+                    result.named_excess.add(&damage.excess);
+                }
                 if !result.objects.iter().any(|o| o.prior == object) {
                     result.objects.push(ResultObject {
                         components: Vec::new(),
