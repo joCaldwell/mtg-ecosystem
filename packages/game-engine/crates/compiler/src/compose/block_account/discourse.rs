@@ -568,13 +568,14 @@ impl Walker<'_> {
         self.paths.object(at).and_then(printed_number) == Some(true)
     }
 
-    /// "If it's a permanent card": a condition testing its object as a card.
-    fn tests_card(&self, path: &str) -> bool {
+    /// "If it's a permanent card", "if it's a Saga spell": a condition testing
+    /// its object as one.
+    fn tests_as(&self, path: &str, cls: ast::ObjectFilterCls) -> bool {
         path.strip_suffix("/what")
             .and_then(|condition| self.paths.condition(condition))
             .is_some_and(|condition| {
                 matches!(condition, ast::Condition::IsFilter(test)
-                    if test.time.is_none() && test.filter.cls == Some(ast::ObjectFilterCls::Card))
+                    if test.time.is_none() && test.filter.cls == Some(cls))
             })
     }
 

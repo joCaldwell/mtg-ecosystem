@@ -15,8 +15,8 @@ pub use changes::{
 };
 pub use continuous::Until;
 pub use counters::{
-    CounterKind, CounterPart, CounterPick, EntryCounter, PlayerCounterKind, PlayerCounters,
-    SplitHalf, plain_counter_name,
+    CounterKind, CounterPart, CounterPick, EntryCounter, OfEachKind, PlayerCounterKind,
+    PlayerCounters, SplitHalf, plain_counter_name,
 };
 pub use movement::{
     AttackEntry, ClearedStatus, Destination, EntryFace, FaceDownEntry, FaceDownListing, FaceTurn,
@@ -237,17 +237,18 @@ pub enum Verb {
     PutCounters {
         parts: Vec<CounterPart>,
     },
-    /// CR 701.34a: each permanent in `on` and each player `players`
-    /// denotes gets `amount` more counters of each kind already there.
-    /// Without players the amount is CountersOn { object, None }, which here
-    /// alone reads each kind on its own: the recipient's to double them (CR
-    /// 701.10e), or another object's, as it last was, to put its counters
-    /// on each of `on` (CR 122.8).
+    /// CR 122.6, 122.8, 701.10e, 701.34a: each permanent in `on` and each
+    /// player `players` denotes gets `number` of each kind, all at once.
+    /// Something is `on` or `players`; both can name one target that may be
+    /// either. `proliferate` says that this is that keyword action.
     AddExistingCounters {
-        on: SetExpr,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<SetExpr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         players: Option<PlayerExpr>,
-        amount: Amount,
+        number: OfEachKind,
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        proliferate: bool,
     },
     /// CR 701.15, 701.37, 717.2a, 726.2: what permanents or a player become.
     Mark {
@@ -558,7 +559,7 @@ impl Verb {
         Self::PutCounters {
             parts: vec![CounterPart {
                 on,
-                counter,
+                counter: CounterPick::Named(counter),
                 amount,
             }],
         }
@@ -737,10 +738,10 @@ impl Verb {
             => whole(what),
             Self::Play { permit } => permit.uses.is_none() && whole(&permit.cards),
             Self::AddExistingCounters {
-                on,
+                on: Some(on),
                 players: None,
-                amount,
-            } => amount.kinds_held_by().is_some() && whole(on),
+                ..
+            } => whole(on),
             // CR 502.3, 608.2b, 611.2c: one rule per legal member.
             Self::InstallRule { rule, .. } => {
                 matches!(rule.subject(), Some(Subject::Held { what }) if whole(what))

@@ -57,6 +57,7 @@ impl Node {
                 labels: _,
                 // Its characteristics are fixed (`TokenRecipe::validate`).
                 back: _,
+                loyalty: _,
             }) = token
             else {
                 return false;

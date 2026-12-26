@@ -134,8 +134,8 @@ fn pt_modifier(
                     // The resolved binder covers singular and plural pronouns.
                     *reads_member = true;
                     crate::operands::lower_counter_amount(count, |_| {
-                        Ok(crate::operands::CounterHolder::Object(Ref::BoundVar {
-                            id: member_id,
+                        Ok(crate::operands::CounterHolder::Objects(SetExpr::One {
+                            object: Ref::BoundVar { id: member_id },
                         }))
                     })
                     .map_err(|_| gap("modifier:member-counter"))?

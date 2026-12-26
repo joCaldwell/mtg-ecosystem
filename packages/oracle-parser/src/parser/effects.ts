@@ -50,6 +50,7 @@ import { anyOneOfAnswered } from "./any-player.ts";
 import { parseVillainousChoice } from "./villainous-choice.ts";
 import { labelsChosenFirst, parseChooseFriendOrFoe } from "./friend-or-foe.ts";
 import { parseDoesTheSame } from "./same-instruction.ts";
+import { parseExistingCounterKind } from "./counter-choices.ts";
 import { parseInheritedCounters } from "./counter-inheritance.ts";
 import { foldExtremumTieRule } from "./extremum-ties.ts";
 import { parseRepeatProcess } from "./repeat-process.ts";
@@ -689,7 +690,7 @@ const STEP_PARSERS: StepParser[] = [
     actor: (c, imperative, conjugated) => parseActor(c, ctx, imperative, conjugated), amount: parseAmount,
   })),
   transactionalStep(c => {
-    const effect = parsePerObjectCounterKind(c) ?? parseLinkedOwnersBottomPlacement(c)
+    const effect = parsePerObjectCounterKind(c) ?? parseExistingCounterKind(c, parseObjectRef) ?? parseLinkedOwnersBottomPlacement(c)
       ?? parseForEach(c, body => parseSentences(body, { modalOptions: [] }));
     return effect ? [effect] : null;
   }),

@@ -4,7 +4,7 @@
 // carried out (CR 608.2d) and puts one counter of that kind; the other kinds
 // are not put. Each option is the instruction "put a <kind> counter on it".
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-import type { CounterSpec, Effect, ObjectRef, PlayerRef } from "../ast.ts";
+import type { Condition, CounterSpec, Effect, ObjectRef, PlayerRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 
 const FUNCTION_WORDS = new Set(["and", "or", "a", "an", "any", "no", "of", "its", "their", "your", "the", "this", "that",
@@ -56,5 +56,35 @@ export function parseCounterChoice(c: Cursor, who: PlayerRef, parseObjectRef: (c
     const on = parseObjectRef(c);
     if (!on) return null;
     return { effect: "choice", who, options: items.map(({ kind: counter }): Effect => ({ effect: "put-counters", on, counter, count: { amount: "fixed", value: 1 } })) };
+  });
+}
+
+/** "For each kind of counter on target permanent or player, give that
+ * permanent or player another counter of that kind" and "Choose a counter on
+ * [object]. Put another counter of that kind on [object]": one more of each
+ * kind already there, or of one kind picked as the instruction is carried
+ * out (CR 122.1, 608.2d). The whole clause is read at once: "that kind" says
+ * nothing without the kind named before it, and an alternative after it ("or
+ * remove one from it") is another instruction. */
+export function parseExistingCounterKind(c: Cursor, parseObjectRef: (c: Cursor) => ObjectRef | null): Effect | null {
+  return c.attempt((c): Effect | null => {
+    const each = c.words("for", "each", "kind", "of", "counter", "on");
+    if (!each && (!c.words("choose", "a") || (c.words("kind", "of"), !c.words("counter", "on")))) return null;
+    const of = parseObjectRef(c);
+    if (!of || !c.punct(each ? "," : ".")) return null;
+    const oneMore = (c: Cursor) => (c.words("an", "additional") || c.word("another", ...(each ? [] : ["a"])) !== null)
+      && c.words("counter", "of", "that", "kind");
+    const on = c.attempt(c => c.word("put") !== null && oneMore(c) && c.word("on") !== null ? parseObjectRef(c) : null)
+      ?? c.attempt(c => {
+        const on = c.word("give") !== null ? parseObjectRef(c) : null;
+        return on && oneMore(c) ? on : null;
+      });
+    if (!on) return null;
+    const condition = each ? null : c.attempt((c): Condition | null =>
+      c.words("if", "it", "doesn't", "have", "a", "counter", "of", "that", "kind", "on", "it") ? { condition: "is-filter", what: { ref: "it" },
+        filter: { counterConstraints: [{ counter: "that-kind", comparison: { op: "eq", value: { amount: "fixed", value: 0 } } }] } } : null);
+    if (!c.done() && !c.isPunct(".")) return null;
+    return { effect: "put-counters-of", counters: { of, select: each ? "each-existing-counter-kind" : "one-existing-counter-kind",
+      ...(condition ? { condition } : {}) }, on };
   });
 }

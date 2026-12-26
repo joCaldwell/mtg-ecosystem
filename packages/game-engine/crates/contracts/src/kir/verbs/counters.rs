@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 #[serde(deny_unknown_fields)]
 pub struct CounterPart {
     pub on: SetExpr,
-    pub counter: CounterKind,
+    /// One kind: a named one, or the one an enclosing choice named.
+    pub counter: CounterPick,
     pub amount: Amount,
 }
 
@@ -120,8 +121,21 @@ pub fn plain_counter_name(name: &str) -> bool {
         && !RULES_COUNTER_NAMES.contains(&name)
 }
 
-/// CR 122.1: which kinds of counter an instruction, a cost or a watch means.
+/// How many counters of each kind already there a placement adds.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "number", rename_all = "snake_case", deny_unknown_fields)]
+pub enum OfEachKind {
+    /// CR 701.34a: this many more of every kind the holder has.
+    Fixed { count: Quantity },
+    /// CR 701.10e: as many as the holder has of it.
+    AsHeld,
+    /// CR 122.8: as many as `object` has, or last had, of every kind there.
+    HeldBy { object: Ref },
+}
+
+/// CR 122.1: which kinds of counter an instruction, a cost or a watch means.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum CounterPick {
     Named(CounterKind),
@@ -135,12 +149,24 @@ pub enum CounterPick {
     Each,
 }
 
+/// CR 122.1: a kind a card names, or all of them together.
+impl From<Option<CounterKind>> for CounterPick {
+    fn from(kind: Option<CounterKind>) -> Self {
+        kind.map_or(Self::Any, Self::Named)
+    }
+}
+
 impl CounterPick {
     pub fn named(&self) -> Option<&CounterKind> {
         match self {
             Self::Named(kind) => Some(kind),
             _ => None,
         }
+    }
+
+    /// CR 122.1: whether one number says how many of these there are.
+    pub fn counts(&self) -> bool {
+        matches!(self, Self::Any) || self.named().is_some_and(CounterKind::valid)
     }
 
     pub fn valid(&self) -> bool {

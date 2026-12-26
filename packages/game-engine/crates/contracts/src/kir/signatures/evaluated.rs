@@ -1,8 +1,8 @@
 //! Evaluated verb operand views, slot classification (`classes`).
 use crate::kir::{
     Amount, AttackEntry, Change, ClearedStatus, CounterPart, DamageHit, Destination, EntryCounter,
-    FaceTurn, Fixed, Lasting, LibraryPartitionDestination, Permit, PlayerExpr, Pred, Ref, Rule,
-    SetExpr, Subject, TokenPart, Until, Verb,
+    FaceTurn, Fixed, Lasting, LibraryPartitionDestination, OfEachKind, Permit, PlayerExpr, Pred,
+    Ref, Rule, SetExpr, Subject, TokenPart, Until, Verb,
 };
 
 use super::{OperandClass, OperandSlot, VerbSignature};
@@ -25,9 +25,10 @@ pub enum Evaluated<'a> {
         parts: &'a [CounterPart],
     },
     ExistingCounters {
-        on: &'a SetExpr,
+        on: Option<&'a SetExpr>,
         players: Option<&'a PlayerExpr>,
-        amount: &'a Amount,
+        number: &'a OfEachKind,
+        proliferate: bool,
     },
     Discard {
         player: &'a PlayerExpr,
@@ -114,13 +115,12 @@ impl<'a> Evaluated<'a> {
     /// and therefore have no single amount here.
     pub fn amount(&self) -> Option<&'a Amount> {
         match *self {
-            Self::ExistingCounters { amount, .. } if amount.kinds_held_by().is_some() => None,
             Self::PlayerAmount { amount, .. }
-            | Self::ExistingCounters { amount, .. }
             | Self::CopyCard { count: amount, .. }
             | Self::PartitionLibrary { amount, .. } => Some(amount),
             Self::Discard { amount, .. } | Self::Sacrifice { count: amount, .. } => amount,
-            Self::Move { .. }
+            Self::ExistingCounters { .. }
+            | Self::Move { .. }
             | Self::TapStatus { .. }
             | Self::PhaseOut { .. }
             | Self::ExchangeControl { .. }
@@ -219,17 +219,10 @@ impl<'a> Evaluated<'a> {
                     ]
                 })
                 .collect(),
-            Self::ExistingCounters {
-                on,
-                players,
-                amount,
-            } => {
-                let mut slots = vec![(slot(0), OperandClass::set(on))];
-                if let Some(player) = players {
-                    slots.push((slot(1), OperandClass::player(player)));
-                    slots.push((slot(2), OperandClass::amount(amount)));
-                }
-                slots
+            Self::ExistingCounters { on, players, .. } => {
+                (on.map(|on| (slot(0), OperandClass::set(on))).into_iter())
+                    .chain(players.map(|player| (slot(1), OperandClass::player(player))))
+                    .collect()
             }
             Self::Tokens {
                 controller,

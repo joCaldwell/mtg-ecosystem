@@ -345,6 +345,10 @@ fn printed<'a>(
     let (expected, min, max) = match phrase {
         _ if alternate.is_some() => (exactly(1), 1, 1),
         Some("one —") => (exactly(1), 1, 1),
+        // CR 602.5: the ability's own restriction, printed before the modes.
+        Some("one. Activate only as a sorcery.") if matches!(header, Header::Activated) => {
+            (exactly(1), 1, 1)
+        }
         Some("up to one —") => (range(0, 1), 0, 1),
         Some("any number —") => (at_least(0), 0, len as u32),
         Some("two —") => (exactly(2), 2, 2),

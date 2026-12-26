@@ -84,7 +84,7 @@ pub(crate) fn lower_remove_counter_cost(
         from,
         distributed,
     } = cost;
-    let ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) = &**counter else {
+    let ast::ObjectRelationCountersPutCounter::CounterSpec(counter) = &**counter else {
         return Err(unsupported(
             "cost",
             "source counter removal of any counter kind",

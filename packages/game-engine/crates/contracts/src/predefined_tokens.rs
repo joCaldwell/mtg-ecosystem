@@ -33,6 +33,8 @@ pub enum PredefinedToken {
     Virtuous,
     Wicked,
     YoungHero,
+    // CR 701.71a: not a CR 111.10 entry, but as whole a definition.
+    Jace,
 }
 
 /// CR 111.3, 707.2: the ability lists of a token's text, in printed order.
@@ -103,6 +105,9 @@ pub struct TokenRecipe {
     pub power: Option<Amount>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub toughness: Option<Amount>,
+    /// CR 306.5b, 701.71a: a planeswalker token's printed loyalty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loyalty: Option<Quantity>,
     /// CR 303.4a, 702.5a: what an Aura token can enchant. Its creation says
     /// what it is attached to (CR 303.4i).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -132,6 +137,7 @@ impl TokenRecipe {
             colors: vec![],
             power: None,
             toughness: None,
+            loyalty: None,
             enchant: None,
             abilities: PrintedAbilities::default(),
             labels: None,
@@ -197,6 +203,7 @@ impl TokenRecipe {
             colors,
             power,
             toughness,
+            loyalty,
             enchant,
             abilities,
             labels: _,
@@ -218,6 +225,7 @@ impl TokenRecipe {
             && *colors == created.colors
             && stat(power, &created.power)
             && stat(toughness, &created.toughness)
+            && *loyalty == created.loyalty
             && *enchant == created.enchant
             && *abilities == created.abilities
             && *back == created.back
@@ -259,7 +267,7 @@ impl TokenRecipe {
             color_identity: self.colors.clone(),
             power: self.power.as_ref().and_then(Amount::as_fixed).cloned(),
             toughness: self.toughness.as_ref().and_then(Amount::as_fixed).cloned(),
-            loyalty: None,
+            loyalty: self.loyalty.clone(),
             mana_cost_x: 0,
             no_mana_cost: true,
             front_face_mana_value: None,
@@ -304,6 +312,7 @@ impl TokenRecipe {
     /// - A noncreature type's rules subtypes the engine runs; an Aura is an
     ///   enchantment that says what it can enchant (CR 303.4a);
     ///   distinct, alphabetic subtypes, at least one unless named.
+    /// - A planeswalker, and nothing else, has a loyalty (CR 209.1).
     /// - Distinct real colors (CR 105.1); distinct keywords that work on the
     ///   battlefield; statics as `statics_reviewed` admits.
     /// - A back face with fixed characteristics and no ability.
@@ -321,6 +330,7 @@ impl TokenRecipe {
                         | CardKind::Creature
                         | CardKind::Artifact
                         | CardKind::Enchantment
+                        | CardKind::Planeswalker
                         | CardKind::Kindred
                 ) && kinds.insert(kind)
             })
@@ -344,6 +354,8 @@ impl TokenRecipe {
                 .into_iter()
                 .flatten()
                 .any(|stat| stat.as_fixed().is_some_and(Quantity::is_negative))
+            || kinds.contains(&CardKind::Planeswalker) != self.loyalty.is_some()
+            || (self.loyalty.as_ref()).is_some_and(Quantity::is_negative)
             || self
                 .name
                 .as_deref()
@@ -436,16 +448,19 @@ impl Row {
 /// CR 111.10: one row per entry whose whole definition existing KIR
 /// expresses, citing its rule.
 static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
-    use CardKind::{Artifact, Creature, Enchantment};
+    use CardKind::{Artifact, Creature, Enchantment, Planeswalker};
     use PredefinedToken as P;
-    // Each row's one ability is its last line; a line before it is a keyword.
+    // A row's abilities are its last lines; a line before them is a keyword.
     let row = |kind, recipe: TokenRecipe, lines: &[&str]| {
         let abilities = &recipe.abilities;
         let last = lines.len().saturating_sub(1) as u32;
         let labels = (!lines.is_empty()).then(|| SourceLabels {
             text: lines.join("\n"),
             blocks: lines.iter().map(|line| (*line).into()).collect(),
-            activated: vec![last; abilities.activated.len()],
+            activated: (0..abilities.activated.len() as u32)
+                .rev()
+                .map(|after| last - after)
+                .collect(),
             triggered: vec![last; abilities.triggered.len()],
             mana: vec![last; abilities.mana_abilities.len()],
             statics: vec![0; abilities.static_abilities.len()],
@@ -718,7 +733,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                         on: kir::SetExpr::One {
                             object: kir::Ref::target(0),
                         },
-                        counter: kir::CounterKind::PlusOnePlusOne,
+                        counter: kir::CounterPick::Named(kir::CounterKind::PlusOnePlusOne),
                         amount: Amount::fixed(1),
                     }],
                 }],
@@ -877,7 +892,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                     Verb::PutCounters {
                         parts: vec![kir::CounterPart {
                             on: kir::SetExpr::source(),
-                            counter: kir::CounterKind::PlusOnePlusOne,
+                            counter: kir::CounterPick::Named(kir::CounterKind::PlusOnePlusOne),
                             amount: Amount::fixed(1),
                         }],
                     },
@@ -886,6 +901,29 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
             &[
                 "Enchanted creature has “Whenever this creature attacks, if its toughness is 3 or less, put a +1/+1 counter on it.”",
             ],
+        ),
+        // CR 701.71a. CR 606.3: a loyalty ability has a sorcery's timing.
+        row(
+            P::Jace,
+            TokenRecipe {
+                colors: vec![Color::U],
+                loyalty: Some(Quantity::zero()),
+                ..TokenRecipe::of(Planeswalker, &["Jace"]).with(PrintedAbilities {
+                    activated: vec![
+                        minus(
+                            1,
+                            Verb::PartitionLibraryTop {
+                                player: you(),
+                                amount: Amount::fixed(1),
+                                destination: kir::LibraryPartitionDestination::Graveyard,
+                            },
+                        ),
+                        minus(3, draw_one()),
+                    ],
+                    ..PrintedAbilities::default()
+                })
+            },
+            &["−1: Surveil 1.", "−3: Draw a card."],
         ),
     ]
 });
@@ -1144,6 +1182,24 @@ fn activated(
             instructions.collect(),
         )],
         ..PrintedAbilities::default()
+    }
+}
+
+/// CR 606.3-4: a loyalty ability that removes `n` counters.
+fn minus(n: i64, verb: Verb) -> ActivatedAbility {
+    ActivatedAbility {
+        price: CostTerm::Loyalty {
+            up: false,
+            n: kir::CostN::of(n),
+        }
+        .into(),
+        ..activated_ability(
+            0,
+            [],
+            SpellTiming::MainPhase,
+            vec![],
+            vec![Instruction::act(verb, 0)],
+        )
     }
 }
 

@@ -589,7 +589,10 @@ pub(super) fn effect_end<'a>(
             Cond::Compare {
                 left:
                     Amount::CountersOn {
-                        object: Ref::Recipient,
+                        on:
+                            SetExpr::One {
+                                object: Ref::Recipient,
+                            },
                         ..
                     },
                 right: Amount::Fixed { .. },

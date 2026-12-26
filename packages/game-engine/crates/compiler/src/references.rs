@@ -179,7 +179,7 @@ struct Table {
     /// archive, in printed order ([`paid_at`]).
     chosen_costs: Vec<String>,
     /// CR 122.1: each cost that removes counters, and which.
-    removals: Vec<(String, ast::ObjectFilterCounterConstraintsItemCounter)>,
+    removals: Vec<(String, ast::ObjectRelationCountersPutCounter)>,
     /// CR 118.12: the sacrifices and exiles that are costs ([`payment`]).
     payments: HashSet<String>,
     /// CR 601.2h: where each trigger on a spell's cast or a permanent's entry
