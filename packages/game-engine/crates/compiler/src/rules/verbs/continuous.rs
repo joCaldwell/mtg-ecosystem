@@ -190,7 +190,7 @@ pub(super) fn control(
         let what = objects(cx, what);
         let (what, until) = late_until(cx, duration, early, what, &unread)?;
         return Ok(Instruction::Kernel {
-            node: choose_object::decide(cx, who, None, |_, player| {
+            node: cx.acting(who, None, |_, player| {
                 Ok(kir::Node::Do(effect(
                     what,
                     vec![Change::Controller { player }],

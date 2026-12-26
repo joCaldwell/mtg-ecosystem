@@ -142,6 +142,7 @@ impl Game {
             replacement_answers: None,
             replacement_request: None,
             settled_entries: vec![],
+            token_payments: Default::default(),
             quantity_log: vec![],
             #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
             skip_projection_check: false,

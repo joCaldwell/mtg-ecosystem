@@ -9,6 +9,52 @@ impl<'a> StepCx<'a> {
             .ok_or_else(|| operand("player", variant(who)))
     }
 
+    /// CR 608.2d: bind an indefinite actor at the point their action is reached.
+    /// An explicit "choose an opponent" keeps the binding through its block.
+    pub(super) fn acting(
+        &mut self,
+        who: &ast::PlayerRef,
+        block: Option<&str>,
+        body: impl FnOnce(&mut Self, PlayerExpr) -> Result<kir::Node, Failure>,
+    ) -> Result<kir::Node, Failure> {
+        use crate::operands::Who;
+        let (chooser, players) = match who {
+            ast::PlayerRef::PlayerOfChoice(choice) => {
+                let Who::One(chooser) =
+                    crate::operands::players(&choice.chooser, &mut self.at(None))?
+                else {
+                    return Err(operand("player", "chooser"));
+                };
+                (chooser, PlayerExpr::EachPlayer)
+            }
+            _ => match crate::operands::players(who, &mut self.at(None))? {
+                Who::One(player) | Who::Each(player) => return body(self, player),
+                Who::Some(players) => (PlayerExpr::you(self.context), players),
+            },
+        };
+        let chosen = self.vars.bind();
+        let var = chosen.id();
+        let named = PlayerExpr::Is {
+            who: Ref::BoundVar { id: var },
+        };
+        let node = kir::Node::Choose {
+            var,
+            chooser: kir::ChoiceBy::decision(chooser),
+            domain: kir::ChoiceDomain::Players {
+                players,
+                minimum: Amount::fixed(1),
+                maximum: Amount::fixed(1),
+            },
+            body: Box::new(body(self, named)?),
+            keep: None,
+        };
+        if let Some(path) = block {
+            chosen.name_opponent(path);
+            chosen.hold();
+        }
+        Ok(node)
+    }
+
     /// CR 608.2c, 608.2h: the player a result or a member of the instruction
     /// around it is, before the words are read.
     pub(super) fn known_player(

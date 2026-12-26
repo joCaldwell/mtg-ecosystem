@@ -70,6 +70,7 @@ testkit_fields! {
         // Unanswered request on a failed stage. A fork starts with no request.
         pub(in crate::engine) replacement_request: Option<Box<replacement::OrderRequest>>,
         // Entries whose gift was given, until each applies in the same step.
+        pub(in crate::engine) token_payments: crate::engine::tokens::TokenPayments,
         pub(in crate::engine) settled_entries: Vec<events::entry_gift::SettledEntry>,
         // The lineage of the leaf being applied, taken by its occurrence.
         pub(in crate::engine) quantity_log: Vec<replacement::QuantityApplication>,
@@ -362,6 +363,7 @@ impl RulesTxn {
             replacement_answers: None,
             replacement_request: None,
             settled_entries: vec![],
+            token_payments: Default::default(),
             quantity_log: vec![],
             published: None,
             #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
@@ -408,6 +410,7 @@ impl RulesTxn {
             replacement_answers: self.replacement_answers.clone(),
             replacement_request: None,
             settled_entries: self.settled_entries.clone(),
+            token_payments: self.token_payments.clone(),
             quantity_log: vec![],
             #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
             skip_projection_check: self.skip_projection_check,

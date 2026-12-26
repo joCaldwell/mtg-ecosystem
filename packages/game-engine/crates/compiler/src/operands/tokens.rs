@@ -56,15 +56,9 @@ pub(crate) fn lower_token_recipe(
             other => return Err(operand("token", format!("supertype:{other}"))),
         }
     }
-    let kind_of = |name: &str| match name {
-        "creature" => Ok(CardKind::Creature),
-        "artifact" => Ok(CardKind::Artifact),
-        "enchantment" => Ok(CardKind::Enchantment),
-        other => Err(operand("token", format!("type:{other}"))),
-    };
     let mut kinds = types
         .iter()
-        .map(|t| kind_of(t))
+        .map(|t| super::card_kind(t, "token"))
         .collect::<Result<Vec<_>, _>>()?;
     // The creature type leads a multi-type recipe (`TokenRecipe::kind`).
     if let Some(at) = kinds.iter().position(|k| *k == CardKind::Creature) {

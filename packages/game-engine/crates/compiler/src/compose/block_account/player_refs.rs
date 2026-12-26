@@ -108,7 +108,11 @@ impl Walker<'_> {
             // CR 608.2c: a player chosen or evaluated as the
             // instruction resolves needs a bound variable; a trigger's
             // player other than its event's has no accounted role.
-            P::APlayer(_) | P::AnOpponent(_) | P::Controller(_) | P::Owner(_) => {
+            P::PlayerOfChoice(_)
+            | P::APlayer(_)
+            | P::AnOpponent(_)
+            | P::Controller(_)
+            | P::Owner(_) => {
                 self.evaluated(path.to_owned());
                 if path.ends_with("/base") {
                     return Ok(false);
@@ -284,7 +288,6 @@ impl Walker<'_> {
             // Nothing says yet who these are.
             P::ThosePlayers(_)
             | P::AnyOneOf(_)
-            | P::PlayerOfChoice(_)
             | P::ReplacementEventPlayer(_)
             | P::PreventionEventPlayer(_)
             | P::InDirection(_) => return Err(Decline(format!("player:{printed}"))),
