@@ -96,7 +96,7 @@ fn valid_bindings(
                 entity: TargetEntity::Object { object },
             } => {
                 if matches!(binding.of, Ref::Past { .. } | Ref::Controller { .. })
-                    || binding.of == Ref::Source && *object != effect.origin.source
+                    || binding.of == Ref::Source && Some(*object) != effect.origin.source
                 {
                     return false;
                 }

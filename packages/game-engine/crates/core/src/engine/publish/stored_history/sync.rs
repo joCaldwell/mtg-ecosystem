@@ -19,6 +19,8 @@ fn sync_visible_player_in_place(
 ) {
     let VisiblePlayer {
         temptations,
+        dungeon,
+        completed,
         marks,
         exile,
         graveyard,
@@ -47,6 +49,10 @@ fn sync_visible_player_in_place(
     target.cant_lose_life = *cant_lose_life;
     if old.lost_to_oracle_id != *lost_to_oracle_id {
         target.lost_to_oracle_id.clone_from(lost_to_oracle_id);
+    }
+    target.dungeon = *dungeon;
+    if old.completed != *completed {
+        target.completed.clone_from(completed);
     }
     if old.temptations != *temptations {
         target.temptations.clone_from(temptations);

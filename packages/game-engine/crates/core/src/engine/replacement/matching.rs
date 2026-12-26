@@ -153,16 +153,18 @@ pub(in crate::engine) fn active_replacements<'t>(
         });
     let installed = installed_replacements(txn)
         .filter(|(_, replacement, _)| kinds.contains(&replacement.event.kind()))
-        .map(|(effect, replacement, bound)| ActiveReplacement {
-            key: ReplacementKey::Effect {
-                effect: EffectKey::Resolved { id: effect.id },
-            },
-            reader: Reader::Installed {
-                you: effect.origin.controller,
-                bound,
-            },
-            source: effect.origin.source,
-            replacement,
+        .filter_map(|(effect, replacement, bound)| {
+            Some(ActiveReplacement {
+                key: ReplacementKey::Effect {
+                    effect: EffectKey::Resolved { id: effect.id },
+                },
+                reader: Reader::Installed {
+                    you: effect.origin.controller,
+                    bound,
+                },
+                source: effect.origin.source?,
+                replacement,
+            })
         });
     Ok(printed.chain(installed).collect())
 }
@@ -337,16 +339,16 @@ pub(in crate::engine) fn applied_replacement<'t>(
             effect: EffectKey::Resolved { id },
         } => {
             let installed = installed_replacements(txn).find(|(effect, ..)| effect.id == *id);
-            Ok(installed.map(|(effect, replacement, _)| {
+            Ok(installed.and_then(|(effect, replacement, _)| {
                 let origin = &effect.origin;
-                AppliedReplacement {
+                Some(AppliedReplacement {
                     replacement,
                     controller: origin.controller,
-                    source: origin.source,
+                    source: origin.source?,
                     source_facts: origin.source_facts.as_deref(),
-                    values: Some(origin.face_key()),
+                    values: origin.face_key(),
                     source_block: origin.source_block,
-                }
+                })
             }))
         }
         ReplacementKey::Effect {

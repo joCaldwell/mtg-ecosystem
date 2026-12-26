@@ -354,6 +354,10 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::CreateEmblem { .. } => "Create emblem".into(),
         Verb::AddPhases { .. } => "Add phases".into(),
         Verb::EndTurn {} => "End the turn".into(),
+        Verb::Venture { into, .. } => format!(
+            "Venture into {}",
+            into.map_or("the dungeon", |name| name.title())
+        ),
         Verb::SetDayNight { to } => match to {
             DayNight::Day => "Make it day".into(),
             DayNight::Night => "Make it night".into(),
@@ -602,6 +606,11 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         }
         Verb::Mark {
             on: MarkHolder::Player(player),
+            name: MarkName::Initiative,
+            ..
+        } if player.is_you() => "Take the initiative".into(),
+        Verb::Mark {
+            on: MarkHolder::Player(player),
             name: MarkName::Monarch,
             ..
         } if player.is_you() => "Become the monarch".into(),
@@ -782,6 +791,8 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
         Node::Perform { action, body, .. } => match action {
             KeywordAction::Connive => "Connive".into(),
             KeywordAction::Explore => "Explore".into(),
+            KeywordAction::Venture => "Venture into the dungeon".into(),
+            KeywordAction::CompleteDungeon => "Complete a dungeon".into(),
             KeywordAction::Tempt => "The Ring tempts you".into(),
             KeywordAction::ManifestDread => "Manifest dread".into(),
             KeywordAction::Surveil

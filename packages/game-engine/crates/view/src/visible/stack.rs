@@ -83,6 +83,9 @@ pub enum VisibleTriggerAbility<O = ObjectHandle, E = EffectHandle> {
     },
     Rule {
         label: String,
+        /// CR 726–727: the designation whose inherent ability triggered.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        designation: Option<mtg_contracts::marks::MarkName>,
     },
     /// CR 114.4: the original emblem ability or its anonymous grant line.
     Emblem {
@@ -122,7 +125,7 @@ impl<O, E> VisibleTriggerAbility<O, E> {
             Self::Followup { about } => VisibleTriggerAbility::Followup {
                 about: about.into_iter().map(convert).collect(),
             },
-            Self::Rule { label } => VisibleTriggerAbility::Rule { label },
+            Self::Rule { label, designation } => VisibleTriggerAbility::Rule { label, designation },
             Self::Emblem { label } => VisibleTriggerAbility::Emblem { label },
         }
     }

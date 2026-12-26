@@ -18,6 +18,10 @@ pub struct VisiblePlayer<O = ObjectHandle> {
     /// CR 701.54d: completed temptations, including those without a choice.
     #[serde(default, skip_serializing_if = "is_zero_quantity")]
     pub temptations: Quantity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dungeon: Option<mtg_contracts::dungeons::Dungeon>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub completed: std::collections::BTreeMap<mtg_contracts::dungeons::DungeonName, u32>,
     /// CR 702.131c, 726.1: what this player has become.
     #[serde(default, skip_serializing_if = "Marks::is_empty")]
     pub marks: Marks,
@@ -68,6 +72,8 @@ impl<O> VisiblePlayer<O> {
             graveyard: self.graveyard.iter().map(T::from).collect(),
             library_shuffles: self.library_shuffles,
             temptations: self.temptations.clone(),
+            dungeon: self.dungeon,
+            completed: self.completed.clone(),
             counters: self.counters.clone(),
             player: self.player,
             status: self.status,
@@ -88,6 +94,8 @@ impl<O> VisiblePlayer<O> {
             graveyard: self.graveyard.iter().map(T::from).collect(),
             library_shuffles: self.library_shuffles,
             temptations: self.temptations,
+            dungeon: self.dungeon,
+            completed: self.completed,
             counters: self.counters,
             player: self.player,
             status: self.status,

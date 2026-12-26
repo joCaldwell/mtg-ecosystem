@@ -272,6 +272,7 @@ fn collect_triggers(
         })
     });
     let mut blocking = BlockingChanges::default();
+    let mut initiative_hits = BTreeSet::new();
     for i in (0..occurrences.len()).map(|i| wave.as_ref().map_or(i, |wave| wave[i])) {
         let (occurrence, members) = (&occurrences[i], &actuals[i]);
         let mut taps = members
@@ -381,7 +382,7 @@ fn collect_triggers(
         let mut seen = BTreeSet::new();
         let batch = TriggerOccurrenceId::Batch(occurrence.id.clone());
         for witness in witnesses {
-            txn.collect_rule_trigger(&occurrence.id, &witness)?;
+            txn.collect_rule_trigger(&occurrence.id, &witness, &mut initiative_hits)?;
             if witness.enters()
                 || matches!(
                     witness,

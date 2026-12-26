@@ -97,13 +97,17 @@ impl LockedChange {
 
     /// CR 611.2f: a change a resolved rule makes, named by its source as the
     /// rule was installed.
-    pub(super) fn installed(seating: Seating, origin: &EffectOrigin, change: ManaChange) -> Self {
-        Self {
-            source: origin.source,
+    pub(super) fn installed(
+        seating: Seating,
+        origin: &EffectOrigin,
+        change: ManaChange,
+    ) -> Option<Self> {
+        Some(Self {
+            source: origin.source?,
             handles: seating
                 .seats(|seat| (origin.source_handles.get(usize::from(seat.0))).cloned()),
             change,
-        }
+        })
     }
 }
 

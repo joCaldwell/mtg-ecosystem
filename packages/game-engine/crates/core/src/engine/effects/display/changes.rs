@@ -293,7 +293,7 @@ pub(super) fn compute_unmet_keywords<O: Clone + PartialEq>(
                     let name = effect_source_name(
                         txn,
                         viewer,
-                        txn.current(other.origin.source).ok().map(|o| o.id),
+                        other.origin.source.filter(|&s|txn.current(s).is_ok()),
                         other_src.as_ref(),
                     );
                     if !causes.contains(&name) {

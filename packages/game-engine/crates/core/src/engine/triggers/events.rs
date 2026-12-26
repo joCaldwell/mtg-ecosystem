@@ -360,7 +360,7 @@ pub struct GroupMember {
 /// The choice made at CR 508.1b for one committed attacker. CR 508.5
 /// identifies the defending player even when the attack names a planeswalker.
 #[mtg_de::via_value]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AttackDestination {
     Player {
@@ -368,6 +368,9 @@ pub enum AttackDestination {
         /// CR 702.105a: a tie for most life qualifies.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         most_life: bool,
+        /// CR 603.10: read the defending player's marks at the attack event.
+        #[serde(default, skip_serializing_if = "crate::engine::Marks::is_empty")]
+        marks: crate::engine::Marks,
     },
     Planeswalker {
         object: ObjectId,
@@ -377,8 +380,8 @@ pub enum AttackDestination {
 
 impl AttackDestination {
     /// CR 508.1b: whom a creature declared at this destination attacked.
-    pub(in crate::engine) fn attacked(self) -> query::Attacked {
-        match self {
+    pub(in crate::engine) fn attacked(&self) -> query::Attacked {
+        match *self {
             Self::Player { player, .. } => query::Attacked::Player(player),
             Self::Planeswalker { controller, .. } => query::Attacked::Planeswalker(controller),
         }
@@ -392,15 +395,15 @@ pub(super) enum AttackDefenderKey {
 }
 
 impl AttackDestination {
-    pub(super) fn key(self) -> AttackDefenderKey {
-        match self {
+    pub(super) fn key(&self) -> AttackDefenderKey {
+        match *self {
             Self::Player { player, .. } => AttackDefenderKey::Player(player),
             Self::Planeswalker { object, .. } => AttackDefenderKey::Planeswalker(object),
         }
     }
 
-    pub(super) fn defending_player(self) -> PlayerId {
-        match self {
+    pub(super) fn defending_player(&self) -> PlayerId {
+        match *self {
             Self::Player { player, .. } => player,
             Self::Planeswalker { controller, .. } => controller,
         }

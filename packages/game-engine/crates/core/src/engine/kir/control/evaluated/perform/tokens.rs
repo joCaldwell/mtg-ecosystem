@@ -35,7 +35,7 @@ pub(in crate::engine::kir::control::evaluated) fn token_creations(
     else {
         return Err("expected token creation operands".into());
     };
-    let source = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
+    let source = txn.entry(txn.kernel_root()?.stack_id)?.source;
     let members = txn.player_action_members(task)?;
     let mut wave = TokenCreations {
         events: vec![],
@@ -359,10 +359,10 @@ pub(in crate::engine::kir::control::evaluated) fn perform_card_copies(
                 card,
                 controller,
                 tokens::TokenIdentity {
-                    source,
+                    source: Some(source),
                     origin: Some(tokens::TokenOrigin {
                         stack_id,
-                        key: program_key,
+                        key: crate::engine::emblems::ProgramKey::Face(program_key),
                         instruction: cursor,
                         path: task.path.clone(),
                     }),

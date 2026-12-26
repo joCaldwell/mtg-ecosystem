@@ -18,7 +18,7 @@ import { PlayAnswer } from './PlayAnswer.tsx';
 import { PlayStackButton, type StackPeek } from './PlayStackButton.tsx';
 import { PlayManaPoolView } from './PlayMana.tsx';
 import mana from './PlayMana.module.css';
-import { useRailNames } from './play-table-motion.ts';
+import { useRailNames, useSlide } from './play-table-motion.ts';
 import { HandView, moveFocus, OpeningField, PlayTableRail } from './PlayTableZones.tsx';
 import { PlayTableDrawer, PlayTableNotices, PlayTablePopups } from './PlayTablePanels.tsx';
 import { useOverlayBox, usePreviewDock, useStageBox, useTableStage } from './use-play-placements.ts';
@@ -171,6 +171,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const { shownSeat, seats, litSeats, attached, selectedSeats, rollSeat, rollAnchor, landedDiceId, setLandedDiceId, rollAnnouncement, announceRoll, listOpen, setListOpen, fit, fitted, plain, sizing } = useTableSeats({
     model, view, adapter, settings, access, cards, selected, focusId, visibleSeats: panorama?.seats, opening, lighting, rollNotice, band, box, tableWidth, promptRow, revealShown, revealRoom, noticeRow, setNoticeRoom,
   });
+  useSlide(band, seats.map(({ seat }) => seat.designations.filter((d) => d.active).map((d) => d.key).join()).join('|'), '[data-play-title]');
   const [stageBox, setStageBox] = useState<CSSProperties | null>(null);
   usePreviewDock({ root, layout, stageRef, shown, setShown, setDock, model, adapter, box, cards, alternate, frameHeight, stageBox, givenStage: given_stage });
   const { overlayBox, overlayBelow } = useOverlayBox({ layout, overlayRef, promptRef, overlay, overlayAnchor, overlayPlacement, dockHeight, box, model });

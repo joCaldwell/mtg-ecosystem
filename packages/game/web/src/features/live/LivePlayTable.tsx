@@ -40,6 +40,7 @@ import { useLiveAdapter } from './use-live-adapter.ts';
 import { useOutLine } from './use-out-line.ts';
 import { useLiveAutopilot } from './use-live-autopilot.ts';
 import { useLiveBar } from './use-live-bar.tsx';
+import { liveDungeons } from '../../presentation/live-dungeons.ts';
 import { useLiveDrawers } from './use-live-drawers.tsx';
 import { useLiveForm } from './use-live-form.tsx';
 import { useLivePayment } from './use-live-payment.ts';
@@ -572,6 +573,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   });
 
   const drawers = useLiveDrawers({
+    dungeons: liveDungeons(view, seatName, tones, asked, explanation, pick?.options ?? [], state.picks[0]?.[0], current,
+      (index) => draftStep({ picks: [[index]], focus: null, armed: null })),
     scope, model, shown, log, effectsAuto, focus, setFocus, pickedHere, toggleLayout: layout.available ? layout.toggle : undefined,
     current, paymentRunning: !!payment.running, hasChoices: payment.choices.length > 0,
     produce: !!payment.produce, undo: payment.undo, stepBack,

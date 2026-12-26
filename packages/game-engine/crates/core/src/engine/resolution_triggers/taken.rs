@@ -330,7 +330,7 @@ fn step_holds(
             // CR 603.7e: tokens carry the key of their creator's source.
             let origin = TokenOrigin {
                 stack_id: creator,
-                key: row.source_key()?,
+                key: crate::engine::emblems::ProgramKey::Face(row.source_key()?),
                 instruction: cursor,
                 path,
             };

@@ -101,7 +101,8 @@ pub(super) fn step_chooser_answer(
             task.stage = Stage::Ask(AskKind::OptionalDraws { remaining, choices });
             txn.install_kernel(task);
         }
-        Stage::Ask(AskKind::Pick { .. })
+        Stage::Ask(AskKind::Route { .. })
+        | Stage::Ask(AskKind::Pick { .. })
         | Stage::Run
         | Stage::FinishAction { .. }
         | Stage::FinishPlayerAction { .. }

@@ -79,8 +79,11 @@ pub(super) fn validate_spell_rule(
             // CR 113.10a: the saved step is this
             // instruction on the effect's face.
             (SpellRuleGift::Trigger { .. }, SpellGift::Trigger { step })
-            | (SpellRuleGift::Option(_), SpellGift::Option { step }) => {
-                txn.face_definition(e.origin.face_key()).is_ok_and(|face| {
+            | (SpellRuleGift::Option(_), SpellGift::Option { step }) => e
+                .origin
+                .face_key()
+                .and_then(|key| txn.face_definition(key).ok())
+                .is_some_and(|face| {
                     matches!(
                         face.grant_steps().get(*step as usize),
                         Some((_, Verb::InstallRule {
@@ -88,8 +91,7 @@ pub(super) fn validate_spell_rule(
                             ..
                         })) if own == node_rule
                     )
-                })
-            }
+                }),
             (SpellRuleGift::CantBeCountered, SpellGift::CantBeCountered) => true,
             (SpellRuleGift::TapPayment { keyword }, SpellGift::TapPayment { keyword: saved }) => {
                 keyword == saved
@@ -202,7 +204,7 @@ pub(super) fn validate_combat_effect(
                 },
                 S::Target { target },
             ) => {
-                *target == e.origin.source
+                Some(*target) == e.origin.source
                     && txn.handles_fit(&e.target_handles, 1)
                     && txn.state.rules.cards.contains_key(&target.card)
             }

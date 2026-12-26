@@ -402,6 +402,7 @@ fn state_based_sweep(
         );
     }
     occurrences.extend(crate::engine::marks::starting_engines(txn)?);
+    occurrences.extend(crate::engine::dungeons::finished(txn));
     let may_restrict_loss =
         summary.unresolved || summary.player_restrictions || !txn.state.rules.effects.is_empty();
     let mut spent_draws = vec![];

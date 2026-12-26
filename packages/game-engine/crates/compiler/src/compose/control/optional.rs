@@ -51,6 +51,7 @@ pub(super) fn may_move(node: &Node) -> bool {
             | V::LoseMana { .. }
             | V::Skip { .. }
             | V::ClearStatus { .. }
+            | V::Venture { .. }
             | V::SetDayNight { .. }
             | V::GainLife { .. }
             | V::LoseLife { .. }

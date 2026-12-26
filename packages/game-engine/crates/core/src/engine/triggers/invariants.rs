@@ -729,7 +729,7 @@ fn validate_trigger_branch(
             pattern,
             witness,
             attacker,
-            *defender,
+            defender,
         )?,
         TriggerEventWitness::AttachmentChanged {
             attachment,
@@ -758,7 +758,7 @@ fn validate_trigger_branch(
             pattern,
             witness,
             attacker,
-            *defender,
+            defender,
             *controller_at_match,
         )?,
         TriggerEventWitness::AbilityActivated { activation } => {

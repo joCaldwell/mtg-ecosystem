@@ -77,6 +77,10 @@ pub struct Player {
     pub speed_rose: Option<u64>,
     #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
     pub temptations: Quantity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dungeon: Option<mtg_contracts::dungeons::Dungeon>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub completed: std::collections::BTreeMap<mtg_contracts::dungeons::DungeonName, u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub counters: PlayerCounters,
     #[serde(default, skip_serializing_if = "StepCounts::is_empty")]

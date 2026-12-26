@@ -546,7 +546,7 @@ pub(super) fn effect_end<'a>(
     let Until::AsLongAs { cond } = &effect.duration.until else {
         return EffectEnd::Never;
     };
-    let Ok(source) = txn.current(effect.origin.source) else {
+    let Some(source) = effect.origin.source.and_then(|s| txn.current(s).ok()) else {
         return EffectEnd::Unsure;
     };
     let keeps_place = |filter: &Pred| {
