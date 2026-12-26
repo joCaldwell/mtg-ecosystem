@@ -186,6 +186,18 @@ fn a_target_player_owns_the_target_cards() {
             "zone 6=G1; shuffles 1=0",
         ),
         (
+            "Yosei's copy keeps a mismatched target and changes another for the same player",
+            &[
+                record!("5c2d0ead-8bfc-4ca7-9b38-2fc07af1c1d5"),
+                record!("938b4e2c-88d9-4637-bc00-e228920c9a78"),
+                record!("97913c3c-eec0-4510-921a-d70c022f7961"),
+                record!("cf751552-156f-4f81-ac94-9814dce099f9"),
+            ],
+            "any; 0B Yosei, the Morning Star; 0H Murder; 0B Swamp*3; 1B Grizzly Bears*3; 0H Blind with Anger; 0B Mountain*4; 0B Strionic Resonator; 0B Island*2; libs Forest*4",
+            "cast 1; t 0; pay 2..=4; to_pending; t p1 | 5,6; play 8 t=5 pay=9..=12 prio; pass 4; act 13; t s0; pay 14,15; choice; restore; t p1|5|7; settle",
+            "tap 5=n; tap 6=y; tap 7=y",
+        ),
+        (
             "an illegal player's permanents are still tapped",
             &[
                 record!("5c2d0ead-8bfc-4ca7-9b38-2fc07af1c1d5"),

@@ -401,13 +401,11 @@ pub(super) fn tuple_offer(
     for spec in program
         .targets
         .iter()
-        .filter(|s| keep && s.together.is_some())
+        .filter(|s| keep && s.together.is_some() && s.related_player().is_none())
     {
         let group: Vec<u32> = (0..)
             .zip(original)
-            .filter_map(|(i, (slot, _))| {
-                (*slot == spec.slot || spec.related_player() == Some(*slot)).then_some(i)
-            })
+            .filter_map(|(i, (slot, _))| (*slot == spec.slot).then_some(i))
             .collect();
         let kept = group
             .iter()
@@ -495,12 +493,40 @@ pub(super) fn tuple_offer(
         let members: Vec<u32> = (own.iter())
             .flat_map(|index| slots[*index].allowed.iter().copied())
             .collect();
-        let owner = spec.related_player();
-        let own = (0..original.len())
-            .filter(|index| own.contains(index) || Some(original[*index].0) == owner)
-            .map(|index| index as u32)
-            .collect();
-        rules.extend(txn.together_rule(by, spec, own, &candidates, &members)?);
+        // CR 115.7d–e: each relationship to a targeted player stands
+        // alone. Only the unchanged pair may keep an old mismatch.
+        if let Some(player) = spec.related_player() {
+            let Some(at) = original.iter().position(|(slot, _)| *slot == player) else {
+                continue;
+            };
+            let kept = |index: usize| {
+                let old = original[index].1.target.candidate();
+                candidates.iter().position(|candidate| *candidate == old)
+            };
+            for index in own {
+                let pair = vec![at as u32, index as u32];
+                let Some(JointRule::Keys {
+                    slots,
+                    mut keys,
+                    same: true,
+                }) = txn.together_rule(by, spec, pair, &candidates, &members)?
+                else {
+                    return Err("missing target player comparison".into());
+                };
+                if keep && let (Some(who), Some(what)) = (kept(at), kept(index)) {
+                    keys[who].push(u32::MAX);
+                    keys[what].push(u32::MAX);
+                }
+                rules.push(JointRule::Keys {
+                    slots,
+                    keys,
+                    same: true,
+                });
+            }
+        } else {
+            let own = own.into_iter().map(|index| index as u32).collect();
+            rules.extend(txn.together_rule(by, spec, own, &candidates, &members)?);
+        }
     }
     for index in hidden {
         candidates[index] = Candidate::Flag {
