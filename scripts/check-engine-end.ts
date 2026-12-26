@@ -575,8 +575,8 @@ export async function runEngineEnd(argv: string[], root: string, extra: { fromGa
         steps.push(tb.step);
         builtTests = tb.binaries;
         buildOk = tb.step.status === "pass";
-        if (buildOk && (needSim || needServer)) {
-          const binArgs = ["build", ...SHAPE, ...(needSim ? ["--bin", "mtg-sim"] : []), ...(needServer ? ["--bin", "mtg-server"] : [])];
+        if (buildOk) {
+          const binArgs = ["build", ...SHAPE, "--bin", "mtg-catalog", ...(needSim ? ["--bin", "mtg-sim"] : []), ...(needServer ? ["--bin", "mtg-server"] : [])];
           const bb = await runStep("build-bins", "cargo", binArgs, `sh scripts/engine-env.sh cargo ${binArgs.join(" ")}`, { cwd: root, env: { ...env, MTG_ENGINE_RAW_CARGO: "1" }, logDir });
           steps.push(bb);
           if (bb.status === "fail") buildOk = false;
@@ -793,7 +793,7 @@ export async function runEngineBatch(argv: string[], root: string): Promise<numb
         builtTests = tb.binaries;
         buildOk = tb.step.status === "pass";
         if (buildOk) {
-          const bb = await runStep("build-bins", "cargo", ["build", ...SHAPE, "--bin", "mtg-sim"], "sh scripts/engine-env.sh cargo build --locked --workspace --features mtg-core/testkit --bin mtg-sim", { cwd: root, env: { ...env, MTG_ENGINE_RAW_CARGO: "1" }, logDir });
+          const bb = await runStep("build-bins", "cargo", ["build", ...SHAPE, "--bin", "mtg-catalog", "--bin", "mtg-sim"], "sh scripts/engine-env.sh cargo build --locked --workspace --features mtg-core/testkit --bin mtg-catalog --bin mtg-sim", { cwd: root, env: { ...env, MTG_ENGINE_RAW_CARGO: "1" }, logDir });
           steps.push(bb);
           if (bb.status === "fail") buildOk = false;
         }
