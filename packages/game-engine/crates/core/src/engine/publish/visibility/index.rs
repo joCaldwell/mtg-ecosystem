@@ -72,7 +72,7 @@ fn indexed_static_source(txn: &RulesTxn, object: &Object) -> bool {
     if matches!(object.zone, Zone::Graveyard { .. }) {
         return txn
             .physical_definition(object.id.card)
-            .is_ok_and(ability_layers::graveyard_grantor);
+            .is_ok_and(ability_layers::graveyard_static);
     }
     // The type change of being bestowed or reconfigured applies like a
     // static's.
@@ -86,7 +86,7 @@ fn has_other_core_static(txn: &RulesTxn, object: &Object) -> bool {
     if matches!(object.zone, Zone::Graveyard { .. }) {
         return txn
             .physical_definition(object.id.card)
-            .map_or(true, ability_layers::graveyard_grantor);
+            .map_or(true, ability_layers::graveyard_static);
     }
     if !object.present_on_battlefield() {
         return false;

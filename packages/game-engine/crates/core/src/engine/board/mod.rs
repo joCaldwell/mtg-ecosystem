@@ -14,7 +14,7 @@ pub use export::{board_ready, export_board};
 pub(super) use load::load;
 use mtg_contracts::bulk_catalog::{BulkArtifact, ValidatedCatalog};
 use mtg_contracts::card_names::CardNames;
-use mtg_contracts::kir::{CopyException, CounterKind, Destination, EntryFace, StaticEffect, Verb};
+use mtg_contracts::kir::{CopyChange, CounterKind, Destination, EntryFace, StaticEffect, Verb};
 use mtg_view::VisibleAnswer;
 use naming::{NameTable, Nameable};
 pub use types::*;
@@ -361,6 +361,7 @@ impl BoardPermanentKind {
 /// own text returns it transformed.
 fn enters_back_up(card: &Definition) -> bool {
     card.layout == FaceLayout::ModalDoubleFaced
+        || card.layout.prototype()
         || (card.keywords).has(mtg_contracts::KeywordAbility::Daybound)
         || card.transformed_cast().is_some()
         || inspect::lasting_faces(card, card, false)
@@ -383,7 +384,7 @@ fn enters_back_up(card: &Definition) -> bool {
 
 /// CR 707.5: the static ability by which `card` enters as a copy for good,
 /// and its exceptions.
-fn entry_copy(card: &Definition) -> Option<(usize, &[CopyException])> {
+fn entry_copy(card: &Definition) -> Option<(usize, &[CopyChange])> {
     match battlefield_entry::own_entry_copy(card)? {
         (
             index,
@@ -403,9 +404,11 @@ fn copied_by(txn: &RulesTxn, copier: CardId, key: ValuesKey) -> Result<CopiedVal
     let mut values = CopiedValues::plain(key);
     if let Some((index, exceptions)) = entry_copy(txn.physical_definition(copier)?) {
         let index = u32::try_from(index).map_err(|_| "copy static index limit")?;
+        let key = ValuesKey::printed(copier, CardFace::Front);
         values.except(
-            (ValuesKey::printed(copier, CardFace::Front), index),
             exceptions,
+            (key, copiable_identity::static_clause(index)),
+            None,
         )?;
     }
     Ok(values)

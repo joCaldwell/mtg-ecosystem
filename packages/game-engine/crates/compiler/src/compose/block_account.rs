@@ -501,7 +501,9 @@ fn printed_symbols(
                 .filter(|(_, position)| {
                     position.is_some_and(|at| {
                         (run_start..run_end).contains(&at)
-                            || text.get(at..run_start) == Some("the amount of ")
+                            || text.get(at..run_start).is_some_and(|before| {
+                                before == "the amount of " || before.ends_with(" ability with ")
+                            })
                     })
                 })
                 .flat_map(|(path, _)| {
@@ -583,6 +585,8 @@ fn printed_symbols(
 fn spent_symbols(node: ast::AbilityNode<'_>) -> Option<String> {
     use ast::ConditionManaSpentToCastMana as Mana;
     match node {
+        // CR 107.5: "an activated ability with {T} in its cost".
+        ast::AbilityNode::Filter(filter) if filter.tap_in_cost.is_some() => Some("{T}".into()),
         ast::AbilityNode::Condition(ast::Condition::ManaSpentToCast(mana)) => {
             let symbol = match mana.mana {
                 Mana::White => "{W}",
@@ -657,18 +661,13 @@ fn symbol_factor(before_brace: &str) -> Proof<u64> {
         return Ok(1);
     };
     let prefix = before_space.trim_end_matches(|ch: char| ch.is_ascii_alphabetic());
-    let count = match &before_space[prefix.len()..] {
-        "two" => 2,
-        "three" => 3,
-        "four" => 4,
-        "five" => 5,
-        "six" => 6,
-        "seven" => 7,
-        "eight" => 8,
-        "nine" => 9,
-        "ten" => 10,
-        _ => return Ok(1),
+    let Some(index) = kir::nouns::COUNT_WORDS
+        .iter()
+        .position(|word| *word == &before_space[prefix.len()..])
+    else {
+        return Ok(1);
     };
+    let count = index as u64 + 2;
     match prefix.chars().next_back() {
         Some(ch) if ch.is_ascii_digit() || ch == '_' => Ok(1),
         None => Ok(count),

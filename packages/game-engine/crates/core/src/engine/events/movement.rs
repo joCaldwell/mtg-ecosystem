@@ -114,8 +114,15 @@ fn apply_move(
         instead => instead.as_ref(),
     };
     let prior = movement.prior.unwrap_or(txn);
-    let settlement = super::replacement::settle_move(prior, *object, proposed, movement, entrant);
-    let redirect = txn.defer_replacement(settlement)?;
+    let redirect = match movement.settled {
+        Some(redirect) if redirect.proposed_destination == proposed => Some(redirect.clone()),
+        Some(_) => return Err("completion destination changed after settlement".into()),
+        None => {
+            let settlement =
+                super::replacement::settle_move(prior, *object, proposed, movement, entrant);
+            txn.defer_replacement(settlement)?
+        }
+    };
     let settled = redirect.as_ref().map_or(proposed, |r| r.destination);
     if settled != destination {
         entering = draft(txn, settled)?;
@@ -370,12 +377,16 @@ fn settle_arrival(
     // CR 716.3d: the permission belongs to the applied Adventure rule
     // and to this actual exile incarnation.
     if entering.zone == Zone::Exile
+        && !txn.state.rules.tokens.contains_key(&previous.card)
         && redirect.is_some_and(|change| {
             change.applied.iter().any(|key| {
                 matches!(
                     key,
                     ReplacementKey::Rule {
-                        rule: MoveRule::Adventure { .. }
+                        rule: MoveRule::Inset {
+                            finish: mtg_contracts::Finish::ExileAndPlayFront,
+                            ..
+                        }
                     }
                 )
             })

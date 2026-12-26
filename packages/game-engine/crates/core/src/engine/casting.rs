@@ -254,11 +254,17 @@ impl RulesTxn {
         permits::permission_x_limit(self, entry)
     }
 
-    /// CR 716.3b: the spell is on the stack as an Adventure.
-    /// A copy is never a card and is not exiled (CR 707.10, 716.3c-d).
-    #[inline]
-    pub(super) fn cast_as_adventure(&self, entry: &StackInstance) -> Result<bool, String> {
-        announcement::cast_as_adventure(self, entry)
+    /// CR 716.3c–d, 721.3c–d: copies keep the chosen characteristics.
+    /// A copied Adventure also moves to exile before it ceases to exist.
+    pub(super) fn inset_finish(
+        &self,
+        entry: &StackInstance,
+    ) -> Result<Option<mtg_contracts::Finish>, String> {
+        if !entry.kind.is_spell() || entry.source_id()?.face != CardFace::Back {
+            return Ok(None);
+        }
+        let root = self.physical_definition(entry.source_id()?.card)?;
+        Ok(root.layout.finish())
     }
 
     /// CR 702.34a, 702.133a, 702.127a: flashback and jump-start require

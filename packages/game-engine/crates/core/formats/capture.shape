@@ -58,6 +58,7 @@ $.context.observation.view.objects[] {attack_ready,characteristics,controller,ha
 $.context.observation.view.objects[] {attack_ready,characteristics,controller,handle,marked_damage,names,oracle_id,owner,statics,tapped,zone}
 $.context.observation.view.objects[] {attack_ready,characteristics,controller,handle,marked_damage,names,oracle_id,owner,tapped,zone}
 $.context.observation.view.objects[].attack_ready: bool
+$.context.observation.view.objects[].characteristics {basic,colors,kind,legendary,mana_cost,no_mana_cost,power,subtypes,toughness}
 $.context.observation.view.objects[].characteristics {basic,colors,kind,legendary,mana_cost,power,subtypes,toughness}
 $.context.observation.view.objects[].characteristics.basic: bool
 $.context.observation.view.objects[].characteristics.colors: []
@@ -68,6 +69,7 @@ $.context.observation.view.objects[].characteristics.mana_cost {colored,generic}
 $.context.observation.view.objects[].characteristics.mana_cost.colored: []
 $.context.observation.view.objects[].characteristics.mana_cost.colored[]: string
 $.context.observation.view.objects[].characteristics.mana_cost.generic: string
+$.context.observation.view.objects[].characteristics.no_mana_cost: bool
 $.context.observation.view.objects[].characteristics.power: null
 $.context.observation.view.objects[].characteristics.power: string
 $.context.observation.view.objects[].characteristics.subtypes: []
@@ -164,6 +166,7 @@ $.context.permitted_history[].objects[] {attack_ready,characteristics,controller
 $.context.permitted_history[].objects[] {attack_ready,characteristics,controller,handle,marked_damage,names,oracle_id,owner,statics,tapped,zone}
 $.context.permitted_history[].objects[] {attack_ready,characteristics,controller,handle,marked_damage,names,oracle_id,owner,tapped,zone}
 $.context.permitted_history[].objects[].attack_ready: bool
+$.context.permitted_history[].objects[].characteristics {basic,colors,kind,legendary,mana_cost,no_mana_cost,power,subtypes,toughness}
 $.context.permitted_history[].objects[].characteristics {basic,colors,kind,legendary,mana_cost,power,subtypes,toughness}
 $.context.permitted_history[].objects[].characteristics.basic: bool
 $.context.permitted_history[].objects[].characteristics.colors: []
@@ -174,6 +177,7 @@ $.context.permitted_history[].objects[].characteristics.mana_cost {colored,gener
 $.context.permitted_history[].objects[].characteristics.mana_cost.colored: []
 $.context.permitted_history[].objects[].characteristics.mana_cost.colored[]: string
 $.context.permitted_history[].objects[].characteristics.mana_cost.generic: string
+$.context.permitted_history[].objects[].characteristics.no_mana_cost: bool
 $.context.permitted_history[].objects[].characteristics.power: null
 $.context.permitted_history[].objects[].characteristics.power: string
 $.context.permitted_history[].objects[].characteristics.subtypes: []
@@ -296,9 +300,11 @@ $.projection.battlefield{}.completion_costs.selected[].option.printed {printed}
 $.projection.battlefield{}.completion_costs.selected[].option.printed.printed: number
 $.projection.battlefield{}.control_upkeeps: number
 $.projection.battlefield{}.copy {changes,gained,key,kind}
-$.projection.battlefield{}.copy.changes[] {add,exception}
-$.projection.battlefield{}.copy.changes[].add[]: string
-$.projection.battlefield{}.copy.changes[].exception: string
+$.projection.battlefield{}.copy.changes[] {change,copy}
+$.projection.battlefield{}.copy.changes[].change {change,kinds}
+$.projection.battlefield{}.copy.changes[].change.change: string
+$.projection.battlefield{}.copy.changes[].change.kinds[]: string
+$.projection.battlefield{}.copy.changes[].copy: string
 $.projection.battlefield{}.copy.gained[] {key,location}
 $.projection.battlefield{}.copy.gained[].key {card}
 $.projection.battlefield{}.copy.gained[].key.card: string
@@ -341,6 +347,7 @@ $.projection.history[].fact.active: number
 $.projection.history[].fact.amount: string
 $.projection.history[].fact.appearance {characteristics,controller,object,zone}
 $.projection.history[].fact.appearance {characteristics,controller,zone}
+$.projection.history[].fact.appearance.characteristics {basic,color_identity,colors,kind,legendary,mana_cost,no_mana_cost,power,subtypes,toughness}
 $.projection.history[].fact.appearance.characteristics {basic,color_identity,colors,kind,legendary,mana_cost,power,subtypes,toughness}
 $.projection.history[].fact.appearance.characteristics.basic: bool
 $.projection.history[].fact.appearance.characteristics.color_identity[]: string
@@ -352,6 +359,7 @@ $.projection.history[].fact.appearance.characteristics.mana_cost {colored,generi
 $.projection.history[].fact.appearance.characteristics.mana_cost.colored: []
 $.projection.history[].fact.appearance.characteristics.mana_cost.colored[]: string
 $.projection.history[].fact.appearance.characteristics.mana_cost.generic: string
+$.projection.history[].fact.appearance.characteristics.no_mana_cost: bool
 $.projection.history[].fact.appearance.characteristics.power: null
 $.projection.history[].fact.appearance.characteristics.power: string
 $.projection.history[].fact.appearance.characteristics.subtypes[]: string

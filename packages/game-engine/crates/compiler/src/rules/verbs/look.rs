@@ -139,7 +139,9 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
         kir::InspectSource::LibraryTop { player, .. } | kir::InspectSource::Hand { player } => {
             player.clone()
         }
-        kir::InspectSource::Objects { .. } | kir::InspectSource::Search { .. } => {
+        kir::InspectSource::Outside { .. }
+        | kir::InspectSource::Objects { .. }
+        | kir::InspectSource::Search { .. } => {
             return Err(reject("object"));
         }
     };

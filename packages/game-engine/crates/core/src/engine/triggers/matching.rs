@@ -55,24 +55,28 @@ impl CreatureTypeSet {
 
 /// CR 201.2a, 205.2a, 205.3m, 105.2c: bind the comparison once, testing each
 /// candidate once even when several values overlap.
-pub(in crate::engine) enum SharedValues<'a> {
-    Names(Vec<&'a str>),
+pub(in crate::engine) enum SharedValues {
+    Names(Vec<String>),
     CreatureTypes(CreatureTypeSet),
     Colors(Vec<Color>),
     CardTypes(Vec<mtg_contracts::CardKind>),
 }
 
-impl<'a> SharedValues<'a> {
+impl SharedValues {
     /// Every value `objects` have between them.
     pub(in crate::engine) fn of(
-        txn: &'a RulesTxn,
+        txn: &RulesTxn,
         characteristic: kir::SharedCharacteristic,
         objects: &[ObjectBefore],
     ) -> Result<Self, String> {
         Ok(match characteristic {
             kir::SharedCharacteristic::Name => {
-                let names = objects.iter().map(|facts| txn.fact_names(facts));
-                Self::Names(names.collect::<Result<Vec<_>, _>>()?.concat())
+                let mut names = vec![];
+                for facts in objects {
+                    let own = txn.fact_names(facts)?;
+                    names.extend(own.into_iter().map(|name| name.to_owned()));
+                }
+                Self::Names(names)
             }
             what => {
                 let objects = objects.iter().map(|facts| &facts.characteristics);
@@ -106,7 +110,7 @@ impl<'a> SharedValues<'a> {
         match self {
             Self::Names(names) => candidate
                 .names()
-                .is_some_and(|other| other.iter().any(|name| names.contains(name))),
+                .is_some_and(|other| other.iter().any(|name| names.iter().any(|own| own == name))),
             Self::CreatureTypes(types) => {
                 candidate.structural().is_some_and(|c| types.shared_by(&c))
             }

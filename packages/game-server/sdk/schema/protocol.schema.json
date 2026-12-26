@@ -524,23 +524,13 @@
               "const": "exception",
               "type": "string"
             },
-            "exception_index": {
-              "format": "uint32",
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "static_index": {
-              "format": "uint32",
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "type": "integer"
+            "at": {
+              "$ref": "#/$defs/ClauseAt"
             }
           },
           "required": [
             "ability",
-            "static_index",
-            "exception_index"
+            "at"
           ],
           "type": "object"
         }
@@ -3999,8 +3989,8 @@
           "type": "string"
         },
         {
-          "const": "adventurer_v1",
-          "description": "CR 716: an adventurer card and its Adventure spell.",
+          "const": "selectable_inset",
+          "description": "CR 716, 719, 721: selectable inset characteristics.",
           "type": "string"
         },
         {
@@ -4622,6 +4612,85 @@
           "const": "word",
           "description": "One of several printed words: a vote when the question names one.",
           "type": "string"
+        }
+      ]
+    },
+    "ClauseAt": {
+      "description": "Where a clause belongs on its face: a block's delayed or reflexive\ntrigger, or one grant change of a static ability or of a grant step\n(`Definition::grant_steps`).",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "block": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "followup",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "block"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "change": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "static",
+              "type": "string"
+            },
+            "static_ability": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "static_ability",
+            "change"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "change": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "step",
+              "type": "string"
+            },
+            "step": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "step",
+            "change"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -6451,6 +6520,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
+          "description": "\"This ability\" (CR 707.9a): a printed activated ability.",
           "properties": {
             "index": {
               "format": "uint32",
@@ -6459,7 +6529,7 @@
               "type": "integer"
             },
             "kind": {
-              "const": "printed",
+              "const": "activated",
               "type": "string"
             }
           },
@@ -6471,28 +6541,40 @@
         },
         {
           "additionalProperties": false,
+          "description": "\"This ability\": a printed triggered ability.",
           "properties": {
-            "exception_index": {
+            "index": {
               "format": "uint32",
               "maximum": 9007199254740991,
               "minimum": 0,
               "type": "integer"
             },
             "kind": {
-              "const": "exception",
+              "const": "triggered",
               "type": "string"
-            },
-            "static_index": {
-              "format": "uint32",
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "type": "integer"
             }
           },
           "required": [
             "kind",
-            "static_index",
-            "exception_index"
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An ability written out in a copy effect's exceptions: the static\nability or grant step (`Definition::grant_steps`) that makes the copy,\nand its place in that list.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/ClauseAt"
+            },
+            "kind": {
+              "const": "exception",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "at"
           ],
           "type": "object"
         }
@@ -7117,6 +7199,7 @@
             "devoid",
             "disguise",
             "disturb",
+            "dredge",
             "emerge",
             "enchant",
             "entwine",
@@ -7193,6 +7276,11 @@
           "type": "string"
         },
         {
+          "const": "phasing",
+          "description": "CR 502.1, 702.26a: the active player's phasing event.",
+          "type": "string"
+        },
+        {
           "const": "wither",
           "description": "CR 702.80c, 702.90e: wither and infect determine the results of\ndamage from any object, in any zone.",
           "type": "string"
@@ -7220,6 +7308,11 @@
         {
           "const": "read ahead",
           "description": "CR 702.155a: its Saga's chapters read the name the turn it enters.",
+          "type": "string"
+        },
+        {
+          "const": "prototype",
+          "description": "CR 702.160: the printed box supplies alternate characteristics.",
           "type": "string"
         },
         {
@@ -11785,12 +11878,16 @@
             "kind": {
               "const": "move",
               "type": "string"
+            },
+            "shuffles": {
+              "type": "boolean"
             }
           },
           "required": [
             "kind",
             "destination",
-            "grants_play"
+            "grants_play",
+            "shuffles"
           ],
           "type": "object"
         },
@@ -14325,6 +14422,8 @@
         "modal_double_faced",
         "transforming",
         "adventurer",
+        "omen",
+        "prototype",
         "preparation",
         "split"
       ],
@@ -14707,6 +14806,9 @@
           "minimum": 0,
           "type": "integer"
         },
+        "no_mana_cost": {
+          "type": "boolean"
+        },
         "power": {
           "anyOf": [
             {
@@ -14920,6 +15022,19 @@
       "additionalProperties": false,
       "description": "CR 707.9b: display summary of a copy's exceptions over `copied_oracle_id`.",
       "properties": {
+        "added_abilities": {
+          "description": "CR 707.9a: the abilities written out for a token or a copy on the\nstack. A permanent that became a copy lists them as gained.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "added_colors": {
+          "items": {
+            "$ref": "#/$defs/Color"
+          },
+          "type": "array"
+        },
         "added_keywords": {
           "items": {
             "type": "string"
@@ -14932,22 +15047,57 @@
           },
           "type": "array"
         },
+        "added_supertypes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "added_types": {
           "items": {
             "type": "string"
           },
           "type": "array"
         },
+        "copied_name": {
+          "description": "With `name`: the name it has in place of, which tells which face of the\ncopied card it shows.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "CR 707.9b: the name it has in place of the copied one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "no_mana_cost": {
           "type": "boolean"
         },
         "recolored": {
+          "description": "The only colors it has.",
           "items": {
             "$ref": "#/$defs/Color"
           },
           "type": "array"
         },
         "removed_supertypes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "set_subtypes": {
+          "description": "The only subtypes of their family it has.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "set_types": {
+          "description": "The only card types it has.",
           "items": {
             "type": "string"
           },

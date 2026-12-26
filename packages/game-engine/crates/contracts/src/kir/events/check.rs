@@ -182,6 +182,8 @@ impl Knows for ObjectReads<'_> {
             Atom::SharesValue { .. } => part,
             Atom::Subtype { subtype } => !crate::cast_subtype::subtype_spelling(subtype),
             Atom::FaceUp | Atom::FaceDown | Atom::BackFaceUp => !self.permanent,
+            // The frozen facts don't keep every ability it had.
+            Atom::Has { .. } => true,
             Atom::Equipped | Atom::Enchanted | Atom::Modified => !(self.permanent || self.fighting),
             // Restore asks again, when more may have happened to it.
             Atom::History { cmp, .. } => !self.cast && (part || *cmp != crate::kir::Cmp::AtLeast),

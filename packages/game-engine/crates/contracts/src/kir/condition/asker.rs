@@ -444,7 +444,7 @@ impl Knows for OneThing<'_> {
     }
     // Closed: last known information doesn't hold whether it was modified.
     fn closed(&self, atom: &Atom, part: bool) -> bool {
-        self.2 && matches!(atom, Atom::Modified) || self.0.closed(atom, part)
+        self.2 && matches!(atom, Atom::Modified | Atom::Has { .. }) || self.0.closed(atom, part)
     }
 }
 

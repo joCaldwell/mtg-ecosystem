@@ -380,7 +380,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   }
   /** A refusal names cards of the player's own deck only, unless their request chose the other decks. */
   const ownRefusal = (admission: GameAdmission): GameAdmission =>
-    admission.state === "unsupported" && admission.seat !== 0 ? { state: "unsupported", format: admission.format, code: admission.code, seat: admission.seat } : admission;
+    admission.state === "unsupported" && admission.seat !== 0 ? { state: "unsupported", format: admission.format, code: admission.code, seat: admission.seat,
+      ...(admission.deck_issues?.includes("outside_with_sideboard") && { deck_issues: ["outside_with_sideboard"] }) } : admission;
 
   /** Plays a finished game's lineup again on the same server. The browser names
    * only the game; its decks come from the site's own record. */

@@ -166,6 +166,9 @@ fn inspected_cards(
         })
     };
     match source {
+        // CR 400.11: admission excluded every registered supply. No in-game
+        // object, inspection binding or event exists for an unavailable card.
+        InspectSource::Outside { .. } => Ok(None),
         InspectSource::LibraryTop {
             player,
             count,

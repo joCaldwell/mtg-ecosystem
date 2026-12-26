@@ -74,6 +74,7 @@ fn given(change: &Change) -> Option<Vec<String>> {
     Some(match change {
         Change::PowerToughness { power, toughness } => vec![size_change(power, toughness)?],
         Change::AddKeywords { keywords } => keywords.iter().map(keyword_text).collect(),
+        Change::KeywordsAmong { keyword, .. } => vec![keyword_name(*keyword)],
         Change::Protection {
             from: mtg_contracts::kir::ProtectionFrom::Qualities(_),
             ..
@@ -789,7 +790,9 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
                     },
                 },
                 InspectSource::LibraryTop { .. } => format!("{action} cards from library"),
-                InspectSource::Objects { .. } | InspectSource::Search { .. } => return None,
+                InspectSource::Outside { .. }
+                | InspectSource::Objects { .. }
+                | InspectSource::Search { .. } => return None,
             }
         }
         Node::Perform { action, body, .. } => match action {

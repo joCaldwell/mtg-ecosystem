@@ -15,7 +15,6 @@ impl Site<'_> {
             path,
             condition,
             choice,
-            offered,
         } = kind
         {
             let Node::Seq(nodes) = body else {
@@ -24,32 +23,28 @@ impl Site<'_> {
             let Ok([original, replacement]) = <[Node; 2]>::try_from(nodes) else {
                 return reject("self_replacement_instructions");
             };
-            let action = |node: &Node| {
-                matches!(node.unnamed(), Node::Do(_))
-                    || node.searches()
-                    || *offered && node.card_pick().is_some()
-            };
-            let actions = |node: &Node| match node {
-                Node::Seq(nodes) => nodes.iter().all(action),
-                node => action(node),
-            };
-            if !actions(&original) || !actions(&replacement) {
-                return reject("self_replacement_instructions");
-            }
             // CR 608.2c, 614.15: the alternative acts on what the original
             // would have; the account answers what each of its references
             // names.
             let base = path
                 .strip_suffix("/condition")
                 .ok_or_else(|| invalid("compose.control", "self-replacement path"))?;
-            // Unknown reads are not proof of none.
-            let reads_no_step =
-                |half: &Node| kir::past_reads(half).is_some_and(|reads| reads.is_empty());
+            // Every step a half reads is its own. Unknown reads are no proof.
+            let reads_itself = |half: &Node| {
+                let mut own = std::collections::BTreeSet::new();
+                half.any_node(&mut |node| {
+                    own.extend(node.kept());
+                    false
+                });
+                kir::past_reads(half).is_some_and(|reads| {
+                    (reads.iter()).all(|of| of.kept_id().is_some_and(|id| own.contains(&id)))
+                })
+            };
             let refs = self.resolution.block_refs(self.index)?;
             let first = format!("{base}/original/");
-            if !names_only_the_originals(refs, base, reads_no_step(&replacement))
+            if !names_only_the_originals(refs, base, reads_itself(&replacement))
                 || names_result_of(refs, &first, |at| at.starts_with(&first))
-                    && !reads_no_step(&original)
+                    && !reads_itself(&original)
             {
                 return reject("self_replacement_binding");
             }
@@ -84,13 +79,6 @@ impl Site<'_> {
                 return reject("self_replacement_binding");
             }
             let you = PlayerExpr::you(self.context);
-            if *offered {
-                return Ok(Node::If {
-                    condition,
-                    then: Box::new(optional(you.clone(), Box::new(replacement))?),
-                    otherwise: Some(Box::new(optional(you, Box::new(original))?)),
-                });
-            }
             return Ok(Node::If {
                 condition,
                 then: Box::new(optional_or(

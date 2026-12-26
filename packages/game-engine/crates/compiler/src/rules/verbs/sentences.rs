@@ -300,10 +300,12 @@ fn lower_sentence_steps<'a>(
     };
     let mut at = 0;
     let mut start = program.instructions.len();
+    let mut aside = SetAside::default();
     while at <= sentence.steps.len() {
         if let Some(x) = &bound {
             x.place(program, start, source_block, vars);
         }
+        aside.at(&mut program.instructions, sentence.steps.get(at));
         let Some(s) = sentence.steps.get(at) else {
             break;
         };
@@ -528,13 +530,7 @@ fn lower_sentence_steps<'a>(
             at += taken;
             continue;
         }
-        // CR 614.15: an alternative lowers as though its original never
-        // happened, since only one of them does; the original's own
-        // instruction then precedes it again.
-        let original = set_aside_original(&mut cx, s);
-        let instruction = lower_step(&mut cx, s);
-        cx.program.instructions.extend(original);
-        let mut instruction = instruction?;
+        let mut instruction = lower_step(&mut cx, s)?;
         if cx.x.is_some() && !cx.x_consumed {
             return Err(unsupported("bindings", "unconsumed count binding"));
         }
@@ -586,17 +582,56 @@ fn later(
     copy
 }
 
-/// The original's own instruction, set aside while its printed "instead"
-/// alternative `step` lowers (CR 614.15): the last instruction, when the
-/// account placed `step` as an alternative and its original there.
-fn set_aside_original(cx: &mut StepCx<'_>, step: &ast::Effect) -> Option<Instruction> {
-    let path = crate::references::step_path(step)?;
-    let original = format!("{}/original", path.strip_suffix("/instead/0")?);
-    let at = crate::references::instruction_of(&original)?;
-    if at + 1 != cx.program.instructions.len() {
-        return None;
+/// CR 614.15: only one of an original and its printed "instead" happens, so
+/// the alternative lowers as though the original never did: its
+/// instructions are nothing meanwhile.
+#[derive(Default)]
+struct SetAside {
+    /// Where the steps of the open original began, and what it is part of.
+    original: Option<(String, usize)>,
+    /// Its instructions, from that place.
+    instructions: Vec<Instruction>,
+}
+
+impl SetAside {
+    /// Before `step`, or the end of the sentence, lowers.
+    fn at(&mut self, instructions: &mut [Instruction], step: Option<&ast::Effect>) {
+        let path = step.and_then(crate::references::step_path);
+        let half = |whole: &str, half: &str| {
+            (path.as_deref())
+                .and_then(|path| path.strip_prefix(whole)?.strip_prefix(half))
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        if let Some((whole, start)) = &self.original {
+            if half(whole, "/original") {
+                return;
+            }
+            if half(whole, "/instead") {
+                if self.instructions.is_empty() {
+                    for instruction in &mut instructions[*start..] {
+                        let Instruction::Kernel { source_block, .. } = *instruction;
+                        let nothing = Instruction::Kernel {
+                            node: kir::Node::Seq(vec![]),
+                            source_block,
+                        };
+                        let original = std::mem::replace(instruction, nothing);
+                        self.instructions.push(original);
+                    }
+                }
+                return;
+            }
+            for (at, original) in self.instructions.drain(..).enumerate() {
+                instructions[start + at] = original;
+            }
+            self.original = None;
+        }
+        if let Some((whole, rest)) =
+            (path.as_deref()).and_then(|path| path.rsplit_once("/original"))
+            && (rest.is_empty() || rest.starts_with("/sequence/"))
+        {
+            self.original = Some((whole.to_owned(), instructions.len()));
+        }
     }
-    cx.program.instructions.pop()
 }
 
 /// CR 608.2c-d: scope each resolution choice to its own action. A "may" the

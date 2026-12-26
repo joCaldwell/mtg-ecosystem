@@ -208,11 +208,11 @@ pub(crate) fn is_payment(step: &ast::Effect) -> bool {
 /// The producing step [`performed_reflexive`] recorded for the "When you
 /// do" step whose own "you" is `who`, and the instruction that producing
 /// step lowered to while it is still an instruction of its own.
-pub(crate) fn reflexive_event(who: &ast::PlayerRef) -> Option<(String, Option<usize>)> {
+pub(crate) fn reflexive_event(said: ast::AbilityNode<'_>) -> Option<(String, Option<usize>)> {
     BLOCK.with(|block| {
         let block = block.borrow();
         let table = block.as_ref()?;
-        let path = table.held(Node::Player(who))?.path.as_str();
+        let path = table.held(typed_node(&said)?)?.path.as_str();
         let (step, _) = path.split_once("/event/")?;
         let producer = table.performed.get(step)?;
         Some((producer.clone(), table.lowered.get(producer).copied()))

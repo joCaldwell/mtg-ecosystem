@@ -261,6 +261,7 @@ pub enum ReplacementOption<S: Space> {
     Move {
         destination: Zone,
         grants_play: bool,
+        shuffles: bool,
         /// The effect that moves it there; none for a game rule.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effect: Option<S::Effect>,

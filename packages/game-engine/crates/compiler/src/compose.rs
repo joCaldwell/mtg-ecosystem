@@ -64,11 +64,14 @@ use quoted::{
     QuotedSite, ResolvingQuotes, granted_keyword, quoted_abilities, quoted_ability, quoted_path,
     replaced_draw,
 };
-pub(crate) use quoted::{TokenText, resolving_quoted, token_labels};
+pub(crate) use quoted::{
+    TokenText, face_name, keyword_line, quote_text, resolving_quoted, token_labels,
+};
 
 /// Facts about the printed card that block tables may consult. A table never
 /// sees sibling blocks, so a row cannot depend on the rest of the card.
 pub(super) struct Card<'a> {
+    pub name: &'a str,
     pub kind: CardKind,
     pub additional_types: &'a [CardKind],
     pub subtypes: &'a [String],
@@ -429,6 +432,7 @@ fn compose_text(
     // CR 709.5: the halves a Room's both-unlocked lowering reads again.
     let fused_input =
         (fuse::printed(card) || card.is_room()).then(|| (card.faces.clone(), typed_faces.clone()));
+    let mut evidence = keywords::Evidence::default();
     let mut lowered = Vec::new();
     let faces = std::mem::take(&mut card.faces).into_iter().zip(typed_faces);
     for (index, (face, typed_blocks)) in faces.enumerate() {
@@ -442,6 +446,7 @@ fn compose_text(
             &resolution,
             deferred.as_deref_mut(),
             None,
+            &mut evidence,
         );
         match result {
             Ok(face) => lowered.push(face),
@@ -466,8 +471,18 @@ fn compose_text(
     let mut front = lowered
         .pop()
         .ok_or_else(|| invalid("faces", "no lowered face"))?;
-    if let Some(mut back) = back {
-        keywords::printed(&card.source, &front, Some(&back))?;
+    evidence.check(&card.source)?;
+    if card.layout.prototype() {
+        if back.is_some() {
+            return Err(invalid("faces", "prototype has a second printed part"));
+        }
+        front.layout = card.layout;
+        front.back_face =
+            Some(Box::new(front.prototype_part().ok_or_else(|| {
+                unsupported("keyword", "missing prototype box")
+            })?));
+        front.capabilities = front.requirements();
+    } else if let Some(mut back) = back {
         match card.layout {
             // CR 202.3b, 712.6d: the back face's mana value uses the front
             // face's mana cost.
@@ -476,7 +491,7 @@ fn compose_text(
                     Some(front.characteristics.printed_mana_value());
             }
             // CR 202.2: the card's printed colors are its normal part's.
-            FaceLayout::Adventurer | FaceLayout::Preparation => {
+            FaceLayout::Inset(_) => {
                 let printed: BTreeSet<_> = card.printed_colors().into_iter().flatten().collect();
                 if front.characteristics.colors.iter().collect::<BTreeSet<_>>() != printed {
                     return Err(invalid(
@@ -513,8 +528,6 @@ fn compose_text(
             }
         }
         front.capabilities = front.requirements();
-    } else {
-        keywords::printed(&card.source, &front, None)?;
     }
     Ok(front)
 }
@@ -561,6 +574,7 @@ fn continued_face(
         resolution,
         None,
         Some(&seed),
+        &mut keywords::Evidence::default(),
     )?;
     Ok(right)
 }

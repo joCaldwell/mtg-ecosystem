@@ -8,7 +8,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::takes::{Creator, Source, Takes};
 use super::*;
-use crate::rules::card_result::{ThisWay, this_way};
+use crate::rules::card_result::{Did, ThisWay, this_way};
 use kir::{EventPattern, NamedTurn, Node, PlayerExpr, Until, WaitTimes, Waits};
 use mtg_contracts::{BeginningStep, TriggerCondition, TriggeredAbility};
 use std::collections::BTreeSet;
@@ -154,6 +154,7 @@ fn delayed_event(
 ) -> Result<(EventPattern, Waits), Failure> {
     // A created trigger sits on no card, so it reads none.
     let card = Card {
+        name: "",
         kind: CardKind::Instant,
         additional_types: &[],
         subtypes: &[],
@@ -263,7 +264,7 @@ fn delayed_body(
         watched,
         creator,
         &[],
-        &onto,
+        (&onto, None),
     )?;
     // CR 115.1, 603.3d: in "Destroy target creature at end of combat" the
     // creating ability announces the target, not the trigger.
@@ -279,7 +280,8 @@ fn delayed_body(
 /// (CR 603.7, 603.12), and the entries it reads of `creator`. A name it
 /// gives is none that `before`, the modes before it, gave. It follows
 /// `onto`, the text of the modes chosen with it, whose targets and
-/// instructions its pronouns don't mean (CR 700.2d).
+/// instructions its pronouns don't mean (CR 700.2d). `tested` is what the
+/// "if" of its one sentence asks, when its caller read that.
 fn created_body(
     effects: &[ast::Sentence],
     source_block: u32,
@@ -287,7 +289,7 @@ fn created_body(
     watched: Option<Source>,
     creator: Option<Rc<Creator>>,
     before: &[Instruction],
-    onto: &SpellProgram,
+    (onto, tested): (&SpellProgram, Option<&kir::Cond>),
 ) -> Result<(SpellProgram, Vec<(u32, Source)>), Failure> {
     let scope = Scope {
         floor: crate::operands::Floor {
@@ -305,11 +307,15 @@ fn created_body(
         vars.names.reserve(names::nodes(&onto.instructions));
         let mut program = onto.clone();
         let paid = asks_first(effects);
+        let asked = match (paid, tested) {
+            (Some(_), _) => Some(1),
+            (None, tested) => tested.map(|_| 0),
+        };
         let printed;
-        let lowered = match paid {
-            Some(_) => {
+        let lowered = match asked {
+            Some(at) => {
                 let mut plain = effects.to_vec();
-                (plain[1].condition, plain[1].condition_kind) = (None, None);
+                (plain[at].condition, plain[at].condition_kind) = (None, None);
                 printed = crate::references::copied_sentences(effects, plain);
                 &printed[..]
             }
@@ -329,6 +335,9 @@ fn created_body(
         crate::compose::inspection::fold(&mut program.instructions, onto.instructions.len())?;
         if let Some(paid) = paid {
             decide(&mut program, onto.instructions.len(), paid, &vars)?;
+        }
+        if let Some(tested) = tested {
+            program = tested_again(program, onto.instructions.len(), tested);
         }
         let reads = |id: u32| {
             let named = |reads: Option<BTreeSet<kir::Past>>| {
@@ -531,41 +540,52 @@ fn delayed_step(
 pub(crate) enum Performed {
     /// "When you do": the one printed just before.
     Before,
-    /// "When you [verb] a card this way".
-    ThisWay(ast::ObjectRelationEventResultEvent),
+    /// "When you [verb] a card this way", "when a card is exiled this way".
+    ThisWay(Did),
 }
 
-/// The action of "you" that is the event of `trigger`, and that "you".
+/// The action that is the event of `trigger`, and the node of the event that
+/// says so: its "you", or the thing something happened to.
 pub(crate) fn performed_by_you(
     trigger: &ast::EffectCreateReflexiveTrigger,
-) -> Option<(Performed, &ast::PlayerRef)> {
+) -> Option<(Performed, ast::AbilityNode<'_>)> {
     use ast::EffectCreateReflexiveTriggerEvent as Event;
     let (performed, who) = match trigger.event.as_ref() {
-        Event::PrecedingAction(action) if action.performed => (Performed::Before, &*action.who),
+        Event::PrecedingAction(action) if action.performed => {
+            (Performed::Before, Some(&*action.who))
+        }
         // "When you pay this cost one or more times".
-        Event::RepeatedPayment(payment) => (Performed::Before, &*payment.who),
+        Event::RepeatedPayment(payment) => (Performed::Before, Some(&*payment.who)),
         Event::EventResult(result)
             if matches!(&*result.comparison, ast::Comparison { op: ast::ComparisonOp::Ge, value }
                 if matches!(&**value, ast::Amount::Fixed(one) if one.value == 1)) =>
         {
-            let Some(ast::ObjectRelation::EventResult(this_way)) = result.of.relation.as_deref()
-            else {
-                return None;
+            use ast::ObjectRelationEventResultScope::ThisWay;
+            let (did, who) = match result.of.relation.as_deref()? {
+                ast::ObjectRelation::EventResult(way)
+                    if way.period.is_none() && way.scope == ThisWay =>
+                {
+                    (Did::Event(way.event), way.who.as_deref())
+                }
+                ast::ObjectRelation::ZoneChange(way)
+                    if way.period.is_none() && way.scope.is_some() =>
+                {
+                    (Did::Reached(way.to.zone), way.who.as_deref())
+                }
+                _ => return None,
             };
-            let ast::ObjectRelationEventResult {
-                period: None,
-                who: Some(who),
-                event,
-                scope: ast::ObjectRelationEventResultScope::ThisWay,
-            } = &**this_way
-            else {
-                return None;
-            };
-            (Performed::ThisWay(*event), &**who)
+            if who.is_none() {
+                return Some((
+                    Performed::ThisWay(did),
+                    ast::AbilityNode::Filter(&result.of),
+                ));
+            }
+            (Performed::ThisWay(did), who)
         }
         _ => return None,
     };
-    matches!(who, ast::PlayerRef::You(_)).then_some((performed, who))
+    let who = who.filter(|who| matches!(who, ast::PlayerRef::You(_)))?;
+    Some((performed, ast::AbilityNode::Player(who)))
 }
 
 /// CR 603.12: "When you do, ...". The event is the one action or payment of
@@ -577,10 +597,11 @@ pub(crate) fn reflexive(
     cx: &mut crate::rules::StepCx<'_>,
     trigger: &ast::EffectCreateReflexiveTrigger,
 ) -> Result<Instruction, Failure> {
-    let (performed, you) = reflexive_actor(trigger)?;
+    let (performed, said) = reflexive_actor(trigger)?;
+    let tested = reflexive_condition(cx, &trigger.effects)?;
     let paid_event;
     let about;
-    let when = match (performed, crate::references::reflexive_event(you)) {
+    let when = match (performed, crate::references::reflexive_event(said)) {
         (_, Some((_, at))) => {
             let (of, paid) = performed_step(cx, performed, at)?;
             paid_event = paid;
@@ -589,7 +610,11 @@ pub(crate) fn reflexive(
                 None => kir::Pred::default(),
             };
             about = at.map(|at| (at, filter.clone()));
-            kir::ReflexiveWhen { of, filter }
+            kir::ReflexiveWhen {
+                of,
+                filter,
+                condition: tested.clone(),
+            }
         }
         (_, None) => return Err(reject("producer")),
     };
@@ -614,7 +639,16 @@ pub(crate) fn reflexive(
     let creator = Rc::new(Creator::of(cx));
     let text = |effects: &[ast::Sentence], before: &[Instruction], onto: &SpellProgram| {
         let creator = Some(creator.clone());
-        created_body(effects, cx.source_block, scope, None, creator, before, onto)
+        let tested = tested.as_ref();
+        created_body(
+            effects,
+            cx.source_block,
+            scope,
+            None,
+            creator,
+            before,
+            (onto, tested),
+        )
     };
     let base = SpellProgram::instructions(SpellTiming::Instant);
     let ((program, taken), modal) = if modal::declared(&trigger.effects) {
@@ -635,6 +669,58 @@ pub(crate) fn reflexive(
     })
 }
 
+/// CR 603.4, 603.12: the "if" printed right after "When you do", which
+/// governs the whole text.
+fn reflexive_condition(
+    cx: &crate::rules::StepCx<'_>,
+    effects: &[ast::Sentence],
+) -> Result<Option<kir::Cond>, Failure> {
+    let Some(clause) = effects
+        .iter()
+        .find_map(|sentence| sentence.condition.as_deref())
+    else {
+        return Ok(None);
+    };
+    let [only] = effects else {
+        return Err(reject("condition:scope"));
+    };
+    if only.condition_kind != Some(ast::SentenceConditionKind::If) || cx.context == Context::Spell {
+        return Err(reject("condition"));
+    }
+    // It reads the game and its source, and nothing of an event.
+    let event = EventPattern::Sacrifices {
+        player: PlayerExpr::you(cx.context),
+        object: kir::Pred::default(),
+        during: None,
+    };
+    events::intervening(clause, &event, None).map(Some)
+}
+
+/// CR 603.4: the text from `from` on happens only if `tested` is still so.
+fn tested_again(mut program: SpellProgram, from: usize, tested: &kir::Cond) -> SpellProgram {
+    let steps = program.instructions.split_off(from);
+    let Some(Instruction::Kernel { source_block, .. }) = steps.first() else {
+        return program;
+    };
+    let source_block = *source_block;
+    let mut steps: Vec<_> = (steps.into_iter())
+        .map(|Instruction::Kernel { node, .. }| node)
+        .collect();
+    let then = match steps.len() {
+        1 => steps.remove(0),
+        _ => Node::Seq(steps),
+    };
+    program.instructions.push(Instruction::Kernel {
+        source_block,
+        node: Node::If {
+            condition: tested.clone(),
+            then: Box::new(then),
+            otherwise: None,
+        },
+    });
+    program
+}
+
 /// "When you discard a nonland card this way": what the event says of the
 /// objects of its step.
 fn event_this_way(
@@ -651,7 +737,7 @@ fn event_this_way(
 /// body is admitted.
 fn reflexive_actor(
     trigger: &ast::EffectCreateReflexiveTrigger,
-) -> Result<(Performed, &ast::PlayerRef), Failure> {
+) -> Result<(Performed, ast::AbilityNode<'_>), Failure> {
     let event = performed_by_you(trigger).ok_or_else(|| reject("preceding_action"))?;
     if trigger.effects.is_empty() {
         return Err(reject("body"));

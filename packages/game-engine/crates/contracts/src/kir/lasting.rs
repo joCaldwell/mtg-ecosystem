@@ -264,6 +264,10 @@ impl Change {
                 }
                 H::Spell => *keywords == [KeywordAbility::Rebound.into()],
             },
+            // CR 702.11d: the one keyword whose variants are all values.
+            Self::KeywordsAmong { keyword, .. } => {
+                *keyword == KeywordAbility::Hexproof && at(&[H::Captured])
+            }
             // CR 702.16a, 903.4f: live protection is read in layer 6.
             Self::Protection { from, keeps } => {
                 !at(&[H::Elsewhere, H::Spell, H::Exiled])
@@ -454,6 +458,8 @@ impl Change {
                     }
             }
             Self::Copy { .. } => at(&[H::Captured]) && alone,
+            // CR 707.9b: a copy's exception alone.
+            Self::Name { .. } => false,
         }
     }
 

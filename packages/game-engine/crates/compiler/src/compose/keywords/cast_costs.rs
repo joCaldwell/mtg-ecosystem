@@ -297,11 +297,6 @@ pub(in crate::compose) fn permanent_cost(
     })
 }
 
-/// The printed numbers from two.
-pub(super) const NUMBERS: [&str; 9] = [
-    "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-];
-
 /// CR 702.138a: a printed or granted escape cost exiles other cards.
 pub(crate) fn escape_exile(what: &ast::ObjectRef) -> Result<(u32, kir::Things), Failure> {
     let reject = || unsupported("keyword", "keyword:escape:cost");

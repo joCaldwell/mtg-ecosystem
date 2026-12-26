@@ -88,7 +88,19 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
     // CR 700.3, 608.2c, f: "that pile ... and the other": one event for each
     // pile, in the order written.
     let piles = crate::rules::acted_operand(&members[0]).is_some_and(crate::operands::is_pile);
+    // CR 608.2c, 611.2c: "A and B can't be blocked": the same lasting change
+    // to each of the objects named, none of which it chooses again.
+    let named = |what: &SetExpr| !matches!(what, SetExpr::Matching { .. } | SetExpr::Union { .. });
+    let changed = |node: &kir::Node| match node {
+        kir::Node::Do(Verb::InstallRule {
+            rule: kir::Rule::Combat { .. },
+            ..
+        }) => true,
+        kir::Node::Do(Verb::Continuous(lasting)) => named(&lasting.hold.what),
+        _ => false,
+    };
     if piles
+        || nodes.iter().all(changed)
         || nodes.iter().all(|n| {
             matches!(
                 n,

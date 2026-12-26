@@ -53,8 +53,8 @@ pub(in crate::engine) use grants::{
 };
 pub(in crate::engine) use held::{GivenStatics, HeldRule, HeldStatic, Maker};
 pub(in crate::engine) use removals::{Removal, first_layer};
-pub(super) use summary::graveyard_grantor;
 pub(in crate::engine) use summary::is_self_pt_only_continuous;
+pub(super) use summary::{graveyard_grantor, graveyard_static};
 
 /// One static ability of one functioning object incarnation, or of one
 /// emblem in the command zone (CR 114.4).
@@ -271,6 +271,16 @@ impl RulesTxn {
         object: ObjectId,
     ) -> Result<Vec<(u64, StaticKey)>, String> {
         removals::removals_on(self, alive, object)
+    }
+
+    /// CR 605.1, 602.1: whether the object has an ability of this kind.
+    #[inline]
+    pub(in crate::engine) fn has_ability(
+        &self,
+        object: ObjectId,
+        ability: mtg_contracts::kir::AbilityTest,
+    ) -> Result<bool, String> {
+        abilities::has_ability(self, object, ability)
     }
 
     /// CR 113.10, 305.7, 613.1f: the object no longer has the abilities of

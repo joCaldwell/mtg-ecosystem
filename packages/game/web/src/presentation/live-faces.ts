@@ -1,6 +1,7 @@
 import type { Observation, PrintedFace } from '@multiverse/game-server-sdk';
 import { counterBadge, EXILED_FACE_DOWN, facePair, fusedHalves } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayDoor, PlayFace, PlayLimited } from '@multiverse/game-ui';
+import { costText } from '../mana/cost.ts';
 import { protectionText } from './live-effects.ts';
 import { departedToken, isRoom, LOCKED_ROOM, printedFaces, printingImage, tokenFaces, tokenPrinting, type CardImages, type Printings, type VisibleKeyword, type VisibleObject } from './live-printings.ts';
 
@@ -213,26 +214,33 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
   }
   const card = printed.cards.get(copied ?? object.oracle_id);
   const own = object.faces ?? null;
+  // CR 707.9b: a copy with a name of its own shows the face it copies.
+  const renamed = object.copy_exceptions?.name ?? null;
+  const names = renamed ? [object.copy_exceptions?.copied_name ?? renamed] : object.names;
   const up = own ? (own.active_face === 'back' ? own.back_name : own.front_name) : null;
   // CR 707.2: a copy still sends its own card's faces, which describe it only
   // while `names` agrees (a split card's, while it copies that same card).
-  const faces = !copied || (own?.layout === 'split' ? card?.faces.some((f) => f.name === own.front_name) : object.names?.includes(up!)) ? own : null;
+  const faces = !copied || (own?.layout === 'split' ? card?.faces.some((f) => f.name === own.front_name) : names?.includes(up!)) ? own : null;
   const room = roomHalves(object, printed);
   const active = faces ? up : null;
-  const named = card?.faces.filter((f) => object.names?.includes(f.name));
+  const named = card?.faces.filter((f) => names?.includes(f.name));
   const face = active !== null ? card?.faces.find((f) => f.name === active)
-    : card?.faces.length === 1 ? card.faces[0] : named?.length === 1 ? named[0] : undefined;
+    : card?.faces.length === 1 ? card.faces[0] : named?.length === 1 ? named[0] : renamed ? card?.faces[0] : undefined;
   // CR 707.9b: colours a copy exception sets (eternalize, embalm) are not
   // the printing's: the face carries them as an indicator, as they are now.
   const set = object.copy_exceptions?.recolored?.length ? object.copy_exceptions.recolored : undefined;
-  const recolored = set ? c?.colors ?? set : [];
+  // CR 719.3: a prototype has one printing, with the selected mana
+  // cost and colours in its current characteristics, including copies.
+  const selected = faces?.layout === 'prototype'
+    || (copied && card?.faces.length === 1 && face?.mana_cost && !c?.hybrid_mana?.length && !c?.mana_cost_x) ? c : null;
+  const recolored = selected ? selected.colors : set ? c?.colors ?? set : [];
   const shown = (f: PrintedFace, own: boolean): PlayFace => ({
     // The host's token name is not the copied face's once it turns over or copies something else.
-    name: f.name,
+    name: own && renamed ? renamed : f.name,
     ...printingImage(printed, object, f, images),
     // CR 707.9b: the face a copy shows is worded from its published
     // characteristics once exceptions change them, mana cost included.
-    manaCost: object.copy_exceptions?.no_mana_cost ? null : f.mana_cost ?? null,
+    manaCost: object.copy_exceptions?.no_mana_cost || (own && c?.no_mana_cost) ? null : selected ? costText(selected.mana_cost) : f.mana_cost ?? null,
     typeLine: own && typeLine && object.copy_exceptions ? typeLine
       : f.type_line ? exceptedTypeLine(f.type_line, object.copy_exceptions) : own ? typeLine : null,
     text: f.oracle_text != null ? exceptedText(f.oracle_text, object.copy_exceptions) : null,
@@ -267,16 +275,18 @@ const SUPERTYPES = new Set(['Legendary', 'Basic', 'Snow', 'World', 'Ongoing']);
 const spelled = (word: string) => word[0]!.toUpperCase() + word.slice(1).replaceAll('_', ' ');
 
 /** CR 707.9b: the copied card's type line as its copy exceptions change it:
- * supertypes removed, card types added before the others, subtypes added
- * after them. */
+ * supertypes added and removed, card types set or added before the others,
+ * subtypes set or added after them. */
 function exceptedTypeLine(line: string, exceptions: CopyExceptions): string {
   if (!exceptions) return line;
   const [types = '', ...rest] = line.split(' — ');
   let words = types.split(' ');
-  const subtypes = rest.join(' — ').split(' ').filter(Boolean);
+  const subtypes = exceptions.set_subtypes?.slice() ?? rest.join(' — ').split(' ').filter(Boolean);
   for (const s of exceptions.added_subtypes ?? []) if (!subtypes.includes(s)) subtypes.push(s);
   const removed = new Set((exceptions.removed_supertypes ?? []).map(spelled));
-  words = words.filter((w) => !removed.has(w));
+  words = words.filter((w) => !removed.has(w) && (!exceptions.set_types || SUPERTYPES.has(w)));
+  words.push(...(exceptions.set_types ?? []).map(spelled));
+  for (const w of (exceptions.added_supertypes ?? []).map(spelled)) if (!words.includes(w)) words.unshift(w);
   const added = (exceptions.added_types ?? []).map(spelled).filter((w) => !words.includes(w));
   if (added.length) {
     const at = words.findIndex((w) => !SUPERTYPES.has(w) && w !== 'Kindred');

@@ -11,9 +11,22 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
+/// CR 100.2a, 113.6n: the printed rule replaces the format's default
+/// for this English name. No maximum means any number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeckLimit {
+    pub block: u32,
+    pub maximum: Option<std::num::NonZeroU32>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deck_limit: Option<DeckLimit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prototype: Option<crate::PrototypeBox>,
     /// How `back_face` relates to this front face.
     #[serde(default, skip_serializing_if = "FaceLayout::is_single")]
     pub layout: FaceLayout,
@@ -96,6 +109,26 @@ pub struct Definition {
 }
 
 impl Definition {
+    /// CR 719.2–5: reconstruct the prototype from the normal spell. Keep
+    /// one program and source of truth even in a detached catalog.
+    pub fn prototype_part(&self) -> Option<Self> {
+        let printed = self.prototype.as_ref()?;
+        let mut leaf = self.clone();
+        leaf.layout = FaceLayout::Single;
+        leaf.back_face = None;
+        leaf.prototype = None;
+        let c = &mut leaf.characteristics;
+        c.no_mana_cost = false;
+        c.mana_cost.clone_from(&printed.cost);
+        c.mana_cost_x = 0;
+        c.hybrid_mana.clear();
+        c.colors = c.mana_cost.colors(&[]);
+        c.power = Some(printed.power.into());
+        c.toughness = Some(printed.toughness.into());
+        leaf.capabilities = leaf.requirements();
+        Some(leaf)
+    }
+
     /// Each option with the key a stored choice or a condition names it by.
     pub fn keyed_cast_options(&self) -> impl Iterator<Item = (CastOptionKey, &CastOption)> {
         (0u8..).map(CastOptionKey::Printed).zip(&self.cast_options)
@@ -294,10 +327,7 @@ impl Definition {
     /// The permission check establishes the origin for the chosen face.
     #[inline]
     pub fn faces(&self) -> impl Iterator<Item = CardFace> {
-        let back = matches!(
-            self.layout,
-            FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
-        ) && self.back_face.is_some()
+        let back = self.layout.selectable_back() && self.back_face.is_some()
             || self.transformed_cast().is_some();
         std::iter::once(CardFace::Front).chain(back.then_some(CardFace::Back))
     }
@@ -314,6 +344,7 @@ impl Definition {
         };
         let right = &right.characteristics;
         let mut both = self.characteristics.clone();
+        both.no_mana_cost &= right.no_mana_cost;
         both.mana_cost.add(&right.mana_cost);
         both.hybrid_mana.extend_from_slice(&right.hybrid_mana);
         both.mana_cost_x += right.mana_cost_x;
@@ -454,6 +485,26 @@ impl Definition {
         }
     }
 
+    /// CR 400.11: include alternate parts and the text a card can grant or create.
+    pub fn inspects_outside(&self) -> bool {
+        [Some(self), self.back_face.as_deref(), self.fused.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|part| {
+                let mut outside = false;
+                part.each_text_node(&mut |node| {
+                    outside |= matches!(
+                        node,
+                        kir::Node::Inspect {
+                            source: kir::InspectSource::Outside { .. },
+                            ..
+                        }
+                    );
+                });
+                outside
+            })
+    }
+
     /// Every token recipe in the text of this card's faces: what it creates
     /// and what it makes other creations into, not what those tokens create.
     pub fn token_recipes(&self) -> Vec<&TokenRecipe> {
@@ -587,12 +638,8 @@ impl Definition {
                 kir::StaticEffect::EnterAsCopy { exceptions, .. } => exceptions,
                 _ => &[],
             };
-            (s.quotes().into_iter()).chain(exceptions.iter().filter_map(
-                |exception| match exception {
-                    kir::CopyException::Ability { ability } => Some(ability.as_ref()),
-                    _ => None,
-                },
-            ))
+            (s.quotes().into_iter())
+                .chain((exceptions.iter()).filter_map(|c| c.ability().map(|(a, _)| a)))
         })
     }
 

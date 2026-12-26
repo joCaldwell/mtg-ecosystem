@@ -252,7 +252,8 @@ impl<'a> Leave<'a> {
                     .and_then(|definition| definition.alternative())
                     .is_some_and(|(_, option)| option.keyword == Some(keyword)),
                 CastBy::Adventure => {
-                    face == CardFace::Back && root.layout == FaceLayout::Adventurer
+                    face == CardFace::Back
+                        && root.layout == FaceLayout::Inset(mtg_contracts::Inset::Adventure)
                 }
                 CastBy::Suspend => face == CardFace::Front && suspend_price(root).is_some(),
             })
@@ -386,6 +387,12 @@ pub(super) fn routes(
                 limited: leave.permit.uses.is_some(),
                 id: leave.id,
             };
+            if !land && object.face_down.is_none() {
+                let definition = txn.proposal_definition(ObjectId { face, ..object.id }, false)?;
+                if !permission_mana_payable(txn, Some(&route.id), definition) {
+                    return Ok(());
+                }
+            }
             if !matches.contains(&route) {
                 matches.push(route);
             }
@@ -678,9 +685,7 @@ pub(in crate::engine) fn permission_mana_payable(
 ) -> bool {
     !permission
         .and_then(|id| txn.permission_cost(id))
-        .is_some_and(|cost| {
-            cost.own_mana() && definition.characteristics.front_face_mana_value.is_some()
-        })
+        .is_some_and(|cost| cost.own_mana() && definition.characteristics.payable_cost().is_none())
 }
 /// CR 119.4, 601.2f-h: a route's life payment needs that much life, which
 /// mana abilities can still gain if the total `asks_mana`.
@@ -747,7 +752,9 @@ pub(in crate::engine) fn designates(
     designation: ExileDesignation,
 ) -> bool {
     match designation {
-        ExileDesignation::Adventure => definition.layout == FaceLayout::Adventurer,
+        ExileDesignation::Adventure => {
+            definition.layout == FaceLayout::Inset(mtg_contracts::Inset::Adventure)
+        }
         ExileDesignation::Foretold => (definition.hand_exile.as_ref())
             .is_some_and(|action| action.designation() == Some(designation)),
         // CR 702.170c-d: any card can be plotted.

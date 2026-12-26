@@ -91,6 +91,7 @@ pub enum DeckGapCode {
     InvalidDeckSize,
     /// CR 100.4a: more cards beside the deck than its format allows.
     InvalidSideboardSize,
+    OutsideWithSideboard,
     UnsupportedCommanderConfiguration,
     InvalidCommanderPair,
     UnsupportedCompanion,
@@ -223,7 +224,7 @@ pub fn pairing(first: &BulkCardFacts, second: &BulkCardFacts) -> Option<Commande
     })
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct DeckInspection {
     pub total_slots: u64,
     pub compiled_slots: u64,
@@ -240,19 +241,32 @@ impl DeckInspection {
     }
 }
 
+/// CR 400.11a, 903.5f: the registered supply must be empty for every seat.
+/// A player can copy another seat's spell, including one from a sideboard after a split.
+pub fn outside_with_sideboard<'a>(
+    artifact: &BulkArtifact,
+    mut rows: impl Iterator<Item = &'a DynamicDeckEntry> + Clone,
+) -> bool {
+    rows.clone()
+        .any(|r| r.role == DeckRole::Sideboard && r.quantity > 0)
+        && rows.any(|r| {
+            artifact
+                .catalog()
+                .catalog()
+                .definition_by_oracle_id(&r.oracle_id)
+                .is_some_and(Definition::inspects_outside)
+        })
+}
+
 pub fn inspect_dynamic_deck(
     artifact: &BulkArtifact,
     format: FormatId,
     rows: &[DynamicDeckEntry],
 ) -> DeckInspection {
-    let mut report = DeckInspection {
-        total_slots: 0,
-        compiled_slots: 0,
-        deck_issues: Vec::new(),
-        commander_pairing: None,
-        commander_color_identity: None,
-        card_gaps: Vec::new(),
-    };
+    let mut report = DeckInspection::default();
+    if outside_with_sideboard(artifact, rows.iter()) {
+        report.deck_issues.push(DeckGapCode::OutsideWithSideboard);
+    }
     let (beside, main): (Vec<_>, Vec<_>) =
         (rows.iter()).partition(|row| row.role == DeckRole::Sideboard);
     if main.len().max(beside.len()) > capacities::OWNED_LIMIT {
@@ -589,26 +603,35 @@ pub struct NormalizedDeck {
     physical: Vec<String>,
     commanders: Vec<String>,
     cards: Vec<DeckEntry>,
+    sideboard: Vec<DynamicDeckEntry>,
 }
 impl NormalizedDeck {
     pub fn new(rows: &[DynamicDeckEntry]) -> Self {
         let mut commanders = Vec::with_capacity(2);
-        let mut cards = Vec::with_capacity(rows.len());
+        let mut cards = Vec::new();
+        let mut sideboard = Vec::new();
         for row in rows {
+            if row.role == DeckRole::Sideboard {
+                sideboard.push(row.clone());
+                continue;
+            }
             if row.role == DeckRole::Commander {
                 commanders.push(row.oracle_id.clone());
             }
-            cards.push(DeckEntry {
+            let entry = DeckEntry {
                 oracle_id: row.oracle_id.clone(),
                 count: row.quantity,
-            });
+            };
+            cards.push(entry);
         }
         commanders.sort_unstable();
+        sideboard.sort_unstable_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
         cards.sort_unstable_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
         let physical = super::match_admission::physical_order(&commanders, &cards);
         Self {
             commanders,
             cards,
+            sideboard,
             physical,
         }
     }
@@ -670,9 +693,21 @@ impl<'a> DynamicPodTemplate<'a> {
         if !format.players.seats(decks.len()) {
             return Err(DynamicAdmissionError::InvalidPlayerCount);
         }
-        let inspections: Vec<_> = (decks.iter())
+        let mut inspections: Vec<_> = (decks.iter())
             .map(|deck| inspect_dynamic_deck(artifact, format, deck))
             .collect();
+        if outside_with_sideboard(artifact, decks.iter().flatten()) {
+            for inspection in &mut inspections {
+                if !inspection
+                    .deck_issues
+                    .contains(&DeckGapCode::OutsideWithSideboard)
+                {
+                    inspection
+                        .deck_issues
+                        .push(DeckGapCode::OutsideWithSideboard);
+                }
+            }
+        }
         if inspections.iter().any(|r| !r.admissible()) {
             return Err(DynamicAdmissionError::DeckGaps { decks: inspections });
         }
@@ -756,6 +791,7 @@ impl<'a> DynamicPodTemplate<'a> {
                 quantity,
             })
             .collect();
+        rows[deck_slot].extend_from_slice(&deck.sideboard);
         let mut next = Self::admit(self.artifact, self.format, &rows)?;
         for (target, original) in next.decks.iter_mut().zip(&self.decks) {
             target.physical.clone_from(&original.physical);
@@ -768,7 +804,11 @@ impl<'a> DynamicPodTemplate<'a> {
         self.decks.seating()
     }
     pub fn rows(&self) -> Seats<Vec<DynamicDeckEntry>> {
-        self.decks.map_ref(NormalizedDeck::dynamic_rows)
+        self.decks.map_ref(|deck| {
+            let mut rows = deck.dynamic_rows();
+            rows.extend_from_slice(&deck.sideboard);
+            rows
+        })
     }
     pub fn catalog(&self) -> &ValidatedCatalog {
         &self.projection

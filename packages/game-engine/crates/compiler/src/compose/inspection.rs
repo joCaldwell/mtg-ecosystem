@@ -607,7 +607,7 @@ fn fold_node(node: &mut Node) -> Result<(), Failure> {
             // CR 701.23b: nor does a search tell whether anything matched.
             let own_prefix = match source {
                 kir::InspectSource::LibraryTop { player, .. } => player == viewer,
-                kir::InspectSource::Search { .. } => true,
+                kir::InspectSource::Search { .. } | kir::InspectSource::Outside { .. } => true,
                 _ => false,
             };
             private_choices(*var, own_prefix, body)

@@ -1,5 +1,7 @@
 {
   "cards": {
+    "Seven Dwarves": "526ca4a9-3f50-4f7a-8169-2bda95792401",
+    "Rat Colony": "ec77d23b-0165-450d-9aae-73b755163753",
     "Plains": "bc71ebf6-2056-41f7-be35-b2e5c34afa99",
     "Island": "b2c6aa39-2d2a-459c-a555-fb48ba993373",
     "Mountain": "a3fb7228-e76b-4e96-a40e-20b5fed75685",
@@ -10,9 +12,6 @@
     "Isamaru, Hound of Konda": "cfb756dd-6fe1-430a-8f04-8b10cac62a86",
     "Grizzly Bears": "14c8f55d-d177-4c25-a931-ebeb9e6062a0"
   },
-  "unplayable": [
-    {"oracle_id": "104ea189-14cd-420f-afdc-57b0f827ab8e", "name": "Relentless Rats", "type_line": "Creature — Rat", "oracle_text": "This creature gets +1/+1 for each other creature on the battlefield named Relentless Rats.\nA deck can have any number of cards named Relentless Rats.", "color_identity": ["B"], "legalities": {"commander": "legal", "standard": "not_legal", "pioneer": "not_legal", "modern": "legal", "pauper": "legal", "legacy": "legal", "vintage": "legal"}}
-  ],
   "decks": [
     {"name": "good Pioneer", "format": "pioneer", "cards": {"Forest": 56, "Llanowar Elves": 4}, "commander": null, "problems": []},
     {"name": "good Commander", "format": "commander", "cards": {"Isamaru, Hound of Konda": 1, "Plains": 99}, "commander": "Isamaru, Hound of Konda", "problems": []},
@@ -30,6 +29,8 @@
     {"name": "a commander where there is none", "format": "modern", "cards": {"Isamaru, Hound of Konda": 1, "Plains": 59}, "commander": "Isamaru, Hound of Konda", "problems": [["commanders", null]]},
     {"name": "no commander where there is one", "format": "commander", "cards": {"Plains": 100}, "commander": null, "problems": [["commanders", null]]},
     {"name": "two copies in Commander", "format": "commander", "cards": {"Isamaru, Hound of Konda": 1, "Plains": 97, "Grizzly Bears": 2}, "commander": "Isamaru, Hound of Konda", "problems": [["color_identity", "Grizzly Bears"], ["copies", "Grizzly Bears"]]},
-    {"name": "any number, but not playable yet", "format": "modern", "cards": {"Mountain": 40, "Relentless Rats": 20}, "commander": null, "problems": []}
+    {"name": "printed cap across piles", "format": "modern", "cards": {"Mountain": 54, "Seven Dwarves": 6}, "sideboard": {"Seven Dwarves": 2}, "commander": null, "problems": [["copies", "Seven Dwarves"]]},
+    {"name": "printed cap at seven", "format": "modern", "cards": {"Mountain": 53, "Seven Dwarves": 7}, "commander": null, "problems": []},
+    {"name": "any number", "format": "modern", "cards": {"Mountain": 40, "Rat Colony": 20}, "commander": null, "problems": []}
   ]
 }

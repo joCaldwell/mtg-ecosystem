@@ -329,6 +329,8 @@ struct CardPool {
 struct InspectedZone {
     var: u32,
     player: PlayerExpr,
+    /// CR 400.11: the private supply and its selected card.
+    outside: bool,
     /// Their hand, not their library.
     hand: bool,
     /// CR 701.23a: every card of the zones, in no order.
@@ -670,7 +672,18 @@ impl<'a, 'e> Walk<'a, 'e> {
                 otherwise,
             } => {
                 let delay = !in_control && node.guarded_delay().is_some();
-                self.if_node(condition, then, otherwise.as_deref(), delay)
+                // CR 608.2c, 608.2e: a half that is one action of several
+                // players is performed across them, as it would be alone.
+                let whole = |half: &Node| {
+                    !in_control
+                        && matches!(half, Node::ForEach { var, over: Domain::Players { .. }, body }
+                            if signatures::distributes_player_actions(*var, body))
+                };
+                let nested = [
+                    !delay && !whole(then),
+                    !otherwise.as_deref().is_some_and(whole),
+                ];
+                self.if_node(condition, then, otherwise.as_deref(), nested)
             }
             Node::Optional {
                 chooser,

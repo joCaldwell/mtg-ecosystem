@@ -178,7 +178,7 @@ impl MergedDefinition {
 
     /// CR 707.9b, 707.9d: a copy of merged values as its exceptions change
     /// them.
-    fn change(&mut self, changes: &[CopyException]) {
+    fn change(&mut self, changes: &[CopyChange]) {
         if changes.is_empty() {
             return;
         }

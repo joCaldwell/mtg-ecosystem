@@ -261,6 +261,7 @@ impl TokenRecipe {
             toughness: self.toughness.as_ref().and_then(Amount::as_fixed).cloned(),
             loyalty: None,
             mana_cost_x: 0,
+            no_mana_cost: true,
             front_face_mana_value: None,
         }
     }
@@ -926,6 +927,8 @@ fn token_definition(
     characteristics: Characteristics,
 ) -> Definition {
     Definition {
+        deck_limit: None,
+        prototype: None,
         layout: FaceLayout::Single,
         back_face: None,
         fused: None,
@@ -983,6 +986,7 @@ pub(crate) fn bare_definition(
         legendary: false,
         snow: false,
         hybrid_mana: vec![],
+        no_mana_cost: true,
         mana_cost: mana_cost(0),
         mana_cost_x: 0,
         colors: vec![],

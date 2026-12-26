@@ -228,6 +228,10 @@ const fn creature(parts: &'static [&'static [&'static str]], build: Build) -> Ro
 
 fn row(name: K) -> Option<Row> {
     Some(match name {
+        K::Prototype => Row {
+            holder: KeywordHolder::Creature,
+            ..casting(&[&["cost", "prototype"]])
+        },
         K::Toxic => Row {
             parts: NUMBER,
             holder: KeywordHolder::Creature,
@@ -251,6 +255,15 @@ fn row(name: K) -> Option<Row> {
         _ if name.facts().whole || name.deck_construction() && name != K::PartnerWith => NAME,
         K::PartnerWith => any(&[&["pairedWith"]], partner_with),
 
+        K::Dredge => any(NUMBER, |i| {
+            let n = i.n()?;
+            if n == 0 || i.line.is_none() {
+                return Err(i.refuse("printed positive amount"));
+            }
+            Ok(vec![Piece::Static(StaticAbility::dredge(
+                i64::from(n).into(),
+            ))])
+        }),
         K::Affinity => any(FILTER, affinity),
         K::SplitSecond => any(NONE, split_second),
         K::Undaunted => any(NONE, undaunted),
@@ -568,6 +581,9 @@ pub(crate) fn expand(instance: &Instance<'_>) -> Result<Recipe, Failure> {
     };
     if !holds {
         return Err(instance.refuse("source"));
+    }
+    if name == K::Prototype && instance.line.is_none() {
+        return Err(instance.refuse("printed_box_required"));
     }
     let mut pieces = match row.build {
         Some(build) => build(instance)?,

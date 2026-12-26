@@ -448,6 +448,8 @@ pub enum InspectSource {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<RevealUntil>,
     },
+    /// CR 400.11: registered cards outside the game are not a zone.
+    Outside { owner: PlayerExpr },
     /// The whole hand of one player.
     Hand { player: PlayerExpr },
     /// Cards an enclosing inspection already bound ("reveal it").
@@ -647,6 +649,10 @@ pub struct ReflexiveWhen {
     pub of: Past,
     #[serde(default, skip_serializing_if = "Pred::is_empty")]
     pub filter: Pred,
+    /// CR 603.4: "When you do, if ...": what must also be so for it to
+    /// trigger. Its text tests this again as it resolves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<Cond>,
 }
 
 /// The child edges of a [`Node`] a walk follows. Every walk enters each

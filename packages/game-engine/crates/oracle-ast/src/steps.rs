@@ -41,6 +41,7 @@ pub enum AbilityNode<'a> {
     StaticEffect(&'a StaticEffect),
     TriggerSpell(&'a ConditionProposedSpellMatchesTriggerManaValueTriggerSpell),
     Keyword(&'a KeywordInstance),
+    Counter(&'a CounterSpec),
     Duration(&'a Duration),
     PermissionDuration(&'a EffectGrantPlayPermissionDuration),
     PlayCost(&'a CardPlayInstructionAlternativeCost),
@@ -1086,6 +1087,7 @@ spelling! { ConditionMostCommonColorTies: Self::Included => Some("included"), Se
 spelling! { ConditionPlayerComparisonOp: Self::Gt => Some("gt"), Self::Lt => Some("lt") }
 spelling! { ConditionPrecedingActionOutcome: Self::Unable => Some("unable"), Self::Performed => Some("performed"), Self::NotPerformed => Some("not-performed") }
 spelling! { ConditionVoteResultResult: Self::More => Some("more"), Self::MoreOrTied => Some("more-or-tied"), Self::Most => Some("most"), Self::MostOrTied => Some("most-or-tied") }
+spelling! { CopyEntryCountersEntrantType: Self::Creature => Some("creature"), Self::Planeswalker => Some("planeswalker") }
 spelling! { CostDiscardWhat: Self::Hand => Some("hand"), _ => None }
 spelling! { CostModificationChangeDirection: Self::Increase => Some("increase"), Self::Reduce => Some("reduce") }
 spelling! { CostModificationScopeActivateKeyword: Self::Boast => Some("boast"), Self::Exhaust => Some("exhaust"), Self::PowerUp => Some("power-up"), Self::Equip => Some("equip"), Self::Cycling => Some("cycling"), Self::Ninjutsu => Some("ninjutsu") }
@@ -1248,7 +1250,6 @@ spelling! { LitOwner: Self::Owner => Some("owner") }
 spelling! { LitParity: Self::Parity => Some("parity") }
 spelling! { LitPayCost: Self::PayCost => Some("pay-cost") }
 spelling! { LitPerMemberOccurrence: Self::PerMemberOccurrence => Some("per-member-occurrence") }
-spelling! { LitPermanentSpell: Self::PermanentSpell => Some("permanent-spell") }
 spelling! { LitPermanentTypes: Self::PermanentTypes => Some("permanent-types") }
 spelling! { LitPhase: Self::Phase => Some("phase") }
 spelling! { LitPile: Self::Pile => Some("pile") }
@@ -1272,7 +1273,6 @@ spelling! { LitSearchingPlayer: Self::SearchingPlayer => Some("searching-player"
 spelling! { LitSelfObject: Self::SelfObject => Some("self") }
 spelling! { LitSingleResult: Self::SingleResult => Some("single-result") }
 spelling! { LitSourceFace: Self::SourceFace => Some("source-face") }
-spelling! { LitSourcePrintedName: Self::SourcePrintedName => Some("source-printed-name") }
 spelling! { LitStatic: Self::Static => Some("static") }
 spelling! { LitTargetSlot: Self::TargetSlot => Some("target-slot") }
 spelling! { LitThat: Self::That => Some("that") }
@@ -1358,7 +1358,6 @@ spelling! { SentenceOtherwiseOn: Self::ConditionFalse => Some("condition-false")
 spelling! { SkippableTimeStepStep: Self::Untap => Some("untap"), Self::Draw => Some("draw"), Self::Upkeep => Some("upkeep") }
 spelling! { StaticEffectCrewContributionActionsItem: Self::Crew => Some("crew"), Self::Saddle => Some("saddle"), Self::Station => Some("station") }
 spelling! { StaticEffectDamageAsThoughKeyword: Self::Wither => Some("wither"), Self::Infect => Some("infect") }
-spelling! { StaticEffectEntryCopyEntryExceptionsItemEntrantType: Self::Creature => Some("creature"), Self::Planeswalker => Some("planeswalker") }
 spelling! { StaticEffectManaSpendingAs: Self::AnyColor => Some("any-color"), Self::AnyType => Some("any-type"), _ => None }
 spelling! { StaticEffectPlayRevealedWhat: Self::LibraryTop => Some("library-top"), Self::Hand => Some("hand") }
 spelling! { StaticEffectTargetChoiceRequirementWhenItem: Self::CastingSpell => Some("casting-spell"), Self::ActivatingAbility => Some("activating-ability") }
@@ -1452,6 +1451,7 @@ rewrite! { ObjectFilterCast, |this, path, f| { at(path, "by", |path| this.by.rew
 rewrite! { ObjectFilterValueOfChoice, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectFilterDraftedNotInDeck, |this, path, f| { at(path, "drafter", |path| this.drafter.rewrite(path, f))?; Ok(()) } }
 rewrite! { PropertyConstraint, |this, path, f| { at(path, "comparison", |path| this.comparison.rewrite(path, f))?; Ok(()) } }
+rewrite! { ObjectFilterHeldAbility, |this, path, f| { at(path, "ability", |path| this.ability.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectFilterCounterConstraintsItem, |this, path, f| { at(path, "comparison", |path| this.comparison.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectRelationEventResult, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectRelationZoneChangeFromZoneRef, |this, path, f| { at(path, "owner", |path| this.owner.rewrite(path, f))?; Ok(()) } }
@@ -1467,7 +1467,7 @@ rewrite! { ObjectRelationLinkedCreation, |this, path, f| { at(path, "who", |path
 rewrite! { ObjectRelationCountersPut, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectRelationDevoured, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "by", |path| this.by.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectRelationTappedForCost, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
-rewrite! { ObjectFilter, |this, path, f| { at(path, "compared", |path| this.compared.rewrite(path, f))?; at(path, "allOf", |path| this.all_of.rewrite(path, f))?; at(path, "happened", |path| this.happened.rewrite(path, f))?; at(path, "anyOf", |path| this.any_of.rewrite(path, f))?; at(path, "noneOf", |path| this.none_of.rewrite(path, f))?; at(path, "abilitySource", |path| this.ability_source.rewrite(path, f))?; at(path, "attachedTo", |path| this.attached_to.rewrite(path, f))?; at(path, "hasAttached", |path| this.has_attached.rewrite(path, f))?; at(path, "blocking", |path| this.blocking.rewrite(path, f))?; at(path, "blockedBy", |path| this.blocked_by.rewrite(path, f))?; at(path, "attacking", |path| this.attacking.rewrite(path, f))?; at(path, "otherThan", |path| this.other_than.rewrite(path, f))?; at(path, "controlledBy", |path| this.controlled_by.rewrite(path, f))?; at(path, "controllerMatches", |path| this.controller_matches.rewrite(path, f))?; at(path, "cast", |path| this.cast.rewrite(path, f))?; at(path, "valueOfChoice", |path| this.value_of_choice.rewrite(path, f))?; at(path, "ownedBy", |path| this.owned_by.rewrite(path, f))?; at(path, "zone", |path| this.zone.rewrite(path, f))?; at(path, "draftedNotInDeck", |path| this.drafted_not_in_deck.rewrite(path, f))?; at(path, "outsideZone", |path| this.outside_zone.rewrite(path, f))?; at(path, "properties", |path| this.properties.rewrite(path, f))?; at(path, "targets", |path| this.targets.rewrite(path, f))?; at(path, "targetsOnly", |path| this.targets_only.rewrite(path, f))?; at(path, "counterConstraints", |path| this.counter_constraints.rewrite(path, f))?; at(path, "relation", |path| this.relation.rewrite(path, f))?; at(path, "fromAmong", |path| this.from_among.rewrite(path, f))?; Ok(()) } }
+rewrite! { ObjectFilter, |this, path, f| { at(path, "compared", |path| this.compared.rewrite(path, f))?; at(path, "allOf", |path| this.all_of.rewrite(path, f))?; at(path, "happened", |path| this.happened.rewrite(path, f))?; at(path, "anyOf", |path| this.any_of.rewrite(path, f))?; at(path, "noneOf", |path| this.none_of.rewrite(path, f))?; at(path, "abilitySource", |path| this.ability_source.rewrite(path, f))?; at(path, "attachedTo", |path| this.attached_to.rewrite(path, f))?; at(path, "hasAttached", |path| this.has_attached.rewrite(path, f))?; at(path, "blocking", |path| this.blocking.rewrite(path, f))?; at(path, "blockedBy", |path| this.blocked_by.rewrite(path, f))?; at(path, "attacking", |path| this.attacking.rewrite(path, f))?; at(path, "otherThan", |path| this.other_than.rewrite(path, f))?; at(path, "controlledBy", |path| this.controlled_by.rewrite(path, f))?; at(path, "controllerMatches", |path| this.controller_matches.rewrite(path, f))?; at(path, "cast", |path| this.cast.rewrite(path, f))?; at(path, "valueOfChoice", |path| this.value_of_choice.rewrite(path, f))?; at(path, "ownedBy", |path| this.owned_by.rewrite(path, f))?; at(path, "zone", |path| this.zone.rewrite(path, f))?; at(path, "draftedNotInDeck", |path| this.drafted_not_in_deck.rewrite(path, f))?; at(path, "outsideZone", |path| this.outside_zone.rewrite(path, f))?; at(path, "properties", |path| this.properties.rewrite(path, f))?; at(path, "targets", |path| this.targets.rewrite(path, f))?; at(path, "targetsOnly", |path| this.targets_only.rewrite(path, f))?; at(path, "heldAbility", |path| this.held_ability.rewrite(path, f))?; at(path, "counterConstraints", |path| this.counter_constraints.rewrite(path, f))?; at(path, "relation", |path| this.relation.rewrite(path, f))?; at(path, "fromAmong", |path| this.from_among.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectRefChoiceResult, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectRefLibraryCards, |this, path, f| { at(path, "count", |path| this.count.rewrite(path, f))?; at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectRefGraveyardCards, |this, path, f| { at(path, "count", |path| this.count.rewrite(path, f))?; at(path, "matching", |path| this.matching.rewrite(path, f))?; at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
@@ -1564,7 +1564,7 @@ rewrite! { TriggerDies, |this, path, f| { at(path, "groupSize", |path| this.grou
 rewrite! { TriggerPutIntoGraveyardFromZoneRef, |this, path, f| { at(path, "owner", |path| this.owner.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerPutIntoGraveyard, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "to", |path| this.to.rewrite(path, f))?; at(path, "notFrom", |path| this.not_from.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerPutIntoZone, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "fromAnyOf", |path| this.from_any_of.rewrite(path, f))?; at(path, "to", |path| this.to.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerCastWhatObjectFilter, |this, path, f| { at(path, "compared", |path| this.compared.rewrite(path, f))?; at(path, "allOf", |path| this.all_of.rewrite(path, f))?; at(path, "happened", |path| this.happened.rewrite(path, f))?; at(path, "anyOf", |path| this.any_of.rewrite(path, f))?; at(path, "noneOf", |path| this.none_of.rewrite(path, f))?; at(path, "abilitySource", |path| this.ability_source.rewrite(path, f))?; at(path, "attachedTo", |path| this.attached_to.rewrite(path, f))?; at(path, "hasAttached", |path| this.has_attached.rewrite(path, f))?; at(path, "blocking", |path| this.blocking.rewrite(path, f))?; at(path, "blockedBy", |path| this.blocked_by.rewrite(path, f))?; at(path, "attacking", |path| this.attacking.rewrite(path, f))?; at(path, "otherThan", |path| this.other_than.rewrite(path, f))?; at(path, "controlledBy", |path| this.controlled_by.rewrite(path, f))?; at(path, "controllerMatches", |path| this.controller_matches.rewrite(path, f))?; at(path, "cast", |path| this.cast.rewrite(path, f))?; at(path, "valueOfChoice", |path| this.value_of_choice.rewrite(path, f))?; at(path, "ownedBy", |path| this.owned_by.rewrite(path, f))?; at(path, "zone", |path| this.zone.rewrite(path, f))?; at(path, "draftedNotInDeck", |path| this.drafted_not_in_deck.rewrite(path, f))?; at(path, "outsideZone", |path| this.outside_zone.rewrite(path, f))?; at(path, "properties", |path| this.properties.rewrite(path, f))?; at(path, "targets", |path| this.targets.rewrite(path, f))?; at(path, "targetsOnly", |path| this.targets_only.rewrite(path, f))?; at(path, "counterConstraints", |path| this.counter_constraints.rewrite(path, f))?; at(path, "relation", |path| this.relation.rewrite(path, f))?; at(path, "fromAmong", |path| this.from_among.rewrite(path, f))?; Ok(()) } }
+rewrite! { TriggerCastWhatObjectFilter, |this, path, f| { at(path, "compared", |path| this.compared.rewrite(path, f))?; at(path, "allOf", |path| this.all_of.rewrite(path, f))?; at(path, "happened", |path| this.happened.rewrite(path, f))?; at(path, "anyOf", |path| this.any_of.rewrite(path, f))?; at(path, "noneOf", |path| this.none_of.rewrite(path, f))?; at(path, "abilitySource", |path| this.ability_source.rewrite(path, f))?; at(path, "attachedTo", |path| this.attached_to.rewrite(path, f))?; at(path, "hasAttached", |path| this.has_attached.rewrite(path, f))?; at(path, "blocking", |path| this.blocking.rewrite(path, f))?; at(path, "blockedBy", |path| this.blocked_by.rewrite(path, f))?; at(path, "attacking", |path| this.attacking.rewrite(path, f))?; at(path, "otherThan", |path| this.other_than.rewrite(path, f))?; at(path, "controlledBy", |path| this.controlled_by.rewrite(path, f))?; at(path, "controllerMatches", |path| this.controller_matches.rewrite(path, f))?; at(path, "cast", |path| this.cast.rewrite(path, f))?; at(path, "valueOfChoice", |path| this.value_of_choice.rewrite(path, f))?; at(path, "ownedBy", |path| this.owned_by.rewrite(path, f))?; at(path, "zone", |path| this.zone.rewrite(path, f))?; at(path, "draftedNotInDeck", |path| this.drafted_not_in_deck.rewrite(path, f))?; at(path, "outsideZone", |path| this.outside_zone.rewrite(path, f))?; at(path, "properties", |path| this.properties.rewrite(path, f))?; at(path, "targets", |path| this.targets.rewrite(path, f))?; at(path, "targetsOnly", |path| this.targets_only.rewrite(path, f))?; at(path, "heldAbility", |path| this.held_ability.rewrite(path, f))?; at(path, "counterConstraints", |path| this.counter_constraints.rewrite(path, f))?; at(path, "relation", |path| this.relation.rewrite(path, f))?; at(path, "fromAmong", |path| this.from_among.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerCast, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "notFrom", |path| this.not_from.rewrite(path, f))?; at(path, "usingManaFrom", |path| this.using_mana_from.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerPlays, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "notFrom", |path| this.not_from.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerAttacksAlongside, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; at(path, "count", |path| this.count.rewrite(path, f))?; Ok(()) } }
@@ -1764,7 +1764,7 @@ rewrite! { EffectLoseCounters, |this, path, f| { at(path, "decidedBy", |path| th
 rewrite! { ProtectionAttachmentExceptionSourceAura, |this, path, f| { at(path, "aura", |path| this.aura.rewrite(path, f))?; Ok(()) } }
 rewrite! { ProtectionAttachmentExceptionAlreadyAttached, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; at(path, "to", |path| this.to.rewrite(path, f))?; Ok(()) } }
 rewrite! { GrantedKeywordCost, |this, path, f| { at(path, "additional", |path| this.additional.rewrite(path, f))?; Ok(()) } }
-rewrite! { GainedAbilityKeyword, |this, path, f| { at(path, "keyword", |path| this.keyword.rewrite(path, f))?; at(path, "protectionAttachmentException", |path| this.protection_attachment_exception.rewrite(path, f))?; at(path, "costDefinition", |path| this.cost_definition.rewrite(path, f))?; Ok(()) } }
+rewrite! { GainedAbilityKeyword, |this, path, f| { at(path, "keyword", |path| this.keyword.rewrite(path, f))?; at(path, "protectionAttachmentException", |path| this.protection_attachment_exception.rewrite(path, f))?; at(path, "variantsAmong", |path| this.variants_among.rewrite(path, f))?; at(path, "costDefinition", |path| this.cost_definition.rewrite(path, f))?; Ok(()) } }
 rewrite! { GainedAbilityKeywordChoice, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "count", |path| this.count.rewrite(path, f))?; at(path, "options", |path| this.options.rewrite(path, f))?; Ok(()) } }
 rewrite! { GainedAbilityAbilitiesOf, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
 rewrite! { GainedAbilityQuoted, |this, path, f| { at(path, "ability", |path| this.ability.rewrite(path, f))?; Ok(()) } }
@@ -1831,10 +1831,8 @@ rewrite! { TypeChange, |this, path, f| { at(path, "subtypes", |path| this.subtyp
 rewrite! { CopyCharacteristicChangeTypes, |this, path, f| { at(path, "types", |path| this.types.rewrite(path, f))?; Ok(()) } }
 rewrite! { CopyCharacteristicChangePowerToughness, |this, path, f| { at(path, "power", |path| this.power.rewrite(path, f))?; at(path, "toughness", |path| this.toughness.rewrite(path, f))?; Ok(()) } }
 rewrite! { CopyCharacteristicChangeAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite(path, f))?; Ok(()) } }
-rewrite! { BecomeSpec, |this, path, f| { at(path, "copyOf", |path| this.copy_of.rewrite(path, f))?; at(path, "copyExceptions", |path| this.copy_exceptions.rewrite(path, f))?; at(path, "power", |path| this.power.rewrite(path, f))?; at(path, "toughness", |path| this.toughness.rewrite(path, f))?; Ok(()) } }
-rewrite! { CopyModificationCharacteristics, |this, path, f| { at(path, "spec", |path| this.spec.rewrite(path, f))?; Ok(()) } }
-rewrite! { CopyModificationAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite(path, f))?; Ok(()) } }
-rewrite! { TokenSpecCopyOf, |this, path, f| { at(path, "copyOf", |path| this.copy_of.rewrite(path, f))?; at(path, "modifications", |path| this.modifications.rewrite(path, f))?; at(path, "attackingDefender", |path| this.attacking_defender.rewrite(path, f))?; at(path, "blocking", |path| this.blocking.rewrite(path, f))?; Ok(()) } }
+rewrite! { CopyEntryCounters, |this, path, f| { at(path, "count", |path| this.count.rewrite(path, f))?; Ok(()) } }
+rewrite! { TokenSpecCopyOf, |this, path, f| { at(path, "copyOf", |path| this.copy_of.rewrite(path, f))?; at(path, "copyExceptions", |path| this.copy_exceptions.rewrite(path, f))?; at(path, "entryExceptions", |path| this.entry_exceptions.rewrite(path, f))?; at(path, "attackingDefender", |path| this.attacking_defender.rewrite(path, f))?; at(path, "blocking", |path| this.blocking.rewrite(path, f))?; Ok(()) } }
 rewrite! { ReplacementInstructionReplaceAugmentTokens, |this, path, f| { at(path, "count", |path| this.count.rewrite(path, f))?; at(path, "token", |path| this.token.rewrite(path, f))?; Ok(()) } }
 rewrite! { ReplacementInstructionReplaceReplaceTokenSpec, |this, path, f| { at(path, "count", |path| this.count.rewrite(path, f))?; at(path, "token", |path| this.token.rewrite(path, f))?; Ok(()) } }
 rewrite! { ReplacementInstructionReplaceReplaceTokenSpecs, |this, path, f| { at(path, "tokens", |path| this.tokens.rewrite(path, f))?; Ok(()) } }
@@ -2020,8 +2018,7 @@ rewrite! { EffectModalConditionalCount, |this, path, f| { at(path, "condition", 
 rewrite! { EffectModal, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "options", |path| this.options.rewrite(path, f))?; at(path, "conditionalCount", |path| this.conditional_count.rewrite(path, f))?; at(path, "chooser", |path| this.chooser.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectCopyStackObjectRetarget, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectCopyStackObjectFixedTargets, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; Ok(()) } }
-rewrite! { EffectCopyStackObjectCopyGrant, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite(path, f))?; Ok(()) } }
-rewrite! { EffectCopyStackObject, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "count", |path| this.count.rewrite(path, f))?; at(path, "retarget", |path| this.retarget.rewrite(path, f))?; at(path, "copyExceptions", |path| this.copy_exceptions.rewrite(path, f))?; at(path, "fixedTargets", |path| this.fixed_targets.rewrite(path, f))?; at(path, "copyGrant", |path| this.copy_grant.rewrite(path, f))?; Ok(()) } }
+rewrite! { EffectCopyStackObject, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "count", |path| this.count.rewrite(path, f))?; at(path, "retarget", |path| this.retarget.rewrite(path, f))?; at(path, "copyExceptions", |path| this.copy_exceptions.rewrite(path, f))?; at(path, "fixedTargets", |path| this.fixed_targets.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectCopyCard, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "count", |path| this.count.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectChooseNewTargets, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectChangeTargetsReselection, |this, path, f| { at(path, "excluding", |path| this.excluding.rewrite(path, f))?; Ok(()) } }
@@ -2083,6 +2080,7 @@ rewrite! { CantActionAction, |this, path, f| { at(path, "by", |path| this.by.rew
 rewrite! { EffectModifySpellsCastModifiersItemCant, |this, path, f| { at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "multiplier", |path| this.multiplier.rewrite(path, f))?; at(path, "condition", |path| this.condition.rewrite(path, f))?; at(path, "action", |path| this.action.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectModifySpellsCastModifiersItemAbilities, |this, path, f| { at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "multiplier", |path| this.multiplier.rewrite(path, f))?; at(path, "condition", |path| this.condition.rewrite(path, f))?; at(path, "abilities", |path| this.abilities.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectModifySpellsCast, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "scope", |path| this.scope.rewrite(path, f))?; at(path, "modifiers", |path| this.modifiers.rewrite(path, f))?; Ok(()) } }
+rewrite! { BecomeSpec, |this, path, f| { at(path, "copyOf", |path| this.copy_of.rewrite(path, f))?; at(path, "copyExceptions", |path| this.copy_exceptions.rewrite(path, f))?; at(path, "power", |path| this.power.rewrite(path, f))?; at(path, "toughness", |path| this.toughness.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectBecome, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "spec", |path| this.spec.rewrite(path, f))?; Ok(()) } }
 rewrite! { ResolvingCharacteristicModifierTypes, |this, path, f| { at(path, "change", |path| this.change.rewrite(path, f))?; Ok(()) } }
 rewrite! { ResolvingCharacteristicModifierColorsColorsFreshChoice, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
@@ -2138,7 +2136,6 @@ rewrite! { StaticEffectGroup, |this, path, f| { at(path, "effects", |path| this.
 rewrite! { StaticEffectEntryCopyModelChoose, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "filter", |path| this.filter.rewrite(path, f))?; Ok(()) } }
 rewrite! { StaticEffectEntryCopyModelReference, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { StaticEffectEntryCopyOptional, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { StaticEffectEntryCopyEntryExceptionsItem, |this, path, f| { at(path, "count", |path| this.count.rewrite(path, f))?; Ok(()) } }
 rewrite! { StaticEffectEntryCopy, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "model", |path| this.model.rewrite(path, f))?; at(path, "optional", |path| this.optional.rewrite(path, f))?; at(path, "changes", |path| this.changes.rewrite(path, f))?; at(path, "entryExceptions", |path| this.entry_exceptions.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; Ok(()) } }
 rewrite! { StaticEffectSkipTime, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { StaticEffectLevelBand, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite(path, f))?; Ok(()) } }
@@ -2312,7 +2309,6 @@ rewrite! { ReplacementEvent, |this, path, f| match this { ReplacementEvent::Move
 rewrite! { ReplacementInstructionReplaceModifyQuantityChange, |this, path, f| match this { ReplacementInstructionReplaceModifyQuantityChange::Amount(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { TypeChangeSubtypesItemTypes, |this, path, f| match this { TypeChangeSubtypesItemTypes::Choice(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { CopyCharacteristicChange, |this, path, f| match this { CopyCharacteristicChange::Types(member) => member.rewrite(path, f), CopyCharacteristicChange::PowerToughness(member) => member.rewrite(path, f), CopyCharacteristicChange::Abilities(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { CopyModification, |this, path, f| match this { CopyModification::Characteristics(member) => member.rewrite(path, f), CopyModification::Abilities(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { TokenSpec, |this, path, f| match this { TokenSpec::SpecifiedTokenSpec(member) => member.rewrite(path, f), TokenSpec::Predefined(member) => member.rewrite(path, f), TokenSpec::CopyOf(member) => member.rewrite(path, f), } }
 rewrite! { ReplacementInstructionReplaceRollAndIgnoreIgnore, |this, path, f| match this { ReplacementInstructionReplaceRollAndIgnoreIgnore::Chosen(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { ManaProduction, |this, path, f| match this { ManaProduction::TriggerEventColor(member) => member.rewrite(path, f), ManaProduction::Choice(member) => member.rewrite(path, f), ManaProduction::ChosenColor(member) => member.rewrite(path, f), ManaProduction::AnyColor(member) => member.rewrite(path, f), ManaProduction::DifferentColors(member) => member.rewrite(path, f), ManaProduction::ColorAmong(member) => member.rewrite(path, f), ManaProduction::EachColorAmong(member) => member.rewrite(path, f), ManaProduction::AnyType(member) => member.rewrite(path, f), ManaProduction::AnyOneColor(member) => member.rewrite(path, f), ManaProduction::CommanderColor(member) => member.rewrite(path, f), ManaProduction::Combination(member) => member.rewrite(path, f), ManaProduction::ScaledSymbol(member) => member.rewrite(path, f), ManaProduction::What(member) => member.rewrite(path, f), _ => Ok(()), } }
@@ -2426,10 +2422,7 @@ rewrite_lists! { EffectCreateDelayedTrigger, |this, path, f| { let list = &mut t
 rewrite_lists! { EffectCreateReflexiveTrigger, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
 rewrite_lists! { TokenSpecSpecifiedTokenSpec, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
 rewrite_lists! { CopyCharacteristicChangeAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
-rewrite_lists! { BecomeSpec, |this, path, f| { at(path, "copyExceptions", |path| this.copy_exceptions.rewrite_lists(path, f)); } }
-rewrite_lists! { CopyModificationCharacteristics, |this, path, f| { at(path, "spec", |path| this.spec.rewrite_lists(path, f)); } }
-rewrite_lists! { CopyModificationAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
-rewrite_lists! { TokenSpecCopyOf, |this, path, f| { at(path, "modifications", |path| this.modifications.rewrite_lists(path, f)); } }
+rewrite_lists! { TokenSpecCopyOf, |this, path, f| { at(path, "copyExceptions", |path| this.copy_exceptions.rewrite_lists(path, f)); } }
 rewrite_lists! { ReplacementInstructionReplaceAugmentTokens, |this, path, f| { at(path, "token", |path| this.token.rewrite_lists(path, f)); } }
 rewrite_lists! { ReplacementInstructionReplaceReplaceTokenSpec, |this, path, f| { at(path, "token", |path| this.token.rewrite_lists(path, f)); } }
 rewrite_lists! { ReplacementInstructionReplaceReplaceTokenSpecs, |this, path, f| { at(path, "tokens", |path| this.tokens.rewrite_lists(path, f)); } }
@@ -2459,12 +2452,12 @@ rewrite_lists! { ManaSpendingRiderDelayedTrigger, |this, path, f| { let list = &
 rewrite_lists! { EffectAddMana, |this, path, f| { at(path, "riders", |path| this.riders.rewrite_lists(path, f)); } }
 rewrite_lists! { ModalOption, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
 rewrite_lists! { EffectModal, |this, path, f| { at(path, "options", |path| this.options.rewrite_lists(path, f)); } }
-rewrite_lists! { EffectCopyStackObjectCopyGrant, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
-rewrite_lists! { EffectCopyStackObject, |this, path, f| { at(path, "copyExceptions", |path| this.copy_exceptions.rewrite_lists(path, f)); at(path, "copyGrant", |path| this.copy_grant.rewrite_lists(path, f)); } }
+rewrite_lists! { EffectCopyStackObject, |this, path, f| { at(path, "copyExceptions", |path| this.copy_exceptions.rewrite_lists(path, f)); } }
 rewrite_lists! { DamagePrevention, |this, path, f| { if let Some(list) = &mut this.after { at(path, "after", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } } }
 rewrite_lists! { EffectPreventDamage, |this, path, f| { at(path, "prevention", |path| this.prevention.rewrite_lists(path, f)); } }
 rewrite_lists! { EffectModifySpellsCastModifiersItemAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
 rewrite_lists! { EffectModifySpellsCast, |this, path, f| { at(path, "modifiers", |path| this.modifiers.rewrite_lists(path, f)); } }
+rewrite_lists! { BecomeSpec, |this, path, f| { at(path, "copyExceptions", |path| this.copy_exceptions.rewrite_lists(path, f)); } }
 rewrite_lists! { EffectBecome, |this, path, f| { at(path, "spec", |path| this.spec.rewrite_lists(path, f)); } }
 rewrite_lists! { ResolvingCharacteristicModifierAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
 rewrite_lists! { ResolvingCharacteristicModifierLoseAbilities, |this, path, f| { at(path, "removal", |path| this.removal.rewrite_lists(path, f)); } }
@@ -2522,7 +2515,6 @@ rewrite_lists! { ParseCardResultTrue, |this, path, f| { at(path, "lines", |path|
 rewrite_lists! { ParseCardResultFalse, |this, path, f| { at(path, "lines", |path| this.lines.rewrite_lists(path, f)); } }
 rewrite_lists! { GainedAbility, |this, path, f| if let GainedAbility::Quoted(member) = this { member.rewrite_lists(path, f) } }
 rewrite_lists! { CopyCharacteristicChange, |this, path, f| if let CopyCharacteristicChange::Abilities(member) = this { member.rewrite_lists(path, f) } }
-rewrite_lists! { CopyModification, |this, path, f| match this { CopyModification::Characteristics(member) => member.rewrite_lists(path, f), CopyModification::Abilities(member) => member.rewrite_lists(path, f), _ => {} } }
 rewrite_lists! { TokenSpec, |this, path, f| match this { TokenSpec::SpecifiedTokenSpec(member) => member.rewrite_lists(path, f), TokenSpec::CopyOf(member) => member.rewrite_lists(path, f), _ => {} } }
 rewrite_lists! { ReplacementInstructionReplace, |this, path, f| match this { ReplacementInstructionReplace::AugmentTokens(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::ReplaceTokenSpec(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::ReplaceTokenSpecs(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::Skip(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::Effects(member) => member.rewrite_lists(path, f), _ => {} } }
 rewrite_lists! { EffectSelfReplacementOriginal, |this, path, f| match this { EffectSelfReplacementOriginal::Effect(member) => member.rewrite_lists(path, f), EffectSelfReplacementOriginal::InstructionSequence(member) => member.rewrite_lists(path, f), } }
@@ -2981,6 +2973,13 @@ impl Visit for PropertyConstraint {
     }
 }
 
+impl Visit for ObjectFilterHeldAbility {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "ability", |path| self.ability.visit(path, walk));
+    }
+}
+
 impl Visit for ObjectFilterCounterConstraintsItemCounterCounterSpec {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if !walk.operands { return; }
@@ -3188,6 +3187,7 @@ impl Visit for ObjectFilter {
         at(path, "targetsOnly", |path| self.targets_only.visit(path, walk));
         at(path, "withAbility", |path| walk.scalar_items(path, self.with_ability.iter().flatten()));
         at(path, "withoutAbility", |path| walk.scalar_items(path, self.without_ability.iter().flatten()));
+        at(path, "heldAbility", |path| self.held_ability.visit(path, walk));
         at(path, "counterConstraints", |path| self.counter_constraints.visit(path, walk));
         at(path, "relation", |path| self.relation.visit(path, walk));
         at(path, "fromAmong", |path| self.from_among.visit(path, walk));
@@ -4306,6 +4306,7 @@ impl Visit for TriggerCastWhatObjectFilter {
         at(path, "targetsOnly", |path| self.targets_only.visit(path, walk));
         at(path, "withAbility", |path| walk.scalar_items(path, self.with_ability.iter().flatten()));
         at(path, "withoutAbility", |path| walk.scalar_items(path, self.without_ability.iter().flatten()));
+        at(path, "heldAbility", |path| self.held_ability.visit(path, walk));
         at(path, "counterConstraints", |path| self.counter_constraints.visit(path, walk));
         at(path, "relation", |path| self.relation.visit(path, walk));
         at(path, "fromAmong", |path| self.from_among.visit(path, walk));
@@ -5990,6 +5991,7 @@ impl Visit for AmountStartingLifeTotal {
 impl Visit for CounterSpec {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if !walk.operands { return; }
+        if walk.tree { walk.node(path, AbilityNode::Counter(self)); }
         visit_counter_numbers(&self.r#type, path, walk);
     }
 }
@@ -6923,6 +6925,7 @@ impl Visit for GainedAbilityKeyword {
         if self.cost_definition.is_some() { walk.member(path, "costDefinition", PrintedCarrier::Field); }
         at(path, "keyword", |path| self.keyword.visit(path, walk));
         at(path, "protectionAttachmentException", |path| self.protection_attachment_exception.visit(path, walk));
+        at(path, "variantsAmong", |path| self.variants_among.visit(path, walk));
         at(path, "costDefinition", |path| self.cost_definition.visit(path, walk));
     }
 }
@@ -7755,35 +7758,22 @@ impl Visit for CopyCharacteristicChangeAbilities {
     }
 }
 
-impl Visit for BecomeSpec {
+impl Visit for CopyEntryCounters {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        at(path, "copyOf", |path| self.copy_of.visit(path, walk));
-        at(path, "copyExceptions", |path| self.copy_exceptions.visit(path, walk));
-        at(path, "types", |path| walk.scalar_items(path, self.types.iter().flatten()));
-        at(path, "subtypes", |path| walk.scalar_items(path, self.subtypes.iter().flatten()));
-        at(path, "colors", |path| walk.scalar_items(path, self.colors.iter().flatten()));
-        at(path, "power", |path| self.power.visit(path, walk));
-        at(path, "toughness", |path| self.toughness.visit(path, walk));
-        if let Some(value) = self.in_addition.spelling() { at(path, "inAddition", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for CopyModificationCharacteristics {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        at(path, "spec", |path| self.spec.visit(path, walk));
-    }
-}
-
-impl Visit for CopyModificationAbilities {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        at(path, "abilities", |path| self.abilities.visit(path, walk));
+        if walk.steps_only { return; }
+        if walk.printed.is_some() && self.entrant_type.is_some() { walk.clause(path, "entrantType", PrintedClause::Condition); }
+        if let Some(value) = self.exception.spelling() { at(path, "exception", |path| walk.scalar(path, value)); }
+        at(path, "counter", |path| self.counter.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+        if let Some(value) = self.entrant_type.spelling() { at(path, "entrantType", |path| walk.scalar(path, value)); }
     }
 }
 
 impl Visit for TokenSpecCopyOf {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         at(path, "copyOf", |path| self.copy_of.visit(path, walk));
-        at(path, "modifications", |path| self.modifications.visit(path, walk));
+        at(path, "copyExceptions", |path| self.copy_exceptions.visit(path, walk));
+        at(path, "entryExceptions", |path| self.entry_exceptions.visit(path, walk));
         at(path, "attackingDefender", |path| self.attacking_defender.visit(path, walk));
         at(path, "blocking", |path| self.blocking.visit(path, walk));
     }
@@ -10275,13 +10265,6 @@ impl Visit for EffectCopyStackObjectFixedTargets {
     }
 }
 
-impl Visit for EffectCopyStackObjectCopyGrant {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if let Some(value) = self.only.spelling() { at(path, "only", |path| walk.scalar(path, value)); }
-        at(path, "abilities", |path| self.abilities.visit(path, walk));
-    }
-}
-
 impl Visit for EffectCopyStackObject {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.printed.is_some() && self.optional.is_some() { walk.clause(path, "optional", PrintedClause::May); }
@@ -10297,7 +10280,6 @@ impl Visit for EffectCopyStackObject {
         at(path, "retarget", |path| self.retarget.visit(path, walk));
         at(path, "copyExceptions", |path| self.copy_exceptions.visit(path, walk));
         at(path, "fixedTargets", |path| self.fixed_targets.visit(path, walk));
-        at(path, "copyGrant", |path| self.copy_grant.visit(path, walk));
     }
 }
 
@@ -11019,6 +11001,19 @@ impl Visit for EffectModifySpellsCast {
     }
 }
 
+impl Visit for BecomeSpec {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "copyOf", |path| self.copy_of.visit(path, walk));
+        at(path, "copyExceptions", |path| self.copy_exceptions.visit(path, walk));
+        at(path, "types", |path| walk.scalar_items(path, self.types.iter().flatten()));
+        at(path, "subtypes", |path| walk.scalar_items(path, self.subtypes.iter().flatten()));
+        at(path, "colors", |path| walk.scalar_items(path, self.colors.iter().flatten()));
+        at(path, "power", |path| self.power.visit(path, walk));
+        at(path, "toughness", |path| self.toughness.visit(path, walk));
+        if let Some(value) = self.in_addition.spelling() { at(path, "inAddition", |path| walk.scalar(path, value)); }
+    }
+}
+
 impl Visit for EffectBecome {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.printed.is_some() && self.optional.is_some() { walk.clause(path, "optional", PrintedClause::May); }
@@ -11726,17 +11721,6 @@ impl Visit for StaticEffectEntryCopyOptional {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         at(path, "who", |path| self.who.visit(path, walk));
-    }
-}
-
-impl Visit for StaticEffectEntryCopyEntryExceptionsItem {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if walk.printed.is_some() && self.entrant_type.is_some() { walk.clause(path, "entrantType", PrintedClause::Condition); }
-        if let Some(value) = self.exception.spelling() { at(path, "exception", |path| walk.scalar(path, value)); }
-        at(path, "counter", |path| self.counter.visit(path, walk));
-        at(path, "count", |path| self.count.visit(path, walk));
-        if let Some(value) = self.entrant_type.spelling() { at(path, "entrantType", |path| walk.scalar(path, value)); }
     }
 }
 
@@ -14435,21 +14419,6 @@ impl Visit for CopyCharacteristicChange {
             Self::PowerToughness(member) => member.visit(path, walk),
             Self::Name(member) => member.visit(path, walk),
             Self::Abilities(member) => member.visit(path, walk),
-        }
-    }
-}
-
-impl Visit for CopyModification {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        match self {
-            Self::NotLegendary(_) => { at(path, "modification", |path| walk.scalar(path, "not-legendary")); }
-            Self::Characteristics(_) => { at(path, "modification", |path| walk.scalar(path, "characteristics")); }
-            Self::Abilities(_) => { at(path, "modification", |path| walk.scalar(path, "abilities")); }
-        }
-        match self {
-            Self::Characteristics(member) => member.visit(path, walk),
-            Self::Abilities(member) => member.visit(path, walk),
-            _ => {}
         }
     }
 }

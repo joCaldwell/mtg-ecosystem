@@ -55,6 +55,8 @@ function parseSingleStaticModifier(c: Cursor, what: ObjectRef, allowFreshChoice:
     if (!action) return null;
     modifier = { modifier: "cant", action };
   } else {
+    // "also" only marks one more modification.
+    c.word("also");
     const verb = c.word("get", "gets", "have", "has", "gain", "gains", "lose", "loses");
     if (!verb) return null;
     const allCreatureTypes = parseAllCreatureTypes(c, verb);
@@ -125,6 +127,13 @@ function parseSingleStaticModifier(c: Cursor, what: ObjectRef, allowFreshChoice:
   return { kind: "modifier", modifier, start };
 }
 
+/** "during your turn", "during turns other than yours": a state the rules
+ * check continuously, like "as long as it's [not] your turn" (CR 611.3a). */
+export function parseTurnState(c: Cursor): Condition | null {
+  if (c.words("during", "your", "turn")) return { condition: "turn", who: { player: "you" } };
+  return c.words("during", "turns", "other", "than", "yours") ? { condition: "not", of: { condition: "turn", who: { player: "you" } } } : null;
+}
+
 function parseStaticModifierQualifiers(c: Cursor, what: ObjectRef, modifier: StaticModifier): number | null {
   let beforeCondition = c.pos;
   for (;;) {
@@ -152,6 +161,11 @@ function parseStaticModifierQualifiers(c: Cursor, what: ObjectRef, modifier: Sta
         if (!condition) return null;
         modifier.condition = condition;
         modifier.conditionScope = "each-affected-object";
+        continue;
+      }
+      const turn = c.attempt(parseTurnState);
+      if (turn) {
+        modifier.condition = turn;
         continue;
       }
       const duration = parseDuration(c);
@@ -231,7 +245,31 @@ export function parseStaticModifiers(c: Cursor, what: ObjectRef, allowFreshChoic
         if (!comma && !and) return null;
         return c.isWord("is", "are", "isn't", "aren't", "get", "gets", "have", "has", "gain", "gains", "lose", "loses", "can't", "can", "must", "attacks", "attack", "blocks", "block", "assigns", "assign") ? true : null;
       });
-      if (!next) break;
+      if (next) continue;
+      // "has vigilance if it's white, hexproof if it's blue, and trample if
+      // it's green": each item has the verb of the first and its own test.
+      const listed = c.attempt((c): StaticModifier[] | null => {
+        const items: StaticModifier[] = [];
+        for (let last = modifier; last.modifier === "abilities" && last.conditionScope;) {
+          const item = c.attempt((c): StaticModifier | null => {
+            const comma = c.punct(",");
+            if (c.word("and") === null && !comma) return null;
+            const start = c.pos;
+            const abilities = parseGainedAbilities(c);
+            if (!abilities || abilities.length !== 1 || hasFreshProtectionChoice(abilities) || !c.isWord("if")) return null;
+            const item: StaticModifier = { modifier: "abilities", abilities };
+            if (parseStaticModifierQualifiers(c, what, item) === null) return null;
+            claims.push({ modifier: item, start, end: c.pos, beforeCondition: c.pos });
+            return item;
+          });
+          if (!item) break;
+          items.push(item);
+          last = item;
+        }
+        return items.length ? items : null;
+      });
+      if (listed) modifiers.push(...listed);
+      break;
     }
     // "All other abilities" needs the abilities this same effect grants.
     if (modifiers.some(modifier => modifier.modifier === "lose-abilities" && modifier.removal.removal === "all-other") &&

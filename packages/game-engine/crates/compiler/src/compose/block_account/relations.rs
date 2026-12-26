@@ -30,15 +30,14 @@ pub(super) enum Pregame {
     /// An opening-hand reveal, whose delayed trigger may name the game's
     /// first turn (CR 103.6b).
     OpeningHand,
-    /// "[This card] can be your commander", which functions during deck
-    /// construction (CR 903.3a, 113.6n).
-    CommanderPermission,
+    /// CR 903.3a, 113.6n: commander permission or a named copy limit.
+    DeckConstruction,
 }
 
 pub(super) fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
     match (field, word) {
         ("turn", "first") if pregame == Pregame::OpeningHand => Relation::Unrelated,
-        ("during", "deck-construction") if pregame == Pregame::CommanderPermission => {
+        ("during", "deck-construction") if pregame == Pregame::DeckConstruction => {
             Relation::Unrelated
         }
         ("control" | "controller" | "own", "you")
@@ -125,7 +124,7 @@ pub(super) fn keyword_cost(keyword: &str) -> KeywordCost {
         | "foretell" | "kicker" | "madness" | "miracle" | "multikicker" | "mutate" | "bestow"
         | "offspring" | "overload" | "replicate" | "spectacle" | "squad" | "disturb" | "prowl"
         | "surge" | "freerunning" | "blitz" | "warp" | "web-slinging" | "sneak" | "mayhem"
-        | "emerge" | "harmonize" | "impending" | "awaken" | "cleave" => {
+        | "emerge" | "harmonize" | "impending" | "awaken" | "cleave" | "prototype" => {
             KeywordCost::Payer(ControllerRole::ProspectiveCaster)
         }
         // CR 116.2c, 702.37c: turning a face-down permanent up is the

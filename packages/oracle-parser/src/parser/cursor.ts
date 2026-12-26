@@ -27,7 +27,7 @@ const PARSER_FRAME = /^\s*at (?:async )?(?:[\w$<>.]+\.)?([\w$]+) \(.*\/parser\/(
 
 export class Cursor {
   private position = 0;
-  readonly printed?: PrintedCapture;
+  readonly printed: PrintedCapture | undefined;
   private readonly writes: { position: number; start: number; end: number }[] = [];
 
   get pos(): number { return this.position; }
@@ -159,7 +159,7 @@ export class Cursor {
     const proof = this.printed && previous?.player === "you" && Object.keys(previous).length === 1
       ? this.printed.proof(previous) : undefined;
     if (proof) for (let i = this.pos - 1; i >= 0; i--) {
-      const token = this.tokens[i];
+      const token = this.tokens[i]!;
       if (token.kind === "punct" && token.value === ".") break;
       const at = this.printed!.occurrence(token);
       if (at && proof.some(({ line, index }) => line === at.line && index === at.index))
@@ -183,6 +183,14 @@ export class Cursor {
       this.printed.realias(node, of);
       this.noteWrite(checkpoint);
     }
+  }
+
+  /** `node` says again what `of` printed. */
+  repeat(node: object, of: object): void {
+    if (!this.printed) return;
+    const checkpoint = this.printed.checkpoint();
+    this.printed.repeat(node, of);
+    this.noteWrite(checkpoint);
   }
 
   implicit<const T extends object>(node: T, reason: ImplicitReason): T {

@@ -39,9 +39,9 @@ interface Entry {
   node: object;
   origin: Origin;
   identity: object;
-  fields?: OwnFields;
+  fields: OwnFields | undefined;
   active: boolean;
-  previous?: Entry;
+  previous: Entry | undefined;
 }
 
 const sources = new WeakMap<Token, { capture: PrintedCapture; occurrence: Occurrence }>();
@@ -67,6 +67,12 @@ export function carryPrintedToken(from: Token, to: Token): Token {
 
 export function carryPrintedOrigin<T>(from: object, to: T): T {
   if (capturing && to && typeof to === "object") owners.get(from)?.carry(from, to);
+  return to;
+}
+
+/** `to` is what the words of `from` mean where they stand. */
+export function carryPrintedPlace<T extends object>(from: object, to: T): T {
+  if (capturing) owners.get(from)?.carryPlace(from, to);
   return to;
 }
 
@@ -111,7 +117,7 @@ export class PrintedCapture {
 
   rewind(start: number, end = this.checkpoint()): void {
     for (let i = end - 1; i >= start; i--) {
-      const entry = this.journal[i];
+      const entry = this.journal[i]!;
       if (!entry.active) continue;
       entry.active = false;
       if (this.entries.get(entry.node) !== entry) continue;
@@ -209,6 +215,12 @@ export class PrintedCapture {
     if (target && this.entries.has(node)) this.write(node, { basis: "alias", target }, true);
   }
 
+  /** Origin a node no words of its own print as an alias of an equal one. */
+  repeat(node: object, of: object): void {
+    const target = this.canonical(of);
+    if (target) this.write(node, { basis: "alias", target });
+  }
+
   private canonical(node: object): object | undefined {
     const entry = this.entries.get(node);
     return entry && (entry.origin.basis === "alias" ? entry.origin.target : entry.identity);
@@ -221,6 +233,11 @@ export class PrintedCapture {
   carry(from: object, to: object): void {
     const entry = this.entries.get(from);
     if (entry) this.write(to, entry.origin, false, entry.fields, entry.identity);
+  }
+
+  carryPlace(from: object, to: object): void {
+    const tokens = this.proof(from);
+    if (tokens) this.write(to, { basis: "hull", tokens });
   }
 
   private write(node: object, origin: Origin, replace = false,

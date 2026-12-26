@@ -28,6 +28,8 @@ fn pick_repl(g: &mut Game, d: &Decision<Rules>, card: u32) {
 
 #[test]
 fn printed_life_and_draw_replacements() {
+    const SALVAGE: &str = record!("cdc4048a-73ec-4ec1-a179-2b36c397bf1a");
+    const DARKBLAST: &str = record!("64446130-46d0-4129-a718-ed6a04218100");
     const ANGEL: &str = record!("635fe908-6f58-4c9e-ac55-0775a7c6f278");
     const BOON: &str = record!("b86d3142-568a-4eea-b1ae-5fcfc1453533");
     const VORTEX: &str = record!("7652f328-e142-494b-a869-772ced10c26a");
@@ -56,6 +58,20 @@ fn printed_life_and_draw_replacements() {
     exec(&mut g, "settle");
     check(&g, "life 0=24; pt 0=0/4");
     mtg_witness::run_cases(&[
+        (
+            "CR 121.6b, 702.52: a doubled draw can dredge what its first child milled",
+            &[THOUGHT, SALVAGE, DARKBLAST],
+            "step=Upkeep; empty; 0B Thought Reflection; 0G Dakmor Salvage; 0L Darkblast; 0L Island*4",
+            "choice; pickc 0; req; recover; pickc 1; req; recover; pickc 2; settle",
+            "zone 1=H0; zone 2=H0; hand 0=2; lib 0=0",
+        ),
+        (
+            "CR 616.1: dredge first leaves no draw for Thought Reflection",
+            &[THOUGHT, DARKBLAST],
+            "step=Upkeep; empty; 0B Thought Reflection; 0G Darkblast; 0L Island*3",
+            "choice; recover; pickc 1; settle",
+            "zone 1=H0; hand 0=1; lib 0=0",
+        ),
         (
             "another player's replacement eliminates the gain",
             &[VORTEX, ANGEL],

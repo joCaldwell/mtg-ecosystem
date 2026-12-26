@@ -8,7 +8,7 @@ use super::{AnnouncedTarget, Copied, Copies, CopyProgress, updates_for};
 use crate::engine::{
     Answer, Binder, Candidate, Decision, Frame, InstructionOutcome, JointRule, ObjectId, Pick,
     PlayerId, Quantity, Reason, ResolutionChoice, Resolving, Rules, RulesTxn, Shape, Slot,
-    SlotRole, StackId, StackKind, modal,
+    SlotRole, StackId, StackKind, copiable_identity, modal,
     targets::{Targeting, must_differ},
 };
 
@@ -74,6 +74,7 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
         copier,
         count,
         may_retarget,
+        exceptions,
     }) = node.verb()
     else {
         return Err("missing spell copy instruction".into());
@@ -89,6 +90,14 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
     if count == 0 || !txn.is_live(copier) {
         return Ok(None);
     }
+    // CR 707.9, 707.10c: a copy's new targets are chosen for the changed spell.
+    let changed = |definition: &'txn Definition| {
+        let mut definition = std::borrow::Cow::Borrowed(definition);
+        if !exceptions.is_empty() {
+            copiable_identity::change_definition(definition.to_mut(), exceptions);
+        }
+        definition
+    };
     let operand = txn.stack_operand(frame, *what)?;
     let (copied, announcement) = if let Some(cast) = operand.event_cast {
         let mut announcement = cast
@@ -104,7 +113,7 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
             Copied::Spell {
                 original: cast.spell.object,
                 face_down: cast.spell.face_down.is_some(),
-                definition: txn.fact_definition(&cast.spell)?,
+                definition: changed(txn.fact_definition(&cast.spell)?),
             },
             announcement,
         )
@@ -115,7 +124,7 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
                 Copied::Spell {
                     original,
                     face_down: txn.is_face_down(original),
-                    definition: txn.stack_definition(live)?,
+                    definition: changed(txn.stack_definition(live)?),
                 }
             }
             StackKind::Triggered { .. } | StackKind::Activated { .. } => Copied::Ability {
@@ -131,6 +140,7 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
     };
     Ok(Some(Copies {
         copied,
+        exceptions,
         announcement,
         copier,
         count,
@@ -221,7 +231,7 @@ fn validate_copy_choice(
 /// rather than the live original, which may have left the stack.
 pub(in crate::engine) enum CopiedSpell<'a> {
     Spell {
-        definition: &'a Definition,
+        definition: std::borrow::Cow<'a, Definition>,
         face_down: bool,
     },
     AbilitySource(ObjectId),

@@ -217,19 +217,20 @@ fn recorded(
         // it was just after the placement.
         Act::PutCounters => {
             reads(&["who", "other", "counter", "comparison"])?;
-            if !matches!(said.counter.as_deref(), Some(ast::HappenedCounter::Any)) {
-                return Err(refuse("counter"));
-            }
+            let counter = match said.counter.as_deref() {
+                Some(ast::HappenedCounter::Any) => None,
+                Some(ast::HappenedCounter::CounterSpec(spec)) => {
+                    Some(crate::operands::object_counter_kind(&spec.r#type)?)
+                }
+                None => return Err(refuse("counter")),
+            };
             let holder = happened::other(said, ast::HappenedOtherRole::Holder);
             let holder = match (described(holder), named(holder)) {
                 (Some(holder), _) => Printed::event().describe(holder, Thing::Permanent)?,
                 (_, Some(it)) if crate::references::names_source(it) => Pred::source(),
                 _ => return Err(refuse("holder")),
             };
-            once(HistoryEvent::CountersChanged {
-                holder,
-                counter: None,
-            })
+            once(HistoryEvent::CountersChanged { holder, counter })
         }
         Act::Cast | Act::Warp => {
             if named(what).is_some() {

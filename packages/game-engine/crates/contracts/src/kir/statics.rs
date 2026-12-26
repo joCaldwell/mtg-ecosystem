@@ -87,10 +87,11 @@ pub enum StaticEffect {
     /// `duration` the copy ends then (CR 611.2a, 514.2); none of these is
     /// copiable.
     EnterAsCopy {
-        choices: Pred,
+        /// Permanents, or cards in graveyards.
+        choices: SetExpr,
         optional: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        exceptions: Vec<CopyException>,
+        exceptions: Vec<CopyChange>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         counters: Vec<EntryCounter>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -635,24 +636,21 @@ impl crate::StaticAbility {
             StaticEffect::DefinePowerToughness { power, toughness } => {
                 validate_define_power_toughness(self.functioning_zone, power, toughness, definition)
             }
-            StaticEffect::Rule { rule, condition } => validate_rule(
-                self.functioning_zone,
-                rule,
-                condition.as_ref(),
-                definition,
-                on_battlefield,
-            ),
+            StaticEffect::Rule { rule, condition } => {
+                validate_rule(self, rule, condition.as_ref(), definition, on_battlefield)
+            }
         }
     }
 }
 
 fn validate_rule(
-    functioning_zone: crate::FunctioningZone,
+    ability: &crate::StaticAbility,
     rule: &Rule,
     condition: Option<&Cond>,
     definition: &crate::Definition,
     on_battlefield: bool,
 ) -> Result<(), String> {
+    let functioning_zone = ability.functioning_zone;
     let invalid = |reason| Err(format!("cell:static:{reason}"));
     if let Rule::CostChange {
         of:
@@ -711,13 +709,9 @@ fn validate_rule(
                 && !event.each_recipient
                 && damage_event_valid(event, definition)
         }
-        Rule::Replacement { replacement } => validate_replacement(
-            replacement,
-            functioning_zone,
-            condition,
-            definition,
-            on_battlefield,
-        )?,
+        Rule::Replacement { replacement } => {
+            validate_replacement(replacement, ability, condition, definition, on_battlefield)?
+        }
         Rule::Cant { .. }
         | Rule::RestrictStackActions
         | Rule::CostChange { .. }

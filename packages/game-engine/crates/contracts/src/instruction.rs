@@ -253,6 +253,13 @@ fn quotes_of(changes: &[kir::Change]) -> Vec<&kir::GrantedAbility> {
                 quotes.extend(given.quotes());
             }
         }
+        if let kir::Change::Copy { exceptions, .. } = change {
+            quotes.extend(
+                exceptions
+                    .iter()
+                    .filter_map(|c| c.ability().map(|(a, _)| a)),
+            );
+        }
     }
     quotes
 }
@@ -303,8 +310,9 @@ pub(crate) fn is_grant_step(verb: &kir::Verb) -> bool {
     }
 }
 
-/// CR 113.10a: the quoted abilities one resolving grant step gives, or an
-/// emblem it makes, in change order; those inside a quote after it.
+/// CR 113.10a, 707.9a: the quoted abilities one resolving grant step gives, or an
+/// emblem it makes, in change order; those inside a quote after it
+/// and those of a copy in its list of exceptions.
 pub fn step_grants(verb: &kir::Verb) -> impl Iterator<Item = &kir::GrantedAbility> {
     match verb {
         kir::Verb::Continuous(kir::Lasting { changes, .. }) => quotes_of(changes),

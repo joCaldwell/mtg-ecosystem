@@ -1,5 +1,3 @@
-use super::super::given::given;
-use super::super::lasting::{Holder, Holders};
 use super::*;
 
 /// CR 122.6, 707.9f: a fixed positive count of a kind, for each entrant
@@ -7,6 +5,27 @@ use super::*;
 fn fixed_counters(entry: &EntryCounter) -> bool {
     entry.counter.valid()
         && (entry.amount.as_fixed()).is_some_and(|value| *value >= Quantity::from(1))
+}
+
+/// CR 707.5: what a permanent can enter as a copy of.
+fn copy_choices(choices: &SetExpr) -> bool {
+    match choices {
+        SetExpr::Matching {
+            zone: ZoneExpr::Battlefield,
+            filter,
+        } => Acting::Permanent.reads(filter),
+        SetExpr::Matching {
+            zone: ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. },
+            ..
+        } => Counting {
+            site: Site::permanents(Moment::Now),
+            read: Read::Give,
+        }
+        .supplies(&Amount::Count {
+            set: choices.clone(),
+        }),
+        _ => false,
+    }
 }
 
 /// What an entrant can have instead of counters: haste with no end is all
@@ -106,21 +125,16 @@ pub(super) fn validate_entry(
             counters,
             ..
         } if on_battlefield
-            && Acting::Permanent.reads(choices)
+            && copy_choices(choices)
             && counters.iter().all(|entry| {
-                fixed_counters(entry)
+                // CR 107.3m: X is the spell's whose resolution it enters by.
+                (fixed_counters(entry) || entry.counter.valid() && entry.amount.is_announced_x())
                     && (entry.only.as_ref()).is_none_or(Pred::characteristics_only)
             }) =>
         {
             for exception in exceptions {
-                match exception {
-                    CopyException::Ability { ability } => match &**ability {
-                        GrantedAbility::Mana(_) => return invalid("enter-as-copy:mana"),
-                        GrantedAbility::Static(_) => return invalid("enter-as-copy:static"),
-                        ability => given(ability, &Holders::resolved(Holder::Captured))?,
-                    },
-                    change if change.valid_change() => {}
-                    _ => return invalid("enter-as-copy:change"),
+                if let Err(refused) = exception.admitted(false) {
+                    return Err(format!("cell:static:enter-as-copy:{refused}"));
                 }
             }
             Ok(())
@@ -145,7 +159,7 @@ pub(super) fn validate_entry(
         StaticEffect::EntersMarked {
             name: MarkName::Prepared,
         } if on_battlefield
-            && definition.layout == crate::FaceLayout::Preparation
+            && definition.layout == crate::FaceLayout::Inset(crate::Inset::Preparation)
             && definition.back_face.is_some() =>
         {
             Ok(())

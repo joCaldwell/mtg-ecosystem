@@ -156,6 +156,14 @@ export function parseSplitPairMember(c: Cursor, earlier: ZoneMove[]): ObjectRef 
       return { ref: "from-pool", pool: { ref: "them" }, count: { amount: "fixed", value: 1 } };
     }
     const first = earlier[0].what;
+    // "one of those cards into your hand, one on top of your library, and
+    // one on the bottom": each names another card of the same group.
+    if (c.isWord("one")) {
+      if (earlier.some(({ what }) => what.ref !== "from-pool" || what.upTo || what.count.amount !== "fixed" || what.count.value !== 1)) return null;
+      const start = c.pos++;
+      if (first.ref !== "from-pool" || !c.isWord("onto", "into", "on")) return null;
+      return { ref: "from-pool", pool: c.alias(first.pool), count: c.mark({ amount: "fixed", value: 1 }, start) };
+    }
     if (earlier.length !== 1 || first.ref !== "from-pool" || first.upTo || first.count.amount !== "fixed" || first.count.value !== 1) return null;
     return c.words("the", "other") && c.isWord("onto", "into", "on") ? { ref: "rest" } : null;
   });

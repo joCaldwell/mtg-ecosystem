@@ -668,6 +668,21 @@ fn check_offers(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
                 assert_eq!(is_short, price.ends_with('!'), "{raw}: {want}");
             }
         }
+        // The written abilities a copy's exceptions, then face-down values, are shown to give it.
+        "written" => {
+            let handle = g.handle_for(PlayerId(0), resolve_obj(g, arg)).unwrap();
+            let seen = g.observe_seat(0).view.objects;
+            let row = seen.iter().find(|row| row.handle == handle).unwrap();
+            let added = (row.copy_exceptions.iter()).flat_map(|c| c.added_abilities.iter());
+            let down = row.face_down_abilities.iter().map(|line| line.0.as_str());
+            let lines: Vec<_> = added.map(String::as_str).chain(down).collect();
+            let got = if lines.is_empty() {
+                "-".into()
+            } else {
+                lines.join(" / ")
+            };
+            assert_eq!(got, rhs, "{raw}");
+        }
         // Whether that seat is told which card it is.
         "sees" => {
             let (seat, card) = arg.split_once(':').expect("seat:card");

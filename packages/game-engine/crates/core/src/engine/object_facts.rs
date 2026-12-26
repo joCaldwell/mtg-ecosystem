@@ -116,6 +116,12 @@ impl ObjectFacts for DerivedObject<'_> {
             .bears(self.object, attachment)
             .map_or(Tri::Unknown, Tri::from)
     }
+    fn has(&self, ability: mtg_contracts::kir::AbilityTest) -> Tri {
+        if self.exiled_face_down() {
+            return Tri::No;
+        }
+        (self.game.has_ability(self.object.id, ability)).map_or(Tri::Unknown, Tri::from)
+    }
     fn on_a(&self, view: crate::query::PlayerView, to: &mtg_contracts::kir::Pred) -> Tri {
         let host = match self.object.attached_to {
             Some(AttachmentHost::Object(host)) => host,

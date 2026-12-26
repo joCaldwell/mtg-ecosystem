@@ -30,6 +30,20 @@ const COILS: &str = record!("02a8a4e6-2081-4903-81ad-96e5a949dff8");
 fn qualities_and_relations_are_read_where_things_are_described() {
     run_cases(&[
         (
+            "an indexed grant belongs to the enchanted creature",
+            &[record!("97e7ada6-dee1-4bb3-a42d-38a61d946bd4")],
+            "any; 0H Asha's Favor; 0B Grizzly Bears; 0B Plains*3",
+            "play 0 t=1 pay=2..=4",
+            "has_kw 1=first-strike; no_kw 0=first-strike",
+        ),
+        (
+            "an indexed token keyword belongs to the token",
+            &[record!("3eaf1e6b-bf4c-4ea8-83ea-6827470fd802")],
+            "any; 0H Hungry for More; 0B Swamp; 0B Mountain",
+            "play 0 pay=1,2",
+            "has_kw T0=lifelink; zone 0=G0",
+        ),
+        (
             "zero power exceeds the dead creature's negative power (CR 107.1b, 608.2h)",
             &[
                 record!(witness_only "f687a746-4807-41d5-848d-4053ddef6a76"),

@@ -514,22 +514,15 @@ pub(super) fn encore(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
 /// it's [color], [4/4,] it has no mana cost, and it's a Zombie in addition to
 /// its other types. Activate only as a sorcery."
 pub(super) fn graveyard_copy(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    use kir::{ChangeOp, CopyChange, SubtypeFamily};
     let eternal = i.keyword.keyword == "eternalize";
     let mut exceptions = vec![
-        kir::CopyException::Colors {
-            colors: vec![if eternal { Color::B } else { Color::W }],
-        },
-        kir::CopyException::NoManaCost {},
-        kir::CopyException::Subtypes {
-            add: vec!["Zombie".into()],
-            set_creature_types: false,
-        },
+        CopyChange::subtypes(ChangeOp::Add, SubtypeFamily::Creature, ["Zombie"]),
+        CopyChange::colors(vec![if eternal { Color::B } else { Color::W }]),
+        CopyChange::NoManaCost {},
     ];
     if eternal {
-        exceptions.push(kir::CopyException::BasePowerToughness {
-            power: Quantity::from(4),
-            toughness: Quantity::from(4),
-        });
+        exceptions.push(CopyChange::base(4.into(), 4.into()));
     }
     let copy = source_copy(
         Context::Activated,

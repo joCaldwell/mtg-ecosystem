@@ -113,8 +113,8 @@ pub enum Capability {
     ModalDoubleFacedV1,
     /// CR 712.2, 701.27: a nonmodal double-faced card that transforms.
     TransformingDoubleFacedV1,
-    /// CR 716: an adventurer card and its Adventure spell.
-    AdventurerV1,
+    /// CR 716, 719, 721: selectable inset characteristics.
+    SelectableInset,
     /// CR 723: preparation cards and their exile copies.
     PreparationV1,
     /// CR 709.3–4: one split half on the stack, combined elsewhere.

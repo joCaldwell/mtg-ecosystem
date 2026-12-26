@@ -16,7 +16,7 @@ pub enum TokenCreationSpec {
     Copy {
         original: ObjectId,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        exceptions: Vec<mtg_contracts::kir::CopyException>,
+        exceptions: Vec<mtg_contracts::kir::CopyChange>,
     },
 }
 
@@ -353,8 +353,9 @@ pub enum MoveRule {
     Buyback {
         stack: StackId,
     },
-    Adventure {
+    Inset {
         stack: StackId,
+        finish: mtg_contracts::Finish,
     },
     /// CR 702.88a: the resolving spell's rebound static.
     Rebound {

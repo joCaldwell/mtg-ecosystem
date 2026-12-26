@@ -92,17 +92,10 @@ fn activated_ability_label(
         // CR 707.9a: describe gained abilities from their printed face.
         _ => {
             let (face, printed) = txn.activated_origin(id, key).ok()?;
-            if let ActivatedAbilityIdentity::Exception {
-                static_index,
-                exception_index,
-            } = printed
-            {
+            if let ActivatedAbilityIdentity::Exception { at } = printed {
                 let origin = AbilityKey {
                     key: face,
-                    location: GainedAbilityLocation::Exception {
-                        static_index,
-                        exception_index,
-                    },
+                    location: GainedAbilityLocation::Exception { at },
                 };
                 return Some(DecisionSource {
                     kind: DecisionSourceKind::Activated,
@@ -178,6 +171,22 @@ fn action_candidate_label(
                 "{} fused",
                 chosen_face(object, face).map_or("Card", |d| d.name.as_str())
             ),
+        };
+        let name = if chosen_face(object, CardFace::Front).is_some_and(|d| d.layout.prototype())
+            && let Some(chosen) = chosen_face(object, face)
+        {
+            let part = if face == CardFace::Back {
+                " as a prototype"
+            } else {
+                ""
+            };
+            format!(
+                "{}{part} {}",
+                chosen.name,
+                chosen.characteristics.mana_cost.symbols()
+            )
+        } else {
+            name
         };
         if let Some(owner) = wording::offered_owner(txn, viewer, object) {
             return format!("{verb} {}'s {name}", player_name(owner));
@@ -308,11 +317,21 @@ fn replacement_candidate_label(
             effect,
             source: object,
         } => {
-            source = (txn.resolve_effect_handle(viewer, effect).ok())
-                .and_then(|effect| sources::effect_candidate_source(txn, viewer, &effect));
-            match object {
+            let resolved = txn.resolve_effect_handle(viewer, effect).ok();
+            source = resolved
+                .as_ref()
+                .and_then(|effect| sources::effect_candidate_source(txn, viewer, effect));
+            let name = match object {
                 Some(object) => object_candidate_text(txn, viewer, object, false),
                 None => source_text(&source, "Replacement effect"),
+            };
+            if let Some(EffectKey::StaticAbility { ability }) = resolved
+                && let Ok(Some(held)) = txn.held_static(ability)
+                && let Some(n) = held.ability.dredge_amount()
+            {
+                format!("{name} ({} · dredge {n})", player_name(held.maker.you()))
+            } else {
+                name
             }
         }
         ReplacementOption::Damage { effect, damage } => {

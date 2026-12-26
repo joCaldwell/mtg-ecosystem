@@ -47,6 +47,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   const downName = card.faceDown && (peek || play.mine(card.seat)) ? card.hiddenFace?.name : undefined;
   const ids = group && group.length > 1 ? group : [card.id];
   const selected = ids.some((id) => play.selected.has(id));
+  const linked = play.linked;
   const lit = play.lit ? ids.map(play.lit).find(Boolean) : undefined;
   // The host's offer for its current choice, such as a legal target. A
   // stack that does not split for it offers any copy that has one.
@@ -80,10 +81,10 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // The host's own menu on a stack object replaces the card menu there.
   const stackMenu = zone === play.stackZone && (play.adapter.stackMenu?.has(card.id) ?? false);
   /** With `id`, the menu of that one candidate's choices, not the selection's. */
-  function openMenu(element: HTMLElement, x: number, y: number, id?: string) {
+  function openMenu(element: HTMLElement, x: number, y: number, id?: string, longPress = false) {
     play.hover(null, null);
     if (stackMenu) { play.adapter.stackMenu!.open(card.id, element); return; }
-    play.openMenu({ id: id ?? card.id, ids: id ? [id] : menuIds(), group: ids, zone, name: card.face.name }, x, y, element);
+    play.openMenu({ id: id ?? card.id, ids: id ? [id] : menuIds(), group: ids, zone, name: card.face.name }, x, y, element, longPress);
   }
   function click(e: MouseEvent<HTMLElement>) {
     if (suppressClick.current) { suppressClick.current = false; return; }
@@ -124,7 +125,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     press.current = { x, y, timer: setTimeout(() => {
       press.current = null;
       suppressClick.current = true;
-      openMenu(element, x, y);
+      openMenu(element, x, y, undefined, !!card.links?.length);
     }, LONG_PRESS_MS) };
   }
   function cancelPress(e?: PointerEvent<HTMLElement>) {
@@ -178,6 +179,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     {offerList && <span id={offersId} hidden>{offerList}</span>}
     <div className={styles.card} data-play-card="" data-play-id={card.id} data-selected={selected || undefined} data-text={showText || undefined}
       data-quiet={candidate?.quiet && !candidate.dear || undefined} data-dear={candidate?.dear || undefined} data-candidate={candidate?.picked || copyPicked ? 'picked' : candidate && !candidate.quiet && !candidate.dark ? '' : undefined} data-dark={candidate?.dark || undefined} data-asking={candidate?.asking} aria-disabled={candidate?.dark || undefined} data-suggested={suggest.length ? '' : undefined}
+      data-linked={linked && ids.some((id) => linked.has(id)) || undefined}
       data-counting={counting || undefined} data-lit={lit} data-current={card.current || undefined} ref={(el) => { cardRef.current = el; drop.ref.current = el; }}
       {...drop.state}
       role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate, spent, suggest, amount?.pile?.said, downName)}

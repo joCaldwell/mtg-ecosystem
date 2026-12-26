@@ -322,6 +322,11 @@ pub(super) fn valid_resolved_changes(
                             mtg_contracts::kir::colors_within(&colors, minimum, maximum)
                         })
                     }),
+                // CR 702.1c: the saved keywords are instances of that one.
+                (
+                    Change::KeywordsAmong { keyword, .. },
+                    ResolvedChange::AddKeywords { keywords },
+                ) => keywords.iter().all(|k| k.name.counts_as(*keyword)),
                 // CR 608.2d: the saved subtype is one the choice offered.
                 (
                     Change::Subtypes {

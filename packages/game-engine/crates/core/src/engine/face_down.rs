@@ -148,7 +148,9 @@ impl FaceDown {
     /// The face-down values that give `live` its triggered ability `index`,
     /// and its index among them; none for one a card or token prints.
     /// CR 707.2-3: follow token copies through their saved original values,
-    /// and a merged permanent to the ability's component (CR 702.140e).
+    /// and a merged permanent to the ability's component (CR 702.140e). An
+    /// ability a copy's exceptions add (CR 707.9a) follows the ones it copied,
+    /// and is the copy's own.
     pub(super) fn ability_origin(
         txn: &RulesTxn,
         live: &Object,
@@ -161,12 +163,16 @@ impl FaceDown {
         let mut view = CopiableView::Live(live.id);
         for _ in 0..=txn.state.rules.tokens.len() {
             if let Some(origin) = Self::values(down, copy) {
-                return Ok(Some((origin, index)));
+                let given = origin.definition(txn)?.triggered.len();
+                return Ok(((index as usize) < given).then_some((origin, index)));
             }
             match copy {
                 Some(CopiedValues::Card { key, .. }) => card = key.card(),
                 Some(CopiedValues::Merged { .. }) => {
                     let values = txn.copiable_values(view)?;
+                    if index as usize >= values.definition.triggered.len() {
+                        return Ok(None);
+                    }
                     match values.component(AbilityList::Triggered, index)? {
                         (ComponentValues::FaceDown(origin), index) => {
                             return Ok(Some((origin, index)));
@@ -248,7 +254,7 @@ impl FaceDown {
     pub(super) fn mana_turn_up(self, front: &Characteristics) -> bool {
         match self {
             Self::Cloaked | Self::Manifested => {
-                front.has_type(CardKind::Creature) && !front.has_type(CardKind::Land)
+                front.has_type(CardKind::Creature) && front.payable_cost().is_some()
             }
             Self::Cast | Self::Disguised | Self::Turned | Self::Listed(_) => false,
         }

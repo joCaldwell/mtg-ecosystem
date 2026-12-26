@@ -19,9 +19,10 @@ use super::*;
 pub(super) use abilities::{exception_ability, exception_activation};
 pub(crate) use changes::change_definition;
 use changes::change_face;
+pub(in crate::engine) use changes::static_clause;
 pub(in crate::engine) use merged::MergedPool;
 pub(crate) use merged::{AbilityList, ComponentValues, MergedDefinition};
-use mtg_contracts::kir::CopyException;
+use mtg_contracts::kir::CopyChange;
 pub(in crate::engine) use values::{has_merged_values, merge_values, own_gained};
 
 /// What a copiable-values read is about (CR 707.2). Every view answers the
@@ -141,7 +142,7 @@ pub enum CopiedValues<C = CardId> {
         gained: Vec<AbilityKey<C>>,
         /// CR 707.9b: the characteristics its exceptions changed, in order.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        changes: Vec<CopyException>,
+        changes: Vec<CopyChange>,
     },
     FaceDown {
         origin: FaceDown,
@@ -149,7 +150,7 @@ pub enum CopiedValues<C = CardId> {
         gained: Vec<AbilityKey<C>>,
         /// CR 707.9b: a copy of face-down values keeps its exceptions.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        changes: Vec<CopyException>,
+        changes: Vec<CopyChange>,
     },
     /// CR 613.2a, 731.2a: a permanent's values since an object merged with
     /// it, or a copy of them.
@@ -174,7 +175,7 @@ pub enum CopiedValues<C = CardId> {
         gained: Vec<AbilityKey<C>>,
         /// CR 707.9b: what a copy's exceptions changed in merged values.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        changes: Vec<CopyException>,
+        changes: Vec<CopyChange>,
     },
 }
 
@@ -221,7 +222,7 @@ pub(crate) struct CopiableValues<'d, 'c> {
     /// CR 707.8: the definition comes from a face selected by a copy effect.
     copied_face: bool,
     /// CR 707.9b: what the copy effect's exceptions change in them.
-    pub(crate) changes: &'c [CopyException],
+    pub(crate) changes: &'c [CopyChange],
     /// CR 709.5: the lock state selecting a battlefield Room's values
     /// from `definition`, its whole card.
     lock: Option<rooms::LockState>,
@@ -294,7 +295,7 @@ pub(in crate::engine) fn definition(txn: &RulesTxn, card: CardId) -> Result<&Def
                 .prepared
                 .catalog
                 .definition_by_oracle_id(prepare_oracle_id)
-                .filter(|d| d.layout == FaceLayout::Preparation)
+                .filter(|d| d.layout == FaceLayout::Inset(mtg_contracts::Inset::Preparation))
                 .and_then(|d| d.back_face.as_deref())
                 .ok_or_else(|| "missing prepare spell".into());
         }

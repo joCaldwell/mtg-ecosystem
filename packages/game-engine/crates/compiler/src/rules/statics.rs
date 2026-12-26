@@ -42,7 +42,7 @@ use costs::{cost_modification, own_targets};
 use entry::{as_enters, as_turned_up, enters_tapped, enters_with_counters, entry_payment_choice};
 pub(crate) use entry::{kept_by_trigger, kept_domains};
 use entry_copy::entry_copy;
-pub(crate) use entry_copy::{copy_change, token_copy_change};
+pub(crate) use entry_copy::{copy_changes, copy_entry_counter};
 use grants::hand_size;
 pub(super) use grants::keyword;
 pub(super) use modify::bare_keyword;
@@ -458,7 +458,7 @@ pub(crate) fn lower_static(
         S::KeywordActivationLimit(_) => return Err(gap("keyword-activation-limit")),
         S::Group(_) => return Err(gap("group")),
         S::AsCascade(_) => return Err(gap("as-cascade")),
-        S::EntryCopy(x) => ability(Battlefield, entry_copy(x, site)?),
+        S::EntryCopy(x) => ability(Battlefield, entry_copy(x)?),
         S::SkipTime(x) => step_skip(x)?,
         S::LevelBand(_) => return Err(gap("level-band")),
         S::StationBand(_) => return Err(gap("station-band")),
@@ -548,7 +548,7 @@ pub(crate) fn lower_static(
         S::BeginOnBattlefield(_) => return Err(gap("opening-hand:begin-on-battlefield")),
         S::Reveal(_) => return Err(gap("reveal")),
         S::PregameDeckReveal(_) => return Err(gap("pregame-deck-reveal")),
-        S::DeckCopyLimit(_) => return Err(gap("deck-copy-limit")),
+        S::DeckCopyLimit(_) => return Err(gap("construction_rule_outside_root")),
         S::OptionalUntap(x) => optional_untap(x)?,
         S::UntapDuringStep(x) => untap_step_join(x)?,
         S::UntapStepLimit(x) => untap_step_limit(x)?,

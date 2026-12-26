@@ -325,7 +325,8 @@ pub(super) fn refs(
         pregame: match typed {
             ast::Ability::Static(block) => match *block.effect {
                 ast::StaticEffect::Reveal(_) => Pregame::OpeningHand,
-                ast::StaticEffect::CommanderEligibility(_) => Pregame::CommanderPermission,
+                ast::StaticEffect::CommanderEligibility(_)
+                | ast::StaticEffect::DeckCopyLimit(_) => Pregame::DeckConstruction,
                 _ => Pregame::No,
             },
             _ => Pregame::No,
