@@ -62,8 +62,9 @@ pub(super) fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Resu
             })
         }
         ast::ObjectRef::Related(_)
-            if crate::references::object(object).and_then(|r| r.event_object_role())
-                == Some(kir::EventObjectRole::Sacrificed) =>
+            if cx.event.is(kir::EventAct::Sacrifices)
+                && crate::references::object(object).and_then(|r| r.event_object_role())
+                    == Some(kir::EventObjectRole::Subject) =>
         {
             referent::resolve(cx, object)
         }
@@ -85,8 +86,8 @@ pub(super) fn measured_object(
 
 /// What "with lesser power" is less than: the trigger event's own object.
 pub(super) fn than(cx: &StepCx<'_>) -> Option<Ref> {
-    let role = cx.event.subject()?;
-    Some(Ref::EventObject { role })
+    let role = kir::EventObjectRole::Subject;
+    (cx.event.supplies_object(role)).then_some(Ref::EventObject { role })
 }
 
 impl StepCx<'_> {

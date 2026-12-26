@@ -452,7 +452,7 @@ impl Node {
         loop {
             node = match node.unnamed() {
                 Self::Perform {
-                    action: crate::kir::KeywordAction::WinClash,
+                    action: crate::kir::EventAct::WinsClash,
                     ..
                 } => return Some(below),
                 Self::Choose {

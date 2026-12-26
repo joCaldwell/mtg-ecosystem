@@ -202,7 +202,7 @@ impl Walk<'_, '_> {
                     who:
                         Ref::Controller { .. }
                         | Ref::EventPlayer {
-                            role: EventPlayerRole::ActivatingPlayer,
+                            role: EventPlayerRole::Actor,
                         },
                 },
             ] => true,

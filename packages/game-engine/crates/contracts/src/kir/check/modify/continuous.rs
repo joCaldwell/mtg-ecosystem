@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use crate::kir::check::{KirError, Read, Tiers, Walk, kind, scope, unaudited};
 use crate::kir::lasting::{Holder, Holders, Lasts};
 use crate::kir::{
-    Change, ChangeOp, ColorsValue, Context, EventObjectRole, EventPattern, GrantedAbility, Past,
+    Change, ChangeOp, ColorsValue, Context, EventAct, EventObjectRole, EventPattern, GrantedAbility, Past,
     PlayerExpr, ProtectionFrom, Ref, RefKind, SetExpr, SubtypeFamily, SubtypesValue, Until,
     ValueKind, ZoneExpr,
 };
@@ -224,8 +224,8 @@ impl Walk<'_, '_> {
                 SetExpr::One {
                     object: Ref::EventObject { role },
                 } => {
-                    *role == EventObjectRole::Entered
-                        && (self.env.event).is_some_and(|e| *e == EventPattern::self_enters())
+                    *role == EventObjectRole::Subject
+                        && (self.env.event).is_some_and(EventPattern::enters_itself)
                 }
                 _ => false,
             };
@@ -376,7 +376,9 @@ impl Walk<'_, '_> {
             SetExpr::One {
                 object: Ref::EventObject { role },
             } if !changes.iter().any(Change::grants_ability)
-                || *role == EventObjectRole::AbilitySource =>
+                || *role == EventObjectRole::Other
+                    && (self.env.event)
+                        .is_some_and(|event| event.all(|one| one.act == EventAct::BecomesTapped)) =>
             {
                 self.audit_continuous_event_object(*role)
             }

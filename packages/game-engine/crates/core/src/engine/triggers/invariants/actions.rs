@@ -216,7 +216,7 @@ pub(super) fn validate_keyword_action(
     death_controller: Option<PlayerId>,
     pattern: &EventPattern,
     player: PlayerId,
-    action: kir::KeywordAction,
+    action: kir::EventAct,
     looked: Option<u32>,
     participant: Option<&ObjectBefore>,
     controller_at_match: PlayerId,
@@ -226,7 +226,7 @@ pub(super) fn validate_keyword_action(
         txn.validate_fact_identity(facts)?;
     }
     Ok(controller_at_match == controller
-        && looked.is_some() == (action == kir::KeywordAction::Scry)
+        && looked.is_some() == (action == kir::EventAct::Scries)
         && txn.seating().has(player)
         && matches!(pattern, EventPattern::KeywordAction { subject, action: printed }
         if *printed == action && match (subject, participant) {

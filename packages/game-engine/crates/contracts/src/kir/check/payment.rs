@@ -293,11 +293,11 @@ impl Walk<'_, '_> {
                 if things.act == Act::Sacrifice
                     && let [part] = things.any_of.as_slice() =>
             {
-                Some(EventPattern::Sacrifices {
-                    player: pay.who.clone(),
-                    object: part.filter.clone(),
-                    during: None,
-                })
+                Some(
+                    (EventAct::Sacrifices.of(part.filter.clone()))
+                        .who(pay.who.clone())
+                        .into(),
+                )
             }
             // CR 603.12: only a sacrifice's object has a reader.
             Some(CostTerm::The { .. }) => {

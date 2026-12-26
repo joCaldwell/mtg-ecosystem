@@ -54,6 +54,7 @@ fn no_operands<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<(), 
 }
 
 mod acting;
+mod acts;
 mod activation;
 mod amount;
 mod answers;
@@ -74,6 +75,7 @@ mod price;
 mod readings;
 mod reads;
 pub use acting::Acting;
+pub use acts::*;
 pub(crate) use described::{Compared, Knows, Members, Plain, described, everyone};
 pub(crate) use places::FoundOn;
 mod refs;

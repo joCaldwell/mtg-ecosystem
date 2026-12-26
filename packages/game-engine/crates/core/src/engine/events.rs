@@ -18,7 +18,7 @@ pub struct StepInstance {
 #[serde(deny_unknown_fields)]
 pub struct ActionBinding {
     pub origin: StepInstance,
-    pub action: mtg_contracts::kir::KeywordAction,
+    pub action: mtg_contracts::kir::EventAct,
     pub role: mtg_contracts::kir::Ref,
     pub participant: ObjectBefore,
 }
@@ -27,7 +27,7 @@ pub struct ActionBinding {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActionDone {
-    pub action: mtg_contracts::kir::KeywordAction,
+    pub action: mtg_contracts::kir::EventAct,
     pub by: ObjectBefore,
 }
 
@@ -44,14 +44,14 @@ pub enum CompletedAction {
     Player {
         origin: StepInstance,
         player: PlayerId,
-        action: mtg_contracts::kir::KeywordAction,
+        action: mtg_contracts::kir::EventAct,
         chosen: Option<ObjectId>,
     },
     /// CR 118.8, 701.43c-d: an action done to a permanent to pay a cost,
     /// with the static ability that offered it, if one did (CR 607.2h).
     Paid {
         object: ObjectBefore,
-        action: mtg_contracts::kir::KeywordAction,
+        action: mtg_contracts::kir::EventAct,
         ability: Option<u32>,
     },
 }

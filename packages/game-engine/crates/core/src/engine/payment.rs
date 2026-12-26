@@ -355,9 +355,9 @@ pub(in crate::engine) fn object_cost_event(
             object,
             target: None,
         },
-        Act::Exert => paid_action(txn, object, KeywordAction::Exert)?,
+        Act::Exert => paid_action(txn, object, EventAct::Exerts)?,
         Act::Behold if txn.is_battlefield_object(object) => {
-            paid_action(txn, object, KeywordAction::Behold)?
+            paid_action(txn, object, EventAct::Beholds)?
         }
         // CR 701.20a: shown to every player.
         Act::Reveal | Act::Behold => ProposedEvent::RevealFromHand {

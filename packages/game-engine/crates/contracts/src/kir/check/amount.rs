@@ -7,11 +7,11 @@ use super::*;
 /// a hidden card (a drawn card) is classified here before it reaches a
 /// characteristic read.
 pub(super) fn public_event_object(role: EventObjectRole) -> bool {
-    use EventObjectRole::*;
     match role {
-        Entered | Died | DealtDamage | Damaged | CastSpell | ManaProducer | AbilitySource
-        | Attacked | CombatCounterpart | Chosen | Sacrificed | LeftBattlefield
-        | ZoneChangeSuccessor | TurnedFaceUp | Transformed | Spared | Host | Subject => true,
+        EventObjectRole::Subject
+        | EventObjectRole::Other
+        | EventObjectRole::Chosen
+        | EventObjectRole::ZoneChangeSuccessor => true,
     }
 }
 
@@ -194,7 +194,7 @@ impl Walk<'_, '_> {
                 if let Some(reads) = &mut self.event_reads {
                     reads.stack |= query.window == HistoryWindow::EventPrefix;
                     if query.player == HistoryPlayer::EventPlayer {
-                        reads.players.insert(EventPlayerRole::Caster);
+                        reads.players.insert(EventPlayerRole::Actor);
                     }
                 }
                 self.history_reads(query);

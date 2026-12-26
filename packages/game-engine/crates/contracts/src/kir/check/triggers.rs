@@ -41,7 +41,6 @@ fn created_condition<'a>(
         match_if: None,
         once_each_turn: false,
         action_once_each_turn: false,
-        turn: None,
     } = &ability.condition
     else {
         return unaudited("created trigger condition");
@@ -66,10 +65,12 @@ fn created_condition<'a>(
 /// trigger that waits for the next of several events its controller would
 /// choose among isn't read; one step, one cast or one object is alone.
 fn waiting(event: &EventPattern, waits: &Waits) -> Result<(), KirError> {
-    if let EventPattern::StepBegins { step, active } = event {
+    if let Some((step, active)) =
+        (event.happening()).and_then(|one| Some((one.step()?, one.who.as_ref()?)))
+    {
         let everyone = *active == PlayerExpr::EachPlayer;
         let admitted = everyone
-            || *step != BeginningStep::EndOfCombat
+            || step != BeginningStep::EndOfCombat
                 && *active == PlayerExpr::you(Context::Triggered);
         // A named turn has one such step, whoever's turn it is.
         if !admitted
@@ -94,14 +95,12 @@ fn waiting(event: &EventPattern, waits: &Waits) -> Result<(), KirError> {
     if !ends || waits.turn.is_some() {
         return unaudited("delayed trigger duration");
     }
-    let one = |event: &EventPattern| {
-        matches!(
-            event,
-            EventPattern::Cast { .. } | EventPattern::AttackDeclaration { .. }
-        ) || (event.object())
-            .is_some_and(|object| object.0.iter().any(|atom| matches!(atom, Atom::Is { .. })))
+    let one = |event: &Happening| {
+        matches!(event.act, EventAct::Casts | EventAct::DeclaresAttack)
+            || event.together.is_none()
+                && (event.thing().0.iter()).any(|atom| matches!(atom, Atom::Is { .. }))
     };
-    if waits.times == WaitTimes::Next && !event.alternatives().all(one) {
+    if waits.times == WaitTimes::Next && !event.all(one) {
         return unaudited("delayed trigger choice of events");
     }
     Ok(())
@@ -258,7 +257,7 @@ impl Walk<'_, '_> {
                     .event
                     .is_some_and(|event| event.supplies_battlefield_object(role)))
             && !(self.env.source_zone == FunctioningZone::Command
-                && role == EventObjectRole::CombatCounterpart);
+                && role == EventObjectRole::Other);
         let home = (self.env.event)
             .filter(|_| self.env.context == Context::Triggered && !granted)
             .and_then(|event| {

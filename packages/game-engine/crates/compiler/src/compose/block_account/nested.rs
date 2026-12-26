@@ -331,10 +331,7 @@ impl Walker<'_> {
                 body.mentions
                     .retain(|(_, at)| !at.starts_with(&format!("{paid}/")));
                 body.mentions.push((
-                    Named::TriggerRole {
-                        role: EventObjectRole::Sacrificed,
-                        alias: false,
-                    },
+                    Named::Paid(paid_event()),
                     format!("{paid}/steps/0/what"),
                 ));
             }

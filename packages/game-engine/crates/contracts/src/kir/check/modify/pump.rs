@@ -36,7 +36,7 @@ impl Walk<'_, '_> {
                 SetExpr::Past {
                     of:
                         Past::Event {
-                            role: EventObjectRole::Attacked,
+                            role: EventObjectRole::Subject,
                         },
                     ..
                 } => Ok(Tiers::EXECUTES),

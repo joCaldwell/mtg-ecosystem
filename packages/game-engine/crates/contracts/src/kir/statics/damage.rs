@@ -110,11 +110,11 @@ impl DamageEvent {
             }
             _ => (None, None),
         };
-        EventPattern::DamagePrevented {
-            source,
-            recipient,
-            permanent_recipient,
-        }
+        let mut one = EventAct::DamagePrevented.happens();
+        one.what = source;
+        one.other.player = recipient;
+        one.other.thing = permanent_recipient;
+        one.into()
     }
 
     pub(in crate::kir) fn scopes(&self) -> impl Iterator<Item = &Scope> {

@@ -116,7 +116,7 @@ fn contest(cx: &mut StepCx<'_>, other: PlayerExpr) -> Node {
                 PlayerExpr::Is { who } => *who,
                 _ => unreachable!("one player clashes"),
             },
-            action: kir::KeywordAction::WinClash,
+            action: kir::EventAct::WinsClash,
             body: Box::new(Node::Seq(vec![])),
         }),
         otherwise: None,

@@ -2,7 +2,7 @@
 
 use super::super::{KirError, RefKind, Walk};
 use crate::kir::{
-    Context, EventObjectRole, EventPattern, Next, Past, Place, PlayerExpr, Pred, Ref, SetExpr,
+    Context, EventAct, EventObjectRole, EventPattern, Happening, Next, Past, Place, PlayerExpr, Pred, Ref, SetExpr,
     StackPlace, ZoneExpr,
 };
 use crate::{FunctioningZone, TargetRoute};
@@ -269,8 +269,7 @@ impl Walk<'_, '_> {
             Ref::EventObject { role } => {
                 let live =
                     (self.env.event).is_some_and(|event| event.supplies_battlefield_object(*role));
-                let damaged =
-                    *role == EventObjectRole::Damaged && self.env.context == Context::Triggered;
+                let damaged = self.damaged(*role) && self.env.context == Context::Triggered;
                 Origin::one(
                     Named::Event,
                     if live || damaged {
@@ -407,10 +406,17 @@ impl Walk<'_, '_> {
     }
 
     /// Whether every alternative of the trigger event fits `test`.
-    pub(super) fn event_is(&self, test: impl Fn(&EventPattern) -> bool) -> bool {
-        self.env
-            .event
-            .is_some_and(|event| event.alternatives().all(test))
+    pub(super) fn event_is(&self, test: impl Fn(&Happening) -> bool) -> bool {
+        self.env.event.is_some_and(|event| event.all(test))
+    }
+
+    /// CR 120.3: whether `role` is the permanent dealt damage.
+    pub(super) fn damaged(&self, role: EventObjectRole) -> bool {
+        self.event_is(|event| match event.act {
+            EventAct::IsDealtDamage => role == EventObjectRole::Subject,
+            EventAct::DealsDamage | EventAct::DamagePrevented => role == EventObjectRole::Other,
+            _ => false,
+        })
     }
 }
 

@@ -44,12 +44,9 @@ fn gravestorm_count() -> Amount {
 
 /// "When you cast this spell" (CR 601.2i).
 fn own_cast() -> EventPattern {
-    EventPattern::Cast {
-        caster: PlayerExpr::you(Context::Triggered),
-        spell: Pred::source(),
-        from: None,
-        not_from: None,
-    }
+    (kir::EventAct::Casts.of(Pred::source()))
+        .who(PlayerExpr::you(Context::Triggered))
+        .into()
 }
 
 /// CR 702.56a, 702.78a, 702.153a: when you cast this spell, if `cost` was paid, copy
@@ -155,7 +152,7 @@ pub(crate) fn cast_keyword_trigger(keyword: &str, block: u32) -> Option<Triggere
                     value: kir::Amount::Difference {
                         minuend: Box::new(kir::Amount::StatOf {
                             object: Ref::EventObject {
-                                role: kir::EventObjectRole::CastSpell,
+                                role: kir::EventObjectRole::Subject,
                             },
                             stat: kir::Stat::ManaValue,
                         }),
@@ -219,12 +216,9 @@ fn increment(block: u32) -> TriggeredAbility {
         ],
     };
     trigger_on_if(
-        EventPattern::Cast {
-            caster: PlayerExpr::you(Context::Triggered),
-            spell: Pred::default(),
-            from: None,
-            not_from: None,
-        },
+        (kir::EventAct::Casts.of(Pred::default()))
+            .who(PlayerExpr::you(Context::Triggered))
+            .into(),
         Some(intervening),
         program,
     )
@@ -269,12 +263,7 @@ pub(super) fn cast_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             program
                 .instructions
                 .extend(steps.map(|node| kernel(node, block)));
-            EventPattern::Cast {
-                caster: you,
-                spell: Pred::default(),
-                from: None,
-                not_from: None,
-            }
+            kir::EventAct::Casts.of(Pred::default()).who(you).into()
         }
         // CR 702.191a.
         "increment" => return Ok(vec![Piece::Triggered(increment(block))]),
@@ -282,14 +271,12 @@ pub(super) fn cast_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         // creature gets +1/+1 until end of turn."
         "prowess" => {
             program.instructions.push(kernel(pump(this, 1, 1), block));
-            EventPattern::Cast {
-                caster: PlayerExpr::you(Context::Triggered),
-                spell: Pred(vec![Atom::isnt(Atom::Type {
+            let noncreature = Pred(vec![Atom::isnt(Atom::Type {
                     kind: CardKind::Creature,
-                })]),
-                from: None,
-                not_from: None,
-            }
+                })]);
+            (kir::EventAct::Casts.of(noncreature))
+                .who(PlayerExpr::you(Context::Triggered))
+                .into()
         }
         _ => return Err(i.refuse("source")),
     };

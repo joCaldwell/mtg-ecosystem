@@ -84,8 +84,8 @@ pub enum TableKeywordAction {
 impl TableKeywordAction {
     /// None for an action the log tells by what it did: a scry and a shuffle
     /// have their own lines.
-    pub fn of(action: mtg_contracts::kir::KeywordAction) -> Option<Self> {
-        use mtg_contracts::kir::KeywordAction as Kir;
+    pub fn of(action: mtg_contracts::kir::EventAct) -> Option<Self> {
+        use mtg_contracts::kir::EventAct as Kir;
         Some(match action {
             Kir::Surveil => Self::Surveil,
             Kir::Explore => Self::Explore,

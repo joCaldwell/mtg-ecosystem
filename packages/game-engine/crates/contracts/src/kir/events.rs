@@ -12,32 +12,16 @@
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
-//! - `check`: `check_event`, `check_trigger_cause`, shared atom checks, and branch orchestration.
-//! - `check_zones`: zone-change, cast, land-play, discard, and mill event admission.
-//! - `check_combat`: attacker, defender, and blocking-pair event admission.
-//! - `check_damage`: damage, prevention, and spared-permanent event admission.
-//! - `facts`: what each event supplies, one arm per event.
-//! - `check_actions`: counter, targeting, tap, status, mana-spent, and keyword-action event admission.
+//! - `check`: what a description may say, and how its branches agree.
+//! - `reads`: what an event supplies to the text it triggers.
 use super::*;
 use crate::BeginningStep;
 
 mod check;
-mod check_actions;
-mod check_combat;
-mod check_damage;
-mod check_zones;
-mod facts;
+mod reads;
 
 pub(super) use check::check_created_event;
 pub use check::{check_event, check_trigger_cause};
-
-/// CR 602.2b, 702.122b: the ability whose cost a tap paid.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct TapPayment {
-    pub keyword: KeywordAbility,
-    pub source: Pred,
-}
 
 /// CR 106.12a: the type of mana a tap for mana must have produced.
 #[mtg_de::via_value(crate)]
@@ -95,13 +79,6 @@ pub enum EventGroupBy {
     Source,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum BlockingSubject {
-    Attacker,
-    Blocker,
-}
-
 /// CR 508.1b, 508.3a–e: the player or planeswalker that was actually
 /// attacked. The two branches are alternatives, each specific to its kind
 /// of destination. The planeswalker's controller is read at the event.
@@ -140,15 +117,6 @@ impl AttackDefenderTest {
     }
 }
 
-/// CR 509.3e: at least this many creatures of a kind that one creature
-/// blocks, or that it becomes blocked by.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct OpposingCreatures {
-    pub creature: Pred,
-    pub at_least: u32,
-}
-
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "test", rename_all = "snake_case", deny_unknown_fields)]
@@ -160,109 +128,6 @@ pub enum AttackPlayerTest {
     MostLife,
 }
 
-/// A completed action the rules name: a keyword action (CR 701.1), or a
-/// crime (CR 700.13).
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum KeywordAction {
-    /// CR 701.25a.
-    Surveil,
-    Explore,
-    Connive,
-    /// CR 701.54d: completed even if no selection was possible.
-    Tempt,
-    /// CR 701.49 and 309.7.
-    Venture,
-    CompleteDungeon,
-    /// CR 701.62a-b: completed even if no card could be manifested.
-    ManifestDread,
-    /// CR 701.43a: done as a cost (701.43c-d), never by an instruction.
-    Exert,
-    /// CR 701.4a: a permanent chosen as a cost. A revealed card is a reveal.
-    Behold,
-    /// CR 701.22a, d.
-    Scry,
-    /// CR 701.24a, e: a player's own library, of any size.
-    Shuffle,
-    /// CR 701.23a: a player's own library, with or without a find.
-    Search,
-    /// CR 701.34a: completed even if nothing was chosen.
-    Proliferate,
-    /// CR 700.13: a spell or ability targeted something of an opponent's.
-    CommitCrime,
-    /// CR 701.30d.
-    WinClash,
-    /// CR 702.110b: a creature with exploit, as its controller sacrifices
-    /// a creature. Only [`ActionBy`] watches it: the event is the sacrifice.
-    Exploit,
-}
-
-impl KeywordAction {
-    /// CR 701.54a: the action itself chooses an object, when one can be.
-    pub fn chooses_object(self) -> bool {
-        self == Self::Tempt
-    }
-
-    /// Done to one permanent, which its event names.
-    pub fn has_participant(self) -> bool {
-        matches!(
-            self,
-            Self::Explore | Self::Connive | Self::Exert | Self::Behold | Self::Exploit
-        )
-    }
-
-    /// Its record needs no evidence of the instruction that did it.
-    pub fn stands_alone(self) -> bool {
-        matches!(
-            self,
-            Self::Venture
-                | Self::CompleteDungeon
-                | Self::Surveil
-                | Self::Scry
-                | Self::Shuffle
-                | Self::Search
-                | Self::Proliferate
-                | Self::CommitCrime
-        )
-    }
-}
-
-/// The permanent whose keyword action an event was part of. It is matched on
-/// the battlefield immediately before the event.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ActionBy {
-    pub action: KeywordAction,
-    pub by: Pred,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ActionSubject {
-    Player(PlayerExpr),
-    Object(Pred),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ObjectStatus {
-    FaceUp,
-    /// CR 701.27f, 712.7: it turned its other printed face up.
-    Transformed,
-    /// CR 702.140d: a mutating creature spell merged with the source.
-    Mutated,
-}
-
-impl ObjectStatus {
-    /// CR 701.27f, 708.8: any permanent can watch another turn over or face
-    /// up; the collector observes every other status only on its source.
-    pub fn watched_by_others(self) -> bool {
-        matches!(self, Self::FaceUp | Self::Transformed)
-    }
-}
-
 /// CR 606.1, 702: which activated abilities an effect means, by their cost or
 /// by the keyword they come with ("a boast ability").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -272,561 +137,602 @@ pub enum AbilitySort {
     Keyword(crate::KeywordAbility),
 }
 
-/// CR 122.7, 603.2c: how often one change of a holder's counters triggers.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum CounterOccurrence {
-    /// "One or more".
-    #[default]
-    Together,
-    /// "A counter": once for each.
-    Each,
-    /// As the count comes to this many, or, being removed, falls below it.
-    Reaching(u32),
-}
-
-impl CounterOccurrence {
-    fn is_together(&self) -> bool {
-        *self == Self::Together
-    }
-}
-
-/// One event an ordinary triggered ability triggers on (CR 603.2).
+/// Why an act happened: whose spell or ability made it, or during what.
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
-pub enum EventPattern {
-    /// CR 122.1, 122.6-7, 603.2c: counters are put on a permanent, also as
-    /// it enters, or removed from one.
-    CountersChanged {
-        object: Pred,
-        /// Any kind: all that change on one holder at once are one occurrence.
-        counter: CounterPick,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        removed: bool,
-        /// Who puts them there.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        by: Option<PlayerExpr>,
-        #[serde(default, skip_serializing_if = "CounterOccurrence::is_together")]
-        occurs: CounterOccurrence,
-    },
-    /// CR 603.6a: a permanent enters the battlefield. Its object is matched
-    /// on the battlefield the event results in.
-    Enters {
-        object: Pred,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        from: Option<HistoryZone>,
-        /// CR 111.1-2, 701.7a: only a token's creation. A resolving
-        /// permanent-spell copy becomes a token without being created
-        /// (CR 111.13).
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        created: bool,
-    },
-    /// CR 700.4, 603.10a: a permanent is put into a graveyard from the
-    /// battlefield. Its object is matched on the battlefield immediately
-    /// before the event, including a source that dies at the same time.
-    Dies { object: Pred },
-    /// CR 701.26a-b: a permanent actually changes from untapped to tapped,
-    /// or, when `untapped`, from tapped to untapped. Entering the
-    /// battlefield in either status is no change (CR 603.2e).
-    BecomesTapped {
-        object: Pred,
-        /// CR 106.12, 106.12a: qualify the tap by the mana it produced
-        /// as its own ability's cost. Match at production, after the tap.
-        /// Never set together with `untapped`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        activator: Option<PlayerExpr>,
-        /// CR 106.12a: a type that mana must include, whatever the amount.
-        /// Set only with `activator`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        produced: Option<ProducedType>,
-        /// CR 106.3, 605.1b: or any other activated mana ability of the
-        /// object adds that mana, tapped or not. Set only with `activator`.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        any_ability: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        payment: Option<TapPayment>,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        untapped: bool,
-    },
-    /// CR 701.27f, 702.37e, 708.8: a permanent is turned face up, turns
-    /// over or gets a status. It is matched on what it is right after.
-    BecomesStatus { object: Pred, status: ObjectStatus },
-    /// CR 701.37b, 709.5h, 717.2a, 726.1: a permanent or a player gains a
-    /// mark it didn't have, given by a player in `by`. A permanent is matched
-    /// on what it is right after.
-    MarkGained {
-        subject: ActionSubject,
-        name: MarkName,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        is: Option<MarkIs>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        by: Option<PlayerExpr>,
-    },
-    /// CR 508.3a: a creature is declared as an attacker. It is matched on its
-    /// facts immediately before the declaration.
-    Attacks {
-        attacker: Pred,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        defender: Option<AttackDefenderTest>,
-    },
-    /// CR 508.3b, d–e: count qualifying attackers in one declaration, or
-    /// count them separately for each exact attacked destination.
-    AttackDeclaration {
-        player: PlayerExpr,
-        attackers: Pred,
-        /// CR 508.3a, 603.2c: an attacker required in addition to the counted attackers.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        including: Option<Pred>,
-        cmp: Cmp,
-        count: u32,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        defender: Option<AttackDefenderTest>,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        per_defender: bool,
-        /// CR 509.1h: only those no blocker was declared for count, once the
-        /// attacked player has declared blockers.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        unblocked: bool,
-    },
-    /// CR 506.5, 508.3a: a creature is the only creature declared as an
-    /// attacker in its declaration. Matched like [`Self::Attacks`]. With a
-    /// defender, the only one attacking that player (CR 506.6).
-    AttacksAlone {
-        attacker: Pred,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        defender: Option<AttackDefenderTest>,
-    },
-    /// CR 702.149a: a creature is declared as an attacker together with at
-    /// least one other creature of greater power, both read as they were
-    /// before the declaration.
-    AttacksWithGreaterPower { attacker: Pred },
-    /// CR 509.1h, 509.3g: no blockers were declared for this attacker.
-    AttacksUnblocked {
-        attacker: Pred,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        defender: Option<AttackDefenderTest>,
-    },
-    /// CR 601.2i: a player casts a spell. The spell is matched on its frozen
-    /// characteristics on the stack and on its targets as it becomes cast.
-    Cast {
-        caster: PlayerExpr,
-        spell: Pred,
-        /// CR 601.2a: the zone the spell was cast from matches, "your"
-        /// zones read against the ability's controller. (D) At most one of
-        /// `from` and `not_from` is set.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        from: Option<HistoryZone>,
-        /// CR 601.2a: "from anywhere other than": the zone doesn't match.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        not_from: Option<HistoryZone>,
-    },
-    /// CR 707.10: a player puts a copy of a spell onto the stack. A copy isn't
-    /// cast, so no [`Self::Cast`] matches it; each copy is one occurrence
-    /// (CR 603.2c). The copy is matched on its characteristics on the stack,
-    /// as for [`Self::Cast`], and supplies the same roles: the copy as
-    /// `CastSpell` and its controller as `Caster`.
-    Copy { copier: PlayerExpr, spell: Pred },
-    /// CR 602.2, 605.1a: a player activates an ability that isn't a mana
-    /// ability; each activation is one occurrence (CR 603.2c). (D) The
-    /// source is matched on its facts as the activation was announced, or
-    /// last known once a cost moved it (CR 602.2b, 608.2h); `from` is the
-    /// zone the ability was activated from, and `None` matches every zone.
-    Activates {
-        player: PlayerExpr,
-        #[serde(default, skip_serializing_if = "Pred::is_empty")]
-        source: Pred,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        from: Option<HistoryZone>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        sort: Option<AbilitySort>,
-    },
-    /// CR 106.6, 603.7: the delayed trigger a mana ability created for each
-    /// unit, "when that mana is spent to cast [spell]". Only spending a unit
-    /// whose rule names this ability raises it (see
-    /// [`crate::ManaSpendEffect::Trigger`]); no other event matches. The spell
-    /// is matched on its frozen characteristics on the stack, as for
-    /// [`Self::Cast`].
-    ManaSpent { spell: Pred },
-    /// CR 115.1, 601.2c, 602.2b, 603.3d: a stack object targets a permanent,
-    /// or with `player` a player, and `object` is then empty. `spell` is
-    /// what the text asks of a targeting spell.
-    BecomesTarget {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        player: Option<PlayerExpr>,
-        object: Pred,
-        by: PlayerExpr,
+#[serde(tag = "cause", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EventCause {
+    /// A spell or ability of a player among these made the player do it.
+    Controlled { by: PlayerExpr },
+    /// CR 115.1: what targets it, and what the text asks of a spell.
+    Targeting {
         kind: TargetingKind,
         #[serde(default, skip_serializing_if = "Pred::is_empty")]
         spell: Pred,
     },
-    /// CR 701.3a, d: an Aura or Equipment becomes attached to a permanent,
-    /// as it enters or later, or with `detached` unattached from one, also by
-    /// either's leaving. The second looks back (CR 603.10c).
-    AttachmentChanges {
-        attachment: Pred,
-        host: Pred,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        detached: bool,
-    },
-    /// CR 700.14: paying for a spell brings the mana the player spent on
-    /// spells this turn from less than `amount` to at least that much.
-    Expends { player: PlayerExpr, amount: u32 },
-    /// CR 121.1–2: a player successfully draws one card.
-    Draws { player: PlayerExpr },
-    /// CR 119.9, 120.3f: a source causes a player to gain a positive amount
-    /// of life; each source's gain is its own event.
-    GainsLife { player: PlayerExpr },
-    /// CR 119.2-3, 120.3a: a player loses a positive amount of life; the
-    /// combat damage dealt to one player at once is one loss.
-    LosesLife { player: PlayerExpr },
-    /// CR 701.21a: a player sacrifices a permanent, matched on the
-    /// battlefield immediately before the event (CR 603.10a).
-    Sacrifices {
-        player: PlayerExpr,
-        object: Pred,
-        /// CR 702.110b: only as that permanent performs that action.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        during: Option<Box<ActionBy>>,
-    },
-    /// CR 116.2a, 305.4: a player plays a land; a land put onto the
-    /// battlefield by an effect isn't played. `land` is matched on the
-    /// permanent the land became (CR 603.6a); `from` and `not_from` read the
-    /// zone it was played from, "your" zones against the ability's
-    /// controller. (D) At most one of `from` and `not_from` is set.
-    LandPlayed {
-        player: PlayerExpr,
-        #[serde(default, skip_serializing_if = "Pred::is_empty")]
-        land: Pred,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        from: Option<HistoryZone>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        not_from: Option<HistoryZone>,
-    },
-    /// CR 701.9a: a player discards a card. `card` is matched on the
-    /// discarded card in the zone it was put into (CR 603.10); with `cycled`
-    /// only a card discarded to pay its own cycling or typecycling cost
-    /// matches (CR 702.29a, 702.29f). "Cycles or discards" is one discard
-    /// event (CR 702.29d). `cause` is who controls the spell or ability
-    /// that made the player discard.
-    Discards {
-        player: PlayerExpr,
-        #[serde(default, skip_serializing_if = "Pred::is_empty")]
-        card: Pred,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        cycled: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cause: Option<PlayerExpr>,
-    },
-    /// CR 701.17a, 603.2c: a player mills one or more cards; each player's
-    /// mill action is one occurrence, and one that moved no card is none.
-    /// It matches when any milled card matches `card`, read where it was
-    /// put (CR 701.17c). (D) "Mills a card" per card has no lowering.
-    Mills {
-        player: PlayerExpr,
-        #[serde(default, skip_serializing_if = "Pred::is_empty")]
-        card: Pred,
-    },
-    /// CR 705.2: only the flipper wins or loses a called flip.
-    CoinFlip { player: PlayerExpr, won: bool },
-    /// CR 603.11, 607.2a: this object's own static ability `ability` was
-    /// applied to it, the event its linked triggered ability names:
-    /// madness's discard replacement exiled it (CR 702.35a) or miracle's
-    /// static revealed it as it was drawn (CR 702.94a).
-    LinkedStaticApplied { ability: u32 },
-    /// CR 701.25c-d: a player completes a keyword action, once the process
-    /// completes even if some or all of it was impossible. An instruction
-    /// of 0 is no event.
-    KeywordAction {
-        subject: ActionSubject,
-        action: KeywordAction,
-    },
-    /// CR 603.2c, 603.6c, 603.10a: one occurrence per card. A card
-    /// leaving a graveyard is matched there before the move. A card put
-    /// into a graveyard "from anywhere" is matched there after the move
-    /// (CR 400.7e), even when it came from the battlefield.
-    /// (D) Match printed characteristics, card identity and ownership
-    /// (CR 108.2, 400.3). A graveyard is the origin or destination, or
-    /// exile the destination: a card put into exile, face down too, shows
-    /// nothing a text could ask (CR 406.3). A hand or library is only an
-    /// origin.
-    /// [`Self::Dies`] and [`Self::LeavesBattlefield`] own explicit
-    /// battlefield origins.
-    /// Without an origin, `not_from` may exclude the battlefield. With
-    /// neither restriction, `object` must exclude tokens (CR 111.6–7).
-    Moves {
-        #[serde(default, skip_serializing_if = "Pred::is_empty")]
-        object: Pred,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        from: Option<HistoryZone>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        not_from: Option<HistoryZone>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        to: Option<HistoryZone>,
-    },
-    /// CR 603.6c, 603.10a: a permanent moves from the battlefield to another
-    /// zone, matched on the battlefield immediately before the move.
-    LeavesBattlefield {
-        object: Pred,
-        /// "Leaves the battlefield without dying": not put into a graveyard
-        /// from the battlefield (CR 700.4).
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        without_dying: bool,
+    /// CR 702.110b: it was part of this permanent's keyword action. That
+    /// permanent is matched immediately before the event.
+    During { act: EventAct, by: Pred },
+}
 
-        /// CR 603.6c: "is put into [zone] from the battlefield": the zone
-        /// the permanent's card moved to; none is any zone. A face-down
-        /// exile still fires the trigger, but the exiled card is a new
-        /// hidden object, so the effect finds no successor and does
-        /// nothing (CR 400.7e, 406.3a; as for a milled face-down card).
+/// CR 122.7, 508.3e, 700.14: how much an act must come to.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "much", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Much {
+    Is { cmp: Cmp, count: u32 },
+    /// The total comes to this many or, being removed, falls below it.
+    Reaches { count: u32 },
+}
+
+impl Much {
+    pub fn at_least(count: u32) -> Self {
+        Self::Is {
+            cmp: Cmp::AtLeast,
+            count,
+        }
+    }
+}
+
+/// CR 508: what is asked of a whole declaration of attackers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct AttackDetail {
+    /// CR 506.5: the only creature declared or, with a tested defender, the
+    /// only one attacking that player (CR 506.6).
+    #[serde(skip_serializing_if = "is_false")]
+    pub alone: bool,
+    /// CR 702.149a: together with a creature of greater power, both as they
+    /// were before the declaration.
+    #[serde(skip_serializing_if = "is_false")]
+    pub outranked: bool,
+    /// CR 508.3a: an attacker required beside those counted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub including: Option<Pred>,
+    /// Counted apart for each exact attacked destination.
+    #[serde(skip_serializing_if = "is_false")]
+    pub per_defender: bool,
+    /// CR 509.1h: only those no blocker was declared for count, once the
+    /// attacked player has declared blockers.
+    #[serde(skip_serializing_if = "is_false")]
+    pub unblocked: bool,
+}
+
+/// How a coin landed for its flipper, or what the day turned to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Turned {
+    Won,
+    Lost,
+    Day,
+    Night,
+}
+
+impl From<DayNight> for Turned {
+    fn from(to: DayNight) -> Self {
+        match to {
+            DayNight::Day => Self::Day,
+            DayNight::Night => Self::Night,
+        }
+    }
+}
+
+/// What an act's plain fields don't say of it.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "detail", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Detail {
+    Attack(AttackDetail),
+    Tap {
+        /// CR 106.12a: a type its mana must include, whatever the amount.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        to: Option<HistoryZone>,
-    },
-    /// CR 509.3a: a creature is declared as a blocker, once per declaration
-    /// however many attackers it blocks; matched as it was before.
-    Blocks {
-        blocker: Pred,
+        produced: Option<ProducedType>,
+        /// CR 106.3, 605.1b: or any other activated mana ability of the
+        /// object adds that mana, tapped or not.
+        #[serde(default, skip_serializing_if = "is_false")]
+        any_ability: bool,
+        /// CR 602.2b, 702.122b: it paid for this ability of `other`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        attackers: Option<OpposingCreatures>,
+        paid: Option<KeywordAbility>,
     },
-    /// CR 509.3c: an unblocked attacking creature becomes blocked by the
-    /// declared blockers, matched as it was before the declaration.
-    BecomesBlocked {
-        attacker: Pred,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        blockers: Option<OpposingCreatures>,
-    },
-    /// CR 509.3b, 509.3d, 509.3f: a declared attacker/blocker pair.
-    /// Both creatures are read as they were declared. The subject selects
-    /// the side whose blocking event is being observed.
-    BlockingPair {
-        subject: BlockingSubject,
-        attacker: Pred,
-        blocker: Pred,
-    },
-    /// CR 120.3, 603.2c: a permanent is dealt positive damage, once per
-    /// simultaneous damage event however many sources dealt it.
-    IsDealtDamage {
-        object: Pred,
+    Damage {
         #[serde(default, skip_serializing_if = "DamageKindFilter::is_all")]
         kind: DamageKindFilter,
-    },
-    /// CR 615.5, 615.13: a prevention effect prevents some or all of one or
-    /// more simultaneous damage events, once per effect however many it
-    /// prevents. As with [`Self::DealsDamage`], the damage would be dealt to
-    /// a player in `recipient` or a permanent in `permanent_recipient`;
-    /// `source` is present when one source would deal it all.
-    DamagePrevented {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        source: Option<Pred>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        recipient: Option<PlayerExpr>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        permanent_recipient: Option<Pred>,
-    },
-    /// CR 614.6, 701.8a: a permanent stays where it is, since an effect
-    /// replaced its destruction. Only that effect's body reads it.
-    Spared { object: Pred },
-    /// CR 503.1a, 504.1, 505.1, 513.1: a step begins in the turn of a player
-    /// in `active`. Each player also matches a turn whose active player has
-    /// left the game (CR 800.4j).
-    StepBegins {
-        step: BeginningStep,
-        active: PlayerExpr,
-    },
-    /// CR 732.1a: night becomes day, or day becomes night. The game's first
-    /// designation is neither.
-    DayNightChanged { to: DayNight },
-    /// CR 120.1, 120.3, 510.2: an object deals positive damage to a player
-    /// in `recipient` or a permanent in `permanent_recipient`. With neither
-    /// selector it counts all recipients in a source group.
-    /// The source is matched as it is when the damage is dealt, or as it
-    /// last existed (CR 113.7a, 608.2h).
-    DealsDamage {
-        source: Pred,
         #[serde(default, skip_serializing_if = "DamageDealer::is_permanent")]
         dealer: DamageDealer,
-        #[serde(default, skip_serializing_if = "DamageKindFilter::is_all")]
-        kind: DamageKindFilter,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        recipient: Option<PlayerExpr>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        permanent_recipient: Option<Pred>,
     },
-    /// CR 603.2c: one or more qualifying actual members form one event.
-    Grouped {
-        pattern: Box<EventPattern>,
-        by: EventGroupBy,
+    /// CR 122.7: a kind, or any. Each counter is an occurrence, or all that
+    /// change on one holder at once are one.
+    Counter {
+        which: CounterPick,
+        #[serde(default, skip_serializing_if = "is_false")]
+        each: bool,
     },
+    Mark {
+        name: MarkName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        is: Option<MarkIs>,
+    },
+    /// CR 702.29a: a discard that paid the card's own cycling cost, or the
+    /// sort of ability activated.
+    Ability { sort: AbilitySort },
+    Step { step: BeginningStep },
+    Turned { to: Turned },
+    /// CR 607.2a: the ability at this place on the card.
+    Link { ability: u32 },
+}
+
+/// The second party of an act.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Party {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thing: Option<Pred>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub player: Option<PlayerExpr>,
+    /// CR 508.3: the player or planeswalker attacked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attacked: Option<AttackDefenderTest>,
+}
+
+impl Party {
+    fn is_nobody(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// One event a triggered ability triggers on (CR 603.2): an act and what must
+/// be true of it. [`EventAct::row`] says which fields the act has.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Happening {
+    pub act: EventAct,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub who: Option<PlayerExpr>,
+    /// The thing it happens to; an absent one is any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub what: Option<Pred>,
+    #[serde(default, skip_serializing_if = "Party::is_nobody")]
+    pub other: Party,
+    /// CR 601.2a: "your" zones are read against the ability's controller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<HistoryZone>,
+    /// CR 601.2a: "from anywhere other than". Never beside `from`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_from: Option<HistoryZone>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<HistoryZone>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<EventCause>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub much: Option<Much>,
+    /// CR 603.2: "during your turn": read once, as it happens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<Box<Cond>>,
+    /// CR 603.2c: "one or more" of them are one occurrence. Alternatives that
+    /// say the same are one group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub together: Option<EventGroupBy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<Detail>,
+}
+
+/// What an ordinary triggered ability triggers on (CR 603.2).
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EventPattern {
+    Happens(Happening),
     /// CR 603.2c: one ability observes either alternative. A committed
     /// occurrence that matches both still triggers the ability once.
     AnyOf {
         first: Box<EventPattern>,
         second: Box<EventPattern>,
     },
+    /// CR 106.6, 603.7: the delayed trigger a mana ability created for each
+    /// unit, "when that mana is spent to cast [spell]". Only spending a unit
+    /// whose rule names this ability raises it (see
+    /// [`crate::ManaSpendEffect::Trigger`]). The spell is matched on the stack.
+    ManaSpent { spell: Pred },
+}
+
+impl From<Happening> for EventPattern {
+    fn from(one: Happening) -> Self {
+        Self::Happens(one)
+    }
+}
+
+impl EventAct {
+    /// A bare description of this act.
+    pub fn happens(self) -> Happening {
+        Happening {
+            act: self,
+            who: None,
+            what: None,
+            other: Party::default(),
+            from: None,
+            not_from: None,
+            to: None,
+            by: None,
+            much: None,
+            when: None,
+            together: None,
+            detail: None,
+        }
+    }
+    /// It happens to a thing that is `what`.
+    pub fn of(self, what: Pred) -> Happening {
+        self.happens().what(what)
+    }
+    /// A player among `who` does it.
+    pub fn by(self, who: PlayerExpr) -> Happening {
+        self.happens().who(who)
+    }
+    /// It happens to the source itself (CR 201.5).
+    pub fn of_source(self) -> EventPattern {
+        self.of(Pred::source()).into()
+    }
+}
+
+static ANYTHING: Pred = Pred(vec![]);
+static ANY_ATTACK: AttackDetail = AttackDetail {
+    alone: false,
+    outranked: false,
+    including: None,
+    per_defender: false,
+    unblocked: false,
+};
+
+#[allow(clippy::return_self_not_must_use)]
+impl Happening {
+    pub fn who(self, who: PlayerExpr) -> Self {
+        Self {
+            who: Some(who),
+            ..self
+        }
+    }
+    /// An empty description says nothing where the act needs none.
+    pub fn what(self, what: Pred) -> Self {
+        let said = !what.is_empty() || self.act.row().what == Said::Must;
+        Self {
+            what: said.then_some(what),
+            ..self
+        }
+    }
+    pub fn other(mut self, thing: Pred) -> Self {
+        let said = !thing.is_empty() || self.act != EventAct::Activates;
+        self.other.thing = said.then_some(thing);
+        self
+    }
+    pub fn to_player(mut self, player: PlayerExpr) -> Self {
+        self.other.player = Some(player);
+        self
+    }
+    pub fn attacking(mut self, attacked: Option<AttackDefenderTest>) -> Self {
+        self.other.attacked = attacked;
+        self
+    }
+    pub fn from(self, from: Option<HistoryZone>) -> Self {
+        Self { from, ..self }
+    }
+    pub fn not_from(self, not_from: Option<HistoryZone>) -> Self {
+        Self { not_from, ..self }
+    }
+    pub fn to(self, to: HistoryZone) -> Self {
+        Self {
+            to: Some(to),
+            ..self
+        }
+    }
+    pub fn because(self, by: EventCause) -> Self {
+        Self {
+            by: Some(by),
+            ..self
+        }
+    }
+    pub fn much(self, much: Much) -> Self {
+        Self {
+            much: Some(much),
+            ..self
+        }
+    }
+    pub fn detail(self, detail: Detail) -> Self {
+        Self {
+            detail: Some(detail),
+            ..self
+        }
+    }
+    pub fn damage(self, kind: DamageKindFilter, dealer: DamageDealer) -> Self {
+        let plain = kind.is_all() && dealer.is_permanent();
+        Self {
+            detail: (!plain).then_some(Detail::Damage { kind, dealer }),
+            ..self
+        }
+    }
+    pub fn together(self, by: EventGroupBy) -> Self {
+        Self {
+            together: Some(by),
+            ..self
+        }
+    }
+}
+
+impl Happening {
+    /// What must be true of the thing it happens to.
+    pub fn thing(&self) -> &Pred {
+        self.what.as_ref().unwrap_or(&ANYTHING)
+    }
+
+    /// Whether it is this act of the source itself.
+    pub fn is_own(&self, act: EventAct) -> bool {
+        self.act == act && *self.thing() == Pred::source()
+    }
+
+    pub fn attack(&self) -> &AttackDetail {
+        match &self.detail {
+            Some(Detail::Attack(detail)) => detail,
+            _ => &ANY_ATTACK,
+        }
+    }
+
+    pub fn damage_kind(&self) -> DamageKindFilter {
+        match self.detail {
+            Some(Detail::Damage { kind, .. }) => kind,
+            _ => DamageKindFilter::All,
+        }
+    }
+
+    pub fn dealer(&self) -> DamageDealer {
+        match self.detail {
+            Some(Detail::Damage { dealer, .. }) => dealer,
+            _ => DamageDealer::Permanent,
+        }
+    }
+
+    /// CR 122: the kind of counter, and whether each one is an occurrence.
+    pub fn counters(&self) -> Option<(&CounterPick, bool)> {
+        match &self.detail {
+            Some(Detail::Counter { which, each }) => Some((which, *each)),
+            _ => None,
+        }
+    }
+
+    pub fn step(&self) -> Option<BeginningStep> {
+        match self.detail {
+            Some(Detail::Step { step }) => Some(step),
+            _ => None,
+        }
+    }
+
+    pub fn reaches(&self) -> Option<u32> {
+        match self.much {
+            Some(Much::Reaches { count }) => Some(count),
+            _ => None,
+        }
+    }
+
+    /// CR 702.29a: a card discarded to pay its own cycling cost.
+    pub fn cycled(&self) -> bool {
+        self.act == EventAct::Discards && self.detail.is_some()
+    }
+
+    /// CR 102.1, 500.1: "during your turn", "during an opponent's turn".
+    pub fn turn_of(who: PlayerExpr) -> Cond {
+        Cond::Among {
+            player: PlayerExpr::active(),
+            players: who,
+        }
+    }
+
+    /// Whose turn it must be, the one circumstance an event asks for.
+    pub fn in_turn_of(&self) -> Option<&PlayerExpr> {
+        match self.when.as_deref() {
+            Some(Cond::Among { player, players }) if *player == PlayerExpr::active() => {
+                Some(players)
+            }
+            _ => None,
+        }
+    }
+
+    /// Every description of a thing it holds.
+    fn preds(&self) -> impl Iterator<Item = &Pred> {
+        let cause = match &self.by {
+            Some(EventCause::Targeting { spell, .. }) => Some(spell),
+            Some(EventCause::During { by, .. }) => Some(by),
+            _ => None,
+        };
+        let including = self.attack().including.as_ref();
+        [
+            self.what.as_ref(),
+            self.other.thing.as_ref(),
+            cause,
+            including,
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    fn each_pred(&mut self, f: &mut impl FnMut(&mut Pred)) {
+        let cause = match &mut self.by {
+            Some(EventCause::Targeting { spell, .. }) => Some(spell),
+            Some(EventCause::During { by, .. }) => Some(by),
+            _ => None,
+        };
+        let including = match &mut self.detail {
+            Some(Detail::Attack(detail)) => detail.including.as_mut(),
+            _ => None,
+        };
+        [
+            self.what.as_mut(),
+            self.other.thing.as_mut(),
+            cause,
+            including,
+        ]
+        .into_iter()
+        .flatten()
+        .for_each(f);
+    }
+
+    /// Every player it names outside those descriptions.
+    fn players(&self) -> impl Iterator<Item = &PlayerExpr> {
+        let cause = match &self.by {
+            Some(EventCause::Controlled { by }) => Some(by),
+            _ => None,
+        };
+        let attacked = self.other.attacked.iter().flat_map(|test| {
+            let player = match &test.player {
+                Some(AttackPlayerTest::Player { who }) => Some(who),
+                _ => None,
+            };
+            player.into_iter().chain(&test.planeswalker_controller)
+        });
+        (self.who.iter().chain(&self.other.player))
+            .chain(cause)
+            .chain(attacked)
+    }
+
+    /// CR 113.6k, 702.29c: "when you discard (or cycle) this card" and "when
+    /// this is put into a graveyard from anywhere", which trigger from the
+    /// graveyard the card was put into.
+    fn puts_source_card(&self) -> bool {
+        self.is_own(EventAct::PutIntoGraveyard)
+            || self.is_own(EventAct::Discards) && self.who.as_ref().is_some_and(PlayerExpr::is_you)
+    }
+
+    /// CR 601.2i: "when you cast this spell", from the stack.
+    fn casts_source(&self) -> bool {
+        self.is_own(EventAct::Casts) && self.who.as_ref().is_some_and(PlayerExpr::is_you)
+    }
+
+    /// The answer whose color its mana has.
+    fn chosen_mana(&self) -> Option<Ref> {
+        match self.detail {
+            Some(Detail::Tap {
+                produced: Some(ProducedType::Chosen { of }),
+                ..
+            }) => Some(of),
+            _ => None,
+        }
+    }
+
+    /// CR 508.1m: the whole declaration, without partitioning or filtering
+    /// the attackers by controller or destination.
+    fn is_whole_declaration(&self) -> bool {
+        let attack = self.attack();
+        self.act == EventAct::DeclaresAttack
+            && self.other.attacked.is_none()
+            && !attack.per_defender
+            && !attack.unblocked
+            // CR 508.1a: every attacker is a creature its player controls.
+            && self.thing().0.iter().all(|atom| match atom {
+                Atom::Type {
+                    kind: CardKind::Creature,
+                } => true,
+                Atom::ControlledBy { player } => {
+                    player.is_you() || self.who.as_ref() == Some(player)
+                }
+                _ => false,
+            })
+    }
 }
 
 impl EventPattern {
+    /// The one act it describes.
+    pub fn happening(&self) -> Option<&Happening> {
+        match self {
+            Self::Happens(one) => Some(one),
+            _ => None,
+        }
+    }
+
+    pub fn is(&self, act: EventAct) -> bool {
+        self.happening().is_some_and(|one| one.act == act)
+    }
+
+    /// Whether it is this act of the source itself, alone.
+    pub fn is_own(&self, act: EventAct) -> bool {
+        self.happening().is_some_and(|one| one.is_own(act))
+    }
+
+    /// The leaves, in printed order.
+    pub fn alternatives(&self) -> impl Iterator<Item = &Self> {
+        let mut next = Some(self);
+        let mut remaining = Vec::new();
+        std::iter::from_fn(move || {
+            let mut pattern = next.take().or_else(|| remaining.pop())?;
+            while let Self::AnyOf { first, second } = pattern {
+                remaining.push(second.as_ref());
+                pattern = first;
+            }
+            Some(pattern)
+        })
+    }
+
+    /// The acts among its leaves.
+    pub fn happenings(&self) -> impl Iterator<Item = &Happening> {
+        self.alternatives().filter_map(Self::happening)
+    }
+
+    /// Whether every leaf is an act that is so.
+    pub fn all(&self, test: impl Fn(&Happening) -> bool) -> bool {
+        self.alternatives()
+            .all(|leaf| leaf.happening().is_some_and(&test))
+    }
+
+    pub fn any(&self, test: impl Fn(&Happening) -> bool) -> bool {
+        self.happenings().any(test)
+    }
+
+    pub fn each_happening(&mut self, f: &mut impl FnMut(&mut Happening)) {
+        match self {
+            Self::Happens(one) => f(one),
+            Self::AnyOf { first, second } => {
+                first.each_happening(f);
+                second.each_happening(f);
+            }
+            Self::ManaSpent { .. } => {}
+        }
+    }
+
+    /// CR 603.2c: the group its leaves make, "one or more" of them.
+    pub fn together(&self) -> Option<EventGroupBy> {
+        let by = self.happenings().next()?.together?;
+        self.all(|one| one.together == Some(by)).then_some(by)
+    }
+
     /// CR 607.2d: the pattern with the answers its source keeps read in:
     /// qualities of its objects ([`Pred::with_kept`]) and a color of mana
     /// ([`ProducedType::Chosen`]).
     pub fn with_kept(&self, kept: &impl Fn(u32) -> Option<PickedValue>) -> Self {
         let mut linked = self.clone();
-        linked.each_pred(&mut |p| *p = p.with_kept(kept));
-        linked.bind_produced(kept);
-        linked
-    }
-
-    fn bind_produced(&mut self, kept: &impl Fn(u32) -> Option<PickedValue>) {
-        match self {
-            Self::BecomesTapped {
-                produced: Some(produced),
-                ..
-            } => {
-                if let ProducedType::Chosen { of } = produced
-                    && let Some(color) =
-                        (of.answer_link().and_then(kept)).and_then(|value| value.color())
-                {
-                    *produced = ProducedType::Is { color };
-                }
-            }
-            Self::Grouped { pattern, .. } => pattern.bind_produced(kept),
-            Self::AnyOf { first, second } => {
-                first.bind_produced(kept);
-                second.bind_produced(kept);
-            }
-            _ => {}
+        if let Self::ManaSpent { spell } = &mut linked {
+            *spell = spell.with_kept(kept);
         }
+        linked.each_happening(&mut |one| {
+            one.each_pred(&mut |p| *p = p.with_kept(kept));
+            if let Some(color) = one
+                .chosen_mana()
+                .and_then(|of| kept(of.answer_link()?)?.color())
+                && let Some(Detail::Tap { produced, .. }) = &mut one.detail
+            {
+                *produced = Some(ProducedType::Is { color });
+            }
+        });
+        linked
     }
 
     /// CR 607.2d: whether every alternative is a tap for mana of the color
     /// the source chose, so that color is the triggering mana's.
     pub fn produces_chosen(&self) -> Option<Ref> {
-        let mut named = self.alternatives().map(Self::names_chosen_mana);
-        let first = named.next()??;
-        named.all(|other| other == Some(first)).then_some(first)
+        let first = self.happenings().next()?.chosen_mana()?;
+        self.all(|one| one.chosen_mana() == Some(first))
+            .then_some(first)
     }
 
     /// The answer whose color this one event's mana has.
     pub(crate) fn names_chosen_mana(&self) -> Option<Ref> {
-        match self {
-            Self::BecomesTapped {
-                produced: Some(ProducedType::Chosen { of }),
-                ..
-            } => Some(*of),
-            _ => None,
-        }
-    }
-
-    fn each_pred(&mut self, f: &mut impl FnMut(&mut Pred)) {
-        match self {
-            Self::CountersChanged { object, .. }
-            | Self::Enters { object, .. }
-            | Self::Dies { object }
-            | Self::BecomesTapped { object, .. }
-            | Self::KeywordAction {
-                subject: ActionSubject::Object(object),
-                ..
-            }
-            | Self::BecomesStatus { object, .. }
-            | Self::MarkGained {
-                subject: ActionSubject::Object(object),
-                ..
-            }
-            | Self::Attacks {
-                attacker: object, ..
-            }
-            | Self::AttacksAlone {
-                attacker: object, ..
-            }
-            | Self::AttacksWithGreaterPower { attacker: object }
-            | Self::AttacksUnblocked {
-                attacker: object, ..
-            }
-            | Self::Copy { spell: object, .. }
-            | Self::ManaSpent { spell: object }
-            | Self::LandPlayed { land: object, .. }
-            | Self::Discards { card: object, .. }
-            | Self::Mills { card: object, .. }
-            | Self::Moves { object, .. }
-            | Self::Activates { source: object, .. }
-            | Self::LeavesBattlefield { object, .. }
-            | Self::Spared { object }
-            | Self::IsDealtDamage { object, .. } => f(object),
-            Self::Blocks {
-                blocker: object,
-                attackers: others,
-            }
-            | Self::BecomesBlocked {
-                attacker: object,
-                blockers: others,
-            } => {
-                f(object);
-                if let Some(others) = others {
-                    f(&mut others.creature);
-                }
-            }
-            Self::AttackDeclaration {
-                attackers,
-                including,
-                ..
-            } => {
-                f(attackers);
-                if let Some(required) = including {
-                    f(required);
-                }
-            }
-            Self::Cast { spell, .. } => f(spell),
-            Self::Sacrifices { object, during, .. } => {
-                f(object);
-                if let Some(during) = during {
-                    f(&mut during.by);
-                }
-            }
-            Self::BlockingPair {
-                attacker, blocker, ..
-            } => {
-                f(attacker);
-                f(blocker);
-            }
-            Self::DealsDamage {
-                source,
-                permanent_recipient,
-                ..
-            } => {
-                f(source);
-                permanent_recipient.iter_mut().for_each(f);
-            }
-            Self::DamagePrevented {
-                source,
-                permanent_recipient,
-                ..
-            } => source.iter_mut().chain(permanent_recipient).for_each(f),
-            Self::BecomesTarget { object, spell, .. } => [object, spell].into_iter().for_each(f),
-            Self::AttachmentChanges {
-                attachment, host, ..
-            } => [attachment, host].into_iter().for_each(f),
-            Self::Grouped { pattern, .. } => pattern.each_pred(f),
-            Self::AnyOf { first, second } => {
-                first.each_pred(f);
-                second.each_pred(f);
-            }
-            Self::StepBegins { .. }
-            | Self::DayNightChanged { .. }
-            | Self::Draws { .. }
-            | Self::GainsLife { .. }
-            | Self::LosesLife { .. }
-            | Self::Expends { .. }
-            | Self::CoinFlip { .. }
-            | Self::LinkedStaticApplied { .. }
-            | Self::MarkGained {
-                subject: ActionSubject::Player(_),
-                ..
-            }
-            | Self::KeywordAction {
-                subject: ActionSubject::Player(_),
-                ..
-            } => {}
-        }
+        self.happening()?.chosen_mana()
     }
 
     /// CR 303.4m: whether matching this event needs the Aura's player host.
@@ -850,7 +756,6 @@ impl EventPattern {
 
     /// Whether `named` holds for a player this event names.
     pub(in crate::kir) fn players_any(&self, named: &impl Fn(&PlayerExpr) -> bool) -> bool {
-        use EventPattern::*;
         let filter = |p: &Pred| {
             p.has(&|a| {
                 matches!(a, Atom::ControlledBy { player }
@@ -858,384 +763,150 @@ impl EventPattern {
                     | Atom::CommanderOf { player } if named(player))
             })
         };
-        let destination = |d: &AttackDefenderTest| {
-            matches!(&d.player, Some(AttackPlayerTest::Player { who }) if named(who))
-                || d.planeswalker_controller.as_ref().is_some_and(named)
-        };
-        match self {
-            AnyOf { first, second } => first.players_any(named) || second.players_any(named),
-            Grouped { pattern, .. } => pattern.players_any(named),
-            CountersChanged { object, by, .. } => filter(object) || by.as_ref().is_some_and(named),
-            BecomesTapped {
-                object,
-                activator,
-                payment,
-                ..
-            } => {
-                filter(object)
-                    || activator.as_ref().is_some_and(named)
-                    || payment.as_ref().is_some_and(|p| filter(&p.source))
-            }
-            Attacks { attacker, defender }
-            | AttacksAlone { attacker, defender }
-            | AttacksUnblocked { attacker, defender } => {
-                filter(attacker) || defender.as_ref().is_some_and(destination)
-            }
-            AttackDeclaration {
-                player,
-                attackers,
-                including,
-                defender,
-                ..
-            } => {
-                named(player)
-                    || filter(attackers)
-                    || including.as_ref().is_some_and(filter)
-                    || defender.as_ref().is_some_and(destination)
-            }
-            MarkGained { subject, by, .. } => {
-                by.as_ref().is_some_and(named)
-                    || match subject {
-                        ActionSubject::Player(player) => named(player),
-                        ActionSubject::Object(object) => filter(object),
-                    }
-            }
-            Cast { caster, spell, .. } => named(caster) || filter(spell),
-            Copy {
-                copier: player,
-                spell: object,
-            }
-            | Activates {
-                player,
-                source: object,
-                ..
-            }
-            | Sacrifices { player, object, .. }
-            | LandPlayed {
-                player,
-                land: object,
-                ..
-            }
-            | Mills {
-                player,
-                card: object,
-            } => named(player) || filter(object),
-            Discards {
-                player,
-                card,
-                cause,
-                ..
-            } => named(player) || cause.as_ref().is_some_and(named) || filter(card),
-            BecomesTarget {
-                player,
-                object,
-                by,
-                spell,
-                ..
-            } => player.iter().any(named) || named(by) || filter(object) || filter(spell),
-            StepBegins { active: player, .. }
-            | Expends { player, .. }
-            | Draws { player }
-            | GainsLife { player }
-            | LosesLife { player }
-            | CoinFlip { player, .. }
-            | KeywordAction {
-                subject: ActionSubject::Player(player),
-                ..
-            } => named(player),
-            BlockingPair {
-                attacker, blocker, ..
-            } => filter(attacker) || filter(blocker),
-            AttachmentChanges {
-                attachment, host, ..
-            } => filter(attachment) || filter(host),
-            DealsDamage {
-                source,
-                recipient,
-                permanent_recipient,
-                ..
-            } => {
-                filter(source)
-                    || recipient.as_ref().is_some_and(named)
-                    || permanent_recipient.as_ref().is_some_and(filter)
-            }
-            DamagePrevented {
-                source,
-                recipient,
-                permanent_recipient,
-            } => {
-                recipient.as_ref().is_some_and(named)
-                    || source.iter().chain(permanent_recipient).any(filter)
-            }
-            Enters { object, .. }
-            | Dies { object }
-            | BecomesStatus { object, .. }
-            | AttacksWithGreaterPower { attacker: object }
-            | ManaSpent { spell: object }
-            | KeywordAction {
-                subject: ActionSubject::Object(object),
-                ..
-            }
-            | Moves { object, .. }
-            | LeavesBattlefield { object, .. }
-            | Spared { object }
-            | IsDealtDamage { object, .. } => filter(object),
-            Blocks {
-                blocker: object,
-                attackers: others,
-            }
-            | BecomesBlocked {
-                attacker: object,
-                blockers: others,
-            } => filter(object) || others.as_ref().is_some_and(|o| filter(&o.creature)),
-            LinkedStaticApplied { .. } | DayNightChanged { .. } => false,
-        }
-    }
-
-    pub fn alternatives(&self) -> impl Iterator<Item = &Self> {
-        let mut next = Some(self);
-        let mut remaining = Vec::new();
-        std::iter::from_fn(move || {
-            let mut pattern = next.take().or_else(|| remaining.pop())?;
-            while let Self::AnyOf { first, second } = pattern {
-                remaining.push(second.as_ref());
-                pattern = first;
-            }
-            Some(pattern)
+        self.alternatives().any(|leaf| match leaf {
+            Self::ManaSpent { spell } => filter(spell),
+            leaf => leaf
+                .happening()
+                .is_some_and(|one| one.players().any(named) || one.preds().any(filter)),
         })
     }
 
     /// CR 107.3e: every alternative is a cast of a spell whose mana cost
     /// contains `{X}`, so the cast it names announced an X.
     pub fn casts_x_spell(&self) -> bool {
-        self.alternatives().all(|event| {
-            matches!(event, Self::Cast { spell, .. } if spell.0.contains(&Atom::ManaCostX {}))
+        self.all(|one| {
+            one.act == EventAct::Casts && one.thing().0.contains(&Atom::ManaCostX {})
         })
     }
 
     /// CR 603.6e, 603.10a: the source's host dies or leaves the battlefield.
     pub fn host_departs(&self) -> bool {
-        matches!(self, Self::Dies { object } | Self::LeavesBattlefield { object, .. }
-            if object.0.contains(&Atom::Is { object: Ref::AttachedTo }))
+        self.happening().is_some_and(|one| {
+            matches!(
+                one.act,
+                EventAct::Dies | EventAct::Leaves | EventAct::LeavesWithoutDying
+            ) && one.thing().is_ref(Ref::AttachedTo)
+        })
     }
 
     /// CR 601.2i: "when you cast this spell", from the stack.
     pub fn casts_source(&self) -> bool {
-        self.alternatives().all(|event| {
-            matches!(event, Self::Cast { caster, spell, .. }
-                if caster.is_you() && *spell == Pred::source())
-        })
+        self.all(Happening::casts_source)
     }
 
-    /// CR 113.6k, 702.29c: "when you discard (or cycle) this card" and "when
-    /// this is put into a graveyard from anywhere", which trigger from the
-    /// graveyard the card was put into.
+    /// CR 113.6k: [`Happening::puts_source_card`], whichever happened.
     pub fn puts_source_card(&self) -> bool {
-        match self {
-            Self::AnyOf { first, second } => first.puts_source_card() && second.puts_source_card(),
-            Self::Discards { player, card, .. } => *card == Pred::source() && player.is_you(),
-            Self::Moves { object, to, .. } => *object == Pred::source() && to.is_some(),
-            _ => false,
-        }
+        self.all(Happening::puts_source_card)
     }
 
     /// CR 106.12a, 605.1b: observes an ability's own tap when it produces mana.
     pub fn taps_for_mana(&self) -> bool {
-        matches!(
-            self,
-            Self::BecomesTapped {
-                activator: Some(_),
-                ..
-            }
-        )
+        self.is(EventAct::TapsForMana)
     }
 
     /// CR 601.2i: an alternative, or a "one or more" group, of spells cast.
     pub fn observes_cast(&self) -> bool {
-        self.alternatives().any(|event| match event {
-            Self::Grouped { pattern, .. } => pattern.observes_cast(),
-            event => matches!(event, Self::Cast { .. }),
-        })
+        self.any(|one| one.act == EventAct::Casts)
     }
 
-    /// CR 603.2c: each alternative must supply the exact role read by
-    /// the body. A source-keyed damage group has one dealer.
-    /// CR 701.54d: the role is bound only when the action actually chose
-    /// an object; a condition reads it absent as unsatisfied.
-    pub fn may_supply_object(&self, role: EventObjectRole) -> bool {
-        role == EventObjectRole::Chosen
-            && self.alternatives().all(|event| {
-                matches!(event, Self::KeywordAction { action, .. } if action.chooses_object())
-            })
-    }
-
-    /// CR 110.1, 400.7e, 603.2c: each leaf of a real group supplies a
-    /// battlefield appearance in this role, or the cards its members became.
-    pub fn supplies_members(&self, role: EventObjectRole) -> bool {
-        self.alternatives().all(|event| match event {
-            Self::Grouped { pattern, .. } => {
-                pattern.supplies_battlefield_object(role)
-                    || role == EventObjectRole::ZoneChangeSuccessor && pattern.supplies_object(role)
-            }
-            Self::AttackDeclaration { .. } => role == EventObjectRole::Attacked,
-            _ => false,
-        })
-    }
-
-    /// CR 508.1m: every alternative is the whole declaration, without
-    /// partitioning or filtering the attackers by controller or destination.
+    /// CR 508.1m: every alternative is the whole declaration.
     pub(super) fn is_whole_declaration(&self) -> bool {
-        self.alternatives().all(|event| {
-            let Self::AttackDeclaration {
-                player,
-                attackers,
-                defender: None,
-                per_defender: false,
-                unblocked: false,
-                ..
-            } = event
-            else {
-                return false;
-            };
-            // CR 508.1a: every attacker is a creature its player controls.
-            attackers.0.iter().all(|atom| match atom {
-                Atom::Type {
-                    kind: CardKind::Creature,
-                } => true,
-                Atom::ControlledBy { player: theirs } => theirs.is_you() || theirs == player,
-                _ => false,
-            })
-        })
-    }
-
-    pub fn attack_defender(&self) -> Option<&AttackDefenderTest> {
-        match self {
-            Self::Attacks { defender, .. }
-            | Self::AttacksAlone { defender, .. }
-            | Self::AttacksUnblocked { defender, .. }
-            | Self::AttackDeclaration { defender, .. } => defender.as_ref(),
-            _ => None,
-        }
+        self.all(Happening::is_whole_declaration)
     }
 
     /// CR 122.7: the source's `kind` counters come to `count`, or `removed`,
     /// fall below it.
     pub fn own_counters_reach(kind: CounterKind, count: u32, removed: bool) -> Self {
-        Self::CountersChanged {
-            object: Pred::source(),
-            counter: CounterPick::Named(kind),
-            removed,
-            by: None,
-            occurs: CounterOccurrence::Reaching(count),
-        }
+        let act = if removed {
+            EventAct::CountersRemoved
+        } else {
+            EventAct::CountersPut
+        };
+        (act.of(Pred::source()))
+            .much(Much::Reaches { count })
+            .detail(Detail::Counter {
+                which: CounterPick::Named(kind),
+                each: false,
+            })
+            .into()
     }
 
-    pub fn matches_each_counter_placed(&self) -> bool {
-        matches!(
-            self,
-            Self::CountersChanged {
-                occurs: CounterOccurrence::Each,
-                ..
-            }
+    /// "At the beginning of your upkeep" (CR 503.1a).
+    pub fn your_upkeep() -> Self {
+        Self::step(
+            BeginningStep::Upkeep,
+            PlayerExpr::you(Context::Triggered),
         )
     }
 
-    /// Visits the predicate on the event's object in each alternative.
-    pub fn each_subject(&mut self, f: &mut impl FnMut(&mut Pred)) {
-        match self {
-            Self::Grouped { pattern, .. } => pattern.each_subject(f),
-            Self::AnyOf { first, second } => {
-                first.each_subject(f);
-                second.each_subject(f);
-            }
-            Self::BlockingPair {
-                subject: BlockingSubject::Blocker,
-                blocker,
-                ..
-            } => f(blocker),
-            _ => {
-                let Some(subject) = self.object().cloned() else {
-                    return;
-                };
-                // Beside another party's, the event's own object is first.
-                let mut found = false;
-                self.each_pred(&mut |pred| {
-                    if !found && *pred == subject {
-                        found = true;
-                        f(pred);
-                    }
-                });
-            }
+    /// CR 500.1: a step begins in the turn of a player among `active`.
+    pub fn step(step: BeginningStep, active: PlayerExpr) -> Self {
+        (EventAct::StepBegins.by(active))
+            .detail(Detail::Step { step })
+            .into()
+    }
+
+    /// CR 603.11: the source's own static at this place on the card.
+    pub fn static_applied(ability: u32) -> Self {
+        (EventAct::StaticApplied.happens())
+            .detail(Detail::Link { ability })
+            .into()
+    }
+
+    /// The static whose application it watches.
+    pub fn applied_static(&self) -> Option<u32> {
+        match self.happening()?.detail {
+            Some(Detail::Link { ability }) => Some(ability),
+            _ => None,
         }
     }
-    /// "At the beginning of your upkeep" (CR 503.1a).
-    pub fn your_upkeep() -> Self {
-        Self::StepBegins {
-            step: crate::BeginningStep::Upkeep,
-            active: PlayerExpr::you(Context::Triggered),
-        }
+
+    /// CR 603.6a: this permanent's own entry, whoever's turn it is.
+    pub fn enters_itself(&self) -> bool {
+        self.happening().is_some_and(|one| {
+            one.is_own(EventAct::Enters) && one.from.is_none() && one.together.is_none()
+        })
     }
+
     pub fn enters(&self) -> bool {
-        matches!(self, Self::Enters { .. })
+        self.is(EventAct::Enters) || self.is(EventAct::IsCreated)
     }
 
     /// "When this permanent enters" (CR 603.6a, 201.5).
     pub fn self_enters() -> Self {
-        Self::Enters {
-            from: None,
-            created: false,
-            object: Pred::source(),
-        }
+        EventAct::Enters.of_source()
     }
     /// "Whenever another creature enters" (CR 603.6a, 201.5).
     pub fn other_creature_enters() -> Self {
-        Self::Enters {
-            from: None,
-            created: false,
-            object: Pred(vec![
-                Atom::Type {
-                    kind: CardKind::Creature,
-                },
-                Atom::IsNot {
-                    object: Ref::Source,
-                },
-            ]),
-        }
+        let mut other = Pred::creatures();
+        other.0.push(Atom::IsNot {
+            object: Ref::Source,
+        });
+        EventAct::Enters.of(other).into()
     }
     /// "Whenever a land you control enters" (CR 603.6a, 109.5).
     pub fn controlled_land_enters() -> Self {
-        Self::Enters {
-            from: None,
-            created: false,
-            object: Pred::lands_you_control(Context::Triggered),
-        }
+        (EventAct::Enters.of(Pred::lands_you_control(Context::Triggered))).into()
     }
     /// "When this creature dies" (CR 700.4): this object is put into a
     /// graveyard from the battlefield. CR 700.7: "this [something]" names
     /// that object even when it no longer has the named quality, so the
     /// event reads the source's identity, not its card type.
     pub fn self_dies() -> Self {
-        Self::Dies {
-            object: Pred::source(),
-        }
+        EventAct::Dies.of_source()
     }
     /// CR 400.7d, 603.10a, 607.2i: this permanent's own entry or death, at
     /// which its ability reads whether an option of its spell was paid.
     pub(super) fn reads_own_payment(&self) -> bool {
-        *self == Self::self_enters() || *self == Self::self_dies()
+        self.enters_itself() || self.is_own(EventAct::Dies)
     }
     /// "Whenever a creature an opponent controls dies" (CR 700.4, 102.3).
     pub fn opponent_creature_dies() -> Self {
-        Self::Dies {
-            object: Pred(vec![
-                Atom::Type {
-                    kind: CardKind::Creature,
-                },
-                Atom::ControlledBy {
-                    player: PlayerExpr::opponents(Context::Triggered),
-                },
-            ]),
-        }
+        let mut theirs = Pred::creatures();
+        theirs.0.push(Atom::ControlledBy {
+            player: PlayerExpr::opponents(Context::Triggered),
+        });
+        EventAct::Dies.of(theirs).into()
     }
 }
 

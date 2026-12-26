@@ -73,7 +73,7 @@ impl Walker<'_> {
                     && self.printed_block
                     && self.cast_subject(path) =>
             {
-                self.refer(path.to_owned(), event_object(EventObjectRole::CastSpell));
+                self.refer(path.to_owned(), event_object(EventObjectRole::Subject));
             }
             // CR 115.4: "any target" is a target.
             Reference::Object(object @ (ObjectRef::Target(_) | ObjectRef::AnyTarget(_))) => {
@@ -440,8 +440,8 @@ impl Walker<'_> {
             {
                 use ast::ObjectRefPreventionEventObjectRole as Role;
                 let role = match event.role {
-                    Role::Source => EventObjectRole::DealtDamage,
-                    Role::Recipient => EventObjectRole::Damaged,
+                    Role::Source => EventObjectRole::Subject,
+                    Role::Recipient => EventObjectRole::Other,
                 };
                 self.refer(path.to_owned(), event_object(role));
             }

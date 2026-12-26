@@ -73,17 +73,19 @@ pub(super) fn emblem_trigger(a: &crate::TriggeredAbility) -> Given {
         return refused("emblem:condition");
     }
     if a.condition.event_alternatives().any(|event| {
-        event.casts_source()
-            || event.object().is_some_and(check::names_object)
-            || matches!(event, EventPattern::Cast { spell, .. } if spell.aims_at_source())
-            || event.puts_source_card()
-            || event.taps_for_mana()
-            || matches!(
-                event,
-                EventPattern::BecomesTarget { .. }
-                    | EventPattern::BecomesStatus { .. }
-                    | EventPattern::MarkGained { .. }
-            )
+        event.object().is_some_and(check::names_object)
+            || event.any(|one| {
+                (one.act == EventAct::Casts && one.thing().aims_at_source())
+                    || matches!(
+                        one.act,
+                        EventAct::BecomesTarget
+                            | EventAct::TapsForMana
+                            | EventAct::TurnedFaceUp
+                            | EventAct::Transforms
+                            | EventAct::Mutates
+                            | EventAct::GainsMark
+                    )
+            })
     }) {
         return refused("emblem:event");
     }
@@ -195,10 +197,10 @@ fn trigger(a: &crate::TriggeredAbility, holder: &Definition, emblem: bool) -> Gi
                     node: Node::Delayed { take, .. },
                     ..
                 }] if matches!(take.as_slice(), [Take {
-                    from: Past::Event { role: EventObjectRole::CombatCounterpart },
+                    from: Past::Event { role: EventObjectRole::Other },
                     ..
                 }])
-            ) && event.supplies_battlefield_object(EventObjectRole::CombatCounterpart)
+            ) && event.supplies_battlefield_object(EventObjectRole::Other)
         }
     };
     if creates && !admitted {

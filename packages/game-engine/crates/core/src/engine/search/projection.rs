@@ -183,7 +183,7 @@ enum ProjectedHistoryFact {
     },
     CreatedToken {},
     KeywordAction {
-        action: mtg_contracts::kir::KeywordAction,
+        action: mtg_contracts::kir::EventAct,
     },
     Activated {
         from: Zone,

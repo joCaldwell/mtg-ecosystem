@@ -8,14 +8,14 @@ impl Walk<'_, '_> {
         &mut self,
         actor: u32,
         participant: &Ref,
-        action: KeywordAction,
+        action: EventAct,
         body: &Node,
     ) -> Result<(), KirError> {
         match action {
-            KeywordAction::Tempt => self.tempt(actor, participant, body),
-            KeywordAction::ManifestDread => self.manifest_dread(actor, participant, body),
+            EventAct::Tempts => self.tempt(actor, participant, body),
+            EventAct::ManifestsDread => self.manifest_dread(actor, participant, body),
             // CR 701.30d: winning is all there is to do.
-            KeywordAction::WinClash => {
+            EventAct::WinsClash => {
                 if !matches!(body, Node::Seq(steps) if steps.is_empty()) {
                     return kind("a won clash does nothing itself");
                 }
@@ -31,7 +31,7 @@ impl Walk<'_, '_> {
     pub(super) fn one_at_a_time(&mut self, member: u32, body: &Node) -> Result<(), KirError> {
         if !matches!(body, Node::Perform {
             participant: Ref::BoundVar { id },
-            action: KeywordAction::Connive | KeywordAction::Explore,
+            action: EventAct::Connives | EventAct::Explores,
             ..
         } if *id == member)
         {
@@ -104,7 +104,7 @@ impl Walk<'_, '_> {
         &mut self,
         actor: u32,
         object: &Ref,
-        action: KeywordAction,
+        action: EventAct,
         body: &Node,
     ) -> Result<(), KirError> {
         // CR 701.44c, 701.50b: the participant is a permanent the
@@ -117,11 +117,7 @@ impl Walk<'_, '_> {
             Ref::Target { slot, .. } => self.scan || self.permanent_target(*slot)?,
             Ref::BoundVar { id } => self.scan || self.acting_member.take() == Some(*id),
             Ref::EventObject {
-                role:
-                    role @ (EventObjectRole::Entered
-                    | EventObjectRole::Attacked
-                    | EventObjectRole::DealtDamage
-                    | EventObjectRole::Subject),
+                role: role @ EventObjectRole::Subject,
             } => {
                 self.scan
                     || self

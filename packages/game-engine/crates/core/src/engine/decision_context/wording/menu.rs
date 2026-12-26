@@ -796,22 +796,22 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
             }
         }
         Node::Perform { action, body, .. } => match action {
-            KeywordAction::Connive => "Connive".into(),
-            KeywordAction::Explore => "Explore".into(),
-            KeywordAction::Venture => "Venture into the dungeon".into(),
-            KeywordAction::CompleteDungeon => "Complete a dungeon".into(),
-            KeywordAction::Tempt => "The Ring tempts you".into(),
-            KeywordAction::ManifestDread => "Manifest dread".into(),
-            KeywordAction::Surveil
-            | KeywordAction::Exert
-            | KeywordAction::Exploit
-            | KeywordAction::Behold
-            | KeywordAction::Scry
-            | KeywordAction::Shuffle
-            | KeywordAction::Search
-            | KeywordAction::Proliferate
-            | KeywordAction::CommitCrime
-            | KeywordAction::WinClash => inner(body, limit)?,
+            EventAct::Connives => "Connive".into(),
+            EventAct::Explores => "Explore".into(),
+            EventAct::Ventures => "Venture into the dungeon".into(),
+            EventAct::CompletesDungeon => "Complete a dungeon".into(),
+            EventAct::Tempts => "The Ring tempts you".into(),
+            EventAct::ManifestsDread => "Manifest dread".into(),
+            EventAct::Surveils
+            | EventAct::Exerts
+            | EventAct::Exploits
+            | EventAct::Beholds
+            | EventAct::Scries
+            | EventAct::Shuffles
+            | EventAct::Searches
+            | EventAct::Proliferates
+            | EventAct::CommitsCrime
+            | EventAct::WinsClash => inner(body, limit)?,
         },
         Node::Optional { chooser, node, .. } if chooser.is_you() => inner(node, limit)?,
         Node::BindObjects { body, .. } | Node::ForEach { body, .. } => inner(body, limit)?,

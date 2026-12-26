@@ -272,19 +272,7 @@ impl Walk<'_, '_> {
     /// CR 400.7, 611.2c: capture the incarnation named by the trigger.
     /// Every alternative must supply a battlefield object in that role.
     fn audit_continuous_event_object(&self, role: EventObjectRole) -> Result<Tiers, KirError> {
-        if matches!(
-            role,
-            EventObjectRole::Entered
-                | EventObjectRole::Attacked
-                | EventObjectRole::CombatCounterpart
-                | EventObjectRole::AbilitySource
-                | EventObjectRole::Damaged
-                | EventObjectRole::TurnedFaceUp
-                | EventObjectRole::Transformed
-                | EventObjectRole::Spared
-                | EventObjectRole::Host
-                | EventObjectRole::Subject
-        ) && self
+        if self
             .env
             .event
             .is_some_and(|event| event.supplies_battlefield_object(role))

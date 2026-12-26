@@ -91,9 +91,7 @@ impl VerbDesc for MoveZone {
             Verb::ReturnFromLinkedExile
                 if walk.env.context == Context::Triggered
                     && walk.env.event.is_some_and(|event| {
-                        matches!(event,
-                    EventPattern::LeavesBattlefield { object, without_dying: false, to }
-                        if *object == Pred::source() && to.is_none())
+                        *event == EventAct::Leaves.of_source()
                     }) =>
             {
                 Ok(Tiers::EXECUTES)

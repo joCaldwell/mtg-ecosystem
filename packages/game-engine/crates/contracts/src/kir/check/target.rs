@@ -27,10 +27,15 @@ fn target_bound(value: &Amount, reads: BoundReads<'_>) -> bool {
         Amount::StatOf {
             object:
                 Ref::EventObject {
-                    role: EventObjectRole::CastSpell,
+                    role: EventObjectRole::Subject,
                 },
             stat: Stat::ManaValue,
-        } => reads.cast_spell,
+        } if reads.cast_spell => true,
+        // The other events that name a spell keep no X of it.
+        Amount::StatOf {
+            object: Ref::EventObject { role },
+            stat: Stat::ManaValue,
+        } if reads.event.is_some_and(|event| event.names_spell(*role)) => false,
         // CR 603.3d, 608.2h: "with lesser power" than what the event names, as
         // it is or last was.
         Amount::StatOf {
@@ -137,9 +142,7 @@ impl TargetSite<'_> {
         // CR 202.3e, 707.10: each cast or copy records the spell's mana
         // value; the other events that name a spell do not.
         let cast_spell = self.event.is_some_and(|event| {
-            event
-                .alternatives()
-                .all(|e| matches!(e, EventPattern::Cast { .. } | EventPattern::Copy { .. }))
+            event.all(|one| one.act.of_spell())
         });
         BoundReads {
             event: self.event,
@@ -174,7 +177,7 @@ impl Knows for Aimed<'_> {
             (_, Ref::EventObject { role }) => self.0.event.is_some_and(|event| {
                 if card {
                     *role == EventObjectRole::ZoneChangeSuccessor
-                        && event.supplies_object(EventObjectRole::Died)
+                        && event.all(|one| one.act == EventAct::Dies)
                 } else {
                     event.supplies_battlefield_object(*role)
                 }

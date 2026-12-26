@@ -89,8 +89,8 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
         Some(Node::ForEach { body, .. })
             if let Node::Perform { action, .. } = body.unnamed()
                 && let Some(prompt) = match action {
-                    KeywordAction::Connive => Some("Choose the next creature to connive"),
-                    KeywordAction::Explore => Some("Choose the next creature to explore"),
+                    EventAct::Connives => Some("Choose the next creature to connive"),
+                    EventAct::Explores => Some("Choose the next creature to explore"),
                     _ => None,
                 } =>
         {

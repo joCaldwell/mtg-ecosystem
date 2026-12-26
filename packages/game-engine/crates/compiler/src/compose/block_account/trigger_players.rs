@@ -45,56 +45,56 @@ pub(super) fn trigger_player_mentions(
     }
     let participant = match trigger {
         Trigger::TapsForMana(tap) if tap.who.as_deref().is_some_and(named) => {
-            Some(("who", Role::ActivatingPlayer))
+            Some(("who", Role::Actor))
         }
-        Trigger::Cast(cast) if named(&cast.who) => Some(("who", Role::Caster)),
-        Trigger::Copy(copy) if named(&copy.who) => Some(("who", Role::Caster)),
+        Trigger::Cast(cast) if named(&cast.who) => Some(("who", Role::Actor)),
+        Trigger::Copy(copy) if named(&copy.who) => Some(("who", Role::Actor)),
         // CR 116.2a: the player who played the land.
-        Trigger::Plays(plays) if named(&plays.who) => Some(("who", Role::Caster)),
-        Trigger::Draws(draws) if named(&draws.who) => Some(("who", Role::DrawingPlayer)),
+        Trigger::Plays(plays) if named(&plays.who) => Some(("who", Role::Actor)),
+        Trigger::Draws(draws) if named(&draws.who) => Some(("who", Role::Actor)),
         Trigger::Activate(activated) if named(&activated.who) => {
-            Some(("who", Role::ActivatingPlayer))
+            Some(("who", Role::Actor))
         }
-        Trigger::Discards(event) if named(&event.who) => Some(("who", Role::ActingPlayer)),
-        Trigger::Cycle(event) if named(&event.who) => Some(("who", Role::ActingPlayer)),
-        Trigger::Sacrifices(event) if named(&event.who) => Some(("who", Role::ActingPlayer)),
-        Trigger::CoinFlip(event) if named(&event.who) => Some(("who", Role::ActingPlayer)),
-        Trigger::GainsLife(event) if named(&event.who) => Some(("who", Role::ActingPlayer)),
+        Trigger::Discards(event) if named(&event.who) => Some(("who", Role::Actor)),
+        Trigger::Cycle(event) if named(&event.who) => Some(("who", Role::Actor)),
+        Trigger::Sacrifices(event) if named(&event.who) => Some(("who", Role::Actor)),
+        Trigger::CoinFlip(event) if named(&event.who) => Some(("who", Role::Actor)),
+        Trigger::GainsLife(event) if named(&event.who) => Some(("who", Role::Actor)),
         Trigger::LosesLife(event) if named(&event.who) && event.grouping.is_none() => {
-            Some(("who", Role::ActingPlayer))
+            Some(("who", Role::Actor))
         }
         Trigger::PlayerDealtDamage(event) if named(&event.who) && event.grouping.is_none() => {
-            Some(("who", Role::DamagedPlayer))
+            Some(("who", Role::Other))
         }
         event if events::acting_player(event).is_some_and(named) => {
-            Some(("who", Role::ActingPlayer))
+            Some(("who", Role::Actor))
         }
         Trigger::Mills(event) if event.who.as_deref().is_some_and(named) => {
-            Some(("who", Role::ActingPlayer))
+            Some(("who", Role::Actor))
         }
         // CR 115.1: "an opponent controls" names the targeting player.
         Trigger::BecomesTarget(targeted)
             if targeted.of.control == Some(ast::ObjectFilterControl::Opponent) =>
         {
-            Some(("of", Role::TargetingPlayer))
+            Some(("of", Role::Actor))
         }
         Trigger::PlayerBecomesTarget(targeted)
             if targeted.of.control == Some(ast::ObjectFilterControl::Opponent) =>
         {
-            Some(("of", Role::TargetingPlayer))
+            Some(("of", Role::Actor))
         }
         Trigger::PlayerAttacks(attack) if named(&attack.who) => {
-            Some(("who", Role::AttackingPlayer))
+            Some(("who", Role::Actor))
         }
         // CR 508.3b.
-        Trigger::IsAttacked(attack) if named(&attack.who) => Some(("who", Role::DefendingPlayer)),
+        Trigger::IsAttacked(attack) if named(&attack.who) => Some(("who", Role::Other)),
         // CR 508.1b, 508.5: the player attacked, or whose planeswalker is
         // ("one of your opponents or a planeswalker they control").
         Trigger::Attacks(attack)
             if matches!(attack.whom.as_deref(), Some([ast::ConditionTargetsTarget::PlayerRef(who), ..])
                 if named(who) && events::attack_player(who).is_some()) =>
         {
-            Some(("whom/0", Role::DefendingPlayer))
+            Some(("whom/0", Role::Other))
         }
         Trigger::DealsDamage(damage)
             if events::damage_to_opponent(damage)
@@ -102,7 +102,7 @@ pub(super) fn trigger_player_mentions(
                 || (damage.recipients.is_none()
                     && damage.to.as_deref() == Some(&TriggerDealsDamageTo::Any)) =>
         {
-            Some(("to", Role::DamagedPlayer))
+            Some(("to", Role::Other))
         }
         Trigger::Variant37(phase)
             if matches!(
@@ -124,7 +124,7 @@ pub(super) fn trigger_player_mentions(
                 && attack.whom_permanents.is_none()
                 && attack.whom.as_deref().is_some_and(named) =>
         {
-            Some(("whom", Role::DefendingPlayer))
+            Some(("whom", Role::Other))
         }
         _ => None,
     };
@@ -143,7 +143,7 @@ pub(super) fn trigger_player_mentions(
     .and_then(|()| match trigger {
         // CR 508.1a: one player declared all of them.
         Trigger::Attacks(_) | Trigger::AttacksAndIsntBlocked(_) if trigger.grouped() => {
-            Some(("what", Role::AttackingPlayer))
+            Some(("what", Role::Actor))
         }
         _ => (!trigger.grouped()).then_some(("what", Role::ControllerOfEventObject)),
     });

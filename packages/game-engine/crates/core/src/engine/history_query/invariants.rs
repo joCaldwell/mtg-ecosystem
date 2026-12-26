@@ -352,7 +352,7 @@ fn validate_moved_fact<'a>(
 fn validate_keyword_action_fact<'a>(
     txn: &RulesTxn,
     record: &'a HistoryRecord,
-    action: mtg_contracts::kir::KeywordAction,
+    action: mtg_contracts::kir::EventAct,
     completion: Option<&'a CompletedAction>,
     completed: &mut BTreeSet<&'a crate::engine::StepInstance>,
     action_placements: &mut BTreeMap<&'a crate::engine::StepInstance, (&'a ActionBinding, EventId)>,
@@ -369,9 +369,9 @@ fn validate_keyword_action_fact<'a>(
             || action != *completed_action
             || !matches!(
                 action,
-                mtg_contracts::kir::KeywordAction::Tempt
-                    | mtg_contracts::kir::KeywordAction::ManifestDread
-                    | mtg_contracts::kir::KeywordAction::WinClash
+                mtg_contracts::kir::EventAct::Tempts
+                    | mtg_contracts::kir::EventAct::ManifestsDread
+                    | mtg_contracts::kir::EventAct::WinsClash
             )
             || chosen.is_some() && !action.chooses_object()
             || !completed.insert(origin)
@@ -390,9 +390,9 @@ fn validate_keyword_action_fact<'a>(
         if binding.action != action
             || !matches!(
                 action,
-                mtg_contracts::kir::KeywordAction::Explore
-                    | mtg_contracts::kir::KeywordAction::Connive
-                    | mtg_contracts::kir::KeywordAction::Exploit
+                mtg_contracts::kir::EventAct::Explores
+                    | mtg_contracts::kir::EventAct::Connives
+                    | mtg_contracts::kir::EventAct::Exploits
             )
             || !matches!(
                 binding.role,
@@ -424,7 +424,7 @@ fn validate_keyword_action_fact<'a>(
     {
         txn.validate_fact_identity(object)?;
         if *paid != action
-            || !matches!(action, KeywordAction::Exert | KeywordAction::Behold)
+            || !matches!(action, EventAct::Exerts | EventAct::Beholds)
             || object.zone != Zone::Battlefield
             || object.controller != record.player
         {

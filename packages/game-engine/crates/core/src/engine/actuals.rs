@@ -323,7 +323,7 @@ pub enum Facet {
     /// CR 701.25c-d: one completed keyword action.
     KeywordAction {
         player: PlayerId,
-        action: mtg_contracts::kir::KeywordAction,
+        action: mtg_contracts::kir::EventAct,
         completion: Option<Box<CompletedAction>>,
     },
     DrawInstruction {

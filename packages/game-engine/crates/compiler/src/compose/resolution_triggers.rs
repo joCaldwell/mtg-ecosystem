@@ -177,7 +177,11 @@ fn delayed_event(
             // The watched object is the first entry the trigger takes.
             Watched::Taken(_) => kir::Ref::kept(0, kir::StepRole::Objects),
         };
-        event.each_subject(&mut |subject| *subject = kir::Pred(vec![kir::Atom::Is { object }]));
+        event.each_happening(&mut |one| {
+            if one.what.is_some() {
+                one.what = Some(kir::Pred(vec![kir::Atom::Is { object }]));
+            }
+        });
     }
     let next = effect.occurrence == ast::EffectCreateDelayedTriggerOccurrence::Next;
     if next && effect.next_only.is_none() {
@@ -447,7 +451,7 @@ fn delayed_step(
     use ast::{PhaseName, Trigger, TriggerAnyOfInPhasePhase, TriggerVariant37Whose, TurnOwner};
     let reject = delayed_reject;
     let step = |step, active, turn| {
-        let event = EventPattern::StepBegins { step, active };
+        let event = EventPattern::step(step, active);
         let waits = Waits::next();
         (event, Waits { turn, ..waits })
     };
@@ -629,11 +633,7 @@ pub(crate) fn reflexive(
         ..Scope::default()
     };
     if paid_event {
-        scope.event = crate::operands::EventRoles::of(&kir::EventPattern::Sacrifices {
-            player: PlayerExpr::you(cx.context),
-            object: kir::Pred::default(),
-            during: None,
-        });
+        scope.event = crate::operands::EventRoles::of(&sacrifice_event(cx)).of_payment();
     }
     scope.event = scope.event.with_players_of(cx.event);
     let creator = Rc::new(Creator::of(cx));
@@ -669,6 +669,12 @@ pub(crate) fn reflexive(
     })
 }
 
+/// CR 603.12: the sacrifice you made, as the text it triggers sees it.
+fn sacrifice_event(cx: &crate::rules::StepCx<'_>) -> EventPattern {
+    let any = kir::EventAct::Sacrifices.of(kir::Pred::default());
+    any.who(PlayerExpr::you(cx.context)).into()
+}
+
 /// CR 603.4, 603.12: the "if" printed right after "When you do", which
 /// governs the whole text.
 fn reflexive_condition(
@@ -688,12 +694,7 @@ fn reflexive_condition(
         return Err(reject("condition"));
     }
     // It reads the game and its source, and nothing of an event.
-    let event = EventPattern::Sacrifices {
-        player: PlayerExpr::you(cx.context),
-        object: kir::Pred::default(),
-        during: None,
-    };
-    events::intervening(clause, &event, None).map(Some)
+    events::intervening(clause, &sacrifice_event(cx), None).map(Some)
 }
 
 /// CR 603.4: the text from `from` on happens only if `tested` is still so.

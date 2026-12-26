@@ -55,6 +55,7 @@ pub(crate) use turn_facts::{burial, candidate_damage, mana_spent, moves_this_tur
 pub(crate) mod vars;
 
 pub(crate) use abilities::graveyard_source;
+pub(crate) use events::leaves_to;
 use abilities::{
     activation, activation_header, finish_printed_trigger, spend_trigger_rider, trigger,
     trigger_limit, trigger_zones,

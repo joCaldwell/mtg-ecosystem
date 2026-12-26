@@ -139,14 +139,12 @@ pub fn cast_trigger_admitted(a: &crate::TriggeredAbility) -> bool {
         && a.condition.match_if().is_none()
         && !a.condition.once_each_turn()
         && !a.condition.action_once_each_turn()
-        && a.condition.turn().is_none()
         && a.condition.event()
-            == Some(&EventPattern::Cast {
-                caster: PlayerExpr::you(Context::Triggered),
-                spell: Pred::source(),
-                from: None,
-                not_from: None,
-            })
+            == Some(
+                &(EventAct::Casts.of(Pred::source()))
+                    .who(PlayerExpr::you(Context::Triggered))
+                    .into(),
+            )
         && !creates_trigger(&a.program)
         // A quote a resolving step of the trigger grants is read from the
         // face (`Definition::grant_steps`), which this gift is not.

@@ -84,7 +84,7 @@ fn perform_step(
                 let player = txn.entry(root.stack_id)?.controller;
                 if txn.is_live(player) {
                     let cause = txn.instruction_cause(root, block)?;
-                    let action = KeywordAction::Proliferate;
+                    let action = EventAct::Proliferates;
                     txn.commit(ProposedEvent::PlayerActed { player, action }, cause)?;
                 }
             }

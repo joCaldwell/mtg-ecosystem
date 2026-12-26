@@ -5,7 +5,7 @@ use super::*;
 
 /// CR 702.116a-b, 802.2a: one independent choice of opponents per trigger.
 fn myriad(block: u32) -> TriggeredAbility {
-    use kir::{Node, Pred, Ref, SetExpr, Verb};
+    use kir::{Node, Ref, SetExpr, Verb};
     let players = PlayerExpr::Where {
         players: Box::new(PlayerExpr::opponents(Context::Triggered)),
         var: 0,
@@ -14,7 +14,7 @@ fn myriad(block: u32) -> TriggeredAbility {
                 player: PlayerExpr::Is {
                     who: Ref::BoundVar { id: 0 },
                 },
-                players: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
+                players: PlayerExpr::event(kir::EventPlayerRole::Other),
             }),
         }),
     };
@@ -59,10 +59,7 @@ fn myriad(block: u32) -> TriggeredAbility {
         ),
     ];
     trigger_on(
-        EventPattern::Attacks {
-            attacker: Pred::source(),
-            defender: None,
-        },
+        kir::EventAct::Attacks.of_source(),
         program,
     )
 }
@@ -104,10 +101,7 @@ fn mentor(block: u32) -> TriggeredAbility {
         block,
     ));
     trigger_on(
-        EventPattern::Attacks {
-            attacker: Pred::source(),
-            defender: None,
-        },
+        kir::EventAct::Attacks.of_source(),
         program,
     )
 }
@@ -126,7 +120,7 @@ fn provoke(block: u32) -> TriggeredAbility {
                 kind: CardKind::Creature,
             },
             Atom::ControlledBy {
-                player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
+                player: PlayerExpr::event(kir::EventPlayerRole::Other),
             },
         ]))],
     ));
@@ -195,10 +189,7 @@ fn mobilize(n: Amount, block: u32) -> TriggeredAbility {
 }
 
 fn this_attacks() -> EventPattern {
-    EventPattern::Attacks {
-        attacker: kir::Pred::source(),
-        defender: None,
-    }
+    kir::EventAct::Attacks.of_source()
 }
 
 pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
@@ -217,14 +208,8 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         "bushido" => {
             program.instructions.push(kernel(pump(this, n, n), block));
             EventPattern::AnyOf {
-                first: Box::new(EventPattern::Blocks {
-                    blocker: Pred::source(),
-                    attackers: None,
-                }),
-                second: Box::new(EventPattern::BecomesBlocked {
-                    attacker: Pred::source(),
-                    blockers: None,
-                }),
+                first: Box::new(kir::EventAct::Blocks.of_source()),
+                second: Box::new(kir::EventAct::BecomesBlocked.of_source()),
             }
         }
         // CR 702.83a: "Whenever a creature you control attacks alone, that
@@ -235,7 +220,7 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 pump(
                     SetExpr::One {
                         object: Ref::EventObject {
-                            role: kir::EventObjectRole::Attacked,
+                            role: kir::EventObjectRole::Subject,
                         },
                     },
                     1,
@@ -243,17 +228,19 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 ),
                 block,
             ));
-            EventPattern::AttacksAlone {
-                defender: None,
-                attacker: Pred(vec![
+            let yours = Pred(vec![
                     Atom::Type {
                         kind: CardKind::Creature,
                     },
                     Atom::ControlledBy {
                         player: PlayerExpr::you(Context::Triggered),
                     },
-                ]),
-            }
+                ]);
+            let alone = kir::Detail::Attack(kir::AttackDetail {
+                alone: true,
+                ..Default::default()
+            });
+            kir::EventAct::Attacks.of(yours).detail(alone).into()
         }
         // CR 702.105a: "Whenever this creature attacks the player with the
         // most life or tied for most life, put a +1/+1 counter on this
@@ -269,17 +256,19 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 )),
                 block,
             ));
-            let attacker = Pred::source();
+            let attack = kir::EventAct::Attacks.of(Pred::source());
             if i.keyword.keyword == "dethrone" {
-                EventPattern::Attacks {
-                    attacker,
-                    defender: Some(kir::AttackDefenderTest {
-                        player: Some(kir::AttackPlayerTest::MostLife),
-                        planeswalker_controller: None,
-                    }),
-                }
+                let richest = kir::AttackDefenderTest {
+                    player: Some(kir::AttackPlayerTest::MostLife),
+                    planeswalker_controller: None,
+                };
+                attack.attacking(Some(richest)).into()
             } else {
-                EventPattern::AttacksWithGreaterPower { attacker }
+                let outranked = kir::Detail::Attack(kir::AttackDetail {
+                    outranked: true,
+                    ..Default::default()
+                });
+                attack.detail(outranked).into()
             }
         }
         // CR 702.23a-b: "Whenever this creature becomes blocked, it gets
@@ -293,10 +282,7 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             program
                 .instructions
                 .push(kernel(counted_pump(this, times(n, beyond)), block));
-            EventPattern::BecomesBlocked {
-                attacker: Pred::source(),
-                blockers: None,
-            }
+            kir::EventAct::BecomesBlocked.of_source()
         }
         // CR 702.91a: "Whenever this creature attacks, each other attacking
         // creature gets +1/+0 until end of turn"; the set is read as the
@@ -321,10 +307,7 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 )),
                 block,
             ));
-            EventPattern::Attacks {
-                attacker: Pred::source(),
-                defender: None,
-            }
+            kir::EventAct::Attacks.of_source()
         }
         "myriad" => return made(myriad(block)),
         // CR 702.121a: "Whenever this creature attacks, it gets +1/+1 until
@@ -350,25 +333,19 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 ),
                 block,
             ));
-            EventPattern::Attacks {
-                attacker: Pred::source(),
-                defender: None,
-            }
+            kir::EventAct::Attacks.of_source()
         }
         // CR 702.130a: "Whenever this creature becomes blocked, defending
         // player loses N life."
         "afflict" => {
             program.instructions.push(kernel(
                 Node::Do(Verb::LoseLife {
-                    player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
+                    player: PlayerExpr::event(kir::EventPlayerRole::Other),
                     amount: kir::Amount::fixed(i64::from(n)),
                 }),
                 block,
             ));
-            EventPattern::BecomesBlocked {
-                attacker: Pred::source(),
-                blockers: None,
-            }
+            kir::EventAct::BecomesBlocked.of_source()
         }
         // CR 702.86a: "Whenever this creature attacks, defending player
         // sacrifices N permanents"; they choose, and sacrifice every
@@ -377,26 +354,20 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         "annihilator" => {
             program.instructions.push(kernel(
                 Node::Do(Verb::Sacrifice {
-                    player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
+                    player: PlayerExpr::event(kir::EventPlayerRole::Other),
                     count: Some(kir::Amount::fixed(i64::from(n))),
                     up_to: false,
                     what: SetExpr::battlefield(Pred::default()),
                 }),
                 block,
             ));
-            EventPattern::Attacks {
-                attacker: Pred::source(),
-                defender: None,
-            }
+            kir::EventAct::Attacks.of_source()
         }
         // CR 702.68a: "Whenever this creature attacks and isn't blocked, it
         // gets +N/+0 until end of turn."
         "frenzy" => {
             program.instructions.push(kernel(pump(this, n, 0), block));
-            EventPattern::AttacksUnblocked {
-                attacker: Pred::source(),
-                defender: None,
-            }
+            kir::EventAct::AttacksUnblocked.of_source()
         }
         // CR 702.189a: "Whenever this creature attacks, add N {R}. Until end
         // of combat, you don't lose this mana as steps and phases end."
@@ -419,7 +390,7 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         // if it isn't renowned, put N +1/+1 counters on it and it becomes
         // renowned."
         "poisonous" | "ingest" | "renown" => {
-            let player = PlayerExpr::event(kir::EventPlayerRole::DamagedPlayer);
+            let player = PlayerExpr::event(kir::EventPlayerRole::Other);
             let n = kir::Amount::fixed(i64::from(n));
             let steps = match i.keyword.keyword.as_str() {
                 "ingest" => vec![Verb::ExileLibraryTop {
@@ -450,13 +421,10 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 }
             };
             (program.instructions).extend((steps.into_iter()).map(|v| kernel(Node::Do(v), block)));
-            EventPattern::DealsDamage {
-                source: Pred::source(),
-                dealer: mtg_contracts::kir::DamageDealer::Permanent,
-                kind: mtg_contracts::kir::DamageKindFilter::Combat,
-                recipient: Some(PlayerExpr::EachPlayer),
-                permanent_recipient: None,
-            }
+            (kir::EventAct::DealsDamage.of(Pred::source()))
+                .damage(kir::DamageKindFilter::Combat, kir::DamageDealer::Permanent)
+                .to_player(PlayerExpr::EachPlayer)
+                .into()
         }
         "mentor" => return made(mentor(block)),
         "mobilize" => return made(mobilize(i.number()?, block)),

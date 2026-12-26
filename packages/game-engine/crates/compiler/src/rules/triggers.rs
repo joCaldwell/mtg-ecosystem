@@ -59,12 +59,8 @@ pub(crate) fn cast_trigger(
     if from.is_some() && not_from.is_some() {
         return Err(trigger_field("cast", "notFrom"));
     }
-    Ok(EventPattern::Cast {
-        caster,
-        spell,
-        from,
-        not_from,
-    })
+    let event = kir::EventAct::Casts.of(spell).who(caster);
+    Ok(event.from(from).not_from(not_from).into())
 }
 
 /// CR 116.2a, 305.4: the event of a reviewed `plays` trigger. The played
@@ -97,27 +93,18 @@ pub(crate) fn plays_trigger(plays: &ast::TriggerPlays) -> Result<EventPattern, F
         return Err(field("notFrom"));
     }
     let player = event_caster(&plays.who, Context::Triggered)?;
+    let event = |act: kir::EventAct, what| {
+        let event = act.of(what).who(player.clone());
+        EventPattern::from(event.from(from).not_from(not_from))
+    };
+    let land = |what| event(kir::EventAct::PlaysLand, what);
     if !card {
-        return Ok(EventPattern::LandPlayed {
-            player,
-            land: Printed::event().describe(&what, Thing::Card(None))?,
-            from,
-            not_from,
-        });
+        return Ok(land(Printed::event().describe(&what, Thing::Card(None))?));
     }
+    let spell = move_subject(&what, false).ok_or_else(|| field("what"))?;
     Ok(EventPattern::AnyOf {
-        first: Box::new(EventPattern::LandPlayed {
-            player: player.clone(),
-            land: Pred::default(),
-            from,
-            not_from,
-        }),
-        second: Box::new(EventPattern::Cast {
-            caster: player,
-            spell: move_subject(&what, false).ok_or_else(|| field("what"))?,
-            from,
-            not_from,
-        }),
+        first: Box::new(land(Pred::default())),
+        second: Box::new(event(kir::EventAct::Casts, spell)),
     })
 }
 
@@ -143,10 +130,9 @@ pub(crate) fn cast_origin(zone: &ast::ZoneRef) -> Option<kir::HistoryZone> {
 /// CR 707.10: the event of a reviewed `copy` trigger: a player puts a copy
 /// of a spell matching the cast filter onto the stack.
 pub(crate) fn copy_trigger(copy: &ast::TriggerCopy) -> Result<EventPattern, Failure> {
-    Ok(EventPattern::Copy {
-        copier: event_caster(&copy.who, Context::Triggered)?,
-        spell: Printed::event().describe(&copy.what, Thing::Spell)?,
-    })
+    let copier = event_caster(&copy.who, Context::Triggered)?;
+    let spell = Printed::event().describe(&copy.what, Thing::Spell)?;
+    Ok(kir::EventAct::Copies.of(spell).who(copier).into())
 }
 
 /// CR 601.2, 707.10, 305.1: "you", "a player" or "an opponent" who casts

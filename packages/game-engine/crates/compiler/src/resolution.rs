@@ -16,6 +16,7 @@
 //! CR 102.1, 109.5, 113.7a, 201.5, 601.2c, 603.2, 608.2c, 608.2h, 700.2 (pinned 2026-11-06).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+pub(crate) mod printed_events;
 mod source_exclusions;
 mod span_fields;
 mod step_inventory;
@@ -820,16 +821,10 @@ impl Resolution {
 pub(crate) fn player_role_label(role: kir::EventPlayerRole) -> &'static str {
     use kir::EventPlayerRole as Role;
     match role {
-        Role::Caster => "caster",
-        Role::ActivatingPlayer => "activating-player",
-        Role::DamagedPlayer => "deals-damage",
-        Role::DrawingPlayer => "draws",
-        Role::DefendingPlayer => "defending-player",
-        Role::AttackingPlayer => "attacking-player",
+        Role::Actor => "actor",
+        Role::Other => "other-player",
         Role::ControllerOfEventObject => "controller-of-event-object",
         Role::ActivePlayer => "active-player",
-        Role::TargetingPlayer => "targeting-player",
-        Role::ActingPlayer => "acting-player",
     }
 }
 
@@ -885,24 +880,10 @@ impl BlockKind {
 pub(crate) fn object_role_label(role: kir::EventObjectRole) -> &'static str {
     use kir::EventObjectRole as Role;
     match role {
-        Role::Entered => "enters",
-        Role::Died => "dies",
-        Role::DealtDamage => "deals-damage",
-        Role::Damaged => "is-dealt-damage",
-        Role::CastSpell => "cast",
-        Role::ManaProducer => "taps-for-mana",
-        Role::AbilitySource => "ability-source",
-        Role::Attacked => "attacks",
-        Role::CombatCounterpart => "combat-counterpart",
-        Role::Chosen => "chosen",
-        Role::Sacrificed => "sacrifices",
-        Role::LeftBattlefield => "leaves-battlefield",
-        Role::ZoneChangeSuccessor => "zone-change-successor",
-        Role::TurnedFaceUp => "turned-face-up",
-        Role::Transformed => "transformed",
-        Role::Spared => "spared",
-        Role::Host => "attachment-host",
         Role::Subject => "subject",
+        Role::Other => "other",
+        Role::Chosen => "chosen",
+        Role::ZoneChangeSuccessor => "zone-change-successor",
     }
 }
 
@@ -912,12 +893,19 @@ pub(crate) fn event_spell(path: &str) -> RefEntry {
         path: path.to_owned(),
         scope: None,
         r#ref: Box::new(ResolvedRef::EventObject(Box::new(ResolvedRefEventObject {
-            role: object_role_label(kir::EventObjectRole::CastSpell).to_owned(),
+            role: object_role_label(kir::EventObjectRole::Subject).to_owned(),
         }))),
     }))
 }
 
+/// CR 603.12: the permanent whose sacrifice was the payment a created trigger
+/// is for: that trigger's own event, beside its creator's.
+pub(crate) const PAID: &str = "paid";
+
 pub(crate) fn object_role(label: &str) -> Option<kir::EventObjectRole> {
+    if label == PAID {
+        return Some(kir::EventObjectRole::Subject);
+    }
     kir::EventObjectRole::ALL
         .into_iter()
         .find(|&role| object_role_label(role) == label)

@@ -179,7 +179,7 @@ pub enum TriggerEventWitness {
     /// CR 701.25c-d: one player's completed keyword action.
     KeywordAction {
         player: PlayerId,
-        action: mtg_contracts::kir::KeywordAction,
+        action: mtg_contracts::kir::EventAct,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         participant: Option<Box<ObjectBefore>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

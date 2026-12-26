@@ -137,7 +137,7 @@ pub(super) fn step_perform_node(
         )
     } else if matches!(
         action,
-        KeywordAction::ManifestDread | KeywordAction::WinClash
+        EventAct::ManifestsDread | EventAct::WinsClash
     ) {
         // CR 608.2b: a target with no controller to act leaves
         // nothing to perform.
@@ -155,11 +155,11 @@ pub(super) fn step_perform_node(
         )
     };
     // CR 701.54a: The Ring comes before the choice of its bearer.
-    if action == KeywordAction::Tempt {
+    if action == EventAct::Tempts {
         txn.grant_ring(player)?;
     }
     // CR 701.30d: a win has no steps of its own.
-    if action == KeywordAction::WinClash {
+    if action == EventAct::WinsClash {
         task.stage = finish;
         txn.install_kernel(task);
         return Ok(());
@@ -167,7 +167,7 @@ pub(super) fn step_perform_node(
     let mut body = task.child(0).with_player(actor, player)?;
     // CR 701.50e: to connive 0 is no event. Scry and surveil read their own
     // number (`begin_partition`).
-    if action == KeywordAction::Connive
+    if action == EventAct::Connives
         && let Node::Seq(steps) = txn.node_at(&body)?.0
         && let Some(Node::Do(Verb::Draw { amount, .. })) = steps.first()
         && txn.amount(&body, amount)? == Quantity::zero()
@@ -366,7 +366,7 @@ pub(super) fn step_inspect_node(
                 let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
                 let searched = ProposedEvent::PlayerActed {
                     player,
-                    action: KeywordAction::Search,
+                    action: EventAct::Searches,
                 };
                 txn.commit(searched, cause)?;
             }

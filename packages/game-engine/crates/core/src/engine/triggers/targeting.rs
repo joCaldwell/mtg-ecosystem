@@ -155,7 +155,7 @@ pub(in crate::engine) fn finish_targeting(txn: &mut RulesTxn, id: StackId) -> Re
     finish_target_triggers(txn, id)?;
     let entry = txn.top()?;
     let player = entry.controller;
-    let action = kir::KeywordAction::CommitCrime;
+    let action = kir::EventAct::CommitsCrime;
     if !txn.is_live(player)
         || !commits_crime(txn, entry)
         || !observed(
