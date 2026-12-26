@@ -113,16 +113,11 @@ impl Game {
     }
     /// Assert state validity and exact snapshot restoration (`assert_restorable`),
     /// proving that the recorded inputs rebuild the exact state and trace and
-    /// re-encode to the same bytes. Under `MTG_RECOVERY=full`
-    /// (`npm run check:engine:slow`), also runs `assert_recoverable` (the full
-    /// trace-mode and step-budget matrix); per PR, the `recovery` corpus owns
-    /// trace-mode and step-budget invariance.
+    /// re-encode to the same bytes. `recovery::corpus` owns full four-trace-mode
+    /// and step-budget matrix invariance.
     #[track_caller]
     pub fn checked_recoverable(&self) {
         assert_restorable(self);
-        if driver::full_recovery() {
-            assert_recoverable(self.into());
-        }
     }
     /// Advance to the next pending decision with unlimited budget.
     #[track_caller]

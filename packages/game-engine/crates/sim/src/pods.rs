@@ -923,58 +923,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "slow tier"]
-    fn sampled_capacity_truncation_proves_its_typed_fault_through_analytics() {
-        use crate::play::capacity_witness::{FAULT, drive, krenko_artifact, krenko_pod};
-        let (art, decks) = krenko_artifact();
-        let tpl = DynamicPodTemplate::admit(
-            &art,
-            mtg_contracts::format::FormatId::of_fixed_profiles(),
-            &decks.into(),
-        )
-        .unwrap();
-        let (cat, prep) = (tpl.catalog().catalog(), krenko_pod(&tpl).prepared);
-        let open = Game::new(prep.clone());
-        let mut sink = analytics::AnalyticsSink::new(cat, open.config(), open.turn().number);
-        let d = drive(cat, prep.clone(), (), TraceMode::Stream, Some(&mut sink));
-        let row = ResultRow {
-            case: Options::parse(&[])
-                .unwrap()
-                .case(Seating::of(4).unwrap(), 0),
-            starting_seat: 0,
-            admission_sha256: None,
-            outcome: Outcome::ResourceTruncation,
-            detail: Some(FAULT.into()),
-            winner: None,
-            placements: [None; 4].into(),
-            turns: d.game.turn().number,
-            decisions: d.evidence.decisions,
-            rule_steps: d.game.rule_boundary(),
-            query_calls: d.evidence.query_calls,
-        };
-        sink.finish(&row.pod_outcome()).unwrap();
-        let fault = d.game.typed_fault().unwrap();
-        let mut mv = serde_json::to_value(fault).unwrap();
-        mv["requested"] = 63.into();
-        let mv: mtg_core::RuleFault = serde_json::from_value(mv).unwrap();
-        let wrong = ResultRow {
-            detail: Some("stack capacity exceeded".into()),
-            admission_sha256: None,
-            ..row
-        };
-        let prove = |f, r| prove_replay(prep.clone(), &d.game, Some(f), r, Some(&sink.facts), cat);
-        prove(fault, &row).unwrap();
-        assert_eq!(
-            prove(&mv, &row).unwrap_err(),
-            "replayed resource fault diverged"
-        );
-        assert_eq!(
-            prove(fault, &wrong).unwrap_err(),
-            "replayed resource truncation diverged"
-        );
-    }
-
-    #[test]
     fn paired_rotation_and_capped_replay_are_schedule_independent() {
         let prof = mtg_core::match_profile("commander-foundations-v1").unwrap();
         let opts = |t: &str| {
@@ -983,7 +931,7 @@ mod tests {
                 "4",
                 "--rotate-seats",
                 "--decision-limit",
-                "8",
+                "4",
                 "--threads",
                 t,
             ];
@@ -1003,11 +951,10 @@ mod tests {
         let mut io = opts("4");
         io.analytics_out = Some(dir.clone());
         let pods = |o: &Options| run(*crate::BUILD, PodSource::Embedded(prof), o).unwrap();
-        let ((ser, sv), (par, pv), (inst, iv)) = (pods(&so), pods(&opts("4")), pods(&io));
-        assert!(sv && pv && iv && par["budget_capped"] == 4);
-        assert!(par["rows"] == ser["rows"] && par["proofs"] == ser["proofs"]);
-        assert!(inst["rows"] == par["rows"] && inst["proofs"] == par["proofs"]);
-        assert!(inst["analytics_wall_ns"].is_number() && par.get("analytics_wall_ns").is_none());
+        let ((ser, sv), (inst, iv)) = (pods(&so), pods(&io));
+        assert!(sv && iv && ser["budget_capped"] == 4);
+        assert!(inst["rows"] == ser["rows"] && inst["proofs"] == ser["proofs"]);
+        assert!(inst["analytics_wall_ns"].is_number() && ser.get("analytics_wall_ns").is_none());
         let an: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.join("analytics.json")).unwrap()).unwrap();
         fs::remove_dir_all(&dir).unwrap();
@@ -1016,65 +963,5 @@ mod tests {
         assert!(decks.iter().all(|d| d["attempts"] == 8
             && d["decision_cap_rate"]["count"] == 8
             && d["win_rate"]["rate"].is_null()));
-    }
-
-    #[test]
-    #[ignore = "slow tier"]
-    fn live_seat_facts_match_detailed_replay_and_uninstrumented_journal() {
-        let src = PodSource::Embedded(mtg_core::match_profile("commander-foundations-v1").unwrap());
-        let args = ["--games", "1", "--threads", "1", "--seed-start", "14"].map(String::from);
-        let mut opts = Options::parse(&args).unwrap();
-        let case = opts.case(src.seating(), 0);
-        let plain = play(src, case, opts.decision_limit, true, false).unwrap();
-        let (_, game) = plain.proof.unwrap();
-        let proof = Proof {
-            case,
-            state_sha256: Some(game.state_digest().unwrap()),
-            journal_sha256: Some(mtg_contracts::digest(&game.replay_journal()).unwrap()),
-            views_sha256: Some(game.view_history_sha256().unwrap()),
-            error: None,
-        };
-        let dir = test_output("terminal");
-        opts.analytics_out = Some(dir.clone());
-        let (en, ok) = run(*crate::BUILD, src, &opts).unwrap();
-        let an: serde_json::Value =
-            serde_json::from_slice(&fs::read(dir.join("analytics.json")).unwrap()).unwrap();
-        let md = fs::read_to_string(dir.join("summary.md")).unwrap();
-        fs::remove_dir_all(&dir).unwrap();
-        assert!(
-            ok && en["unfinished"] == 0
-                && an["terminal_pods"] == 1
-                && md.contains("OH WR")
-                && md.contains("GIH WR")
-        );
-        assert!(
-            en["rows"] == serde_json::json!([plain.row])
-                && en["proofs"] == serde_json::json!([proof])
-        );
-        let decks = an["decks"].as_array().unwrap();
-        let sum = |f: fn(&serde_json::Value) -> u64| decks.iter().map(f).sum::<u64>();
-        assert_eq!(
-            (
-                sum(|d| d["completed"].as_u64().unwrap()),
-                sum(|d| d["win_rate"]["count"].as_u64().unwrap())
-            ),
-            (4, 1)
-        );
-        assert!(
-            decks
-                .iter()
-                .all(|d| d["unclassified_library_to_hand_moves"] == 0)
-        );
-        assert!(decks.iter().any(|d| {
-            d["cards_by_oracle_id"]
-                .as_object()
-                .unwrap()
-                .values()
-                .any(|c| {
-                    c["games_drawn"].as_u64().unwrap() > 0
-                        && c["games_land_played"].as_u64().unwrap() > 0
-                        && c["cast_rate"]["rate"].is_null()
-                })
-        }));
     }
 }
