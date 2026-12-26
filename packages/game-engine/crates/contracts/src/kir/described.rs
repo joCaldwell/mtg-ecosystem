@@ -193,6 +193,7 @@ fn terms(site: &impl Knows, is: &Pred, part: bool) -> Result<(), KirError> {
             Atom::Counters { counter, value, .. } => counter_test_valid(counter.as_ref(), value),
             Atom::Is { object } => site.object(object, Compared::Same),
             Atom::IsNot { object } => site.object(object, Compared::Other),
+            Atom::Related {kind:crate::kir::LinkKind::Paired,ends:crate::kir::Ends::Both,source:None} => site.here().permanent,
             atom if let Some((_, other)) = atom.relation() => site.object(other, Compared::Related),
             Atom::SharesValue {
                 characteristic,

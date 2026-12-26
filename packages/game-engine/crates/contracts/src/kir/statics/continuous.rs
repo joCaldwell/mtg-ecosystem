@@ -71,7 +71,11 @@ pub(super) fn validate_continuous(
     }
     let replaces = changes.iter().any(|c| removes(c, Layer::Type));
     let removes = changes.iter().any(|c| removes(c, Layer::Ability));
-    let scope_ok = if replaces || removes {
+    let scope_ok = if matches!(affects,Scope::Matching {zone:ZoneExpr::Battlefield,filter,member:None}
+        if matches!(filter.0.as_slice(),[Atom::Type {kind:CardKind::Creature}, Atom::Related {kind:crate::kir::LinkKind::Paired,ends:crate::kir::Ends::Both,source:Some(Ref::Source)}]))
+    {
+        on_battlefield && first_layer >= Layer::Ability && !removes
+    } else if replaces || removes {
         removal_scope(affects, definition, changes)
     } else {
         // CR 613.8b: quotes given by keyword wait for every other ability

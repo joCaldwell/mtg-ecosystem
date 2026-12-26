@@ -89,6 +89,7 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         Atom::Power { value, .. }
         | Atom::Toughness { value, .. }
         | Atom::ManaValue { value, .. } => amount_names(value, named),
+        Atom::Related { source, .. } => source.as_ref() == Some(&named),
         Atom::Is { object } | Atom::IsNot { object } | Atom::AttachedTo { host: object } => {
             *object == named
         }

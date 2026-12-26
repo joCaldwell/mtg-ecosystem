@@ -4,7 +4,7 @@ use crate::kir::{
     reads_past,
 };
 
-use super::{ChoiceBy, ChoiceDomain, Cond, Edges, Node};
+use super::{ChoiceBy, ChoiceDomain, Cond, Edges, LinkWrite, Node};
 
 impl Cond {
     /// Calls `visit` on this condition, then on every condition beneath it
@@ -143,7 +143,10 @@ impl Node {
     /// CR 607.2a: the source's link for the result of this instruction.
     pub fn link(&self) -> Option<u32> {
         match self {
-            Self::Keep { link, .. } => *link,
+            Self::Keep {
+                link: Some(LinkWrite::Result { link }),
+                ..
+            } => Some(*link),
             _ => None,
         }
     }
@@ -171,12 +174,12 @@ impl Node {
     /// Keep this result on the source as well as under any local name.
     pub fn share(&mut self, number: u32) {
         if let Self::Keep { link, .. } = self {
-            *link = Some(number);
+            *link = Some(LinkWrite::Result { link: number });
         } else {
             let node = Box::new(std::mem::replace(self, Self::Seq(vec![])));
             *self = Self::Keep {
                 id: None,
-                link: Some(number),
+                link: Some(LinkWrite::Result { link: number }),
                 node,
             };
         }

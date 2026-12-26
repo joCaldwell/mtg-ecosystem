@@ -287,7 +287,7 @@ fn piles_load_by_their_top_and_only_as_a_game_makes_them() {
     let (cards, mut board) = on_board(&[HERON, CHARLATAN, LION, DARK_IMPOSTOR, CLONE], places);
     cover(&mut board, 1);
     cover(&mut board, 0);
-    board.battlefield[1].exiled_with = exiled(&[]);
+    board.battlefield[1].links = exiled(&[]);
     player(&mut board, 2).mana = [Color::U, Color::G, Color::W]
         .map(|c| (c, 20.into()))
         .into();
@@ -479,16 +479,17 @@ fn exiled_cards_return_when_what_exiled_them_leaves() {
     let places = "2B Oblivion Ring; 2B Banishing Light; 0E Grizzly Bears; 1E Colossal Dreadmaw; 3E Sol Ring; 0E Isamaru, Hound of Konda; 2H Naturalize; libs Island*2";
     let (cards, mut board) = on_board(&raws, places);
     player(&mut board, 2).mana = [(Color::G, 2.into())].into();
-    board.battlefield[0].exiled_with = exiled(&["2", "3"]);
+    board.battlefield[0].links = exiled(&["2", "3"]);
     // Whether each seat's Sol Ring names Banishing Light as holding it.
     let held = |g: &Game| {
         [0, 1, 2, 3].map(|seat| {
-            let rows = g.observe_seat(seat).view.objects;
+            let view = g.observe_seat(seat).view;
+            let rows = view.objects;
             let row = |name| rows.iter().find(|o| o.oracle_id == oracle_id(&cards, name));
             let ring = row("Sol Ring").unwrap();
-            assert_eq!(ring.exiled_by.is_some(), ring.exiled_until_it_leaves);
-            ring.exiled_by.is_some()
-                && ring.exiled_by == row("Banishing Light").map(|o| o.handle.clone())
+            let relation = view.links.iter().find(|l| l.from == ring.handle);
+            assert!(relation.is_none_or(|l| l.kind == VisibleLinkKind::ExiledUntilItLeaves));
+            relation.is_some_and(|l| Some(&l.to) == row("Banishing Light").map(|o| &o.handle))
         })
     };
     for (by_light, leaves, [ring, light]) in [
@@ -496,7 +497,7 @@ fn exiled_cards_return_when_what_exiled_them_leaves() {
         (&["4"], "Banishing Light", ["E", "B"]),
         (&[], "Banishing Light", ["E", "E"]),
     ] {
-        board.battlefield[1].exiled_with = exiled(by_light);
+        board.battlefield[1].links = exiled(by_light);
         let mut g = loaded_as_sent(&cards, &board);
         assert_eq!(held(&g), [!by_light.is_empty(); 4]);
         let script = format!(
@@ -547,7 +548,7 @@ fn a_token_copy_has_all_of_its_cards_text() {
             permanent.kind = copy_of(oracle_id, None);
         }
     }
-    board.battlefield[0].exiled_with = exiled(&["4"]);
+    board.battlefield[0].links = exiled(&["4"]);
     board.battlefield[1].counters = vec![("ice".into(), 1.into())];
     board.battlefield[2]
         .marks
@@ -634,7 +635,7 @@ fn a_card_that_is_a_copy_plays_on_and_leaves_as_itself() {
         (token.name, token.keywords) = ("Devil Token".into(), Some(vec![]));
         *of = BoardCopyOf::Token(token);
     }
-    board.battlefield[2].exiled_with = exiled(&["5"]);
+    board.battlefield[2].links = exiled(&["5"]);
     board.battlefield[3].back_face = true;
 
     let mut g = loaded_as_sent(&cards, &board);

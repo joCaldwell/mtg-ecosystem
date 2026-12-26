@@ -379,7 +379,7 @@ export function performPermanent(session: PlaytestSession, action: PermanentActi
       if (!card && obj.copied === undefined) break;
       const walked = isWalker(playedFace(session, obj));
       // What it chose, exiled or unlocked belongs to what it was.
-      for (const mark of ["copied", "remembered", "exiled_with", "locked", "class_level"] as const) delete obj[mark];
+      for (const mark of ["copied", "remembered", "links", "locked", "class_level"] as const) delete obj[mark];
       Object.assign(obj, { ...(card ? { copied: card.oracle_id } : {}), face: action.face ?? 0, power: null, toughness: null });
       if (!obj.face_down) {
         obj.row = defaultRow(playedFace(session, obj));

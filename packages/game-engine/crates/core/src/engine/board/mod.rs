@@ -30,7 +30,7 @@ pub struct LoadedBoard {
     /// card or token that was there first, which its one object keeps.
     firsts: BTreeMap<BoardHandle, CardId>,
     tokens: Vec<tokens::LoadedToken>,
-    /// Each permanent's `exiled_with`, in the order given.
+    /// Each permanent's `links`, in the order given.
     links: Vec<LoadedLink>,
 }
 
@@ -38,7 +38,8 @@ pub struct LoadedBoard {
 #[derive(PartialEq, Eq)]
 struct LoadedLink {
     source: CardId,
-    exiled: CardId,
+    other: CardId,
+    kind: BoardLinkKind,
     until_leaves: bool,
 }
 
@@ -66,7 +67,8 @@ impl LoadedBoard {
             && exiled.incarnation == 0
             && self.links.contains(&LoadedLink {
                 source: source.card,
-                exiled: exiled.card,
+                other: exiled.card,
+                kind: BoardLinkKind::Exiled,
                 until_leaves,
             })
     }
@@ -453,15 +455,20 @@ fn prepare(
         links: vec![],
     };
     for permanent in &loaded.board.battlefield {
-        let Some(exiled) = &permanent.exiled_with else {
-            continue;
-        };
-        let kind = inspect::exile_memory(permanent, &held_by(&catalog)).kind();
-        let until_leaves = kind.ok_or("board permanent remembers no exiled card")?;
-        for exiled in exiled {
+        for link in permanent.links.iter().flatten() {
+            let (other, until_leaves) = match link.kind {
+                BoardLinkKind::Exiled => (
+                    loaded.card(&link.other)?,
+                    inspect::exile_memory(permanent, &held_by(&catalog))
+                        .kind()
+                        .ok_or("unproved exile")?,
+                ),
+                BoardLinkKind::Paired => (loaded.row(&link.other)?, false),
+            };
             loaded.links.push(LoadedLink {
                 source: loaded.row(&permanent.handle)?,
-                exiled: loaded.card(exiled)?,
+                kind: link.kind,
+                other,
                 until_leaves,
             });
         }

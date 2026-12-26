@@ -377,7 +377,7 @@ pub(super) fn modify(
 }
 
 /// The changes `x` makes to what `affects` names.
-fn reaching(
+pub(super) fn reaching(
     x: &ast::StaticEffectModify,
     mut affects: Scope,
     bound: Option<Amount>,

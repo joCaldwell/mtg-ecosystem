@@ -123,7 +123,7 @@ fn sent_as(config: &ScenarioConfig) -> BoardStart {
         remembered: vec![],
         nothing_chosen: false,
         no_effect_running: false,
-        exiled_with: None,
+        links: None,
         merged: vec![],
         unexplained: vec![],
     });
@@ -315,7 +315,14 @@ fn seen(game: &Game, seat: u8) -> Vec<String> {
 }
 
 /// The cards a permanent exiled, by their handles.
-fn exiled(handles: &[&str]) -> Option<Vec<BoardHandle>> {
+fn exiled(handles: &[&str]) -> Option<Vec<BoardLink>> {
     let handles = handles.iter().map(|handle| BoardHandle((*handle).into()));
-    Some(handles.collect())
+    Some(
+        handles
+            .map(|other| BoardLink {
+                kind: BoardLinkKind::Exiled,
+                other,
+            })
+            .collect(),
+    )
 }

@@ -466,7 +466,7 @@ impl Walker<'_> {
         // CR 109.2, 301.5, 303.4: nor is what an Aura or Equipment is
         // attached to, or a permanent an instruction left in place.
         if !within("/trigger", at)
-            && matches!(self.paths.object(at), Some(ast::ObjectRef::Variant29(_)))
+            && matches!(self.paths.object(at), Some(ast::ObjectRef::Variant28(_)))
             || matches!(named, Named::Selection) && self.permanent_in_place(at)
         {
             return false;

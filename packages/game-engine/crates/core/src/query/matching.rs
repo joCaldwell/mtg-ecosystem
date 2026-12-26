@@ -216,7 +216,8 @@ pub(crate) fn try_matches_atom<F: TryObjectFacts>(
         Atom::Is { object: reference } => base.matches_identity(reference),
         Atom::IsNot { object: reference } => base.matches_identity(reference).negate(),
         Atom::Attached { to } => base.on_a(view, to),
-        Atom::AttachedTo { .. }
+        Atom::Related { .. }
+        | Atom::AttachedTo { .. }
         | Atom::Blocking { attacker: Some(_) }
         | Atom::Blocked { by: Some(_) } => {
             (atom.relation()).map_or(Tri::Unknown, |(how, other)| base.related(how, other))

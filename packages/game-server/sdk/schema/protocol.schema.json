@@ -1664,6 +1664,30 @@
         }
       ]
     },
+    "BoardLink": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/BoardLinkKind"
+        },
+        "other": {
+          "$ref": "#/$defs/BoardHandle"
+        }
+      },
+      "required": [
+        "kind",
+        "other"
+      ],
+      "type": "object"
+    },
+    "BoardLinkKind": {
+      "description": "CR 607.2a, 610.3, 702.95. The host names the other endpoint once.\nFor an exile result, duration is proved from the host's text.",
+      "enum": [
+        "exiled",
+        "paired"
+      ],
+      "type": "string"
+    },
     "BoardPermanent": {
       "additionalProperties": false,
       "properties": {
@@ -1710,16 +1734,6 @@
           "description": "Under anyone's control.",
           "type": "boolean"
         },
-        "exiled_with": {
-          "description": "CR 607.2a, 610.3: the cards now in exile that it exiled. Empty: it\nexiled none. `None`: the sender does not know, or it exiles none.",
-          "items": {
-            "$ref": "#/$defs/BoardHandle"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
         "face_down": {
           "anyOf": [
             {
@@ -1735,6 +1749,16 @@
         },
         "kind": {
           "$ref": "#/$defs/BoardPermanentKind"
+        },
+        "links": {
+          "description": "CR 607.2a, 610.3: all links from this permanent. No exile rows: it\nexiled none. `None`: the sender does not know, or it exiles none.",
+          "items": {
+            "$ref": "#/$defs/BoardLink"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "marks": {
           "$ref": "#/$defs/Marks"
@@ -1986,16 +2010,6 @@
           "description": "Under anyone's control.",
           "type": "boolean"
         },
-        "exiled_with": {
-          "description": "CR 607.2a, 610.3: the cards now in exile that it exiled. Empty: it\nexiled none. `None`: the sender does not know, or it exiles none.",
-          "items": {
-            "$ref": "#/$defs/BoardHandle"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
         "face_down": {
           "anyOf": [
             {
@@ -2011,6 +2025,16 @@
         },
         "kind": {
           "$ref": "#/$defs/BoardPermanentKindOutbound"
+        },
+        "links": {
+          "description": "CR 607.2a, 610.3: all links from this permanent. No exile rows: it\nexiled none. `None`: the sender does not know, or it exiles none.",
+          "items": {
+            "$ref": "#/$defs/BoardLink"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "marks": {
           "$ref": "#/$defs/MarksOutbound"
@@ -2561,7 +2585,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 607.2a, 610.3: `exiled_with` does not say what it exiled. `ask` is\nevery card it could name, or `None` when no answer can load.",
+          "description": "CR 607.2a, 610.3: `links` does not say what it exiled. `ask` is\nevery card it could name, or `None` when no answer can load.",
           "properties": {
             "remembers_exiled_card": {
               "additionalProperties": false,
@@ -7168,6 +7192,7 @@
             "encore",
             "equip",
             "eternalize",
+            "soulbond",
             "evolve",
             "exalted",
             "exhaust",
@@ -7614,6 +7639,22 @@
           "type": "object"
         }
       ]
+    },
+    "LinkLine": {
+      "additionalProperties": false,
+      "properties": {
+        "by": {
+          "type": "string"
+        },
+        "text": {
+          "$ref": "#/$defs/VisibleAbilityLine"
+        }
+      },
+      "required": [
+        "by",
+        "text"
+      ],
+      "type": "object"
     },
     "ManaAbilityIdentity": {
       "description": "The intrinsic ability for a basic land type, an index into this source's\nprinted mana abilities, or a mana ability a battlefield static grants it\nnow, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a).",
@@ -9756,6 +9797,12 @@
             "maxItems": 2,
             "minItems": 2,
             "type": "array"
+          },
+          "type": "array"
+        },
+        "links": {
+          "items": {
+            "$ref": "#/$defs/VisibleLink"
           },
           "type": "array"
         },
@@ -14356,6 +14403,12 @@
               },
               "type": "array"
             },
+            "links": {
+              "items": {
+                "$ref": "#/$defs/VisibleLink"
+              },
+              "type": "array"
+            },
             "live_turn_order": {
               "items": {
                 "format": "uint8",
@@ -16012,6 +16065,44 @@
       ],
       "type": "object"
     },
+    "VisibleLink": {
+      "additionalProperties": false,
+      "description": "CR 406.3, 607.2a, 610.3. Only public endpoints, expressed in this viewer's handles.",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "gives": {
+          "items": {
+            "$ref": "#/$defs/LinkLine"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/VisibleLinkKind"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "from",
+        "to",
+        "gives"
+      ],
+      "type": "object"
+    },
+    "VisibleLinkKind": {
+      "enum": [
+        "exiled_with",
+        "exiled_until_it_leaves",
+        "paired",
+        "encoded",
+        "haunting"
+      ],
+      "type": "string"
+    },
     "VisibleMana": {
       "additionalProperties": false,
       "description": "CR 106.4a-b: some mana of one kind. Pools are public. In a payment, mana\nthat nothing can tell apart is one entry, without `until` and `emptying`.",
@@ -16250,17 +16341,6 @@
               "type": "null"
             }
           ]
-        },
-        "exiled_by": {
-          "description": "CR 607.2a, 610.3: the permanent on the battlefield that exiled this\ncard, by a linked ability or until it leaves. Public for a card exiled\nface down too.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "exiled_until_it_leaves": {
-          "description": "CR 610.3: this card returns when `exiled_by` leaves the battlefield. It\nis not a card \"exiled with\" that permanent (CR 607.2a).",
-          "type": "boolean"
         },
         "face_down": {
           "type": "boolean"

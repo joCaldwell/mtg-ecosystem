@@ -309,6 +309,7 @@ impl RulesTxn {
                     .any(|row| row.attacker == attacker && row.blockers.contains(&blocker))
         };
         match how {
+            Relation::Linked(kind, ends) => self.related_link(object.id, kind, ends, other),
             Relation::Attached => object.is_attached_to(other),
             Relation::Blocking => blocks(object.id, other),
             Relation::Blocked => blocks(other, object.id),
@@ -321,6 +322,7 @@ impl RulesTxn {
         let rules = &self.state.rules;
         let opposed = || last.combat.opposed.contains(&object);
         match how {
+            Relation::Linked(..) => false,
             Relation::Attached => last.bearing.iter().any(|row| row.object == object),
             Relation::Blocking => rules.blocking_creatures.contains(&object) && opposed(),
             Relation::Blocked => rules.combat.iter().any(|row| row.attacker == object) && opposed(),
@@ -474,6 +476,7 @@ impl ObjectFacts for BeforeFacts<'_> {
         }
         let opposed = self.fact.combat.opposed.contains(&other);
         match how {
+            Relation::Linked(..) => false,
             Relation::Attached => self.fact.attached_to == Some(AttachmentHost::Object(other)),
             Relation::Blocking => self.fact.combat.blocking && opposed,
             Relation::Blocked => self.fact.combat.attacked.is_some() && opposed,

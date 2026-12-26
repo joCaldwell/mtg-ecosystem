@@ -245,7 +245,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, block
   const links = new Map<string, PlayLink[]>();
   const link = (from: VisibleObject, to: VisibleObject, relation: Pick<PlayLink, 'kind' | 'duration' | 'consequence'>) => {
     const pile = to.zone.zone === 'exile', seat = pile ? to.owner : to.controller, mine = seat === view.viewer;
-    const { name: title, image, fallbackImage } = faceOf(to, printed, images);
+    const { name: title, image, fallbackImage } = to.face_down ? { name: "Face-down card", image: undefined, fallbackImage: undefined } : faceOf(to, printed, images);
     const face = { name: title, ...(image ? { image } : {}), ...(fallbackImage ? { fallbackImage } : {}) };
     const rows = links.get(from.handle) ?? [];
     rows.push({
@@ -256,10 +256,18 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, block
     links.set(from.handle, rows);
     return title;
   };
-  for (const card of view.objects) {
-    const source = card.exiled_by && byHandle.get(card.exiled_by);
-    if (!source || source.zone.zone !== 'battlefield' || card.zone.zone !== 'exile') continue;
-    const until = card.exiled_until_it_leaves;
+  for (const row of view.links ?? []) {
+    const card = byHandle.get(row.from), source = byHandle.get(row.to);
+    if (!card || !source || source.zone.zone !== 'battlefield') continue;
+    if (row.kind === 'paired' && card.zone.zone === 'battlefield') {
+      const consequence = card.face_down || source.face_down ? '' : row.gives.map(line => line.text).join(' ');
+      const relation = { kind: 'Paired with' as const, ...(consequence ? { consequence } : {}) };
+      link(card, source, relation);
+      link(source, card, relation);
+      continue;
+    }
+    if (card.zone.zone !== 'exile' || (row.kind !== 'exiled_with' && row.kind !== 'exiled_until_it_leaves')) continue;
+    const until = row.kind === 'exiled_until_it_leaves';
     const title = link(source, card, { kind: 'Exiled', ...(until ? { duration: 'until this leaves the battlefield' } : {}) });
     const subject = card.face_down ? 'the face-down card' : title;
     link(card, source, { kind: 'Exiled by', ...(until ? {

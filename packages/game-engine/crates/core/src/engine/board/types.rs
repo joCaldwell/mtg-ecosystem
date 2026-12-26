@@ -14,6 +14,21 @@ use schemars::JsonSchema;
 #[serde(transparent)]
 pub struct BoardHandle(pub String);
 
+/// CR 607.2a, 610.3, 702.95. The host names the other endpoint once.
+/// For an exile result, duration is proved from the host's text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BoardLinkKind {
+    Exiled,
+    Paired,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BoardLink {
+    pub kind: BoardLinkKind,
+    pub other: BoardHandle,
+}
+
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -151,10 +166,10 @@ pub struct BoardPermanent {
     /// included, is still going on, for all of its cards.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_effect_running: bool,
-    /// CR 607.2a, 610.3: the cards now in exile that it exiled. Empty: it
+    /// CR 607.2a, 610.3: all links from this permanent. No exile rows: it
     /// exiled none. `None`: the sender does not know, or it exiles none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exiled_with: Option<Vec<BoardHandle>>,
+    pub links: Option<Vec<BoardLink>>,
     /// CR 731.2: the cards and tokens under this one, topmost first. This
     /// row is the top one, with everything the one permanent has.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -322,7 +337,7 @@ pub enum BoardRefusalCode {
         asks: Vec<BoardAsk>,
     },
     RemembersPaidCost,
-    /// CR 607.2a, 610.3: `exiled_with` does not say what it exiled. `ask` is
+    /// CR 607.2a, 610.3: `links` does not say what it exiled. `ask` is
     /// every card it could name, or `None` when no answer can load.
     RemembersExiledCard {
         ask: Option<Vec<BoardHandle>>,

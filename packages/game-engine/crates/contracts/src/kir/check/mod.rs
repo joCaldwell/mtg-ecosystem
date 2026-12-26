@@ -590,6 +590,23 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     /// One instruction of a program; `last` when none follows it.
     fn instruction(&mut self, node: &Node, last: bool) -> Result<(), KirError> {
+        if !self.scan
+            && let Some(crate::kir::LinkWrite::Join { kind, .. }) = node.write()
+        {
+            let valid = match kind {
+                crate::kir::LinkKind::Paired => {
+                    self.env.context == Context::Triggered
+                        && [false, true].into_iter().any(|another| {
+                            let (event, _, expected) = Node::pair_entry(another);
+                            self.env.event == Some(&event) && *node == expected
+                        })
+                }
+                _ => false,
+            };
+            if !valid {
+                return unaudited("invalid relation producer");
+            }
+        }
         if let Some(link) = node.link() {
             let valid = match link {
                 0 => {
@@ -613,7 +630,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 .capabilities
                 .insert(crate::Capability::LinkedZoneReturnV1);
         }
-        let node = if node.link().is_some() && node.kept().is_none() {
+        let node = if node.write().is_some() && node.kept().is_none() {
             node.unnamed()
         } else {
             node

@@ -267,6 +267,9 @@ pub(super) fn reuse_object_cores(
     let Some(old) = previous else {
         return Arc::default();
     };
+    if rules.linked_exile != old.rules.linked_exile {
+        return Arc::default();
+    }
     if old.cache.layer_epoch == layer_epoch {
         let mut c = old.cache.cores.clone();
         if let Some(dirty) = clean_except

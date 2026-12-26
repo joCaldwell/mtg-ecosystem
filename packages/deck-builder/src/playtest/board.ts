@@ -62,7 +62,7 @@ export function unfield(obj: TableObject) {
   delete obj.goaded;
   delete obj.monstrous;
   delete obj.remembered;
-  delete obj.exiled_with;
+  delete obj.links;
   delete obj.copied;
   obj.attached_to = null;
   delete obj.attached_player;

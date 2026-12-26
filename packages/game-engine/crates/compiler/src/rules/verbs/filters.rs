@@ -13,7 +13,7 @@ pub(in crate::rules) fn attached_host(
     requirement: TargetRequirement,
 ) -> Result<Option<Ref>, Failure> {
     let noun = match object {
-        ast::ObjectRef::Variant29(host) => host.noun.as_str(),
+        ast::ObjectRef::Variant28(host) => host.noun.as_str(),
         ast::ObjectRef::Fortified(_) => "land",
         _ => return Ok(None),
     };

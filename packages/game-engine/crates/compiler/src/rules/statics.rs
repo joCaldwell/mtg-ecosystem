@@ -146,6 +146,21 @@ fn lower_conditional(
     site: &StaticSite<'_>,
 ) -> Result<Vec<StaticAbility>, Failure> {
     use ast::StaticEffect as S;
+    if let ast::Condition::Paired(pair) = &*x.condition {
+        let S::Modify(change) = &*x.effect else {
+            return Err(gap("paired:effect"));
+        };
+        if x.otherwise.is_some()
+            || change.condition_scope.is_some()
+            || change.duration.is_some()
+            || change.bindings.is_some()
+            || change.modifiers.is_empty()
+            || change.condition.is_some()
+        {
+            return Err(gap("paired:qualifier"));
+        }
+        return modify::reaching(change, scope::pair_scope(pair, &change.what)?, None, site);
+    }
     if matches!(&*x.effect, S::LinkedCreatureCharacteristics(_)) {
         return Err(gap("linked-creature-characteristics:last-exiled"));
     }
@@ -565,8 +580,8 @@ pub(crate) fn lower_static(
                 return Err(gap("control:who"));
             }
             let affects = scope(&x.what, false)?;
-            if !matches!(&*x.what, ast::ObjectRef::Variant29(host)
-                if host.r#ref == ast::ObjectRefVariant29Ref::Enchanted)
+            if !matches!(&*x.what, ast::ObjectRef::Variant28(host)
+                if host.r#ref == ast::ObjectRefVariant28Ref::Enchanted)
             {
                 return Err(gap("control:what"));
             }

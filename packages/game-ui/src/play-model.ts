@@ -112,7 +112,7 @@ export interface PlayFace {
  * player's pile, outside the cards mounted on the table. */
 export interface PlayLink {
   readonly id: string;
-  readonly kind: 'Exiled' | 'Exiled by';
+  readonly kind: 'Exiled' | 'Exiled by' | 'Paired with';
   readonly face: Pick<PlayFace, 'name' | 'image' | 'fallbackImage'>;
   readonly faceDown: boolean;
   readonly player?: { readonly id: string; readonly name: string; readonly tone: number };

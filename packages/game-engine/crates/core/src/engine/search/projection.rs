@@ -529,6 +529,9 @@ fn project_sampled_world(
 ) -> Result<SampledWorldProjection, SearchRejection> {
     let rules = &txn.state.rules;
     let view = &observation.view;
+    if !view.links.is_empty() {
+        return Err(history_rejection("observation.view.links"));
+    }
     if rules.history.combat.is_some() {
         return Err(history_rejection("history.combat"));
     }
@@ -634,7 +637,6 @@ fn project_sampled_world(
     };
     for (i, row) in view.objects.iter().enumerate() {
         if row.face_down
-            || row.exiled_by.is_some()
             || matches!(row.zone, Zone::Library { .. } | Zone::Stack)
             || matches!(row.zone, Zone::Hand { owner } if owner != view.viewer)
         {

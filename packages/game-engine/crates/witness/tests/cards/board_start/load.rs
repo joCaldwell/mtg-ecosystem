@@ -113,7 +113,15 @@ fn a_stolen_creature_waits_to_attack_and_goes_home() {
     );
     board.battlefield[0].ready = false;
     board.battlefield[1].attached_to = host("0");
+    board.battlefield[0].links = Some(vec![BoardLink {
+        kind: BoardLinkKind::Paired,
+        other: BoardHandle("2".into()),
+    }]);
     let mut g = start(&cards, &board);
+    assert_eq!(
+        g.observe_seat(0).view.links[0].kind,
+        VisibleLinkKind::Paired
+    );
     let bears = id(&g, &cards, 0, "Grizzly Bears");
     let [aura, dreadmaw, naturalize] =
         ["Mind Control", "Colossal Dreadmaw", "Naturalize"].map(|name| id(&g, &cards, 2, name));
@@ -130,6 +138,8 @@ fn a_stolen_creature_waits_to_attack_and_goes_home() {
             "atk -; to PostcombatMain; chk ctrl {bears}=2; play {naturalize} t={aura} check; chk ctrl {bears}=0"
         ),
     );
+    assert!(g.observe_seat(0).view.links.is_empty());
+    board.battlefield[0].links = None;
     // CR 702.26g: phased out, it takes the Aura along and brings it back.
     board.battlefield[0].phased_out = true;
     let mut g = start(&cards, &board);
@@ -492,11 +502,18 @@ fn what_a_permanent_exiled_is_asked_for() {
     let exile = &mut player(&mut board, 2).exile;
     exile[0].exiled = Some(BoardExile::OnAdventure { by: None });
     exile[1].exiled = Some(BoardExile::Foretold { this_turn: false });
-    let asks = |at, ask| (card(at), RemembersExiledCard { ask });
+    let asks = |at, links: Option<Vec<BoardLink>>| {
+        (
+            card(at),
+            RemembersExiledCard {
+                ask: links.map(|rows| rows.into_iter().map(|l| l.other).collect()),
+            },
+        )
+    };
     let any = || exiled(&["5", "8"]);
-    board.battlefield[1].exiled_with = exiled(&["8"]);
-    board.battlefield[3].exiled_with = exiled(&["5"]);
-    board.battlefield[4].exiled_with = exiled(&[]);
+    board.battlefield[1].links = exiled(&["8"]);
+    board.battlefield[3].links = exiled(&["5"]);
+    board.battlefield[4].links = exiled(&[]);
     let expected = [
         asks("0", any()),
         (card("2"), RemembersEffect),
@@ -505,7 +522,7 @@ fn what_a_permanent_exiled_is_asked_for() {
         (card("4"), BadValue),
     ];
     assert_eq!(refused(&cards, &board), expected);
-    board.battlefield[0].exiled_with = exiled(&["8"]);
+    board.battlefield[0].links = exiled(&["8"]);
     board.battlefield.truncate(2);
     let both = [asks("0", any()), asks("1", any())];
     assert_eq!(refused(&cards, &board), both);

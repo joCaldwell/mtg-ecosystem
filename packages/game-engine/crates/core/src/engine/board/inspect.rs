@@ -583,8 +583,39 @@ fn exiled_facts(
     let faces = || shown.iter().flat_map(|card| &card.lasting);
     let mut memory = ExileMemory::default();
     faces().for_each(|face| memory.read(face));
+    let links = permanent.links.as_deref().unwrap_or_default();
+    for link in links.iter().filter(|l| l.kind == BoardLinkKind::Paired) {
+        out.unless(
+            link.other != permanent.handle
+                && board.battlefield.iter().any(|p| p.handle == link.other),
+            at,
+            Code::BadValue,
+        );
+        for endpoint in [&permanent.handle, &link.other] {
+            let count = board
+                .battlefield
+                .iter()
+                .map(|p| {
+                    p.links
+                        .iter()
+                        .flatten()
+                        .filter(|l| {
+                            l.kind == BoardLinkKind::Paired
+                                && (&p.handle == endpoint || &l.other == endpoint)
+                        })
+                        .count()
+                })
+                .sum::<usize>();
+            out.unless(count == 1, at, Code::BadValue);
+        }
+    }
     if !memory.any() {
-        return out.unless(permanent.exiled_with.is_none(), at, Code::BadValue);
+        return out.unless(
+            permanent.links.is_none()
+                || (!links.is_empty() && links.iter().all(|l| l.kind != BoardLinkKind::Exiled)),
+            at,
+            Code::BadValue,
+        );
     }
     let exiled = board.players().flat_map(|(_, player)| &player.exile);
     let could_name: Vec<_> = exiled
@@ -592,14 +623,14 @@ fn exiled_facts(
         .map(|card| card.handle.clone())
         .collect();
     let named_once = |card: &BoardHandle| {
-        let lists = board
-            .battlefield
-            .iter()
-            .filter_map(|p| p.exiled_with.as_ref());
-        lists.flatten().filter(|named| *named == card).count() == 1
+        let lists = board.battlefield.iter().filter_map(|p| p.links.as_ref());
+        lists.flatten().filter(|named| &named.other == card).count() == 1
     };
-    let answered = (permanent.exiled_with.as_ref()).is_some_and(|cards| {
-        (cards.iter()).all(|card| could_name.contains(card) && named_once(card))
+    let answered = (permanent.links.as_ref()).is_some_and(|cards| {
+        cards
+            .iter()
+            .filter(|l| l.kind == BoardLinkKind::Exiled)
+            .all(|l| could_name.contains(&l.other) && named_once(&l.other))
     });
     let refused_anyway = faces()
         .flat_map(|face| face.remembered_facts())
@@ -737,6 +768,17 @@ pub(super) fn opening(prepared: &Prepared) -> Result<Vec<BoardRefusal>, String> 
         None => Err("a board refusal names no board card".to_owned()),
     };
     let mut out = Refusals::default();
+    for link in &loaded.links {
+        if link.kind == BoardLinkKind::Paired {
+            let source = txn.state.rules.objects[&link.source].id;
+            out.unless(
+                txn.partner(source)
+                    .is_some_and(|other| other.card == link.other),
+                &At::Card(handle(source)?),
+                Code::BadValue,
+            );
+        }
+    }
     // A phased-out permanent has the controller it had with every effect here.
     let mut before_phasing = txn.fork();
     for object in before_phasing.rules_mut().objects.values_mut() {

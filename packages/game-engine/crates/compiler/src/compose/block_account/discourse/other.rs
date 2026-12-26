@@ -85,7 +85,7 @@ impl Walker<'_> {
         if self.kind == "triggered"
             && path.starts_with("/effects/")
             && matches!(self.paths.trigger("/trigger"), Some(ast::Trigger::Attacks(attack))
-                if attack.grouping.is_none() && matches!(*attack.what, ast::ObjectRef::Variant29(_)))
+                if attack.grouping.is_none() && matches!(*attack.what, ast::ObjectRef::Variant28(_)))
             && parent
                 .strip_suffix("/filter")
                 .and_then(|object| self.paths.object(object))

@@ -154,6 +154,10 @@ impl Atom {
                 board: other.as_ref().is_some_and(|other| !own(other)),
                 ..Needs::default()
             },
+            Self::Related { .. } => Needs {
+                board: true,
+                ..Needs::default()
+            },
             Self::Attached { to } => Needs {
                 board: true,
                 ..to.needs()
@@ -414,6 +418,7 @@ impl Knows for Site {
                 name: MarkName::Unlocked,
                 ..
             }
+            | Atom::Related { .. }
             | Atom::AttachedTo { .. }
             | Atom::Attached { .. } => true,
             // The whole count is read for the changed one, not a part of it.

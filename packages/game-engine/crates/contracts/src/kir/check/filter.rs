@@ -72,6 +72,12 @@ impl Knows for Reading<'_, '_, '_> {
     fn object(&self, object: &Ref, names: Compared) -> bool {
         match (names, object) {
             // CR 201.5: a set never names one object this way.
+            (
+                Compared::Same,
+                Ref::EventObject {
+                    role: crate::kir::EventObjectRole::Entered,
+                },
+            ) => self.walk.env.context == Context::Triggered,
             (Compared::Same, _) => false,
             // CR 109.1: a spell's "other" names an antecedent, never itself.
             (Compared::Other, Ref::Source) => self.walk.env.context != Context::Spell,
@@ -253,6 +259,20 @@ impl Walk<'_, '_> {
                 }
                 // CR 201.5: identity with a reference is an event pattern's
                 // comparison; a resolving set never names one object this way.
+                Atom::Is {
+                    object:
+                        other @ Ref::EventObject {
+                            role: crate::kir::EventObjectRole::Entered,
+                        },
+                } => {
+                    self.expect(other, &[RefKind::Object], "entrant")?;
+                }
+                Atom::Related {
+                    kind: crate::kir::LinkKind::Paired,
+                    ends: crate::kir::Ends::Both,
+                    source: None,
+                } => (),
+                Atom::Related { .. } => return unaudited("relation outside a checked scope"),
                 Atom::Is { .. } => return unaudited("identity atom outside an event pattern"),
                 // CR 301.5, 303.4, 509.1g, 608.2c: "attached to it".
                 Atom::AttachedTo { host: other }

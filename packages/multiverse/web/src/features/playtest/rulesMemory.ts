@@ -6,7 +6,7 @@ import { dealtCards, NO_CHOICES, type BoardChoices, type Deal, type Frame } from
 
 /** The panel's choices, from the saved ones and the decks dealt since it opened. */
 export function recalled(f: Frame, rules: RulesChoices | undefined, deals: BoardChoices["deals"]): BoardChoices {
-  const { removed = [], adventure = {}, remembered = {}, exiled_with: exiledWith = {}, seats = {} } = rules ?? {};
+  const { removed = [], adventure = {}, remembered = {}, exile_answers: exiledWith = {}, seats = {} } = rules ?? {};
   const all = new Set(removed), modes: Record<number, "bot" | "passive"> = {};
   for (const [seat, { mode, deck, out }] of Object.entries(seats)) {
     // A bot whose own deck was taken off the table has nothing to play.
@@ -26,7 +26,7 @@ export function toRemember(f: Frame, choices: BoardChoices, was: RulesChoices | 
   const out = (deal: Deal) => dealtCards(deal).filter((card) => choices.removed.has(card.handle)).map((card) => card.oracle_id);
   return {
     game: f.game?.step ?? 0, removed: [...choices.removed].filter((id) => f.objects[id]),
-    adventure: choices.adventure, remembered: choices.remembered, exiled_with: choices.exiledWith,
+    adventure: choices.adventure, remembered: choices.remembered, exile_answers: choices.exiledWith,
     exile: f.zones.exile.filter((id) => !f.objects[id]!.foretold),
     seats: Object.fromEntries(Object.entries(choices.modes).map(([seat, mode]) => {
       const deal = choices.deals[Number(seat)], held = was?.seats[seat], deck = deal?.deck ?? held?.deck;

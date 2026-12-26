@@ -156,7 +156,7 @@ fn permanent(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Ref, Failure>
         {
             Ref::Source
         }
-        ast::ObjectRef::Variant29(_) | ast::ObjectRef::Fortified(_) => {
+        ast::ObjectRef::Variant28(_) | ast::ObjectRef::Fortified(_) => {
             attached_host(cx, what, TargetRequirement::AdmittedCreature)?.expect("an attached host")
         }
         // CR 400.7: the permanent a pronoun names, never a moved one.

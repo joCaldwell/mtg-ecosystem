@@ -56,11 +56,14 @@ export function move(
       delete obj.foretold;
       delete obj.on_adventure;
       // Back in exile it is a new object, which nothing there exiled (CR 400.7).
-      for (const { exiled_with } of Object.values(frame.objects)) if (exiled_with) exiled_with.cards = exiled_with.cards.filter((card) => card !== id);
+      for (const { links } of Object.values(frame.objects)) if (links) links.rows = links.rows.filter((l) => l.other !== id);
     }
     // Nobody said what exiled it, so no link is known to be whole. A player foretells their own (CR 702.143a).
     if (zone === "exile" && source !== "exile" && foretold === undefined)
-      for (const other of Object.values(frame.objects)) delete other.exiled_with;
+      for (const { links } of Object.values(frame.objects)) if (links) {
+        links.known = false;
+        links.rows = links.rows.filter((l) => l.kind !== "exiled");
+      }
     // A card shows a chosen side only on the battlefield and the stack: in any
     // other zone it is its front, or both halves (CR 709.4, 712.8a).
     if ((source === "battlefield" || source === "stack") && zone !== "battlefield" && zone !== "stack") obj.face = 0;

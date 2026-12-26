@@ -76,7 +76,7 @@ pub(super) fn taps_for_mana(
     };
     let object = match tapped.what.as_ref() {
         what if crate::references::names_source(what) => Pred::source(),
-        ast::ObjectRef::Variant29(host) => attached_host(card, host)?,
+        ast::ObjectRef::Variant28(host) => attached_host(card, host)?,
         what => {
             let printed = one(what).ok_or_else(|| fail("what"))?;
             Printed::event().describe(printed, Thing::Permanent)?

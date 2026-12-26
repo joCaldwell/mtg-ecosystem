@@ -230,6 +230,7 @@ keywords! {
     Encore "encore" made();
     Equip "equip" made();
     Eternalize "eternalize" made();
+    Soulbond "soulbond" made();
     Evolve "evolve" made();
     Exalted "exalted" made();
     Exhaust "exhaust" card();
