@@ -835,7 +835,7 @@ fn optional_words(
             ..words
         }),
     };
-    let decline = task.on_decline(txn);
+    let decline = task.on_answer(txn, false);
     let several = words.as_ref().is_some_and(|words| words.several);
     let no = match (optional_step(node).and_then(Node::verb), decline) {
         (_, None) if several => None,
@@ -1324,7 +1324,10 @@ pub(super) fn optional(
                             Node::Optional { chooser, .. } => Some(chooser),
                             _ => None,
                         };
-                        priced = gives_up(body, chooser);
+                        priced = gives_up(body, chooser)
+                            || task
+                                .on_answer(txn, true)
+                                .is_some_and(|step| gives_up(step, chooser));
                     }
                     let (words, decline) = optional_words(txn, task, node);
                     if let (Some((prompt, yes)), Some(no)) = (words, &decline) {

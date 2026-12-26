@@ -713,8 +713,12 @@ impl Task {
         }
     }
 
-    /// CR 118.12: the next instruction, only if it follows this step not being accepted.
-    pub(in crate::engine) fn on_decline<'a>(&self, txn: &'a RulesTxn) -> Option<&'a Node> {
+    /// CR 118.12: the next instruction if it depends on this exact answer.
+    pub(in crate::engine) fn on_answer<'a>(
+        &self,
+        txn: &'a RulesTxn,
+        yes: bool,
+    ) -> Option<&'a Node> {
         let frame = txn.kernel_root().ok()?;
         let program = txn.program_for(txn.entry(frame.stack_id).ok()?).ok()?;
         let Instruction::Kernel { node, .. } = program.instructions.get(frame.cursor as usize)?;
@@ -733,9 +737,9 @@ impl Task {
             }
         };
         let Node::If {
-            condition: Cond::Not { condition },
+            condition,
             then,
-            otherwise: None,
+            otherwise,
         } = next.unnamed()
         else {
             return None;
@@ -744,7 +748,16 @@ impl Task {
             of: Past::Step { id },
             is: StepDecision::Accepted,
         };
-        (**condition == accepted).then_some(then.as_ref())
+        let take = match condition {
+            Cond::Not { condition } if **condition == accepted => !yes,
+            condition if *condition == accepted => yes,
+            _ => return None,
+        };
+        if take {
+            Some(then)
+        } else {
+            otherwise.as_deref()
+        }
     }
 
     /// CR 608.2c: the nearest enclosing pass, only when its total is known.
