@@ -87,6 +87,9 @@ impl Walk<'_, '_> {
                         role: EventPlayerRole::Actor,
                     });
                 }
+                HistoryPlayer::Target { slot, member } => {
+                    self.reads.insert(Ref::Target { slot, member });
+                }
                 HistoryPlayer::BoundVar { id } => {
                     self.reads.insert(Ref::BoundVar { id });
                 }
@@ -109,7 +112,8 @@ impl Walk<'_, '_> {
         if self.scan {
             return Ok(());
         }
-        if query.player == HistoryPlayer::CandidateController && !candidate
+        if matches!(query.player, HistoryPlayer::Target { .. }) && candidate
+            || query.player == HistoryPlayer::CandidateController && !candidate
             || matches!(query.player, HistoryPlayer::EventPlayer {role} if !self.env.event.is_some_and(|p| p.supplies_player(role)))
             || query.player == HistoryPlayer::EventParticipant
                 && !(query.window == HistoryWindow::EventPrefix
@@ -302,6 +306,12 @@ impl Walk<'_, '_> {
             Ref::BoundVar { id } if self.single_vars.contains(id) => {
                 FoundOn::PERMANENT.or(FoundOn::CARD)
             }
+            // CR 601.2h, 701.21a: a sacrifice took a permanent as it was.
+            Ref::Past {
+                of: Past::Cost { .. },
+                role: StepRole::Objects,
+                side: Some(Side::Was),
+            } if is.0.iter().all(|a| matches!(a, Atom::Marked { .. })) => FoundOn::PERMANENT,
             // CR 608.2h: a cost or an earlier step may have acted on either.
             Ref::Past {
                 role: StepRole::Objects,
@@ -310,16 +320,23 @@ impl Walk<'_, '_> {
             _ => return unaudited("resolving condition object"),
         };
         described(&Reading::of(self, here), is)?;
-        // CR 608.2b: what depends on an illegal target doesn't happen. No
-        // rule says so of a missing host, or of a step that did nothing.
-        Ok(Answer::sure(!matches!(
-            object,
-            Ref::AttachedTo
-                | Ref::Past {
-                    of: Past::Step { .. },
-                    ..
-                }
-        )))
+        // CR 608.2b,h: an action depending on an absent target or host
+        // gets no answer, including under negation. A step may have done
+        // nothing, but a saved single permanent has a known appearance.
+        let kept = self.earlier_permanent(object)
+            || *object == Ref::AttachedTo
+                && self.keeps_source()
+                && is.0.iter().all(|a| matches!(a, Atom::History { .. }));
+        Ok(Answer::sure(
+            kept || !matches!(
+                object,
+                Ref::AttachedTo
+                    | Ref::Past {
+                        of: Past::Step { .. },
+                        ..
+                    }
+            ),
+        ))
     }
 
     /// CR 102.1: whether a player is one of these. A player who may be

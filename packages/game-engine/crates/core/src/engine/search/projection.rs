@@ -82,6 +82,10 @@ pub(super) struct ProjectedHistoryRow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectedAppearance {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    names: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    keywords: Vec<mtg_contracts::KeywordAbility>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     object: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -144,6 +148,8 @@ impl ProjectedAppearance {
         };
         let object = (self.object.as_deref()).map(assigned).transpose()?;
         Ok(Box::new(HistoryAppearance {
+            names: self.names.clone(),
+            keywords: self.keywords.clone(),
             object,
             zone: self.zone,
             controller: self.controller,
@@ -182,6 +188,9 @@ enum ProjectedHistoryFact {
         card: Option<String>,
     },
     CreatedToken {},
+    Sacrificed {
+        appearance: Box<ProjectedAppearance>,
+    },
     Did {
         action: mtg_contracts::kir::EventAct,
     },
@@ -283,6 +292,9 @@ impl SampledWorldProjection {
                         })
                         .transpose()?,
                 },
+                ProjectedHistoryFact::Sacrificed { appearance } => HistoryFact::Sacrificed {
+                    appearance: appearance.install(objects)?,
+                },
                 ProjectedHistoryFact::CreatedToken {} => HistoryFact::CreatedToken {},
                 ProjectedHistoryFact::Activated { from } => HistoryFact::Activated {
                     from: *from,
@@ -371,6 +383,11 @@ impl SampledWorldProjection {
             // A sample uses its own occurrence IDs. Only relative order and
             // combat membership cross the capture boundary.
             let id = match &fact {
+                // CR 701.21a: the public sacrifice shares its preceding
+                // battlefield departure's occurrence.
+                HistoryFact::Sacrificed { appearance } => ledger.records.last()
+                    .filter(|record| matches!(&record.fact, HistoryFact::Moved { appearance: left, .. } if left == appearance))
+                    .ok_or_else(|| invariant("sacrifice without departure"))?.id.clone(),
                 HistoryFact::Cast { .. } | HistoryFact::Activated { .. } => {
                     let stack = StackId(next_stack_id);
                     next_stack_id += 1;
@@ -802,6 +819,8 @@ fn project_sampled_world(
                 None
             };
             Ok(Box::new(ProjectedAppearance {
+                names: fact.names.clone(),
+                keywords: fact.keywords.clone(),
                 object: handle.map(|handle| handle.0.clone()),
                 copy,
                 token: fact.token || txn.is_token_card(fact.components()),
@@ -834,11 +853,13 @@ fn project_sampled_world(
                     .map(|row| row.handle.0.clone()),
             },
             HistoryFact::CreatedToken {} => ProjectedHistoryFact::CreatedToken {},
+            HistoryFact::Sacrificed { appearance } => ProjectedHistoryFact::Sacrificed {
+                appearance: project(appearance, "sacrifice")?,
+            },
             // Sampled worlds restore no live trigger from these receipts, and
-            // a condition reading a counter placement, sacrifice or target never
+            // a condition reading a counter placement or target never
             // earns Search (`HistoryEvent::sampled`).
             HistoryFact::CountersChanged { .. }
-            | HistoryFact::Sacrificed { .. }
             | HistoryFact::Targeted { .. }
             | HistoryFact::TargetUpdate { .. } => continue,
             HistoryFact::Activated { from, .. } => ProjectedHistoryFact::Activated { from: *from },

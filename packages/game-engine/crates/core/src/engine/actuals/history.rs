@@ -63,7 +63,7 @@ fn reduce_history<'a>(
                 HistoryFact::Moved {
                     from: actual.zone_change().map(|change| change.from),
                     to: Some(Zone::Battlefield),
-                    appearance: Box::new((&appearance).into()),
+                    appearance: HistoryAppearance::moved(txn, &appearance)?,
                     completed_cast,
                     completing_spell,
                     exiling_instruction: None,
@@ -76,6 +76,8 @@ fn reduce_history<'a>(
             let card = |object: ObjectId, owner| {
                 let printed = txn.physical_definition(object.card)?;
                 let appearance = HistoryAppearance {
+                    names: vec![],
+                    keywords: vec![],
                     object: Some(object),
                     zone: Zone::Graveyard { owner },
                     controller: owner,
@@ -109,7 +111,7 @@ fn reduce_history<'a>(
                 HistoryFact::Moved {
                     from: Some(Zone::Battlefield),
                     to: actual.zone_change().map(|change| change.destination),
-                    appearance: Box::new(prior.into()),
+                    appearance: HistoryAppearance::moved(txn, prior)?,
                     completed_cast: None,
                     completing_spell: None,
                     exiling_instruction: exiling_instruction(txn, actual),
@@ -126,7 +128,7 @@ fn reduce_history<'a>(
             push(
                 *player,
                 HistoryFact::Sacrificed {
-                    appearance: Box::new(prior.into()),
+                    appearance: HistoryAppearance::moved(txn, prior)?,
                 },
             );
         }

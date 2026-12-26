@@ -220,7 +220,17 @@ impl Place for Printed<'_> {
     fn lasting(&self) -> bool {
         self.lasting
     }
-    fn owner(&mut self, _of: &ast::ObjectFilter) -> Result<Option<PlayerExpr>, Failure> {
+    fn owner(&mut self, of: &ast::ObjectFilter) -> Result<Option<PlayerExpr>, Failure> {
+        if let Some(ast::ZoneRefOwner::PlayerRef(who)) =
+            of.zone.as_ref().and_then(|z| z.owner.as_deref())
+            && let ast::PlayerRef::Controller(c) = who.as_ref()
+            && (crate::references::names_attached_host(&c.of)
+                || self.changed == Some(Ref::AttachedTo) && matches!(*c.of, ast::ObjectRef::It(_)))
+        {
+            return Ok(Some(PlayerExpr::ControllerOf {
+                object: Ref::AttachedTo,
+            }));
+        }
         Ok(self.whose.clone())
     }
     fn that_player(&mut self, _of: &ast::ObjectFilter) -> Result<PlayerExpr, Failure> {

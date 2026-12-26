@@ -363,8 +363,26 @@ impl Site {
             ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Exile => {
                 members.answers(filter)
             }
-            ZoneExpr::Graveyard { of } => self.player(of) && members.answers(filter),
-            ZoneExpr::Hand { of } => self.player(of) && filter.is_empty(),
+            ZoneExpr::Graveyard { of } => {
+                (self.player(of)
+                    || matches!(
+                        of,
+                        PlayerExpr::ControllerOf {
+                            object: Ref::AttachedTo
+                        }
+                    ))
+                    && members.answers(filter)
+            }
+            ZoneExpr::Hand { of } => {
+                (self.player(of)
+                    || matches!(
+                        of,
+                        PlayerExpr::ControllerOf {
+                            object: Ref::AttachedTo
+                        }
+                    ))
+                    && filter.is_empty()
+            }
             ZoneExpr::Anywhere
             | ZoneExpr::Library { .. }
             | ZoneExpr::Command { .. }

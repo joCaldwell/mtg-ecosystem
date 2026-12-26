@@ -47,6 +47,12 @@ pub struct HistoryRecord {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HistoryAppearance {
+    /// CR 201.2, 603.6, 603.10a: the names and abilities at entry or
+    /// departure. A detached token or a Room can lose those names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<mtg_contracts::KeywordAbility>,
     /// Absent for a public historical appearance with no live sampled incarnation.
     pub object: Option<ObjectId>,
     pub zone: Zone,
@@ -71,9 +77,25 @@ pub struct HistoryAppearance {
     pub characteristics: Characteristics,
 }
 
+impl HistoryAppearance {
+    pub(super) fn moved(txn: &RulesTxn, facts: &ObjectBefore) -> Result<Box<Self>, String> {
+        Ok(Box::new(Self {
+            names: txn
+                .fact_names(facts)?
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            keywords: facts.keyword_names(),
+            ..facts.into()
+        }))
+    }
+}
+
 impl From<&ObjectBefore> for HistoryAppearance {
     fn from(facts: &ObjectBefore) -> Self {
         Self {
+            names: vec![],
+            keywords: vec![],
             object: Some(facts.object),
             zone: facts.zone,
             controller: facts.controller,
@@ -752,7 +774,9 @@ impl HistoryContext<'_> {
                 Some(player) == self.event_player
             }
             HistoryPlayer::CandidateController => Some(player) == self.candidate_controller,
-            HistoryPlayer::BoundVar { .. } => Some(player) == self.bound_player,
+            HistoryPlayer::Target { .. } | HistoryPlayer::BoundVar { .. } => {
+                Some(player) == self.bound_player
+            }
         }
     }
 }

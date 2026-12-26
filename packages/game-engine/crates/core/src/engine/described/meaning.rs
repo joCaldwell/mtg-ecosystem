@@ -428,6 +428,20 @@ impl<'a> Binder<'a> {
         {
             return Ok(Resolved::Present(vec![player]));
         }
+        // CR 303.4, 613.1b: the enchanted permanent's controller,
+        // even if somebody else controls the Aura.
+        if matches!(
+            player,
+            PlayerExpr::ControllerOf {
+                object: Ref::AttachedTo
+            }
+        ) && self.holder.is_some()
+        {
+            let Some(host) = self.host(txn)? else {
+                return Ok(Resolved::Present(vec![]));
+            };
+            return Ok(Resolved::Present(vec![txn.current(host)?.controller]));
+        }
         // CR 608.2h: "its controller" of each thing the step acts on.
         if let PlayerExpr::ControllerOf {
             object: Ref::Recipient,

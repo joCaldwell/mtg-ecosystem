@@ -117,7 +117,7 @@ impl<'a> Counting<'a> {
         } = set
         {
             return matches!(self.read, Read::Condition)
-                && *of == PlayerExpr::static_controller()
+                && (*of == PlayerExpr::static_controller() || self.site.members.names(of))
                 && filter.is_empty();
         }
         let counted = || {

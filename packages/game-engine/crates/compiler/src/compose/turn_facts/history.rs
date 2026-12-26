@@ -184,6 +184,10 @@ pub(super) fn damage(
     let (player, one) = match happened::other(said, Role::Recipient) {
         Some(HappenedThing::Player(to)) => match to.who.as_ref() {
             ast::PlayerRef::EachOpponent(_) => (HistoryPlayer::Opponents, false),
+            ast::PlayerRef::ThatPlayer(_)
+            | ast::PlayerRef::They(_)
+            | ast::PlayerRef::TargetPlayer(_)
+            | ast::PlayerRef::TargetOpponent(_) => (member.ok_or("recipient")?, false),
             who => (one_player(who).ok_or("recipient")?, true),
         },
         Some(HappenedThing::Candidate(_)) if member.is_some() => {

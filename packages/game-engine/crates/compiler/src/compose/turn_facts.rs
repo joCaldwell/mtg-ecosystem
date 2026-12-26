@@ -136,15 +136,28 @@ fn participant(
 ) -> Result<Option<HistoryPlayer>, Failure> {
     let who = match said.who.as_deref() {
         Some(ast::HappenedWho::PlayerRef(who)) => who.as_ref(),
+        None if said.act == ast::HappenedAct::DealDamage => {
+            match happened::other(said, ast::HappenedOtherRole::Recipient) {
+                Some(ast::HappenedThing::Player(to)) => to.who.as_ref(),
+                _ => return Ok(None),
+            }
+        }
         _ => return Ok(None),
     };
     if !matches!(
         who,
-        ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_) | ast::PlayerRef::ThePlayer(_)
+        ast::PlayerRef::ThatPlayer(_)
+            | ast::PlayerRef::They(_)
+            | ast::PlayerRef::ThePlayer(_)
+            | ast::PlayerRef::TargetPlayer(_)
+            | ast::PlayerRef::TargetOpponent(_)
     ) {
         return Ok(None);
     }
     Ok(match resolve(who)? {
+        PlayerExpr::Is {
+            who: kir::Ref::Target { slot, member },
+        } => Some(HistoryPlayer::Target { slot, member }),
         PlayerExpr::Is {
             who: kir::Ref::BoundVar { id },
         } => Some(HistoryPlayer::BoundVar { id }),

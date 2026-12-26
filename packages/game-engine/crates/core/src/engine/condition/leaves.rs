@@ -178,8 +178,11 @@ impl Binder<'_> {
                     None => self.host(txn)?,
                 };
                 let row = host.and_then(|host| txn.current(host).ok());
-                row.filter(|row| self.holder.is_some() || there(row))
-                    .map_or(vec![], now)
+                match row.filter(|row| self.holder.is_some() || there(row)) {
+                    Some(row) => now(row),
+                    None if self.holder.is_none() => last(self.measured(txn, object)?),
+                    None => vec![],
+                }
             }
             // CR 603.10a, 702.62a, 702.26b.
             Ref::Source if let Some(read) = self.trigger => match txn.current(read.source) {

@@ -123,7 +123,10 @@ pub(in super::super) fn intervening(
     // alternative, or the permanent the event binds. Past tense can read the
     // accounted object's departure facts.
     let object = |_: &str, what: &ast::ObjectRef, read: condition::Read| {
-        if read == condition::Read::Was {
+        if read == condition::Read::Was
+            && !source(what)
+            && !crate::references::names_attached_host(what)
+        {
             return event_role(what)
                 .map(|role| kir::Ref::EventObject { role })
                 .ok_or_else(|| reject("is_filter:event_object"));
@@ -135,6 +138,15 @@ pub(in super::super) fn intervening(
             return event_role(what)
                 .filter(|&role| {
                     pattern.supplies_battlefield_object(role)
+                        || role == kir::EventObjectRole::Subject
+                            && pattern.all(|part| {
+                                matches!(
+                                    part.act,
+                                    kir::EventAct::Enters
+                                        | kir::EventAct::Dies
+                                        | kir::EventAct::Leaves
+                                )
+                            })
                         || pattern.supplies_object(role)
                             && (role == kir::EventObjectRole::ZoneChangeSuccessor
                                 || pattern.is(kir::EventAct::Discards)
@@ -170,7 +182,13 @@ pub(in super::super) fn intervening(
         resolved: None,
         event_pattern: Some(pattern),
         set: &set,
-        amount: None,
+        amount: Some(&|path, amount| {
+            let Some((of, stat)) = crate::operands::measured_attribute(amount) else {
+                return Ok(None);
+            };
+            let object = object(&format!("{path}/of"), of, condition::Read::Now)?;
+            Ok(Some(kir::Amount::StatOf { object, stat }))
+        }),
         reject: &reject,
         object: Some(&object),
         asker: Some(kir::Asker::trigger(pattern)),

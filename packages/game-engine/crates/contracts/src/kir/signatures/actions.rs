@@ -109,7 +109,10 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                 // the step is read once per member, so every hit deals its
                 // amount only to that member and what they control.
                 Verb::Damage { hits, .. } => {
-                    hits.iter().all(|hit| hit.amount.as_fixed().is_some())
+                    hits.iter().all(|hit| hit.amount.as_fixed().is_some()
+                        || hit.amount.all_asks(&mut |ask| matches!(ask, crate::kir::Ask::Past { query }
+                            if query.window == crate::kir::HistoryWindow::Turn && query.player == crate::kir::HistoryPlayer::Controller
+                            && matches!(query.event, crate::kir::HistoryEvent::Cast { .. }))))
                         || hits.iter().all(|hit| {
                             (hit.amount.as_fixed().is_some()
                                 || crate::kir::check::member_amount(var, &hit.amount))

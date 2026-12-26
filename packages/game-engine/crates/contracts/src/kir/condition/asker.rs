@@ -249,7 +249,12 @@ pub(in crate::kir) fn event_object(event: &EventPattern, role: EventObjectRole) 
         EventObjectRole::Subject if event.is(EventAct::Discards) => FoundOn::CARD,
         _ if event.names_spell(role) => FoundOn::SPELL,
         // CR 120.1: a source of damage may be any object.
-        EventObjectRole::Subject if event.any(|one| one.act == EventAct::DealsDamage) => anywhere(),
+        EventObjectRole::Subject
+            if event.any(|one| one.act == EventAct::DealsDamage)
+                && !event.all(|one| one.thing().only_creatures()) =>
+        {
+            anywhere()
+        }
         // CR 113.6: so may the source of an ability.
         EventObjectRole::Other if event.any(|one| one.act == EventAct::Activates) => anywhere(),
         _ => FoundOn::PERMANENT,
@@ -358,8 +363,11 @@ impl Knows for Asker<'_> {
                 let here = self.thing(object).ok_or_else(|| unread("satisfies"))?;
                 let kept = object != &Ref::Source || self.source != Source::There;
                 described(&OneThing(self.within(here), object, kept), is)?;
-                let missing =
-                    self.may_miss(object) || is.any_object(&|object| self.may_miss(object));
+                let missing = (self.may_miss(object)
+                    && !(*object == Ref::AttachedTo
+                        && self.source == Source::Kept
+                        && is.0.iter().all(|atom| matches!(atom, Atom::History { .. }))))
+                    || is.any_object(&|object| self.may_miss(object));
                 return Ok(Answer::sure(!missing));
             }
             Fact::Among { player, players } => {

@@ -235,13 +235,42 @@ fn happened_to(site: &Site<'_>, path: &str, said: &ast::Happened) -> Result<Cond
         }
         // CR 400.7: "if this land entered this turn", the source itself.
         Act::Enter => {
-            turn_facts::happened::only(said, &["what"]).map_err(refuse)?;
+            turn_facts::happened::only(said, &["what", "under"]).map_err(refuse)?;
             let own = turn_facts::happened::named(said.what.as_deref())
                 .is_some_and(crate::references::names_source);
             let turn = turn_facts::happened::window(said) == Ok(kir::HistoryWindow::Turn);
-            (own && turn)
-                .then(Cond::source_entered)
-                .ok_or_else(|| refuse("subject"))
+            if !turn {
+                return Err(refuse("window"));
+            }
+            if let Some(under) = said.under.as_deref() {
+                if !own
+                    || !matches!(under, ast::HappenedWho::PlayerRef(who) if matches!(**who, ast::PlayerRef::You(_)))
+                {
+                    return Err(refuse("under"));
+                }
+                // CR 603.6a: control when it entered, not its current controller.
+                return Ok(kir::HistoryQuery::count(
+                    kir::HistoryWindow::Turn,
+                    kir::HistoryEvent::Move {
+                        from: kir::HistoryZone::Any,
+                        to: kir::HistoryZone::Battlefield,
+                        object: kir::Pred::source(),
+                        candidate: false,
+                    },
+                    kir::HistoryPlayer::Controller,
+                )
+                .compare(Cmp::AtLeast, 1.into()));
+            }
+            if own {
+                return Ok(Cond::source_entered());
+            }
+            let what = turn_facts::happened::named(said.what.as_deref())
+                .ok_or_else(|| refuse("subject"))?;
+            let object = board::named(site, &format!("{path}/what/what"), what, Read::Now)?;
+            Ok(Cond::Satisfies {
+                object,
+                filter: kir::Pred(vec![Atom::entered_this_turn(true)]),
+            })
         }
         // CR 500.7, 508.1b: "if that player attacked you during their last turn".
         Act::Attack

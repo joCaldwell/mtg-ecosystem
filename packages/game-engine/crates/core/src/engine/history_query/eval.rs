@@ -440,6 +440,14 @@ pub(super) fn history_matches(
         triggers::all_hold(filter, &|atom| match atom {
             Atom::Token => (appearance.token || txn.is_token_card(appearance.components())).into(),
             Atom::ControlledBy { .. } => (appearance.controller == context.controller).into(),
+            Atom::Named { name } => appearance.names.contains(name).into(),
+            Atom::Keyword { keyword } => appearance.keywords.contains(keyword).into(),
+            Atom::ManaValue { cmp, value }
+                if let HistoryFact::Cast { cast } = &record.fact
+                    && let Some(n) = value.as_fixed() =>
+            {
+                crate::engine::condition::compare(&cast.mana_value, *cmp, n).into()
+            }
             Atom::FaceUp => appearance.face_down.is_none().into(),
             Atom::FaceDown => appearance.face_down.is_some().into(),
             atom => triggers::names(atom, appearance.object.map(same_incarnation), &identity)

@@ -221,7 +221,16 @@ impl<'a> Binder<'a> {
                 let player = present!(self.one(txn, player)?);
                 return self.upkeeps_held(txn, object, player);
             }
-            Amount::History { query } => self.history(txn, query)?,
+            Amount::History { query } => {
+                if let mtg_contracts::kir::HistoryPlayer::Target { slot, member } = query.player
+                    && !self
+                        .frame
+                        .is_some_and(|f| f.legal(TargetUse { slot, member }))
+                {
+                    return Ok(Resolved::Absent(AbsentReason::IllegalTarget));
+                }
+                self.history(txn, query)?
+            }
             Amount::CostPayments { options } => self.payments(txn, options)?,
             Amount::Mutations {} => match self.measured(txn, &Ref::Source)? {
                 Some(source) => counted(source.merged.len().saturating_sub(1))?,
@@ -780,6 +789,9 @@ impl<'a> Binder<'a> {
             return history_query::payments(txn, holder, options, None);
         }
         let bound_player = match query.player {
+            mtg_contracts::kir::HistoryPlayer::Target { slot, member } => self
+                .entry
+                .and_then(|entry| entry.targets.player(TargetUse { slot, member })),
             mtg_contracts::kir::HistoryPlayer::BoundVar { id } => match (self.var(id), self.task) {
                 (Some(Named::Player(player)), _) => Some(player),
                 (_, Some(task)) => Some(control::bound_player(task, id)?),

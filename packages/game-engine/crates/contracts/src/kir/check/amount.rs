@@ -218,6 +218,11 @@ impl Walk<'_, '_> {
                         reads.players.insert(EventPlayerRole::Actor);
                     }
                 }
+                if let HistoryPlayer::Target { slot, member } = query.player {
+                    self.single_player(&PlayerExpr::Is {
+                        who: Ref::Target { slot, member },
+                    })?;
+                }
                 self.history_reads(query);
                 self.history_query(query, false)
             }

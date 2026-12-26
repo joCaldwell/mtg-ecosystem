@@ -49,6 +49,10 @@ pub enum HistoryPlayer {
     Opponents,
     /// The participant whose ordinal the event itself tests.
     EventParticipant,
+    Target {
+        slot: u32,
+        member: Option<u32>,
+    },
     EventPlayer {
         role: EventPlayerRole,
     },
@@ -333,13 +337,11 @@ pub enum HistoryField {
 
 impl HistoryEvent {
     /// Whether a sampled search world keeps the rows this event reads. The
-    /// projection drops counter placements, sacrifices and targets, whose
+    /// projection drops counter placements and targets, whose
     /// subjects are raw objects, and what a hidden discarded card is.
     pub fn sampled(&self) -> bool {
         match self {
-            Self::CountersChanged { .. } | Self::Sacrifice { .. } | Self::BecomeTarget { .. } => {
-                false
-            }
+            Self::CountersChanged { .. } | Self::BecomeTarget { .. } => false,
             Self::Discard { card, .. } => card.is_empty() || card.is_ref(Ref::Source),
             _ => true,
         }
@@ -859,6 +861,7 @@ impl HistoryQuery {
         self.check_form(who)?;
         let player = match self.player {
             HistoryPlayer::Any | HistoryPlayer::Controller | HistoryPlayer::Opponents => true,
+            HistoryPlayer::Target { .. } => false,
             HistoryPlayer::BoundVar { id } => who.members.has(id),
             HistoryPlayer::CandidateController => who.candidate,
             // CR 603.2: the event itself says who it is counted for.
@@ -1178,7 +1181,8 @@ impl HistoryQuery {
         };
         let kept = Kept {
             source: who.source || who.announced,
-            appearance: matches!(self.event, Move { .. } | Sacrifice { .. } | Cast { .. }),
+            moved: matches!(self.event, Move { .. } | Sacrifice { .. }),
+            cast: matches!(self.event, Cast { .. }) && self.window != CastInProgress,
             announced: who.announced && matches!(self.event, Damage { .. }),
         };
         if appearance.is_some_and(|is| described(&kept, is).is_err()) {
@@ -1195,8 +1199,10 @@ impl HistoryQuery {
 struct Kept {
     /// Which object it was, for whoever asks from its source.
     source: bool,
-    /// CR 111.1: whether it was a token; only a move's record tells.
-    appearance: bool,
+    /// CR 603.6, 603.10a: public battlefield appearance.
+    moved: bool,
+    /// CR 202.3e: mana value including an announced X.
+    cast: bool,
     /// CR 702.76a, 702.173a: a source of damage as an announced spell reads
     /// it: under the caster's control as it dealt the damage, and a creature
     /// type of the spell or a commander.
@@ -1208,7 +1214,7 @@ impl Knows for Kept {
         FoundOn::NOWHERE
     }
     fn player(&self, player: &PlayerExpr) -> bool {
-        (self.announced || self.appearance) && player.is_you()
+        (self.announced || self.moved || self.cast) && player.is_you()
     }
     fn owner(&self, player: &PlayerExpr) -> bool {
         self.announced && *player == PlayerExpr::EachPlayer
@@ -1231,7 +1237,9 @@ impl Knows for Kept {
             | Atom::ControlledBy { .. }
             | Atom::CommanderOf { .. }
             | Atom::SharesValue { .. } => false,
-            Atom::Token | Atom::FaceDown | Atom::FaceUp => !self.appearance,
+            Atom::Named { .. } | Atom::Keyword { .. } | Atom::Token => !self.moved,
+            Atom::ManaValue { value, .. } => !self.cast || value.as_fixed().is_none(),
+            Atom::FaceDown | Atom::FaceUp => !self.moved && !self.cast,
             atom => !atom.is_characteristic(),
         }
     }
