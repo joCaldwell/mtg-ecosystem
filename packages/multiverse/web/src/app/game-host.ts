@@ -2,6 +2,7 @@ import type { GameBrowserHost, GameOpening, ReplayLink, StartingLaunch, StashedL
 import { lazy, useCallback, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { api, ApiError, type GameLaunchResult, type GameView, type LaunchRequest } from "../api/client.ts";
 import type { LobbyView } from "../api/lobbies.ts";
+import { useLobbyRematch } from "./useLobbyRematch.ts";
 import { useQuery } from "../api/useQuery.ts";
 import { PHONE_QUERY } from "./breakpoints.ts";
 import { href, navigate } from "./routes.ts";
@@ -228,9 +229,10 @@ export const gameBrowserHost: GameBrowserHost = {
     navigate({ page: "play" });
   },
   takeLaunch,
-  backToPlay(lobby) {
+  useBackToPlay(lobby, finishedGame) {
+    const rematch = useLobbyRematch(lobby, finishedGame, "table");
     const route = { page: "play" as const, lobby };
-    return { href: href(route) + (lobby ? "#back" : ""), go: () => navigate(route, lobby ? { hash: "back" } : {}) };
+    return { rematch, href: href(route) + (lobby ? "#back" : ""), go: () => navigate(route, lobby ? { hash: "back" } : {}) };
   },
   navigateRecap: (gameId, opts) => navigate({ page: "play", recap: gameId, ...(opts?.noReplay ? { noReplay: true } : {}) }, opts?.replace ? { replace: true } : {}),
   navigatePlaytest: deckId => navigate({ page: "playtest", deckId }),

@@ -98,7 +98,7 @@ Max 20 members; owner manages, removes members and disables links; seniority inh
 
 ### 18.9 Playing together
 
-Only admins create lobbies, on their own server. Two to six seats. Guests take free seats first, then the highest numbered bot. Its deck returns when they leave. Only people confirm Ready. Precon lists are open. Personal decks reveal only commanders, art and the number of substitutions. Only the owner sees problems and agrees to the exact basic lands for this game. Presence means visiting that lobby within 30 seconds. Invite links last 24 hours or until replaced, closed or started. Removal survives link changes. An open lobby expires after 24 hours without changes.
+Only admins create lobbies, on their own server. Two to six seats. Guests take free seats first, then the highest numbered bot. Its deck returns when they leave. Only people confirm Ready. Precon lists are open. Personal decks reveal only commanders, art and the number of substitutions. Only the owner sees problems and agrees to the exact basic lands for this game. Presence lasts 30 seconds. Current members who played the latest game can signal a rematch from its end screen or recap while the lobby is open. Interest expires with presence and never counts as Ready. Invite links last 24 hours or until replaced, closed or started. Removal survives link changes. An open lobby expires after 24 hours without changes.
 
 - [`together.ts`](../packages/deck-builder/src/together.ts) names every route's callers. Everyone else gets `404`, as if nothing were there. UI only, no MCP tools.
 - Account IDs, sign-in names, others' links and whoever was removed reach no browser. People are handles.

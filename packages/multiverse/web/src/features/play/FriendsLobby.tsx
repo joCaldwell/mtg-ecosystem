@@ -135,8 +135,8 @@ function Seat({ seat, label, mine, ownName, gallery, colors, busy, choose, inspe
     {gallery && (art.length ? <span className={styles.art}>{art.map(c => <img key={c.oracle_id} src={c.image_art_crop} alt="" />)}</span>
       : <span className={s.wait}>{person ? <Avatar name={person.handle} art={person.art} online={person.online} /> : <span className={s.open}><Icon name="plus" size={24} /></span>}</span>)}
     <span className={`${styles.badge} ${s.person}`}><span className={s.who}>{seat.bot && <Icon name="bot" />}{name}</span>
-      {person && (!mine && seat.host || ready) && <span className={s.detail}>{ready && <Dot tone="add" />}
-        {!mine && seat.host ? ready ? "Host, ready" : "Host" : "Ready"}
+      {person && (!mine && (seat.host || person.at_recap) || ready) && <span className={s.detail}>{ready && <Dot tone="add" />}
+        {!mine && person.at_recap && !ready ? "At the recap" : !mine && seat.host ? ready ? "Host, ready" : "Host" : "Ready"}
       </span>}
     </span>
     {!gallery && <span className={styles.thumb}><DeckThumbnail cards={art} className={styles.crop} /></span>}

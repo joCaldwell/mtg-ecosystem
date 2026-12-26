@@ -78,7 +78,9 @@ export interface GameBrowserHost {
   /** Consume and immediately delete any in-memory launch handoff stashed for `id`. */
   takeLaunch?(id: string): StashedLaunch | undefined;
   /** A shared game's lobby waits for an explicit return to the table. */
-  backToPlay(lobbyId?: string): { href: string; go(): void };
+  useBackToPlay(lobbyId?: string, finishedGame?: string): {
+    href: string; go(): void; rematch?: { note: string; busy: boolean; join(): void } | undefined;
+  };
   /** Open a game's recap on Play. */
   navigateRecap(gameId: string, opts?: { replace?: boolean; noReplay?: boolean }): void;
   /** Open a deck's playtest, where a board game began. */
