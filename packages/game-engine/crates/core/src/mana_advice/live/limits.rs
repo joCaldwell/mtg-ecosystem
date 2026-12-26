@@ -99,7 +99,7 @@ fn cost_limit<'t, A: 't>(
     }
     if taps_source {
         for cost in &mut taps[before..] {
-            *cost = cost.clone().another();
+            *cost = cost.clone().other_than_source();
         }
     }
     Some(limit)

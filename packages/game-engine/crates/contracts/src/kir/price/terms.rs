@@ -420,7 +420,7 @@ impl Things {
     /// CR 702.122a: "Tap any number of other untapped creatures you control
     /// with total power N or greater".
     pub fn crewed_by(power: u32) -> Self {
-        Self::teamwork(power).another()
+        Self::teamwork(power).other_than_source()
     }
 
     /// CR 702.194a: "tap any number of creatures you control with total power
@@ -464,7 +464,7 @@ impl Things {
     }
 
     /// CR 109.1: other than the source.
-    pub fn another(mut self) -> Self {
+    pub fn other_than_source(mut self) -> Self {
         for part in self
             .any_of
             .iter_mut()
@@ -743,7 +743,7 @@ impl<A> Terms<A> {
                 if let CostTerm::Things(things) = term
                     && things.empties(zone)
                 {
-                    *things = things.clone().another();
+                    *things = things.clone().other_than_source();
                 }
             }
         }
