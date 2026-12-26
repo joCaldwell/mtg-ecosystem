@@ -75,6 +75,11 @@ impl TargetSite<'_> {
         })
     }
 
+    /// The one player `who` names as the targets are chosen, not you.
+    pub(in crate::kir) fn names_one(&self, who: &PlayerExpr) -> bool {
+        self.names(who) && !everyone(who)
+    }
+
     /// CR 109.5, 601.2c, 603.3d: you, your opponents, the player the
     /// trigger's event froze or the one a per-player pick is for.
     fn names(&self, player: &PlayerExpr) -> bool {

@@ -1297,7 +1297,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
 
     let mut cat = W.get().clone();
     let shock = r#"{"functioning_zone":"battlefield","effect":{"pay_life_or_enter_tapped":{"amount":"2"}}}"#;
-    let cp_t = r#"[{"slot":0,"selection_id":"line:0:7","chooser":"controller","stage":"announcement","things":[{"place":{"at":"battlefield"},"is":[{"atom":"type","kind":"land"}]}]}]"#;
+    let cp_t = r#"[{"slot":0,"selection_id":"line:0:7","stage":"announcement","things":[{"place":{"at":"battlefield"},"is":[{"atom":"type","kind":"land"}]}]}]"#;
     let cp_i = r#"[{"op":"kernel","source_block":0,"node":{"do":{"verb":"create_tokens","controller":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"parts":[{"count":{"amount":"fixed","value":"2"},"token":{"token":"copy","original":{"ref":"target","slot":0}}}]}}}]"#;
     patch_def(&mut cat, "Swamp", |l| l.static_abilities.push(j(shock)));
     patch_def(&mut cat, "Unsummon", |s| {
@@ -1510,7 +1510,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     // CR 122.5: counter-kind choice, suspended credit and signed result.
     let mut cat = qty_repl_cat();
     patch_def(&mut cat, "Darksteel Relic", |d| {
-        d.activated.push(j(r#"{"price":[{"mana":{"base":{"colored":[],"generic":"1"}},"terms":["tap"]}],"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"choose":{"body":{"do":{"amount":{"amount":"fixed","value":"1"},"counter":{"chosen":{"of":{"ref":"answer","of":{"choice":"var","id":0}}}},"from":{"ref":"target","slot":0},"to":{"set":"one","object":{"ref":"target","slot":1}},"verb":"transfer_counters"}},"chooser":{"by":"decision","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}},"domain":{"domain":"value","kind":{"value":"counter_kind"}},"var":0}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[{"chooser":"controller","things":[{"place":{"at":"battlefield"},"is":[{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}}]}],"selection_id":"line:1:8","slot":0,"stage":"announcement"},{"distinct_from":[0],"chooser":"controller","things":[{"place":{"at":"battlefield"}}],"selection_id":"line:1:15","slot":1,"stage":"announcement"}],"timing":"main_phase"}}"#))
+        d.activated.push(j(r#"{"price":[{"mana":{"base":{"colored":[],"generic":"1"}},"terms":["tap"]}],"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"choose":{"body":{"do":{"amount":{"amount":"fixed","value":"1"},"counter":{"chosen":{"of":{"ref":"answer","of":{"choice":"var","id":0}}}},"from":{"ref":"target","slot":0},"to":{"set":"one","object":{"ref":"target","slot":1}},"verb":"transfer_counters"}},"chooser":{"by":"decision","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}},"domain":{"domain":"value","kind":{"value":"counter_kind"}},"var":0}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[{"things":[{"place":{"at":"battlefield"},"is":[{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}}]}],"selection_id":"line:1:8","slot":0,"stage":"announcement"},{"distinct_from":[0],"things":[{"place":{"at":"battlefield"}}],"selection_id":"line:1:15","slot":1,"stage":"announcement"}],"timing":"main_phase"}}"#))
     });
     let mut g = g4(
         cat,
@@ -2052,7 +2052,7 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
     saved["data"]["task"]["builder"]["decision"] = dec;
     samples.push(jstr(&saved));
 
-    let ct = r#"{"slot":0,"selection_id":"line:0:0","chooser":"controller","stage":"announcement","things":[{"place":{"at":"battlefield"},"is":[{"atom":"type","kind":"creature"},{"atom":"counters","counter":null,"cmp":"exactly","value":"0"}]}]}"#;
+    let ct = r#"{"slot":0,"selection_id":"line:0:0","stage":"announcement","things":[{"place":{"at":"battlefield"},"is":[{"atom":"type","kind":"creature"},{"atom":"counters","counter":null,"cmp":"exactly","value":"0"}]}]}"#;
     let cat = edit_sp(B, "Unsummon", |p| p.targets[0] = j(ct));
     let mut cg = g0(cat, "Unsummon", "0:Grizzly Bears;0:Island");
     Driver::cast(&mut cg, CardId(0));

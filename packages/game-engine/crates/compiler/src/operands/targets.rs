@@ -47,6 +47,17 @@ pub(crate) struct Occurrence<'a> {
     pub id: &'a str,
     pub count: Option<&'a ast::Amount>,
     pub up_to: Option<bool>,
+    pub picker: PickedBy<'a>,
+}
+
+/// Who chooses a printed target, as the text says it.
+#[derive(Clone, Copy)]
+pub(crate) enum PickedBy<'a> {
+    You,
+    /// "Of an opponent's choice", "of their choice".
+    Of(&'a ast::PlayerRef),
+    /// "Chosen at random".
+    Chance,
 }
 
 impl<'a> Occurrence<'a> {
@@ -55,11 +66,14 @@ impl<'a> Occurrence<'a> {
         count: Option<&'a ast::Amount>,
         up_to: Option<bool>,
         random: Option<ast::True>,
-        delegated: bool,
+        chosen_by: Option<&'a ast::PlayerRef>,
     ) -> Result<Self, Failure> {
-        if random.is_some() || delegated {
-            return Err(operand("target", "chooser"));
-        }
+        let picker = match (random, chosen_by) {
+            (None, None) => PickedBy::You,
+            (None, Some(who)) => PickedBy::Of(who),
+            (Some(_), None) => PickedBy::Chance,
+            (Some(_), Some(_)) => return Err(operand("target", "picker")),
+        };
         let id = id
             .as_deref()
             .filter(|s| !s.is_empty())
@@ -67,7 +81,12 @@ impl<'a> Occurrence<'a> {
         if up_to.is_some() && count.is_none() {
             return Err(operand("target", "up_to"));
         }
-        Ok(Self { id, count, up_to })
+        Ok(Self {
+            id,
+            count,
+            up_to,
+            picker,
+        })
     }
 }
 
@@ -78,14 +97,14 @@ pub(crate) fn target_occurrence(what: &ast::ObjectRef) -> Result<Occurrence<'_>,
             Some(&t.count),
             t.up_to,
             t.random,
-            t.chosen_by.is_some(),
+            t.chosen_by.as_deref(),
         ),
         ast::ObjectRef::AnyTarget(t) => Occurrence::new(
             &t.selection_id,
             t.count.as_deref(),
             t.up_to,
             t.random,
-            t.chosen_by.is_some(),
+            t.chosen_by.as_deref(),
         ),
         _ => Err(operand("target", format!("ref_{}", variant(what)))),
     }

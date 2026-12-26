@@ -515,7 +515,10 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
                 ) => {
                     out.insert(Capability::DiceRollV1);
                 }
-                (ChoiceBy::Random { .. }, ChoiceDomain::Objects { .. }) => {
+                (
+                    ChoiceBy::Random { .. },
+                    ChoiceDomain::Objects { .. } | ChoiceDomain::Players { .. },
+                ) => {
                     out.insert(Capability::RandomChoiceV1);
                 }
                 _ => {}

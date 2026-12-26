@@ -21,7 +21,7 @@ impl Node {
         match self {
             Node::Choose {
                 var,
-                chooser: ChoiceBy::Decision { .. },
+                chooser: ChoiceBy::Decision { .. } | ChoiceBy::Random { .. },
                 domain:
                     ChoiceDomain::Players {
                         minimum, maximum, ..

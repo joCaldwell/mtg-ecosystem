@@ -202,6 +202,38 @@ fn faces(range: &ast::DiceRange, sides: u32) -> Result<(u32, u32), Failure> {
     Ok((low, high))
 }
 
+/// The players "choose an opponent at random" chooses from.
+pub(super) fn player_choice(s: &ast::Effect) -> Option<&ast::PlayerRef> {
+    let ast::Effect::ChooseRandom(pick) = s else {
+        return None;
+    };
+    match pick.what.as_ref() {
+        ast::ConditionTargetsTarget::PlayerRef(who) => Some(who),
+        _ => None,
+    }
+}
+
+/// CR 608.2d: "choose an opponent at random": one public player, whom the
+/// following instructions name as "that player".
+pub(super) fn player(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
+    let who = player_choice(s).ok_or_else(|| reject_pick("unread"))?;
+    reads_only(s, &["what"])?;
+    let crate::operands::Who::Some(players) = crate::operands::players(who, &mut cx.at(None))?
+    else {
+        return Err(reject_pick("player"));
+    };
+    let path = crate::references::player_path(who).ok_or_else(|| reject_pick("player"))?;
+    let chooser = kir::ChoiceBy::Random {
+        player: PlayerExpr::you(cx.context),
+    };
+    Ok(Instruction::Kernel {
+        node: cx.chosen_player(chooser, players, Some(&path), |_, _| {
+            Ok(kir::Node::Seq(vec![]))
+        })?,
+        source_block: cx.source_block,
+    })
+}
+
 /// CR 608.2d: "choose N [battlefield filter] at random": the chooser, the
 /// fixed-count domain (as many as possible) and the pool its "the rest"
 /// reads.

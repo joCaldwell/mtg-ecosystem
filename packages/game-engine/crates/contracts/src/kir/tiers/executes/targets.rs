@@ -96,7 +96,7 @@ pub(in crate::kir) fn validate_resolution_targets(
             || t.number.each.is_some()
             || (t.number.computed_count())
                 .is_some_and(|count| !t.number.is_optional() || !site.knows(count))
-            || t.chooser != Chooser::Controller
+            || !t.picker.is_you()
             || t.stage != EvaluationStage::Announcement
             || !announced_x && t.has_announced_x_bound()
     }) {
@@ -251,7 +251,7 @@ fn validate_things(
     }
     let site = kir::TargetSite {
         event,
-        per_player: t.number.each.is_some(),
+        per_player: t.names_pick_player(),
         links,
     };
     t.things
@@ -323,8 +323,54 @@ pub(super) fn validate_program_targets(
     }
     for t in &p.targets {
         validate_things(t, event, links)?;
+        validate_picker(p, t, event, links)?;
     }
     Ok(())
+}
+
+/// CR 601.2c, 603.3d: the targets one player picks are one question, so what
+/// ties groups together stays inside it. Another player, or chance, picks a
+/// printed number.
+fn validate_picker(
+    p: &SpellProgram,
+    target: &TargetSpec,
+    event: Option<&kir::EventPattern>,
+    links: kir::Links,
+) -> Result<(), String> {
+    let tied = (target.distinct_from.iter().copied()).chain(target.related_player());
+    for other in tied {
+        let between = other.min(target.slot)..=other.max(target.slot);
+        if (between.into_iter())
+            .any(|slot| (p.targets.get(slot as usize)).is_none_or(|t| t.picker != target.picker))
+        {
+            return cell("target", "picker:linked");
+        }
+    }
+    if target.picker.is_you() {
+        return Ok(());
+    }
+    let divided = (p.divided_group()).is_some_and(|group| group.slot == target.slot);
+    if divided || target.number.fixed().is_none() {
+        return cell("target", "picker:number");
+    }
+    match &target.picker {
+        Picker::You | Picker::Opponent => Ok(()),
+        Picker::Player { who } => {
+            let site = kir::TargetSite {
+                event,
+                per_player: false,
+                links,
+            };
+            if site.names_one(who) {
+                Ok(())
+            } else {
+                cell("target", "picker:player")
+            }
+        }
+        // One draw answers it.
+        Picker::Chance if target.number.is_one() && target.together.is_none() => Ok(()),
+        Picker::Chance => cell("target", "chance:number"),
+    }
 }
 
 /// CR 303.4a: the Aura's one announced target encodes the enchant predicate.
@@ -333,7 +379,7 @@ pub(super) fn enchant_target(targets: &[TargetSpec]) -> bool {
     if t.slot != 0
         || t.selection_id.is_empty()
         || t.stage != EvaluationStage::Announcement
-        || t.chooser != Chooser::Controller
+        || !t.picker.is_you()
         || t.mode.is_some()
     {
         return false;

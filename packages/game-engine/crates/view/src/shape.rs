@@ -206,7 +206,13 @@ pub struct Slot {
 #[serde(tag = "role", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SlotRole {
     Choice,
-    Target { spec: u32 },
+    Target {
+        spec: u32,
+    },
+    /// CR 601.2c: the player who chooses the targets of `spec`.
+    Picker {
+        spec: u32,
+    },
 }
 
 /// Everything that decides whether an attack or block declaration is legal

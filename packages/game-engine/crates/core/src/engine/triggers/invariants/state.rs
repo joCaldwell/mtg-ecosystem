@@ -370,7 +370,7 @@ fn validate_trigger_placement_frame(txn: &RulesTxn) -> Result<(), String> {
             if top.id != *stack_id
                 || !matches!(top.kind, StackKind::Triggered { .. })
                 || top.payment.paid.is_some()
-                || top.targets.unannounced() == divide
+                || txn.targets_announced(top)? != divide
                 || Some(&top.controller) != placement.remaining.first()
             {
                 return Err("snapshot triggered target frame invariant".into());

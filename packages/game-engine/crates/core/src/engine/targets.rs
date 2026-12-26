@@ -5,7 +5,11 @@
 use std::borrow::Cow;
 
 use super::*;
+use mtg_contracts::Picker;
 use mtg_contracts::kir::{Place, PlayerExpr};
+
+mod rounds;
+use rounds::{Asked, asked, can_be_picked, draw, next_round, same_picker};
 
 /// One announced target and each viewer's handle for it as it was chosen.
 #[mtg_de::via_value]
@@ -71,7 +75,8 @@ impl AnnouncedTarget {
 pub struct Pick {
     pub target: AnnouncedTarget,
     /// CR 601.2c: the player this target was picked for, in a group with a
-    /// number for each of several players.
+    /// number for each of several players, or by, in a group another player
+    /// than its controller picks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub player: Option<PlayerId>,
     /// CR 601.2d: the share of a divided amount announced for it.
@@ -79,8 +84,8 @@ pub struct Pick {
     pub share: Option<Quantity>,
 }
 
-/// The picks of each printed group, in printed order. It holds no group until
-/// the targets are announced, and then every one, an empty one included.
+/// The picks of each printed group, in printed order, an empty one included.
+/// While targets are being chosen it holds the groups chosen so far.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Picks(pub Vec<Vec<Pick>>);
@@ -479,7 +484,8 @@ impl RulesTxn {
         Ok(count)
     }
 
-    /// CR 601.2c, 603.3d: whether the choices the program requires can be made.
+    /// CR 601.2c, 603.3d: whether the choices the program still requires can
+    /// be made.
     pub(super) fn has_required_targets(
         &self,
         program: &SpellProgram,
@@ -545,7 +551,8 @@ impl RulesTxn {
         Ok(!targets.is_empty())
     }
 
-    pub(super) fn target_decision(&self) -> Result<Decision<Rules>, String> {
+    /// The question for the groups chosen next; none for a random target.
+    pub(super) fn target_decision(&self) -> Result<Option<Decision<Rules>>, String> {
         target_decision(self)
     }
 
@@ -570,6 +577,9 @@ impl RulesTxn {
             let Some(slot) = spec.related_player() else {
                 continue;
             };
+            if spec.slot as usize >= legality.len() {
+                break;
+            }
             let player = entry
                 .targets
                 .group(slot)
@@ -651,9 +661,10 @@ impl RulesTxn {
         together_rule(self, by, spec, slots, candidates, members)
     }
 
-    /// CR 601.2c, 603.3d: saves the answered picks on the top entry, with
-    /// each viewer's handle for what was chosen.
-    pub(super) fn store_targets(&mut self, id: StackId) -> Result<(), String> {
+    /// CR 601.2c, 603.3d: saves the answered picks, or the random one, on the
+    /// top entry, with each viewer's handle for what was chosen. Whether every
+    /// target is chosen now.
+    pub(super) fn store_targets(&mut self, id: StackId) -> Result<bool, String> {
         store_targets(self, id)
     }
 
@@ -691,7 +702,8 @@ impl RulesTxn {
         original: Option<PlayerId>,
         limit: StackId,
     ) -> bool {
-        valid_picks(self, program, picks, x, original, limit)
+        picks.groups().len() == program.targets.len()
+            && valid_picks(self, program, picks, x, original, limit)
     }
 
     /// Restore validation of an entry whose targets are announced.
@@ -854,8 +866,27 @@ fn has_required_targets(
     program: &SpellProgram,
     by: &Targeting<'_>,
 ) -> Result<bool, String> {
+    let chosen = by.entry.map_or(0, |entry| entry.targets.groups().len());
+    let left = program.targets.get(chosen..).unwrap_or_default();
+    for round in left.chunk_by(same_picker) {
+        if !can_be_picked(txn, program, by, round)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether `round` can be given the targets it requires, by `pick` where the
+/// controller doesn't choose them.
+fn round_feasible(
+    txn: &RulesTxn,
+    program: &SpellProgram,
+    by: &Targeting<'_>,
+    round: &[TargetSpec],
+    pick: Option<PlayerId>,
+) -> Result<bool, String> {
     let mut required = vec![];
-    for spec in &program.targets {
+    for spec in round {
         let least = least_targets(txn, by.entry, spec)?;
         if least != 0 {
             required.push((spec, least));
@@ -872,7 +903,7 @@ fn has_required_targets(
         let joint = spec.together.is_some() && least > 1
             || (required.iter()).any(|(other, _)| related(spec, other) || related(other, spec));
         if joint {
-            let allowed = (txn.legal_targets(by, spec, None)?.into_iter())
+            let allowed = (txn.legal_targets(by, spec, pick)?.into_iter())
                 .map(|target| candidate_index(&mut candidates, target))
                 .collect();
             slots.push(Slot {
@@ -886,7 +917,7 @@ fn has_required_targets(
             continue;
         }
         let mut missing = least;
-        txn.visit_targets(by, spec, None, &mut |_| {
+        txn.visit_targets(by, spec, pick, &mut |_| {
             missing -= 1;
             missing != 0
         })?;
@@ -1000,15 +1031,46 @@ fn target_bounds(
     })
 }
 
-fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
+fn target_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
     let entry = txn.top()?;
     let program = txn.program()?;
     let by = Targeting::entry(txn, entry);
+    let round = next_round(program, &entry.targets);
+    let reason = || Reason::Targets {
+        specs: program.targets.clone(),
+    };
+    let picker = match asked(txn, entry, program, &by, round)? {
+        Asked::Chance => return Ok(None),
+        Asked::Player(player) => player,
+        Asked::OneOf(players) => {
+            let slot = Slot {
+                role: SlotRole::Picker {
+                    spec: round[0].slot,
+                },
+                subject: None,
+                min: 1,
+                max: 1,
+                allowed: (0..players.len() as u32).collect(),
+                repeat: false,
+            };
+            let players = players.into_iter();
+            return Ok(Some(txn.decision(
+                entry.controller,
+                reason(),
+                (players.map(|player| Candidate::Player { player })).collect(),
+                Shape::Pick {
+                    slots: vec![slot],
+                    rules: vec![],
+                },
+            )));
+        }
+    };
+    let by_another = round[0].picker.is_another().then_some(picker);
     let mut candidates = vec![];
     let mut slots: Vec<Slot> = vec![];
     // The question's slots of each group.
-    let mut asked: Vec<Vec<u32>> = vec![];
-    for spec in &program.targets {
+    let mut asked: Vec<Vec<u32>> = vec![vec![]; program.targets.len()];
+    for spec in round {
         // CR 601.2c: a group with a number for each player asks each live
         // one of them, in turn order from the controller.
         let subjects = match &spec.number.each {
@@ -1033,9 +1095,11 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
         for player in subjects {
             let subject =
                 player.map(|player| candidate_index(&mut candidates, Candidate::Player { player }));
-            let allowed: Vec<u32> = (txn.legal_targets(&by, spec, player)?.into_iter())
-                .map(|target| candidate_index(&mut candidates, target))
-                .collect();
+            let allowed: Vec<u32> = (txn
+                .legal_targets(&by, spec, player.or(by_another))?
+                .into_iter())
+            .map(|target| candidate_index(&mut candidates, target))
+            .collect();
             let eligible = u32::try_from(allowed.len()).map_err(|_| "target choice limit")?;
             let (min, max) = txn.target_bounds(entry, spec, eligible)?;
             own.push(slots.len() as u32);
@@ -1052,34 +1116,60 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
                 repeat: false,
             });
         }
-        asked.push(own);
+        asked[spec.slot as usize] = own;
     }
     let rules = joint_rules(txn, &by, &program.targets, &slots, &asked, &candidates)?;
-    Ok(txn.decision(
-        entry.controller,
-        Reason::Targets {
-            specs: program.targets.clone(),
-        },
+    Ok(Some(txn.decision(
+        picker,
+        reason(),
         candidates,
         Shape::Pick { slots, rules },
-    ))
+    )))
 }
 
-fn store_targets(txn: &mut RulesTxn, id: StackId) -> Result<(), String> {
-    let input = (txn.rules_mut().pending.take()).ok_or("missing target input")?;
+fn store_targets(txn: &mut RulesTxn, id: StackId) -> Result<bool, String> {
+    let round = next_round(txn.program()?, &txn.top()?.targets);
+    let first = round.first().ok_or("no target left to choose")?;
+    let (start, count) = (first.slot, round.len());
+    let (another, chance) = (first.picker.is_another(), first.picker == Picker::Chance);
+    let Some(input) = txn.rules_mut().pending.take() else {
+        if !chance {
+            return Err("missing target input".into());
+        }
+        let drawn = draw(txn, start)?;
+        let target = txn.capture_target(&drawn)?;
+        return save_picks(
+            txn,
+            id,
+            vec![vec![Pick {
+                target,
+                player: None,
+                share: None,
+            }]],
+        );
+    };
     txn.validate_pending(&input)?;
     let (Answer::Pick { picks: answered }, Shape::Pick { slots, .. }) =
         (&input.answer, &input.decision.shape)
     else {
         return Err("expected target picks".into());
     };
-    let mut picks = Picks(vec![vec![]; txn.program()?.targets.len()]);
+    let mut picks = vec![vec![]; count];
     for (slot, chosen) in slots.iter().zip(answered) {
-        let SlotRole::Target { spec } = slot.role else {
-            return Err("a target question asks only for targets".into());
+        let spec = match slot.role {
+            SlotRole::Target { spec } => spec,
+            SlotRole::Picker { .. } => {
+                let named = input.decision.picked_player(&input.answer);
+                let entry = (txn.rules_mut().stack.last_mut())
+                    .filter(|entry| entry.id == id && named.is_some())
+                    .ok_or("missing player who chooses targets")?;
+                entry.declaration.named = named;
+                return Ok(false);
+            }
+            SlotRole::Choice => return Err("a target question asks only for targets".into()),
         };
         let player = match slot.subject {
-            None => None,
+            None => another.then_some(input.decision.player),
             Some(subject) => match input.decision.candidate(subject)? {
                 Candidate::Player { player } => Some(*player),
                 _ => return Err("target pick subject is not a player".into()),
@@ -1087,7 +1177,9 @@ fn store_targets(txn: &mut RulesTxn, id: StackId) -> Result<(), String> {
         };
         for &index in chosen {
             let target = txn.capture_target(input.decision.candidate(index)?)?;
-            let group = (picks.0.get_mut(spec as usize)).ok_or("missing target group")?;
+            let group = (spec.checked_sub(start))
+                .and_then(|at| picks.get_mut(at as usize))
+                .ok_or("missing target group")?;
             group.push(Pick {
                 target,
                 player,
@@ -1100,17 +1192,18 @@ fn store_targets(txn: &mut RulesTxn, id: StackId) -> Result<(), String> {
 
 /// CR 115.6: records that every group of the top entry was announced empty.
 pub(super) fn store_no_targets(txn: &mut RulesTxn, id: StackId) -> Result<(), String> {
-    let picks = Picks(vec![vec![]; txn.program()?.targets.len()]);
-    save_picks(txn, id, picks)
+    let picks = vec![vec![]; txn.program()?.targets.len()];
+    save_picks(txn, id, picks).map(|_| ())
 }
 
-fn save_picks(txn: &mut RulesTxn, id: StackId, picks: Picks) -> Result<(), String> {
-    let entry = txn.rules_mut().stack.last_mut();
-    entry
-        .filter(|entry| entry.id == id && entry.targets.unannounced())
-        .ok_or("missing targeting invocation")?
-        .targets = picks;
-    Ok(())
+/// Whether every group is chosen, with these `picks` of the next ones.
+fn save_picks(txn: &mut RulesTxn, id: StackId, picks: Vec<Vec<Pick>>) -> Result<bool, String> {
+    let entry = (txn.rules_mut().stack.last_mut())
+        .filter(|entry| entry.id == id)
+        .ok_or("missing targeting invocation")?;
+    entry.targets.0.extend(picks);
+    entry.declaration.named = None;
+    txn.targets_announced(txn.top()?)
 }
 
 fn valid_picks(
@@ -1122,9 +1215,6 @@ fn valid_picks(
     limit: StackId,
 ) -> bool {
     let groups = picks.groups();
-    if groups.len() != program.targets.len() {
-        return false;
-    }
     let known = |spec: &TargetSpec, target: &AnnouncedTarget| {
         let admits = admits(spec);
         match target {
@@ -1145,7 +1235,7 @@ fn valid_picks(
         };
         let counted = match &spec.number.each {
             None => {
-                group.iter().all(|pick| pick.player.is_none())
+                valid_picker(txn, spec, group, original)
                     && group.len() >= least as usize
                     && most.is_none_or(|most| group.len() <= most as usize)
             }
@@ -1160,6 +1250,26 @@ fn valid_picks(
                 || pick.target.candidate() != prior.target.candidate()
         })
     })
+}
+
+/// CR 601.2c, 707.10: one seat picked all of a group another player than its
+/// controller picks. A spell's copy may have that player as its controller.
+fn valid_picker(
+    txn: &RulesTxn,
+    spec: &TargetSpec,
+    group: &[Pick],
+    original: Option<PlayerId>,
+) -> bool {
+    let first = group.first().and_then(|pick| pick.player);
+    group.iter().all(|pick| pick.player == first)
+        && match first {
+            None => group.is_empty() || !spec.picker.is_another(),
+            Some(player) => {
+                spec.picker.is_another()
+                    && txn.seating().has(player)
+                    && (spec.picker != Picker::Opponent || original != Some(player))
+            }
+        }
 }
 
 /// CR 601.2c, 800.4a: one distinct seat for each pick, in turn order from the
@@ -1189,6 +1299,21 @@ fn valid_pick_players(
     })
 }
 
+/// Whether `entry` is being given its targets, or the game stopped then.
+fn choosing_targets(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
+    let frame = txn.underlying_mana_frame(&txn.state.rules.frame)?;
+    Ok(entry.payment.lock.is_none()
+        && entry.payment.paid.is_none()
+        && txn.top()?.id == entry.id
+        && matches!(
+            frame,
+            Frame::Targets { .. }
+                | Frame::TriggerTargets { .. }
+                | Frame::Finished { .. }
+                | Frame::Fault { .. }
+        ))
+}
+
 fn validate_targets(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
     let program = txn.program_for(entry)?;
     // A trigger's X is its entering object's history read (CR 107.3m); a
@@ -1204,7 +1329,15 @@ fn validate_targets(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String>
         Some(_) => StackId(txn.state.rules.next_stack_id),
         None => entry.id,
     };
-    if !txn.valid_picks(program, &entry.targets, x.as_ref(), original, limit) {
+    // Only while they are being chosen are some groups missing, and then the
+    // next ones have another picker.
+    let groups = entry.targets.groups().len();
+    let whole = groups == program.targets.len()
+        || groups > 0
+            && choosing_targets(txn, entry)?
+            && (program.targets.get(groups - 1..=groups))
+                .is_some_and(|two| !same_picker(&two[0], &two[1]));
+    if !whole || !valid_picks(txn, program, &entry.targets, x.as_ref(), original, limit) {
         return Err("snapshot announced target invariant".into());
     }
     for (spec, group) in program.targets.iter().zip(entry.targets.groups()) {

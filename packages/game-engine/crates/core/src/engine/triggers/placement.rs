@@ -898,7 +898,9 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
             if txn.unbound_modes(txn.top()?)? {
                 return txn.bind_trigger_modes(placement, stack_id);
             }
-            txn.store_targets(stack_id)?;
+            if !txn.store_targets(stack_id)? {
+                return Ok(());
+            }
             // CR 603.3d, 601.2d: the division follows the targets.
             if txn.begin_division(stack_id)? {
                 txn.rules_mut().frame = Frame::TriggerDivide {

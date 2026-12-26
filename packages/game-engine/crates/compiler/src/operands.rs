@@ -56,9 +56,9 @@ pub(crate) use scope::{
 };
 pub(crate) use subjects::{Subject, attached_host, lower_attack_subject};
 pub(crate) use targets::{
-    Occurrence, TargetRequirement, battlefield, bind_target, bind_target_group, distinct_slot,
-    distinguish, share_graveyard, target_number, target_occurrence, target_together, target_zone,
-    together,
+    Occurrence, PickedBy, TargetRequirement, battlefield, bind_target, bind_target_group,
+    distinct_slot, distinguish, share_graveyard, target_number, target_occurrence, target_together,
+    target_zone, together,
 };
 pub(crate) use things::{described, group_filter, recipients, scopes, set, sources, things};
 pub(crate) use tokens::lower_token_recipe;

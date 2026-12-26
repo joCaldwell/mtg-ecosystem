@@ -95,18 +95,23 @@ pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
     Ok(cx.act(Verb::Untap { what }))
 }
 
-/// CR 701.26b: what a player the text names untaps: all or some of what they
-/// control, or one thing it names.
-pub(super) fn untap_by(
+/// CR 701.26a-b: what a player the text names taps or untaps: one thing it
+/// names or, to untap, all or some of what they control.
+pub(super) fn turn_by(
     cx: &mut StepCx<'_>,
     who: &ast::PlayerRef,
     what: &ast::ObjectRef,
+    effect: ast::EffectVariant104Effect,
 ) -> Result<Instruction, Failure> {
+    let taps = effect == ast::EffectVariant104Effect::Tap;
     let player = cx.doer(who)?;
     // CR 101.4: all that a group controls untaps at once; which of them, each
     // would have to choose.
     let own = matches!(what, ast::ObjectRef::All(_) | ast::ObjectRef::Filter(_));
     let chosen = player.is_group() && matches!(what, ast::ObjectRef::Filter(_));
+    if taps && (own || player.is_group()) {
+        return Err(step("tap", "who"));
+    }
     if chosen || own && !referent::mover_matches(cx, who, &player, what)? {
         return Err(step("untap", "who"));
     }
@@ -117,5 +122,8 @@ pub(super) fn untap_by(
         },
         what => named::acts_on(cx, what, TargetRequirement::Permanent)?,
     };
-    Ok(cx.act(Verb::Untap { what }))
+    Ok(cx.act(match taps {
+        true => Verb::Tap { what },
+        false => Verb::Untap { what },
+    }))
 }

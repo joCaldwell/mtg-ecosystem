@@ -8,6 +8,7 @@ mod declared;
 mod descriptions;
 mod graveyard;
 mod own_numbers;
+mod picked;
 mod resolution_selections;
 mod target_groups;
 

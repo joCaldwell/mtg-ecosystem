@@ -41,6 +41,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Reveal(_)
         | E::OptionalGroup(_)
         | E::ChooseObject(_)
+        | E::ChooseRandom(_)
         | E::Draw(_)
         | E::Mill(_)
         | E::Discard(_)
@@ -151,7 +152,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::RollDice(_)
         | E::RollAgain(_)
         | E::FlipCoin(_)
-        | E::ChooseRandom(_)
         | E::LoseCounters(_)
         | E::DeclareTarget(_)
         | E::ChooseFriendOrFoe(_)
@@ -485,6 +485,7 @@ fn dispatch_zones_and_cards(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Inst
         E::OptionalGroup(group) => reveal::outside(cx, s, group),
         // CR 608.2d: a choice among the cards of an inspected hand.
         E::ChooseObject(_) => choose_object::lower(cx, s),
+        E::ChooseRandom(_) => random::player(cx, s),
         E::Draw(draw) => draw::lower(cx, draw),
         E::Mill(action) => mill::lower(cx, action),
         E::Discard(action) => discard::lower(cx, action),
@@ -546,10 +547,9 @@ fn dispatch_combat_and_counters(
     let name = s.tag();
     match s {
         E::Variant104(e) => {
-            if e.who.is_some() && e.effect == ast::EffectVariant104Effect::Untap {
+            if let Some(who) = e.who.as_deref() {
                 reads_only(s, &["what", "who"])?;
-                let who = e.who.as_deref().ok_or_else(|| step(name, "who"))?;
-                return tap::untap_by(cx, who, &e.what);
+                return tap::turn_by(cx, who, &e.what, e.effect);
             }
             reads_only(s, &["what"])?;
             match e.effect {

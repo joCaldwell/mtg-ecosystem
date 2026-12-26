@@ -3,22 +3,57 @@
 use super::{PROMPT_LIMIT, Prompt, counted, counter_name, nouns};
 use crate::engine::decision_context::object_candidate_text;
 use crate::engine::{
-    Candidate, Decision, DecisionContext, Frame, Instruction, ObjectId, OriginalTarget, Quantity,
-    Reason, ResolutionChoice, Rules, RulesTxn, Shape, Slot, TargetSpec, Viewer, spell_copy,
+    Candidate, Decision, DecisionContext, Frame, Instruction, ObjectId, OriginalTarget, PlayerId,
+    Quantity, Reason, ResolutionChoice, Rules, RulesTxn, Shape, Slot, SlotRole, TargetSpec, Viewer,
+    spell_copy,
 };
+use mtg_contracts::Picker;
 use mtg_contracts::kir::{Amount, CounterPick, Node, PlayerExpr, Pred, Ref, TargetKind, Verb};
 use std::borrow::Cow;
 
+/// CR 109.5: who the players of a target's description are to `reader`, who
+/// is asked for it: "you" is `controller` only to that player.
+pub(super) fn named_to<'a>(
+    reader: PlayerId,
+    controller: PlayerId,
+    spec: &'a TargetSpec,
+) -> impl Fn(&PlayerExpr) -> Option<nouns::Whose> + 'a {
+    let seat = move || format!("Seat {}", controller.0 + 1);
+    move |player| {
+        let picks = match &spec.picker {
+            Picker::You | Picker::Chance => false,
+            Picker::Player { who } if who == player => true,
+            _ => {
+                matches!(
+                    player,
+                    PlayerExpr::Is {
+                        who: Ref::PickPlayer
+                    }
+                )
+            }
+        };
+        if picks {
+            Some(nouns::Whose::you())
+        } else if reader != controller && player.is_you() {
+            Some(nouns::Whose::one(seat()))
+        } else if reader != controller && player.is_opponents_of_you() {
+            Some(nouns::Whose::one(format!("an opponent of {}", seat())))
+        } else {
+            nouns::asked(player)
+        }
+    }
+}
+
 /// CR 115.1: the target's whole description in at most 36 characters, its
 /// type when that is longer, or "Target" when a condition has no words.
-pub(super) fn target_name(spec: &TargetSpec) -> String {
+pub(super) fn target_name(spec: &TargetSpec, named: nouns::Named) -> String {
     if spec.things == TargetKind::any_target() {
         return "Any target".into();
     }
-    let Some(whole) = nouns::described(spec) else {
+    let Some(whole) = nouns::described(spec, named) else {
         return "Target".into();
     };
-    [Some(whole), nouns::target_type(spec)]
+    [Some(whole), nouns::target_type(spec, named)]
         .into_iter()
         .flatten()
         .map(|noun| noun.label())
@@ -171,8 +206,12 @@ pub(super) fn describe(
             };
             empty = Some("No targets");
             commit = Some("Set targets");
-            verb = Some("Target");
-            let prompt = if one.is_some_and(|s| s.subject.is_some()) {
+            let picker = one.is_some_and(|s| matches!(s.role, SlotRole::Picker { .. }));
+            verb = Some(if picker { "Ask" } else { "Target" });
+            let prompt = if picker {
+                commit = Some("Choose");
+                "Choose who picks the target".into()
+            } else if one.is_some_and(|s| s.subject.is_some()) {
                 if matches!(
                     (txn.program().ok())
                         .and_then(|p| p.targets.iter().find_map(|spec| spec.number.each.as_ref())),
@@ -192,8 +231,15 @@ pub(super) fn describe(
                     Some(format!("Choose {}", noun.between(min, n)))
                         .filter(|prompt| prompt.chars().count() <= PROMPT_LIMIT)
                 };
-                let spec = specs.first();
-                let whole = spec.and_then(nouns::target_noun);
+                let spec = specs.iter().find(|spec| {
+                    one.is_some_and(|s| s.role == SlotRole::Target { spec: spec.slot })
+                });
+                let controller = txn.top().map_or(d.player, |entry| entry.controller);
+                let words = |noun: fn(&TargetSpec, nouns::Named) -> Option<nouns::Noun>| {
+                    let spec = spec?;
+                    noun(spec, &named_to(d.player, controller, spec))
+                };
+                let whole = words(nouns::target_noun);
                 let label = whole.as_ref().map(nouns::Noun::label);
                 whole
                     .and_then(choose)
@@ -201,7 +247,7 @@ pub(super) fn describe(
                         let label = label?;
                         let part = [nouns::target_short, nouns::target_type]
                             .into_iter()
-                            .find_map(|noun| choose(noun(spec?)?))?;
+                            .find_map(|noun| choose(words(noun)?))?;
                         ctx.detail = Some(label);
                         Some(part)
                     })

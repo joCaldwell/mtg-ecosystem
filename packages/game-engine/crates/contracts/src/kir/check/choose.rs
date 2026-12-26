@@ -69,6 +69,21 @@ impl Walk<'_, '_> {
             return unaudited("a secret choice");
         }
         match node {
+            // CR 608.2d: "choose an opponent at random".
+            Node::Choose {
+                var,
+                chooser: ChoiceBy::Random { player },
+                domain:
+                    ChoiceDomain::Players {
+                        players,
+                        minimum,
+                        maximum,
+                    },
+                body,
+                ..
+            } if player.is_you() && node.chosen_player().is_some() => self.choose_players(
+                node, *var, player, players, minimum, maximum, body, in_control,
+            ),
             // CR 705.1-705.2, 706.1a, 608.2d: a random outcome asks nobody.
             // The controller flips a coin, rolls a die (CAP-10 slices
             // 5.5-5.6), or picks objects at random from a public set. A

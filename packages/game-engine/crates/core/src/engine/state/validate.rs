@@ -681,6 +681,12 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
         if !incomplete_top || stack.payment.lock.is_some() || !stack.targets.unannounced() {
             txn.validate_targets(stack)?;
         }
+        // CR 700.2e: named only until the modes or targets are chosen.
+        if stack.declaration.named.is_some()
+            && (!incomplete_top || stack.payment.lock.is_some() || txn.targets_announced(stack)?)
+        {
+            return Err("snapshot of a player still to choose targets or modes".into());
+        }
         if !txn.division_valid(program, stack)? {
             return Err("snapshot division invariant".into());
         }
@@ -820,16 +826,16 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
                 txn.mana_due(top, cast)?;
             }
             let target_stage = matches!(stage, Frame::Targets { .. });
-            if (target_stage
-                || matches!(
-                    stage,
-                    Frame::ChooseModes { .. }
-                        | Frame::AdditionalCosts { .. }
-                        | Frame::HybridCost { .. }
-                        | Frame::AnnounceX { .. }
-                        | Frame::AnnounceCounterRemoval { .. }
-                ))
-                && !top.targets.unannounced()
+            let before_targets = matches!(
+                stage,
+                Frame::ChooseModes { .. }
+                    | Frame::AdditionalCosts { .. }
+                    | Frame::HybridCost { .. }
+                    | Frame::AnnounceX { .. }
+                    | Frame::AnnounceCounterRemoval { .. }
+            );
+            if before_targets && !top.targets.unannounced()
+                || target_stage && txn.targets_announced(top)?
             {
                 return Err("snapshot announcement target invariant".into());
             }

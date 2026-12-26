@@ -80,11 +80,12 @@ impl Walker<'_> {
             }
             // CR 608.2c-d: "choose an opponent" binds the player that the
             // following instructions name.
-            P::AnOpponent(_)
+            P::AnOpponent(_) | P::APlayer(_)
                 if path.strip_suffix("/what").is_some_and(|step| {
                     self.paths
                         .effect(step)
-                        .is_some_and(admission::opponent_choice)
+                        .and_then(admission::player_choice)
+                        .is_some()
                 }) =>
             {
                 self.evaluated(path.to_owned());
@@ -163,6 +164,15 @@ impl Walker<'_> {
             P::Group(_) => {
                 self.evaluated(path.to_owned());
                 self.member_mention(path);
+            }
+            // "Target creature of an opponent's choice they control": the
+            // one who chooses it.
+            P::They(_)
+                if let Some((target, _)) = path.split_once("/filter/")
+                    && matches!(self.paths.object(target),
+                        Some(ObjectRef::Target(target)) if target.chosen_by.is_some()) =>
+            {
+                self.refer(path.to_owned(), bound_var(&format!("{target}/chosenBy")));
             }
             // CR 608.2c: resolved once every mention is recorded.
             P::They(_) => self.player_anaphor(path, Pronoun::Personal),

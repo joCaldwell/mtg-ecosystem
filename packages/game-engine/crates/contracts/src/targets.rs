@@ -1,4 +1,4 @@
-use crate::{CardKind, Chooser, EvaluationStage, Quantity, kir};
+use crate::{CardKind, EvaluationStage, Quantity, kir};
 use kir::{Atom, Place, PlayerExpr, Pred, StackPlace, TargetKind, ZoneExpr};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,8 @@ pub struct TargetSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<u8>,
     pub selection_id: String,
-    pub chooser: Chooser,
+    #[serde(default, skip_serializing_if = "Picker::is_you")]
+    pub picker: Picker,
     pub stage: EvaluationStage,
     /// What each pick may be: a thing of any one of these kinds.
     pub things: Vec<TargetKind>,
@@ -26,6 +27,33 @@ pub struct TargetSpec {
     /// What the members of this group must satisfy as a whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub together: Option<Together>,
+}
+
+/// CR 601.2c, 603.3d, 700.2a-b, 700.2e: who chooses targets or modes.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Picker {
+    /// The controller of the spell or ability.
+    #[default]
+    You,
+    /// "Of an opponent's choice": an opponent the controller decides on.
+    Opponent,
+    /// "Of their choice": a player known as the choice is made. Another the
+    /// controller decides on, once that player has left (CR 800.4g).
+    Player { who: PlayerExpr },
+    /// "At random."
+    Chance,
+}
+
+impl Picker {
+    pub fn is_you(&self) -> bool {
+        *self == Self::You
+    }
+    /// Each pick names the player who chose it ([`kir::Ref::PickPlayer`]).
+    pub fn is_another(&self) -> bool {
+        matches!(self, Self::Opponent | Self::Player { .. })
+    }
 }
 
 /// CR 601.2c, 608.2b: a condition on the members of one target group as a
@@ -230,6 +258,12 @@ pub struct TargetZones {
 }
 
 impl TargetSpec {
+    /// Each pick was made for a player its description can name
+    /// ([`kir::Ref::PickPlayer`]).
+    pub fn names_pick_player(&self) -> bool {
+        self.number.each.is_some() || self.picker.is_another()
+    }
+
     pub fn object_zones(&self) -> Option<TargetZones> {
         let mut zones = TargetZones::default();
         for kind in &self.things {

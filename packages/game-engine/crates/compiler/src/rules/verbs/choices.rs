@@ -54,7 +54,7 @@ fn match_resolution_choice(
                 places: None,
             }))
         }
-        ast::Effect::ChooseRandom(_) => {
+        ast::Effect::ChooseRandom(_) if random::player_choice(s).is_none() => {
             let (player, domain, pool) = random::pick(cx, s)?;
             Ok(Some(ResolutionChoice {
                 verb: "choose-random",
