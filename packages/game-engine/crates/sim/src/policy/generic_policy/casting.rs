@@ -6,8 +6,8 @@ use crate::policy::{
     PlayerId, Quantity, Strategy, Viewer, Zone, mana_policy,
 };
 use mtg_contracts::{
-    CardFace, CastOption, CastRole, CastZone, Definition, FaceLayout, SpellProgram, SpellTiming,
-    SpendOnly, StaticEffect, TargetRoute, kernel, kir,
+    CardFace, CastOption, CastRole, CastZone, Compared, Definition, FaceLayout, SpellProgram,
+    SpellTiming, SpendOnly, StaticEffect, TargetRoute, Together, kernel, kir,
 };
 use mtg_core::{Declaration, OptionRef, PermittedView, Proposal, VisibleObject};
 
@@ -159,7 +159,26 @@ impl Strategy<'_> {
             } else {
                 0
             };
-            opponents + self.desirable_objects(v, d, p, t, None).count()
+            let objects = self.desirable_objects(v, d, p, t, None);
+            // CR 601.2c: X must fit a single group, even when another
+            // target chooses which player it belongs to.
+            if let Some(Together::Same {
+                by: by @ (Compared::Owner | Compared::Controller),
+                ..
+            }) = &t.together
+            {
+                let mut counts = std::collections::BTreeMap::new();
+                for object in objects {
+                    let player = if *by == Compared::Owner {
+                        object.owner
+                    } else {
+                        object.controller
+                    };
+                    *counts.entry(player).or_insert(0) += 1;
+                }
+                return counts.into_values().max().unwrap_or(0);
+            }
+            opponents + objects.count()
         });
         let x_filtered = p
             .targets
@@ -313,30 +332,14 @@ impl Strategy<'_> {
         });
         let own = (ways.iter().flatten()).find(|way| way.needs.is_none());
         let quote = game.zip(own);
-        // CR 601.2c, 601.2f: when a reduction counts the targets still to be
-        // announced, this quote is only the highest the total can lock at;
-        // it never withholds the cast. Target choice prices the real total.
-        // Read only when no plan is found.
-        let bounded = || {
-            game.is_some_and(|game| {
-                game.cast_cost_reduced_by_targets(v.viewer, &o.handle, face)
-                    .unwrap_or(false)
-            })
-        };
         let x = if let Some(p) = &d.spell
             && (base.map_or(d.announces_x(), |option| option.cost().xs() > 0)
                 || d.required_mana_x())
         {
-            let castable = game.is_none() || own.is_some();
-            match castable
-                .then(|| self.choose_x(v, d, p, Some(&o.handle), base, quote))
-                .flatten()
-            {
-                Some(x) => Some(x),
-                // CR 107.3: zero is the least X; the lock prices the rest.
-                None if bounded() => Some(Quantity::zero()),
-                None => return None,
+            if game.is_some() && own.is_none() {
+                return None;
             }
+            Some(self.choose_x(v, d, p, Some(&o.handle), base, quote)?)
         } else {
             None
         };
@@ -404,7 +407,7 @@ impl Strategy<'_> {
         });
         let unchanged_cost = symbols.is_empty() && !has_required_cost(d);
         let mut selected_cost = own.zip(branch).and_then(|(way, key)| way.option_id(&key));
-        let (mut cost, choices, mut plan) = match ordinary_cost.clone().and_then(|cost| {
+        let (mut cost, choices, mut plan) = match ordinary_cost.and_then(|cost| {
             let (choices, plan) = self.casting_mana_plan(
                 v,
                 d,
@@ -416,12 +419,6 @@ impl Strategy<'_> {
             Some((cost, choices, plan))
         }) {
             Some(plan) => plan,
-            // The payment step plans from the total that locks.
-            None if bounded()
-                && let Some(cost) = ordinary_cost =>
-            {
-                (cost, vec![], std::collections::VecDeque::new())
-            }
             // CR 118.9: try the printed alternative if the ordinary cast
             // has no legal, funded plan.
             None => {
@@ -507,14 +504,8 @@ impl Strategy<'_> {
             let Some(cost) = own_price(game, view.viewer, action) else {
                 continue;
             };
-            let Some((choices, plan)) = self
-                .casting_mana_plan(view, definition, Some(card), None, cost.clone(), None)
-                .or_else(|| {
-                    // CR 601.2c, 601.2f: a bound, not the locked total.
-                    game.cast_cost_reduced_by_targets(view.viewer, card, face)
-                        .unwrap_or(false)
-                        .then(|| (vec![], std::collections::VecDeque::new()))
-                })
+            let Some((choices, plan)) =
+                self.casting_mana_plan(view, definition, Some(card), None, cost.clone(), None)
             else {
                 continue;
             };

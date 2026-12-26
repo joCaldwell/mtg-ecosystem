@@ -125,6 +125,12 @@ fn hybrid_x_and_phyrexian_activated_announcements() {
 #[test]
 fn simulator_develop_announces_x_and_hybrid_phyrexian_activations() {
     let mut g = setup(
+        &[record!("327c5ca2-4eeb-49cb-84fb-f6a4b06b24bc")],
+        "any; 0H Rats' Feast; 0B Swamp*4; 1G Grizzly Bears*2; 2G Grizzly Bears; libs Forest*4",
+    );
+    assert_eq!(develop(&mut g).1, Some(2.into()));
+
+    let mut g = setup(
         &[SILKLASH_SPIDER],
         "profile=r4-cost-witness; unstarted; 0B Silklash Spider; 0B Forest*4; 1B Storm Crow; 1B Birds of Paradise; libs Island*4",
     );
@@ -228,6 +234,10 @@ fn acts<const N: usize>(cards: &[&str], board: &str) -> [bool; N] {
 /// turn, and 16 times when only another permanent makes it free.
 #[test]
 fn develop_uses_a_free_ability_once_a_turn() {
+    // CR 601.2f: no discount for a spell with no targets.
+    let hinata = record!("aee473c7-c659-421c-96b5-05f57ca2ed97");
+    let board = "any; 0B Hinata, Dawn-Crowned; 0H Grizzly Bears; 0B Forest";
+    assert_eq!(acts(&[hinata], board), [false]);
     let crusader = record!(witness_only "45351d9d-453f-4245-84c0-053eb8aca345");
     assert_eq!(acts(&[crusader], "0B Varchild's Crusader"), [true, false]);
     let tortoise = record!("5e1bf23b-7fb0-45ff-8544-fce9fa3eba00");

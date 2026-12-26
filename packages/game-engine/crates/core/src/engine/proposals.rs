@@ -134,7 +134,7 @@ impl RulesTxn {
 
     /// CR 601.2b, 601.2f: what `proposal` costs as `declared`, with the
     /// commander tax, increases and reductions that would lock with it. Costs
-    /// that read targets not chosen yet are left out.
+    /// that read the identities of targets not yet chosen are left out.
     #[inline]
     pub fn quote(&self, proposal: &Proposal, declared: &Declaration) -> Result<ManaCost, String> {
         quote(self, proposal, declared)
@@ -429,7 +429,22 @@ fn quote(txn: &RulesTxn, proposal: &Proposal, declared: &Declaration) -> Result<
         }
     }
     // CR 702.103b: priced as the spell the option makes it.
-    let bestowed = proposal.makes_aura(txn.proposal_definition(source, cast.face_down)?);
+    let definition = txn.proposal_definition(source, cast.face_down)?;
+    let bestowed = proposal.makes_aura(definition);
+    // CR 115.3, 601.2c, 601.2f: a prospective discount is not enough
+    // to fund a spell. Count only occurrences the program requires,
+    // leaving optional picks and targets of unchosen modes out.
+    let program = proposal
+        .needs
+        .as_ref()
+        .and_then(|key| key.resolve(definition))
+        .and_then(CastOption::program)
+        .or(definition.spell.as_ref());
+    let targets = program
+        .into_iter()
+        .flat_map(|p| &p.targets)
+        .filter_map(|t| t.number.form_bounds(declared.x.as_ref()))
+        .fold(0u32, |n, (min, _)| n.saturating_add(min));
     let price = |txn: &RulesTxn| {
         let permission = cast.play_permission.as_ref();
         let (player, from) = (cast.player, cast.cast_from);
@@ -440,7 +455,7 @@ fn quote(txn: &RulesTxn, proposal: &Proposal, declared: &Declaration) -> Result<
             from,
             permission,
             cast.price.as_ref(),
-            &declared,
+            (&declared, targets),
         )
     };
     let (_, total) = if cast.face_down || bestowed {
@@ -682,13 +697,19 @@ pub(super) fn legal_prices(
         }
         if cast.target_timing {
             let test = timing_test(definition).ok_or("missing timing rule")?;
-            let source = txn.current(spell)?;
+            let source = casting::proposal_object(
+                txn,
+                txn.current(spell)?,
+                cast.face,
+                cast.face_down,
+                player,
+            )?;
             let by = targets::Targeting::proposed(player, true, values, None, None);
             let [spec] = program.targets.as_slice() else {
                 return Ok(Some(casting::OUT_OF_TIME));
             };
             for candidate in txn.legal_targets(&by, spec, None)? {
-                if timing_candidate(txn, source, test, &candidate)? {
+                if timing_candidate(txn, &source, test, &candidate)? {
                     return Ok(None);
                 }
             }

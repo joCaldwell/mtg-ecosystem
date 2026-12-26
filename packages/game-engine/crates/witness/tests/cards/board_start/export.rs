@@ -712,6 +712,13 @@ fn soulbond_gives_both_creatures_double_strike() {
     let paladin = mtg_witness::record!("ded0316f-5eed-4a80-91ad-ca236fd16f01");
     let (cards, field) = on_board(&[paladin], "2B Silverblade Paladin; libs Island*2");
     loaded_as_sent(&cards, &field);
+    mtg_witness::run_cases(&[(
+        "CR 702.95a: the second trigger can pair with the entering creature",
+        &[paladin],
+        "any; 0B Silverblade Paladin; 0H Grizzly Bears; 0B Forest*2; libs Island*2",
+        "cast 1; pay 2,3; choice; restore; pickc 1; settle_stack",
+        "kw 1=double strike",
+    )]);
     let (cards, mut board) = on_board(
         &[paladin],
         "2B Grizzly Bears; 2B Colossal Dreadmaw; 2H Silverblade Paladin; libs Island*2",
