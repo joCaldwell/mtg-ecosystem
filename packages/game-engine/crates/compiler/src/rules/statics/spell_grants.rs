@@ -99,9 +99,31 @@ fn grants(
     {
         return Err(gap("spell-grant:mana-value"));
     }
+    if gives(|gift| matches!(gift, SpellRuleGift::Cost(_)))
+        && (caster != PlayerExpr::static_controller()
+            || casts != SpellCasts::Every
+            || from.is_some())
+    {
+        return Err(gap("spell-grant:cost"));
+    }
     Ok(gifts
         .into_iter()
         .map(|gives| {
+            if let SpellRuleGift::Cost(change) = gives {
+                return rule(
+                    FunctioningZone::Battlefield,
+                    Rule::CostChange {
+                        of: kir::Priced::Spells {
+                            affects: kir::Scope::matching(spells.clone()),
+                            caster: caster.clone(),
+                            cast_from: None,
+                            cast_if: None,
+                        },
+                        change,
+                    },
+                    when.clone(),
+                );
+            }
             rule(
                 FunctioningZone::Battlefield,
                 Rule::SpellAbility(SpellRule {
@@ -443,6 +465,15 @@ pub(crate) fn granted_cast_triggers(
             }
             if own_mana {
                 return Err(gap("modifier:parameterized-keyword"));
+            }
+            if name == "affinity"
+                && crate::compose::keywords::parameters(&g.keyword) == ["filter"]
+                && let Some(filter) = g.keyword.filter.as_deref()
+            {
+                use crate::compose::keywords::{affinity_count, generic_reduction};
+                let pred = crate::operands::Printed::rule()
+                    .describe(filter, crate::operands::Thing::Permanent)?;
+                return Ok(SpellRuleGift::Cost(generic_reduction(affinity_count(pred))));
             }
             if !bare_keyword(&g.keyword, name) {
                 return Err(gap("modifier:parameterized-keyword"));

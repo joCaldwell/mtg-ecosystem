@@ -41,6 +41,28 @@ pub(crate) fn ability_at(
     position: BorrowedPosition,
 ) -> Result<GrantedRef<'_>, String> {
     match position {
+        BorrowedPosition::Given {
+            place,
+            change,
+            inner,
+        } => {
+            let inner = inner.map(|change| mtg_view::InnerGrant { holder: (), change });
+            let origin = match place {
+                mtg_view::GivenPlace::Static(static_ability) => GrantedAbilityId::Static {
+                    grantor: (),
+                    static_ability,
+                    change,
+                    inner,
+                },
+                mtg_view::GivenPlace::Effect(step) => GrantedAbilityId::Effect {
+                    effect: (),
+                    step,
+                    change,
+                    inner,
+                },
+            };
+            return granted_ability(definition, &origin);
+        }
         BorrowedPosition::Activated { index } => definition
             .activated
             .get(index as usize)

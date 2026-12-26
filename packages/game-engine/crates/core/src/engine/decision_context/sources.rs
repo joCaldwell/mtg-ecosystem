@@ -172,6 +172,15 @@ fn borrowed_line(
         BorrowedPosition::Intrinsic { color } => {
             return Some(format!("{{T}}: Add {{{color:?}}}.").into());
         }
+        BorrowedPosition::Given { place, .. } => {
+            let block = match place {
+                mtg_view::GivenPlace::Static(index) => *labels?.statics.get(index as usize)?,
+                mtg_view::GivenPlace::Effect(step) => {
+                    definition.grant_steps().get(step as usize)?.0
+                }
+            };
+            return block_line(labels?, None, block).map(Into::into);
+        }
         BorrowedPosition::Activated { index } => labels?.activated.get(index as usize)?,
         BorrowedPosition::Mana { index } => labels?.mana.get(index as usize)?,
     };

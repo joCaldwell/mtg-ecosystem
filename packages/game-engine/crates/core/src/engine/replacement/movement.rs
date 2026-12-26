@@ -562,7 +562,7 @@ fn move_candidates(
                 == Some(Zone::Hand {
                     owner: entry.controller,
                 })
-                && txn.stack_definition(entry)?.rebound.is_some()
+                && txn.has_keyword(subject.id, KeywordAbility::Rebound)?
             {
                 add(MoveRule::Rebound { stack: entry.id }, Zone::Exile);
             }

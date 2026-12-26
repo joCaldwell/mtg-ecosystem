@@ -175,9 +175,31 @@ pub enum GrantedAbilityId<O = ObjectHandle, E = EffectHandle> {
 )]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BorrowedPosition {
-    Activated { index: u32 },
-    Mana { index: u32 },
-    Intrinsic { color: Color },
+    /// CR 113.10a: a grant is addressed on the last face that supplied
+    /// the words. A chain of borrowers never nests grant identities.
+    Given {
+        place: GivenPlace,
+        change: u32,
+        inner: Option<u32>,
+    },
+    Activated {
+        index: u32,
+    },
+    Mana {
+        index: u32,
+    },
+    Intrinsic {
+        color: Color,
+    },
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum GivenPlace {
+    Static(u32),
+    Effect(u32),
 }
 
 /// CR 113.10a: a quote inside a given static ability: the object that has

@@ -192,7 +192,8 @@ fn activated_origin(
                     ..
                 },
         } => (
-            ValuesKey::of_card(member),
+            txn.values_key(member)
+                .unwrap_or_else(|_| ValuesKey::of_card(member)),
             ActivatedAbilityIdentity::Printed { index },
         ),
         ActivatedAbilityIdentity::Granted { grant } => {

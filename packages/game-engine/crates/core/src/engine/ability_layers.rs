@@ -200,6 +200,7 @@ pub(in crate::engine) enum AbilityRow<'a> {
     RemoveAll,
     /// A quoted or borrowed ability and its grant (CR 113.10a, 607.2a).
     GrantAbility(GrantKey, GrantedRef<'a>),
+    Borrow(StaticKey, u32, &'a mtg_contracts::kir::SetExpr),
     /// CR 701.60c: "This creature can't block".
     CantBlock,
 }

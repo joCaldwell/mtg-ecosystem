@@ -275,10 +275,24 @@ fn abilities_modifier(
             ast::GainedAbility::Quoted(ability) => {
                 quoted.extend((site.quoted)(&ability.ability)?);
             }
-            // CR 113.10, 607.2a: every activated ability of the linked cards.
+            // CR 113.10, 607.2a, 613.1f: the set is read in layer 6.
             ast::GainedAbility::AbilitiesOf(grant)
-                if let Some(of) = crate::compose::links::borrowed(grant, what)? =>
+                if grant.kinds == [ast::GainedAbilityAbilitiesOfKindsItem::Activated]
+                    && grant.except.is_none() =>
             {
+                let of = match crate::compose::links::borrowed(grant, what)? {
+                    Some(linked) => linked,
+                    None if matches!(
+                        grant.of.as_ref(),
+                        ast::ObjectRef::All(_) | ast::ObjectRef::Each(_)
+                    ) =>
+                    {
+                        let filter = crate::operands::described(&grant.of)
+                            .ok_or_else(|| gap("modifier:abilities-of:set"))?;
+                        crate::operands::set(filter, &mut crate::operands::Printed::rule())?
+                    }
+                    _ => return Err(gap("modifier:abilities-of")),
+                };
                 changes.push(Change::AbilitiesOf { of });
             }
             other => {
@@ -318,7 +332,7 @@ pub(super) fn modify(
         }
         Some(_) => return Err(gap("modifier:bindings")),
     };
-    if let Some(rule) = granted_graveyard_flashback(x)? {
+    if let Some(rule) = granted_graveyard_cost(x)? {
         return Ok(vec![rule]);
     }
     if let Some((filter, cast)) = cast_spells(&x.what) {

@@ -40,7 +40,7 @@ pub(in crate::kir) fn change_reads_linked(change: &Change) -> bool {
         })
     };
     match change {
-        Change::AbilitiesOf { .. } => true,
+        Change::AbilitiesOf { of } => of.reads_links(),
         Change::PowerToughness { power, toughness } => total(power) || total(toughness),
         _ => false,
     }

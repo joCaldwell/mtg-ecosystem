@@ -98,7 +98,7 @@ impl Definition {
             // The delayed node announces no targets of its own.
             kir::copy_capabilities(&[], delayed, set);
         }
-        if let Some(node) = &self.rebound {
+        if let Some(node) = self.rebound() {
             set.extend(kir::node_capabilities(node));
             kir::copy_capabilities(&[], node, set);
         }

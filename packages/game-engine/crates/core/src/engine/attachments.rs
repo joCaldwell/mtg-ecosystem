@@ -616,7 +616,7 @@ impl<K: Held> CurrentAbilities<K> {
                     self.qualities.clear();
                     self.players.clear();
                 }
-                AbilityRow::GrantAbility(..) | AbilityRow::CantBlock => {}
+                AbilityRow::GrantAbility(..) | AbilityRow::Borrow(..) | AbilityRow::CantBlock => {}
             }
         }
         (self.keywords).retain(|k| !forbidden.iter().any(|f| k.name().counts_as(*f)));

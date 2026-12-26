@@ -380,9 +380,19 @@ pub fn mana_apart(a: &crate::ManaAbility) -> Result<(), String> {
 }
 
 /// CR 607.2a, 613.1f: whether `affects` may be lent the abilities of the
-/// cards exiled with a static of `card`. Card types alone name the cards, so
+/// public objects named by a static of `card`. Card types alone name the cards, so
 /// no reader needs more than their own values.
 pub(super) fn lends(affects: &Scope, of: &SetExpr, card: &Definition) -> bool {
+    if let SetExpr::Matching {
+        zone:
+            ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. } | ZoneExpr::Battlefield | ZoneExpr::Exile,
+        filter,
+    } = of
+    {
+        return *affects == Scope::Source
+            && !reads_tapped(filter)
+            && Site::permanents(Moment::Below(Layer::Ability)).counts(of);
+    }
     affects.filter().is_none_or(|filter| !reads_tapped(&filter))
         && matches!(of, SetExpr::Past { of: Past::Linked { .. }, filter, .. } if filter
             .0

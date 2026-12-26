@@ -328,26 +328,29 @@ impl kir::Node {
         }
     }
     /// CR 702.88a: "At the beginning of your next upkeep, you may cast this
-    /// card from exile without paying its mana cost." The keyword line
-    /// `block` prints it; the card it takes is the exiled one (CR 400.7).
-    pub fn rebound(block: u32) -> Self {
-        let you = kir::PlayerExpr::you(kir::Context::Triggered);
-        let play = kir::Node::Do(kir::Verb::Play {
-            permit: kir::Permit::cast_one(
-                kir::SetExpr::kept(0),
-                you.clone(),
-                kir::PlayPrice::free(),
-            ),
+    /// card from exile without paying its mana cost." Printed and granted
+    /// instances have exactly this same trigger (CR 702.88c).
+    pub fn rebound() -> &'static Self {
+        static TRIGGER: std::sync::LazyLock<kir::Node> = std::sync::LazyLock::new(|| {
+            let you = kir::PlayerExpr::you(kir::Context::Triggered);
+            let play = kir::Node::Do(kir::Verb::Play {
+                permit: kir::Permit::cast_one(
+                    kir::SetExpr::kept(0),
+                    you.clone(),
+                    kir::PlayPrice::free(),
+                ),
+            });
+            let upkeep = (crate::BeginningStep::Upkeep, you);
+            kir::Node::delayed_act(
+                0,
+                upkeep,
+                kir::Past::Next {
+                    of: kir::Next::Resolving,
+                },
+                vec![play],
+            )
         });
-        let upkeep = (crate::BeginningStep::Upkeep, you);
-        Self::delayed_act(
-            block,
-            upkeep,
-            kir::Past::Next {
-                of: kir::Next::Resolving,
-            },
-            vec![play],
-        )
+        &TRIGGER
     }
 }
 

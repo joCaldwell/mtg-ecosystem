@@ -131,8 +131,9 @@ fn interferes(
                     // CR 607.2a: no payment changes the linked cards, so only
                     // a changing recipient does; each caller reads the
                     // abilities themselves on their holders.
-                    Change::AbilitiesOf { .. } => {
-                        reaches_source && matches!(affects, Scope::Matching { .. })
+                    Change::AbilitiesOf { of } => {
+                        !of.reads_links()
+                            || reaches_source && matches!(affects, Scope::Matching { .. })
                     }
                     Change::RemoveAllAbilities
                     | Change::Subtypes { .. }

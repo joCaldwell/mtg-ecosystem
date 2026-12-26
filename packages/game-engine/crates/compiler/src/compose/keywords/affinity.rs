@@ -5,20 +5,25 @@ use super::*;
 /// CR 702.41, 601.2f: each printed instance contributes its own generic
 /// reduction using the existing stack-static cost lock.
 pub(super) fn affinity(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
-    use kir::{Amount, Atom, PlayerExpr, Pred, SetExpr, ZoneExpr};
-
-    let caster = PlayerExpr::static_controller();
+    use kir::Pred;
     let line = i.line.ok_or_else(|| i.refuse("parameters"))?;
-    let mut filter = Pred(affinity_atoms(i.keyword, &line.text)?);
+    let filter = Pred(affinity_atoms(i.keyword, &line.text)?);
+    Ok(vec![reduce_generic_cast_cost(affinity_count(filter))])
+}
+
+/// CR 702.41a: count the caster's permanents as the cost locks.
+pub(crate) fn affinity_count(mut filter: kir::Pred) -> kir::Amount {
+    use kir::{Amount, Atom, PlayerExpr, SetExpr, ZoneExpr};
+    let caster = PlayerExpr::static_controller();
     filter.0.push(Atom::ControlledBy {
         player: caster.clone(),
     });
-    Ok(vec![reduce_generic_cast_cost(Amount::Count {
+    Amount::Count {
         set: SetExpr::Matching {
             zone: ZoneExpr::Battlefield,
             filter,
         },
-    })])
+    }
 }
 
 /// CR 702.125a–c: each instance reduces the spell's cost by its live
@@ -41,7 +46,7 @@ pub(super) fn split_second(_: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
 }
 
 fn reduce_generic_cast_cost(multiplier: kir::Amount) -> Piece {
-    use kir::{CostChange, ManaChange, PlayerExpr, Priced, Rule, Scope};
+    use kir::{PlayerExpr, Priced, Rule, Scope};
     Piece::Static(StaticAbility {
         functioning_zone: FunctioningZone::Stack,
         effect: kir::StaticEffect::Rule {
@@ -52,14 +57,7 @@ fn reduce_generic_cast_cost(multiplier: kir::Amount) -> Piece {
                     cast_from: None,
                     cast_if: None,
                 },
-                change: CostChange::of(
-                    ManaChange::Reduce {
-                        mana: ManaCost::new(1, vec![]),
-                        floor: false,
-                        colored_only: false,
-                    },
-                    Some(multiplier),
-                ),
+                change: generic_reduction(multiplier),
             },
             condition: None,
         },
@@ -207,4 +205,17 @@ fn permanent_union(filter: &ast::ObjectFilter) -> Option<&[ast::ObjectFilter]> {
         return None;
     }
     union.any_of.as_deref()
+}
+
+/// CR 601.2f: reduce by one generic mana per instance.
+pub(crate) fn generic_reduction(multiplier: kir::Amount) -> kir::CostChange {
+    use kir::{CostChange, ManaChange};
+    CostChange::of(
+        ManaChange::Reduce {
+            mana: ManaCost::new(1, vec![]),
+            floor: false,
+            colored_only: false,
+        },
+        Some(multiplier),
+    )
 }

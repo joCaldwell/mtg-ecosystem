@@ -201,8 +201,29 @@ fn granted_activated_abilities_aura_static_and_resolved_effects() {
 }
 
 #[test]
-fn abilities_of_the_cards_exiled_with_a_permanent() {
+fn abilities_of_public_objects() {
     run_cases(&[
+        (
+            "CR 613.8b: Kraj applies first in the loop, then the Mercenaries copy its borrowed mana ability",
+            &[
+                record!(witness_only "93cfa771-067f-44ed-9e29-6caf698ee9aa"),
+                record!(witness_only "1d8c8c71-d569-450d-adc1-1a1b9aea0123"),
+                record!("68954295-54e3-4303-a6bc-fc4547a4e3a3"),
+            ],
+            "any; 0B Experiment Kraj; 0B Robaran Mercenaries; 0B Llanowar Elves; libs Forest*8",
+            "use 0 t=2; act_grant 1; t 1; settle; to_turn 1; to_main 0; restore; mana 1; req",
+            "mana 0=G:1; tap 1=y",
+        ),
+        (
+            "CR 113.10: the graveyard card lends its ability, the borrower gains the bonus",
+            &[
+                record!(witness_only "2fdeb920-2e48-4308-9517-743eec219c04"),
+                VAMPIRE_HOUNDS,
+            ],
+            "any; 0B Necrotic Ooze; 1G Vampire Hounds; 0H Grizzly Bears; libs Island*6",
+            "act_grant 0; pickc 2; recover; settle",
+            "zone 2=G0; pt 0=6/5",
+        ),
         (
             "dark impostor activates an exiled creature's ability as its own until the card leaves with its owner (CR 607.2a, 113.10, 800.4a)",
             &[DARK_IMPOSTOR, VAMPIRE_HOUNDS],

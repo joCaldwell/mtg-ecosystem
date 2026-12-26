@@ -258,7 +258,11 @@ impl Change {
                 H::Entering => given_keywords(keywords) && !keywords.has(KeywordAbility::Haste),
                 // CR 113.6, 702.62a: only markers read in exile.
                 H::Exiled => *keywords == [KeywordAbility::Suspend.into()],
-                H::Elsewhere | H::Spell => false,
+                H::Elsewhere => {
+                    matches!(to.scope.zone(), Some(ZoneExpr::Stack))
+                        && *keywords == [KeywordAbility::Rebound.into()]
+                }
+                H::Spell => *keywords == [KeywordAbility::Rebound.into()],
             },
             // CR 702.16a, 903.4f: live protection is read in layer 6.
             Self::Protection { from, keeps } => {
@@ -310,7 +314,7 @@ impl Change {
             Self::GrantAbility { ability } => given(ability, to).is_ok(),
             Self::AbilitiesOf { of } => {
                 at(&[H::Source, H::Attached, H::Set])
-                    && to.condition.is_none()
+                    && (to.condition.is_none() || matches!(of, SetExpr::Matching { .. }))
                     && to.printed.is_some_and(|d| lends(to.scope, of, d))
             }
             Self::Colors { colors, .. } => {

@@ -252,15 +252,7 @@ pub(super) fn granted_abilities<'a>(
     }
     // CR 613.7: a later removal of every ability, static or resolved,
     // takes an earlier grant (the order is `ability_rows`'s).
-    let mut granted = vec![];
-    for row in txn.ability_rows(object, sources)?.0 {
-        match row {
-            AbilityRow::GrantAbility(grant, ability) => granted.push((grant, ability)),
-            AbilityRow::RemoveAll => granted.clear(),
-            _ => {}
-        }
-    }
-    Ok(granted)
+    borrowed::grants(txn, object, txn.ability_rows(object, sources)?.0)
 }
 
 /// (timestamp, static before resolved, APNAP rank, static source, its
@@ -368,11 +360,7 @@ fn static_rows<'a>(
                 AbilityRow::GrantAbility(held.key.grant(txn, made.index)?, ability.into()),
             )),
             Change::AbilitiesOf { of } => {
-                let borrowed = borrowed::abilities_of(txn, held.key, made.index, of)?;
-                rows.extend(borrowed.into_iter().map(|(grant, ability)| {
-                    let row = AbilityRow::GrantAbility(grant, ability);
-                    (granting, row)
-                }));
+                rows.push((granting, AbilityRow::Borrow(held.key, made.index, of)))
             }
             Change::RemoveKeywords { keywords } => {
                 rows.push((removing, AbilityRow::Remove(keywords)))

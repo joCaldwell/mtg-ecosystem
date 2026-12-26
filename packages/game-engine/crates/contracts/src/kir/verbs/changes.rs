@@ -159,7 +159,7 @@ pub enum Change {
     },
     /// Layer 6 (CR 607.2a, 613.1f): every activated ability, mana abilities
     /// included (CR 605.1a), of the cards in `of`, read as the change
-    /// applies. A static alone gives it, from its own linked exile; each
+    /// applies. The set names public objects or cards in linked exile. Each
     /// ability belongs to the object that has it, as a quoted one does.
     AbilitiesOf {
         of: SetExpr,

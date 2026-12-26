@@ -157,10 +157,7 @@ pub(in crate::engine) fn cast_offer_route<'a>(
     let granted = permission_cost.is_some() || in_graveyard && permission.is_some();
     let aftermath = !granted && in_graveyard && definition.only_from_graveyard;
     let keyword = if granted {
-        // CR 702.34a: a permission that exiles the spell is flashback.
-        permission_cost
-            .is_some_and(|cost| cost.exiles())
-            .then_some(CastKeyword::Flashback)
+        permission_cost.and_then(|cost| cost.keyword)
     } else if aftermath {
         None
     } else {

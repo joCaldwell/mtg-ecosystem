@@ -324,7 +324,11 @@ pub(super) fn mana_origin(
 ) -> Result<(copiable_identity::ValuesKey, u32), String> {
     let index = slot.printed().ok_or("a quoted mana ability has no steps")?;
     match slot.borrowed_from() {
-        Some(card) => Ok((copiable_identity::ValuesKey::of_card(card), index)),
+        Some(card) => Ok((
+            txn.values_key(card)
+                .unwrap_or_else(|_| copiable_identity::ValuesKey::of_card(card)),
+            index,
+        )),
         None => txn
             .copiable_values(last.view())?
             .origin(copiable_identity::AbilityList::Mana, index),
@@ -347,7 +351,11 @@ fn first_mana_use(
         (_, index) => {
             let index = index.ok_or("a printed mana ability has an index")?;
             let (key, index) = match slot.borrowed_from() {
-                Some(card) => (copiable_identity::ValuesKey::of_card(card), index),
+                Some(card) => (
+                    txn.values_key(card)
+                        .unwrap_or_else(|_| copiable_identity::ValuesKey::of_card(card)),
+                    index,
+                ),
                 None => txn
                     .copiable_values(copiable_identity::CopiableView::Live(source))?
                     .origin(copiable_identity::AbilityList::Mana, index)?,

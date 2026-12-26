@@ -52,12 +52,6 @@ pub struct Definition {
     /// CR 702.37a-b, 702.168a: the morph, megamorph or disguise ability of this card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face_down: Option<FaceDownCast>,
-    /// CR 702.88a: rebound's stack-functioning static ability. When this
-    /// spell, cast from its controller's hand, would go to the graveyard as
-    /// it resolves, it is exiled instead and creates this delayed trigger,
-    /// which takes the exiled card ([`kir::Node::rebound`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rebound: Option<kir::Node>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub delve: bool,
     /// CR 607.2q: the permanent keeps the cards actually exiled to cast it.
@@ -425,6 +419,17 @@ impl Definition {
         self.walk_programs().0
     }
 
+    /// CR 702.88a: the same delayed ability whether printed on a spell
+    /// or given to it by continuous text.
+    pub fn rebound(&self) -> Option<&'static kir::Node> {
+        let has = |keywords: &[crate::Keyword]| {
+            keywords
+                .iter()
+                .any(|k| k.name == crate::KeywordAbility::Rebound)
+        };
+        (has(&self.keywords) || self.static_abilities.iter().any(|a| matches!(&a.effect,kir::StaticEffect::Continuous(lasting) if lasting.changes.iter().any(|c|matches!(c,kir::Change::AddKeywords{keywords} if has(keywords)))))).then(kir::Node::rebound)
+    }
+
     /// Visits every node this face's text performs: its programs, those of
     /// the triggers they create, its opening-hand reveal, rebound and the
     /// replacement bodies.
@@ -435,7 +440,7 @@ impl Definition {
         }
         let steps = (programs.into_iter()).flat_map(|program| &program.instructions);
         let nodes = steps.map(|Instruction::Kernel { node, .. }| node);
-        for node in nodes.chain(&self.rebound).chain(self.replacement_bodies()) {
+        for node in nodes.chain(self.rebound()).chain(self.replacement_bodies()) {
             node.each_node(visit);
         }
     }

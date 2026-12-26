@@ -317,7 +317,11 @@ pub(in crate::engine) fn grant_origin(
             effect: GrantEffect::Resolved { id },
             ..
         } => (resolved(txn, id)?.origin.face_key(), grant),
-        GrantKey::Borrowed { member, .. } => (copiable_identity::ValuesKey::of_card(member), grant),
+        GrantKey::Borrowed { member, .. } => (
+            txn.values_key(member)
+                .unwrap_or_else(|_| copiable_identity::ValuesKey::of_card(member)),
+            grant,
+        ),
     })
 }
 

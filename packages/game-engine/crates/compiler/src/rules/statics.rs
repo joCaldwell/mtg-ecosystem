@@ -52,7 +52,7 @@ use move_replacement::{discard_replacement, move_replacement};
 pub(crate) use move_replacement::{entry_gift, move_subject, uncast_entry};
 pub(super) use numbers::number;
 use permissions::{
-    exile_cast_spells, granted_graveyard_flashback, library_top_look, look_permission, play_rules,
+    exile_cast_spells, granted_graveyard_cost, library_top_look, look_permission, play_rules,
 };
 pub(super) use prevention::read_apart;
 use prevention::*;
