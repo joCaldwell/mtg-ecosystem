@@ -191,6 +191,33 @@ export function LiveStartingBar({ stops, status, busy = true, starting = false, 
     </>} />;
 }
 
+/** Fit the name and its suffix as one line. Two boxes leave a partial letter's gap after the ellipsis. */
+function TurnOwner({ name, turn }: { name: string; turn: string }) {
+  const line = useRef<HTMLElement>(null);
+  const [text, setText] = useState(name + turn);
+  useLayoutEffect(() => {
+    const box = line.current!;
+    const context = document.createElement('canvas').getContext('2d')!;
+    const fit = () => {
+      const style = getComputedStyle(box);
+      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const width = box.clientWidth;
+      const letters = Array.from(name);
+      let label = name + turn;
+      while (letters.length && context.measureText(label).width > width) {
+        letters.pop();
+        label = letters.join('') + '…' + turn;
+      }
+      setText(label);
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [name, turn]);
+  return <small ref={line} className={styles.owner} aria-label={name + turn}>{text}</small>;
+}
+
 /** The live table's one top bar, built like the playtester's: the way back;
  * the turn with its steps, whose dots mark the stops on your turn and on
  * others', and Combat ▾ with combat's steps; the
@@ -370,7 +397,7 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
         <TableBarDayNight value={dayNight} />
         <TableBarLabel><span className={styles.turn} role="group" title={owner.title}>
           <span>{round !== null ? <>Round <b>{round}</b></> : <>Turn <b>{turn}</b></>}</span>
-          <small className={styles.owner}><span>{owner.name}</span><span>{owner.turn}</span></small>
+          <TurnOwner name={owner.name} turn={owner.turn} />
         </span></TableBarLabel>
       </>}
       center={readOnly

@@ -8,6 +8,8 @@ import { beginGameRequestBudget, productFetch, waitForGameRequestCooldown } from
 import { cancelStartingLaunch, clearPendingLaunches, finishStartingLaunchOnConflict, gameBrowserHost, type ReplayLink } from "../../app/game-host.ts";
 import { useSession } from "../../app/Session.tsx";
 
+export { forgetRecording } from "@multiverse/game/live-page";
+
 function useHostedGameHost() {
   const { session } = useSession();
   const policy = session.mode === "hosted" && session.user ? session.ui_request_budget : undefined;

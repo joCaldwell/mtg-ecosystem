@@ -58,6 +58,8 @@ export interface GameSessionProps {
 /** Real session through the host-selected authenticated game endpoint. Requires
  * the coordinator's human-only bootstrap; authorization stays in memory. */
 export declare function GameSession(props: GameSessionProps): ReactElement;
+/** Release the tab's live recording and saved captions on account change. */
+export declare function forgetRecording(): void;
 /** A finished game's final table as this tab kept it; opaque to hosts. */
 export interface FinalGame { readonly read: unknown; readonly cards: unknown }
 /** `gameId`'s final table if this tab kept one for this account (a session that reads an

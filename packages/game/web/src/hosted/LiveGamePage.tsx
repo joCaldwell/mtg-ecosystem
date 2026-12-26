@@ -9,7 +9,7 @@ import { admissionMessage, refusalMessage, resumeMessage } from "./admission.ts"
 import { replayEnd, savedStatus, seatNames, stoppedLabel } from "./status.ts";
 import styles from "./LiveGamePage.module.css";
 
-export { REPLAY_LIMITS } from "../app/session.ts";
+export { forgetRecording, REPLAY_LIMITS } from "../app/session.ts";
 
 type Grant = { gameId: string; attempt: number; deckId?: number; file?: File; opening?: GameOpeningReads; hand?: StashedLaunch['hand']; error?: string };
 type Saved = { gameId: string; attempt: number; game?: GameView; at?: number; error?: string; denied?: boolean };

@@ -26,7 +26,7 @@ import { connectionLabel, waitingMessage } from '../session/status.ts';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
 import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../session/effects/priority-stops.ts';
-import { keepHand, keepLog, keepPasses, takeCards, takeHand, takeLog, takePasses, type HeldPasses } from '../session/effects/kept-table.ts';
+import { keepChoices, keepHand, keepLog, keepPasses, resumeRecording, takeCards, takeHand, takeLog, takePasses, type HeldPasses } from '../session/effects/kept-table.ts';
 import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadMats, saveMats, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards, loadResolutionSpeed, saveResolutionSpeed, loadGallery, saveGallery } from '../session/effects/table-display.ts';
 import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
 import { turnOf, ZONE_NAMES } from '../presentation/live-log-drafts.ts';
@@ -120,7 +120,15 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // Every tab keeps the order its hand was dragged into.
   const keptHand = useRef<{ readonly scope: string; readonly order: readonly string[] | null } | null>(null);
   if (!savedRecording && coinScope && keptHand.current?.scope !== coinScope) keptHand.current = { scope: coinScope, order: takeHand(coinScope) };
-  const recording = useMemo(() => savedRecording ?? (coinScope && way?.recap ? new Recording() : null), [savedRecording, coinScope, !!way?.recap]);
+  const recording = useMemo(() => savedRecording ?? (coinScope && way?.recap
+    ? account ? resumeRecording(coinScope) : new Recording()
+    : null), [savedRecording, coinScope, account, !!way?.recap]);
+  useLayoutEffect(() => {
+    if (savedRecording || !account || !coinScope || !recording) return;
+    const save = () => keepChoices(coinScope, recording);
+    addEventListener('pagehide', save);
+    return () => { removeEventListener('pagehide', save); save(); };
+  }, [savedRecording, account, coinScope, recording]);
   const [review, setReview] = useState<{ recording: Recording; position: number } | null>(() => {
     if (!savedRecording || initialReplay === undefined) return null;
     const position = initialReplay === 'start' ? 0
@@ -133,9 +141,6 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const seek = useCallback((position: number) => {
     if (recording) setReview({ recording, position });
   }, [recording]);
-  // Commit a submitted human decision to the replay only once the host
-  // consumes it: rejected, cancelled or abandoned moves are never marked.
-  const pendingChoice = useRef<{ recording: Recording; token: string; confirm(): void } | null>(null);
   const [replaySaved, setReplaySaved] = useState(Boolean(savedRecording));
   const [restoreTick, setRestoreTick] = useState(0);
   const restore = useRef<{ readonly scope: string; done: boolean; readonly promise: Promise<void> } | null>(null);
@@ -150,12 +155,9 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   }
   wasOnlineRef.current = sessionOnline;
   useLayoutEffect(() => {
-    const pending = pendingChoice.current;
-    if (!savedRecording) recording?.append(snapshot.trail, pending?.token);
-    if (pending && (pending.recording !== recording || snapshot.command.phase === 'ready')) {
-      pendingChoice.current = null;
-      if (pending.recording === recording && snapshot.command.disposition === 'consumed') pending.confirm();
-    }
+    if (savedRecording || !recording) return;
+    recording.append(snapshot.trail);
+    if (snapshot.command.phase === 'ready') recording.settleChoice(snapshot.command.consumedId);
   }, [savedRecording, recording, snapshot.trail, snapshot.command]);
   // One bridge path for both reload/new browser (index 0 with cursor > 1) and lost connection
   // or seat handback (a resumed step after an earlier cursor, missing `events`): restore any
@@ -219,7 +221,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
           if (!active || controller.signal.aborted) return;
           if (loaded && loaded.recording.steps.length && (viewer === undefined || loaded.read.viewer === viewer)) {
             mergeCards(loaded.cards);
-            if (recording.merge(loaded.recording.steps, loaded.recording.choiceEntries(), loaded.recording.isTrimmed, pendingChoice.current?.token)) didMerge = true;
+            if (recording.merge(loaded.recording.steps, loaded.recording.choiceEntries(), loaded.recording.isTrimmed)) didMerge = true;
             const tail = loaded.recording.steps[loaded.recording.steps.length - 1]!;
             fromCursor = tail.cursor;
             fromObs = tail.observation;
@@ -234,11 +236,11 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
               onPage(steps, pageCards) {
                 if (!active) return;
                 mergeCards(pageCards);
-                if (recording.merge(steps, [], false, pendingChoice.current?.token)) didMerge = true;
+                if (recording.merge(steps, [], false)) didMerge = true;
               },
               onDone(outcome) {
                 if (active) {
-                  if (outcome === 'complete' && recording.resolveGap(until, pendingChoice.current?.token)) didMerge = true;
+                  if (outcome === 'complete' && recording.resolveGap(until)) didMerge = true;
                   if (outcome !== 'aborted') {
                     triedGaps.current.aborted.delete(until);
                     triedGaps.current.settled.add(until);
@@ -649,8 +651,9 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     const after = session.getSnapshot().command;
     // Submission synchronously enters sending. Dropped or stale intents leave the command untouched.
     if (after === before || after.phase !== 'sending') return;
-    pendingChoice.current = recording && observation?.decision?.token === intent.context.token && !nothingToChoose(observation.decision)
-      ? { recording, token: intent.context.token, confirm: () => recording.mark(observation, intent.response, prints) } : null;
+    if (recording && after.commandId && observation?.decision?.token === intent.context.token && !nothingToChoose(observation.decision)) {
+      recording.submitChoice(after.commandId, observation, intent.response, prints);
+    }
   };
   return <TableMinWidth back={leave(back)}><GameSurface className={styles.liveSurface}>{shown && displayed && logPanel
     ? <div className={styles.table}>
