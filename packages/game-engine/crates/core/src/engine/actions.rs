@@ -146,14 +146,21 @@ impl StackKind {
         }
     }
 
+    /// CR 113.7a: the aliases of the source when its ability went on the stack.
+    pub(super) fn ability_source_handles(&self) -> Option<&[publish::StoredObjectHandle]> {
+        match self {
+            Self::Activated { source_handles, .. } | Self::Triggered { source_handles, .. } => {
+                Some(source_handles)
+            }
+            Self::Spell | Self::Body { .. } => None,
+        }
+    }
+
     /// CR 113.7: whether the object that has this granted ability
     /// (`source`, seen as the recorded source handles) granted it itself.
     pub(super) fn own_grant(&self, source: Option<ObjectId>) -> bool {
-        let handles = match self {
-            Self::Activated { source_handles, .. } | Self::Triggered { source_handles, .. } => {
-                source_handles
-            }
-            Self::Spell | Self::Body { .. } => return false,
+        let Some(handles) = self.ability_source_handles() else {
+            return false;
         };
         self.grantor_facts()
             .is_some_and(|grantor| grantor.granted_by(source, handles))

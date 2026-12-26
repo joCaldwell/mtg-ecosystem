@@ -59,8 +59,9 @@ mod peel;
 mod wrapping;
 
 use crate::references::PrintedX;
+pub(crate) use apply::bind_snapshot;
 use apply::give;
-pub(super) use apply::{admitted, apply, bind_counted, capture_scope, counted_operand};
+pub(super) use apply::{admitted, apply, capture_scope, counted_operand};
 use condition::Siblings;
 pub(super) use condition::compare_fixed;
 pub(crate) use condition::{decision_read, decision_sentence, required_action};

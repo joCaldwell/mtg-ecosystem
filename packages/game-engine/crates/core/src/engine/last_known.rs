@@ -31,7 +31,7 @@ fn live_witnesses(rules: &RulesTables) -> impl Iterator<Item = &TriggerEventWitn
 
 /// CR 608.2h, 707.10: a declaration still readable by its spell or
 /// ability, or by a trigger that might copy the spell.
-fn payments(rules: &RulesTables) -> impl Iterator<Item = ObjectId> {
+pub(super) fn declarations(rules: &RulesTables) -> impl Iterator<Item = &super::cast::Declaration> {
     let entries = rules.stack.iter().chain(rules.detached.values());
     entries
         .map(|entry| &entry.declaration)
@@ -41,7 +41,10 @@ fn payments(rules: &RulesTables) -> impl Iterator<Item = ObjectId> {
             }
             _ => None,
         }))
-        .flat_map(super::cast::Declaration::paid_permanents)
+}
+
+fn payments(rules: &RulesTables) -> impl Iterator<Item = ObjectId> {
+    declarations(rules).flat_map(super::cast::Declaration::paid_permanents)
 }
 
 impl super::cast::Declaration {

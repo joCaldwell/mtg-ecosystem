@@ -1,32 +1,33 @@
 //! The creature subtype vocabulary in pinned CR 205.3m (2026-11-06).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
+// Use Oracle type-line punctuation for both choices and subtype comparisons.
 const SINGLE_WORD_SUBTYPES: &str = "
 Advisor Aenar Aetherborn Alien Ally Andorian Android Angel Antelope Ape Archer Archon Armadillo Army Artificer
 Assassin Assembly-Worker Astartes Atog Aurochs Avatar Azra Badger Bajoran Balloon Barbarian Bard
 Basilisk Bat Bear Beast Beaver Beeble Beholder Berserker Betazoid Bird Bison Blinkmoth Boar Bolian Borg Brikar Bringer
 Brushwagg Caitian Camarid Camel Capybara Cardassian Caribou Carrier Cat Centaur Child Chimera Citizen Cleric
-Clown Cockatrice Construct Coward Coyote Crab Crocodile C’tan Custodes Cyberman Cyclops Dalek
+Clown Cockatrice Construct Coward Coyote Crab Crocodile C'tan Custodes Cyberman Cyclops Dalek
 Dauthi Demigod Demon Denobulan Deserter Detective Devil Dinosaur Djinn Doctor Dog Dragon Drake
 Dreadnought Drix Drone Druid Dryad Dwarf Echidna Edosian Efreet Egg El-Aurian Elder Eldrazi Elemental Elephant
 Elf Elk Employee Eternal Excalbian Eye Faerie Ferengi Ferret Fish Flagbearer Fox Fractal Frog Fungus Gamer Gamma
 Gargoyle Germ Giant Giraffe Gith Glimmer Gnoll Gnome Goat Goblin God Golem Gorgon Gorn Graveborn
 Gremlin Griffin Guest Hag Halfling Hamster Harpy Hedgehog Hellion Hero Hippo Hippogriff
 Hirogen Homarid Homunculus Horror Horse Human Hydra Hyena Illusion Illyrian Imp Incarnation Inhuman Inkling
-Inquisitor Insect Jackal Jellyfish Jem’Hadar Juggernaut Kangaroo Kavu Kelpien Kirin Kithkin Klingon Knight Kobold Kor
+Inquisitor Insect Jackal Jellyfish Jem'Hadar Juggernaut Kangaroo Kavu Kelpien Kirin Kithkin Klingon Knight Kobold Kor
 Kraken Kree Kwejian Lanthanite Llama Lamia Lammasu Leech Lemur Leviathan Lhurgoyf Licid Lizard Lobster Manticore
 Masticore Medusan Melkotian Mercenary Merfolk Metathran Minion Minotaur Mite Mole Monger Mongoose Monk Monkey
-Moogle Moonfolk Mount Mouse Mutant Myr Mystic Nautilus Na’kuhl Necron Nephilim Nightmare Nightstalker
+Moogle Moonfolk Mount Mouse Mutant Myr Mystic Nautilus Na'kuhl Necron Nephilim Nightmare Nightstalker
 Ninja Noble Noggle Nomad Nymph Ocampa Octopus Officer Ogre Ooze Orb Orc Orgg Orion Otter Ouphe Ox Oyster Pangolin
 Peasant Pegasus Pentavite Performer Pest Phelddagrif Phoenix Phyrexian Pilot Pincher Pirate
 Plant Platypus Porcupine Possum Praetor Primarch Prism Processor Q Qu Rabbit Raccoon Ranger Rat
 Rebel Reflection Rhino Rigger Robot Rogue Romulan Sable Salamander Samurai Sand Saproling Satyr
 Scarecrow Scientist Scion Scorpion Scout Sculpture Seal Serf Serpent Servo Shade Shaman
-Shapeshifter Shark Sheep Shi’ar Siren Skeleton Skrull Skunk Slith Sliver Sloth Slug Snail
+Shapeshifter Shark Sheep Shi'ar Siren Skeleton Skrull Skunk Slith Sliver Sloth Slug Snail
 Snake Soldier Soltari Sorcerer Spawn Specter Spellshaper Sphinx Spider Spike Spirit Splinter
 Sponge Spy Squid Squirrel Starfish Surrakar Survivor Symbiote Synth Talaxian Talosian Tamarian Tellarite Tentacle Tetravite
 Thalakos Tholian Thopter Thrull Tiefling Tosk Toy Treefolk Tribble Trill Trilobite Triskelavite Troll Turtle Tyranid
-Unicorn Utrom Vampire Varmint Vau-N’Akat Vedalken Villain Volver Vorta Vulcan Wall Walrus Warlock Warrior Weasel Weird
+Unicorn Utrom Vampire Varmint Vau-N'Akat Vedalken Villain Volver Vorta Vulcan Wall Walrus Warlock Warrior Weasel Weird
 Werewolf Whale Wizard Wolf Wolverine Wombat Worm Wraith Wurm Xindi Yeti Zombie Zubera";
 
 /// A validated choice from CR 205.3m, serialized by its printed name.
