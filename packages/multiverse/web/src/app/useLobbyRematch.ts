@@ -6,7 +6,7 @@ import { useToast } from "../ui/index.ts";
 import { navigate } from "./routes.ts";
 
 /** Follow the finished game's lobby while it can still take a rematch. Only a click opts in. */
-export function useLobbyRematch(lobby: string | undefined, game: string | undefined, action: "table" | "recap") {
+export function useLobbyRematch(lobby: string | undefined, game: string | undefined, action: "table" | "recap", beforeRematch?: () => Promise<void>) {
   const { toast } = useToast();
   const joining = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
@@ -41,6 +41,8 @@ export function useLobbyRematch(lobby: string | undefined, game: string | undefi
     const controller = joining.current = new AbortController();
     setBusy(true);
     try {
+      await beforeRematch?.();
+      if (controller.signal.aborted) return;
       const { rematch } = await lobbies.rematch(lobby, { game_id: game, action: "join" },
         AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]));
       if (controller.signal.aborted) return;

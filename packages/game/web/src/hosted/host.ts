@@ -32,7 +32,7 @@ export interface GameBrowserHost {
   account?: string;
   onRename?: () => void;
   /** The final table's result. */
-  onRecap?: (finalBoard: GameView["outcome"], replay?: ReplayLink) => void;
+  onRecap?: (finalBoard: GameView["outcome"], replay?: ReplayLink, beforeRematch?: () => Promise<void>) => void;
   /** Between two games of a match: sideboard, then start the next. */
   onSideboard?: (matchId: string) => void;
   recordRounds?: (rounds: import("../../../shared/contracts.ts").GameRound[]) => void;
@@ -78,7 +78,7 @@ export interface GameBrowserHost {
   /** Consume and immediately delete any in-memory launch handoff stashed for `id`. */
   takeLaunch?(id: string): StashedLaunch | undefined;
   /** A shared game's lobby waits for an explicit return to the table. */
-  useBackToPlay(lobbyId?: string, finishedGame?: string): {
+  useBackToPlay(lobbyId?: string, finishedGame?: string, beforeRematch?: () => Promise<void>): {
     href: string; go(): void; rematch?: { note: string; busy: boolean; join(): void } | undefined;
   };
   /** Open a game's recap on Play. */

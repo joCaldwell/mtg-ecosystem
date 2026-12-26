@@ -427,8 +427,10 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   }
   const reporting = useReport(gameId, REPORT_NOTE_MAX, api.reportGame);
   const report = game && !denied && game.reportable ? reporting : undefined;
+  // Both rematch exits can race a recording still being restored at the end.
+  const beforeRematch = () => briefly(keep.current?.());
   function recap(result: number | "draw" | undefined, replay?: ReplayLink) {
-    onRecap?.(game?.state === "interrupted" || result === undefined ? null : result === "draw" ? { kind: "draw" } : { kind: "win", winner: result }, replay);
+    onRecap?.(game?.state === "interrupted" || result === undefined ? null : result === "draw" ? { kind: "draw" } : { kind: "win", winner: result }, replay, beforeRematch);
   }
   // The score before this game: the table adds its result once it has shown it.
   const played = game?.match, place = played?.games.findIndex(({ id }) => id === gameId) ?? -1;
@@ -438,7 +440,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
     ...(!played.closed && place === played.games.length - 1 && onSideboard ? { sideboard: () => onSideboard(played.id) } : {}),
   } : undefined;
   const canBranch = !!api.branchGame && game?.state === "completed" && game.reportable && !denied;
-  const backToPlay = host.useBackToPlay(game?.lobby_id, ended && !replaying && !denied ? gameId : undefined);
+  const backToPlay = host.useBackToPlay(game?.lobby_id, ended && !replaying && !denied ? gameId : undefined, beforeRematch);
   const finalBack = practice && leavePractice
     ? { label: "Back to replay", go: leavePractice, practice: true, replayBack: !endable ? returnToReplay : undefined,
         holdDecisionToken: practice.decision_token }

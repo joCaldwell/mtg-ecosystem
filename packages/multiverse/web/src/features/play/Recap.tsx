@@ -191,13 +191,13 @@ function replayCoverage(rounds: readonly number[]) {
 export function Recap({ gameId: opened, ...props }: Parameters<typeof OneRecap>[0]) {
   const [gameId, setGameId] = useState(opened);
   // Only the game it opened on is the one still on the table.
-  const { finalBoard, replay, beforeLoad, ...rest } = props;
-  return <OneRecap {...rest} gameId={gameId} atTable={finalBoard !== undefined} onGame={setGameId} {...(gameId === opened ? { finalBoard, replay, beforeLoad } : {})} />;
+  const { finalBoard, replay, beforeLoad, beforeRematch, ...rest } = props;
+  return <OneRecap {...rest} gameId={gameId} atTable={finalBoard !== undefined} onGame={setGameId} {...(gameId === opened ? { finalBoard, replay, beforeLoad, beforeRematch } : {})} />;
 }
 
-function OneRecap({ gameId, onClose, onRename, finalBoard, replay, noReplay, beforeLoad, atTable, onGame }: {
+function OneRecap({ gameId, onClose, onRename, finalBoard, replay, noReplay, beforeLoad, beforeRematch, atTable, onGame }: {
   atTable?: boolean; onGame?(id: string): void;
-  gameId: string; onClose(): void; onRename?(): void; finalBoard?: GameHistoryItem["outcome"]; replay?: ReplayLink; noReplay?: boolean; beforeLoad?: () => Promise<void>;
+  gameId: string; onClose(): void; onRename?(): void; finalBoard?: GameHistoryItem["outcome"]; replay?: ReplayLink; noReplay?: boolean; beforeLoad?: () => Promise<void>; beforeRematch?: () => Promise<void>;
 }) {
   const recap = useQuery(async () => { await beforeLoad?.(); return api.recap(gameId); }, [gameId], { resources: [] });
   const report = useReport(gameId, REPORT_NOTE_MAX, api.reportGame);
@@ -211,7 +211,7 @@ function OneRecap({ gameId, onClose, onRename, finalBoard, replay, noReplay, bef
   const saved = recap.data, loadingGame = !!saved && saved.item.id !== gameId;
   const busy = starting || loadingGame && !recap.error;
   const pending = saved && !loadingGame && !["completed", "interrupted"].includes(saved.game.state);
-  const friends = useLobbyRematch(saved?.game.lobby_id, !loadingGame && !pending ? saved?.item.id : undefined, "recap");
+  const friends = useLobbyRematch(saved?.game.lobby_id, !loadingGame && !pending ? saved?.item.id : undefined, "recap", beforeRematch);
   useEffect(() => {
     if (!pending || recap.error) return;
     // The table has seen the end, so the site has it in a moment; a game that others play on may take an hour.
