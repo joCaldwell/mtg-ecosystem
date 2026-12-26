@@ -508,14 +508,18 @@ test("a seat is marked out by hand in one undoable step: its tokens go, your per
 
 test("a partner follows a new top card but not a change into a noncreature", () => {
   const t = table(["id-squadron-hawk", "id-llanowar", "id-ball"]);
-  const [hawk, elf, ball] = field(t, "id-squadron-hawk", "id-llanowar", "id-ball");
+  const [land, elf, ball] = field(t, "id-forest", "id-llanowar", "id-ball");
+  t.act({ type: "copied", id: land, oracle_id: "id-squadron-hawk" });
   const { step: _, fired: _f, revealed: _r, opening: _o, stats: _s, ...frame } = structuredClone(t.view.session.frame);
   frame.objects[elf]!.links = { rows: [{ kind: "paired", other: ball }], controller: 0, known: false, shown: "" };
   t.act({ type: "board", frame, made: [] });
   const partner = () => t.view.session.frame.objects[elf]!.links?.rows[0]?.other;
-  t.act({ type: "merge", id: hawk, into: ball, over: true });
-  assert.equal(partner(), hawk);
-  for (const oracle_id of ["id-forest", null]) t.act({ type: "copied", id: hawk, oracle_id });
+  t.act({ type: "merge", id: land, into: ball, over: true });
+  assert.equal(partner(), land);
+  t.act({ type: "face-down", ids: [land], face_down: true });
+  t.act({ type: "copied", id: land, oracle_id: null });
+  assert.equal(partner(), land);
+  t.act({ type: "face-down", ids: [land], face_down: false });
   assert.equal(partner(), undefined);
 });
 
