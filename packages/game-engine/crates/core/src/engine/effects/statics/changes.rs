@@ -20,24 +20,23 @@ pub(in crate::engine) struct StaticChange<'a> {
 
 impl<'a> StaticChange<'a> {
     /// Every change of `held` in `layer`.
-    pub(in crate::engine) fn all(held: HeldStatic<'a>, layer: Layer) -> Vec<Self> {
-        let Some(lasting) = held.lasting() else {
-            return vec![];
+    pub(in crate::engine) fn all(held: HeldStatic<'a>, layer: Layer) -> impl Iterator<Item = Self> {
+        let lasting = held.lasting();
+        let time = if lasting.is_some_and(Lasting::defines) {
+            0
+        } else {
+            held.time
         };
-        let time = match lasting.defines() {
-            true => 0,
-            false => held.time,
-        };
+        let changes = lasting.map_or(&[][..], |lasting| &lasting.changes);
         (0u32..)
-            .zip(&lasting.changes)
-            .filter(|(_, change)| change.layer() == layer)
-            .map(|(index, change)| Self {
+            .zip(changes)
+            .filter(move |(_, change)| change.layer() == layer)
+            .map(move |(index, change)| Self {
                 time,
                 held,
                 index,
                 change,
             })
-            .collect()
     }
 
     /// The variable its static binds to the recipient while the change is
@@ -98,13 +97,14 @@ impl RulesTxn {
         layer: Layer,
         sources: Option<&'a [CardId]>,
     ) -> Result<Vec<StaticChange<'a>>, String> {
-        let given = match layer > Layer::Ability {
-            true => self.given_statics()?.collect(),
-            // No given static starts before layer 7 but in layer 6
-            // (`kir::given`).
-            false => vec![],
-        };
-        let statics = self.own_statics(sources, false).chain(given);
+        // No given static starts before layer 7 but in layer 6
+        // (kir::given).
+        let given = (layer > Layer::Ability)
+            .then(|| self.given_statics())
+            .transpose()?;
+        let statics = self
+            .own_statics(sources, false)
+            .chain(given.into_iter().flatten());
         changes_of(self, statics, target, layer, sources)
     }
 

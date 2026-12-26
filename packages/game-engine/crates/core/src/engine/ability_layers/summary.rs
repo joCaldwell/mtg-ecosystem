@@ -4,7 +4,6 @@ use crate::engine::{
     CardId, Definition, FunctioningZone, ResolvedChange, ResolvedEffect, ResolvedEffectKind,
     RulesTxn, StaticEffect, Zone, state,
 };
-use mtg_contracts::StaticAbility;
 use mtg_contracts::kir::{
     Change, ChangeOp, Deed, GrantedAbility, Lasting, Layer, Needs, Open, PermitHolder, Rule, Scope,
     SubtypeFamily, Whom, ZoneExpr,
@@ -28,8 +27,8 @@ pub(super) fn any_static_change(
         .filter_map(|held| held.lasting())
         .any(|lasting| lasting.changes.iter().any(&pred))
 }
-pub(super) fn static_summary(txn: &RulesTxn) -> state::StaticSummary {
-    *txn.state
+pub(super) fn static_summary(txn: &RulesTxn) -> &state::StaticSummary {
+    txn.state
         .rules
         .static_summary_cache()
         .get_or_init(|| compute_static_summary(txn))
@@ -106,15 +105,10 @@ fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
                         ..
                     } => s.land_type_setters = true,
                     Change::RemoveAllAbilities => s.ability_removers = true,
-                    Change::GrantAbility { ability } => {
-                        s.grant_ability = true;
-                        if let GrantedAbility::Static(given) = ability {
-                            record_given(s, given);
-                        }
-                    }
-                    // CR 607.2a: read from the cards linked to the source.
+                    Change::GrantAbility { ability } => record_given(s, ability),
+                    // CR 113.10a: only activated abilities can be borrowed.
                     Change::AbilitiesOf { .. } => {
-                        s.grant_ability = true;
+                        s.gives_activated = true;
                         s.board_dependent_core_statics = true;
                     }
                     Change::PowerToughness { power, toughness }
@@ -202,11 +196,18 @@ fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
     }
 }
 
-/// CR 113.10a: what a static ability says, whoever is given it.
-fn record_given(s: &mut state::StaticSummary, given: &StaticAbility) {
-    s.gives_statics = true;
-    s.board_dependent_core_statics = true;
-    record_static_effect(s, &given.effect);
+/// CR 113.10a: index quotes from both statics and resolved changes. A
+/// granted static may in turn give another kind of ability.
+fn record_given(s: &mut state::StaticSummary, ability: &GrantedAbility) {
+    match ability {
+        GrantedAbility::Triggered(_) => s.gives_triggers = true,
+        GrantedAbility::Activated(_) | GrantedAbility::Mana(_) => s.gives_activated = true,
+        GrantedAbility::Static(given) => {
+            s.gives_statics = true;
+            s.board_dependent_core_statics = true;
+            record_static_effect(s, &given.effect);
+        }
+    }
 }
 
 fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
@@ -274,11 +275,12 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
                     let quotes = (face.grant_steps().get(step).copied())
                         .into_iter()
                         .flat_map(|(_, verb)| mtg_contracts::step_grants(verb));
+                    let mut found = false;
                     for quote in quotes {
-                        if let GrantedAbility::Static(given) = quote {
-                            record_given(&mut s, given);
-                        }
+                        found = true;
+                        record_given(&mut s, quote);
                     }
+                    unresolved |= !found;
                 }
                 None => unresolved = true,
             }

@@ -197,7 +197,7 @@ impl RulesTxn {
         debug_assert!(sources.is_none_or(|s| s == self.static_source_index()));
         let mut rules = vec![];
         let summary = self.static_summary();
-        if summary.unresolved || stated(&summary) {
+        if summary.unresolved || stated(summary) {
             let held = self.static_rules(sources, |rule| wanted(rule))?.into_iter();
             rules.extend(held.map(|held| RuleNow {
                 rule: held.rule,

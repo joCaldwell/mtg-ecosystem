@@ -207,7 +207,7 @@ pub(in crate::engine) enum AbilityRow<'a> {
 
 impl RulesTxn {
     #[inline]
-    pub(in crate::engine) fn static_summary(&self) -> state::StaticSummary {
+    pub(in crate::engine) fn static_summary(&self) -> &state::StaticSummary {
         summary::static_summary(self)
     }
 

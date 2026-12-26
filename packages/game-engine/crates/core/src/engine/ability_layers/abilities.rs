@@ -6,8 +6,8 @@ use super::{AbilityRow, GrantEffect, GrantKey, HeldStatic, HeldTrigger, StaticSo
 use crate::engine::effects::{Facts, Holder, ReadAt, StaticChange};
 use crate::engine::{
     ActivatedAbility, CardId, Color, EffectiveTriggerAbility, FaceDown, KeywordAbility, ObjectId,
-    ResolvedChange, ResolvedEffectKind, RulesTxn, StackInstance, Zone, cast, copiable_identity,
-    history_query, spell_gifts, triggers,
+    ResolvedChange, RulesTxn, StackInstance, Zone, cast, copiable_identity, history_query,
+    spell_gifts, triggers,
 };
 use crate::query::GrantedRef;
 use mtg_contracts::kir::{Change, Keeps, Layer, ProtectionFrom, Rule, SpellCasts, SpellRuleGift};
@@ -71,7 +71,7 @@ pub(super) fn object_triggered_abilities(
     }
     let mut granted = vec![];
     let summary = txn.static_summary();
-    if summary.unresolved || summary.grant_ability || !txn.state.rules.effects.is_empty() {
+    if summary.unresolved || summary.gives_triggers {
         for (grant, ability) in txn.granted_abilities(object, None)? {
             if let GrantedRef::Triggered(ability) = ability {
                 granted.push((grant_origin(txn, grant)?, ability));
@@ -138,6 +138,9 @@ fn cast_spell_entry(
 /// ability triggers only on its own spell's cast, so a spell cast before
 /// the effect began never fires it.
 fn effect_granted_triggers(txn: &RulesTxn, object: ObjectId) -> Result<Vec<GrantKey>, String> {
+    if txn.state.rules.effects.is_empty() {
+        return Ok(vec![]);
+    }
     let Some((entry, cast)) = cast_spell_entry(txn, object)? else {
         return Ok(vec![]);
     };
@@ -234,19 +237,17 @@ pub(super) fn granted_abilities<'a>(
     sources: Option<&'a [CardId]>,
 ) -> Result<Vec<(GrantKey, GrantedRef<'a>)>, String> {
     debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
-    if txn
-        .current(object)
-        .is_ok_and(|o| o.exiled_face_down.is_some())
+    let summary = txn.static_summary();
+    if !summary.unresolved
+        && !summary.gives_activated
+        && !summary.gives_triggers
+        && !summary.gives_statics
     {
         return Ok(vec![]);
     }
-    let summary = txn.static_summary();
-    if !summary.unresolved
-        && !summary.grant_ability
-        && !txn.state.rules.effects.iter().any(|e| {
-            matches!(&e.kind, ResolvedEffectKind::Continuous { changes, .. }
-                if changes.iter().any(|c| matches!(c, ResolvedChange::GrantAbility { .. })))
-        })
+    if txn
+        .current_opt(object)
+        .is_some_and(|o| o.exiled_face_down.is_some())
     {
         return Ok(vec![]);
     }
@@ -263,7 +264,7 @@ pub(super) type Rows<'a> = (Vec<(AbilityPlace, AbilityRow<'a>)>, Vec<KeywordAbil
 
 fn static_rows<'a>(
     txn: &'a RulesTxn,
-    changes: Vec<StaticChange<'a>>,
+    changes: impl IntoIterator<Item = StaticChange<'a>>,
     (rows, forbidden): &mut Rows<'a>,
 ) -> Result<(), String> {
     for made in changes {

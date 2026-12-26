@@ -285,7 +285,7 @@ fn publish_full(
             .static_source_cache()
             .set(Arc::from(projection.static_sources.as_slice()));
     }
-    let summary = _txn.static_summary();
+    let summary = *_txn.static_summary();
     let tops = visible_tops(_txn)?;
     let has_visible_tops = !tops.is_empty();
     let rules = &_txn.state.rules;

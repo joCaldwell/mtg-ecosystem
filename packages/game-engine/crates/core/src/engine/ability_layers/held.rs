@@ -528,10 +528,12 @@ fn early(txn: &RulesTxn) -> Result<&[GivenStatic], String> {
 }
 
 fn given(txn: &RulesTxn) -> Result<&[GivenStatic], String> {
-    let first = early(txn)?;
     let summary = txn.static_summary();
-    if !summary.gives_statics || !summary.waiting {
-        return Ok(first);
+    if !summary.gives_statics {
+        return Ok(&[]);
+    }
+    if !summary.waiting {
+        return early(txn);
     }
     let cache = &txn.state.rules.given_cache().all;
     if cache.get().is_none() {
