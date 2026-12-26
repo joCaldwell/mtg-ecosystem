@@ -10,7 +10,7 @@ mod rules;
 mod tokens;
 
 pub use changes::{
-    Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, Keeps, Layer, ProtectionFrom,
+    Change, ChangeOp, ColorsValue, CopyChange, GrantedAbility, Keeps, Layer, ProtectionFrom,
     SubtypeFamily, SubtypesValue, Supertype,
 };
 pub use continuous::Until;
@@ -77,6 +77,9 @@ pub enum Verb {
         copier: PlayerExpr,
         count: Amount,
         may_retarget: bool,
+        /// CR 707.9, 707.10: what each copy of a spell has instead.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        exceptions: Vec<CopyChange>,
     },
     /// CR 115.7a/d: change the announced targets of a spell or ability on
     /// the stack.

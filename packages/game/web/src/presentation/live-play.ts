@@ -322,7 +322,8 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, block
     const lost = object.printed_abilities_lost, copyAbilities = lost ? [] : object.gained_abilities ?? [];
     // The engine's quotes of abilities granted, or gained with a copy, are rules text: their costs draw as symbols.
     const rules = [...object.granted_abilities?.length ? grantLines(object) ?? [] : [],
-      ...copyAbilities.flatMap(({ location, text }) => location.kind === 'exception' && text ? [text] : [])];
+      ...copyAbilities.flatMap(({ location, text }) => location.kind === 'exception' && text ? [text] : []),
+      ...lost ? [] : object.copy_exceptions?.added_abilities ?? []];
     // The current types, only where they differ from the face's type line
     // (less its supertypes, of which only a lost Legendary is said), with the
     // colours it has now. Art prints the copied card's own line, without what
@@ -349,11 +350,12 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, block
       owned ? `Owned by ${object.owner === view.viewer ? 'you' : name(object.owner)}` : null,
       faces?.active_face === 'back' && shown.face.name === faces.back_name ? `Active face: Back, ${faces.back_name}` : null,
       object.exile_permission?.designation === 'adventure' ? 'On an adventure' : null,
-      // CR 707.9a: show the engine's quote. A retained printed activation has only its source.
+      // CR 707.9a: show the engine's quote. A retained printed ability has only its source.
       ...copyAbilities.map(({ oracle_id, face, location, text }) => {
         if (location.kind === 'exception') return text ?? 'Gained an ability';
         const source = printed.cards.get(oracle_id)?.faces[face === 'back' ? 1 : 0];
-        return source ? `Gained an activated ability from ${source.name}` : 'Gained an activated ability';
+        const kind = location.kind === 'triggered' ? 'a triggered' : 'an activated';
+        return `Gained ${kind} ability${source ? ` from ${source.name}` : ''}`;
       }),
       now,
       c?.all_creature_types ? 'All creature types' : null,

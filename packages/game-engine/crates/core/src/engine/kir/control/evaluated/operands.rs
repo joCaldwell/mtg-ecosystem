@@ -402,6 +402,11 @@ fn copied_original(
         // copies the card as it last existed in its graveyard.
         Ref::Source => return Ok(Some(txn.source_facts(entry)?.object)),
         Ref::AttachedTo => txn.source_host(entry)?,
+        // CR 400.7e, 608.2h: the card the event left in the graveyard, as it
+        // last was there; a later object of the same card is another one.
+        Ref::EventObject {
+            role: role @ mtg_contracts::kir::EventObjectRole::ZoneChangeSuccessor,
+        } => return (entry.kind.event_binding()?).captured_object_at_match(*role),
         Ref::EventObject { role } => {
             (entry.kind.event_binding()?).captured_object_at_match(*role)?
         }

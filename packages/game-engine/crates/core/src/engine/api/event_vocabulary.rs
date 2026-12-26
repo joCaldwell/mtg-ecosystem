@@ -16,7 +16,7 @@ pub enum TokenCreationSpec {
     Copy {
         original: ObjectId,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        exceptions: Vec<mtg_contracts::kir::CopyException>,
+        exceptions: Vec<mtg_contracts::kir::CopyChange>,
     },
 }
 

@@ -498,13 +498,14 @@ pub struct VisibleStatic {
 )]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum GainedAbilityLocation {
-    Printed {
-        index: u32,
-    },
-    Exception {
-        static_index: u32,
-        exception_index: u32,
-    },
+    /// "This ability" (CR 707.9a): a printed activated ability.
+    Activated { index: u32 },
+    /// "This ability": a printed triggered ability.
+    Triggered { index: u32 },
+    /// An ability written out in a copy effect's exceptions: the static
+    /// ability or grant step (`Definition::grant_steps`) that makes the copy,
+    /// and its place in that list.
+    Exception { at: mtg_contracts::ClauseAt },
 }
 
 /// Which of a permanent's lists of abilities a limited one is in, and where.

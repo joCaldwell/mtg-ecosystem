@@ -42,11 +42,15 @@ function nestedSource(filter: ObjectFilter): boolean {
 export function parseCardExtraction(c: Cursor, g: Grammar): ObjectRef | null {
   const grouped = parseCardExtractionGroup(c, g);
   if (grouped) return grouped;
+  // "A snow card, a legendary card, or a Saga card" is one selection, commas
+  // and all.
+  const start = c.pos, whole = g.parseSelection(c), ends = c.pos;
+  c.pos = start;
   for (let end = c.pos; end < c.tokens.length; end++) {
     const token = c.tokens[end];
     if (token?.kind === "punct" && [".", ";", ":", '"'].includes(token.value)) break;
     const tail = new Cursor(c.tokens.slice(end));
-    if (!separator(tail)) continue;
+    if (!separator(tail) || whole && end < ends) continue;
     const head = new Cursor(c.tokens.slice(c.pos, end));
     if (slot(g.parseSelection(head)) && head.done()) return null;
   }

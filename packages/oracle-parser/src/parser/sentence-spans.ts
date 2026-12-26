@@ -27,6 +27,7 @@ export class SentenceRecorder {
   private from: number;
   private before: Sentence[] | null = null;
   private readonly starts: number[] = [];
+  private several = false;
   private readonly c: Cursor;
   private readonly sentences: Sentence[];
   private readonly modalOptions: Token[][];
@@ -49,6 +50,12 @@ export class SentenceRecorder {
     return this.starts[this.sentences.length - 1] ?? this.from;
   }
 
+  /** The last step read several sentences, which begin at these tokens. */
+  began(starts: number[]): void {
+    this.starts.splice(this.before?.length ?? this.sentences.length, Infinity, ...starts);
+    this.several = true;
+  }
+
   /** Close the previous loop step (if it consumed tokens) and open the next.
    * False when it consumed a sentence that states nothing in the result. */
   step(): boolean {
@@ -57,8 +64,9 @@ export class SentenceRecorder {
     if (this.c.pos > from && before !== null) {
       const tokens = this.c.tokens.slice(from, this.c.pos);
       const sourceId = tokens[0].provenance?.sourceId;
-      for (let i = before.length; i < this.sentences.length; i++) this.starts[i] = from;
-      if (this.c.printed && this.sentences.length === before.length + 1) {
+      if (!this.several) for (let i = before.length; i < this.sentences.length; i++) this.starts[i] = from;
+      if (this.several) this.close(this.sentences.at(-1)!, tokens);
+      else if (this.c.printed && this.sentences.length === before.length + 1) {
         const sentence = this.c.mark(this.sentences[before.length], from);
         this.close(sentence, tokens);
         if (this.modalOptions.length && sentence.steps.some(step => step.effect === "modal"))
@@ -77,6 +85,7 @@ export class SentenceRecorder {
       this.attributed = this.attributed !== false && !!sourceId &&
         tokens.every(token => token.provenance?.sourceId === sourceId);
     }
+    this.several = false;
     this.snapshot();
     return stated;
   }

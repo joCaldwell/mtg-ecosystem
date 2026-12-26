@@ -430,11 +430,19 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
                 ReflexiveWhen {
                     of: Past::Step { id },
                     filter,
+                    condition,
                 },
             ..
         } => {
             let (id, filter) = (*id, filter.clone());
-            txn.collect_reflexive_step(&task, id, &filter)?;
+            // CR 603.4, 603.12: "When you do, if ...".
+            let met = match condition {
+                Some(condition) => txn.answered(&task, condition)? == Some(true),
+                None => true,
+            };
+            if met {
+                txn.collect_reflexive_step(&task, id, &filter)?;
+            }
             txn.return_kernel(task.resume)?;
         }
         Node::Delayed { take, .. } => {

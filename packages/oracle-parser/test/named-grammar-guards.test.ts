@@ -48,9 +48,14 @@ test("GG-delay: created delayed and reflexive bodies own their local continuatio
   const [probe] = card("When an artifact enters this turn, target opponent exiles the top two cards of their library. You may cast a spell from among cards that player exiled this way without paying its mana cost.", "Probe", "Sorcery");
   assert.equal(effects(probe).flatMap(s => s.steps).find(st => st.effect === "create-delayed-trigger")?.effect, "create-delayed-trigger");
 
+  // A new target begins an instruction of its own; a pronoun goes on under the same "if".
+  const [feed] = card("Choose target creature an opponent controls. When that creature dies this turn, you gain 3 life. Target creature you control fights that creature.", "Time to Feed", "Sorcery");
+  assert.deepEqual(effects(feed).map(s => s.steps[0].effect), ["declare-target", "create-delayed-trigger", "fight"]);
+  const [ascension] = card("Landfall — Whenever a land you control enters, put a quest counter on this enchantment. When you do, if it has four or more quest counters on it, put a +1/+1 counter on target creature you control. It gains trample until end of turn.", "Earthbender Ascension", "Enchantment");
+  const tested = effects(ascension).flatMap(s => s.steps).find(st => st.effect === "create-reflexive-trigger");
+  assert.ok(tested?.effect === "create-reflexive-trigger" && tested.effects.length === 1 && tested.effects[0].condition);
+
   for (const [text, typeLine, name] of [
-    ["Choose target creature an opponent controls. When that creature dies this turn, you gain 3 life. Target creature you control fights that creature.", "Sorcery", "Time to Feed"],
-    ["Landfall — Whenever a land you control enters, put a quest counter on this enchantment. When you do, if it has four or more quest counters on it, put a +1/+1 counter on target creature you control. It gains trample until end of turn.", "Enchantment", "Earthbender Ascension"],
     ["{T}: Tap target noncreature artifact. When a nonartifact creature enters this turn, create a 1/1 black Rat creature token. Untap that artifact.", "Artifact", undefined],
     ["When an artifact enters this turn, each opponent exiles the top two cards of their library. You may cast a spell from among cards that player exiled this way without paying its mana cost.", "Sorcery", undefined],
     ["Exile the top two cards of your library. When an artifact enters this turn, look at the top two cards of your library. You may cast a spell from among the exiled cards without paying its mana cost.", "Sorcery", undefined],
@@ -95,8 +100,7 @@ test("GG-cond: trailing condition after ', then' governs only the final instruct
   assert.equal(effects(image)[1].conditionPosition, "after");
 
   for (const [text, typeLine] of [
-    ["{T}: Draw a card, then sacrifice this creature if it's tapped.", "Creature — Human"],
-    ["Draw two cards, then put that card onto the battlefield if it's a creature card.", "Sorcery"],
+    ["Draw a card and sacrifice this creature if it's tapped.", "Sorcery"],
     ["Counter target activated ability from an artifact source and destroy that artifact if it's on the battlefield.", "Instant"],
     ["Each player reveals the top card of their library, then puts it onto the battlefield if it's a permanent card.", "Sorcery"],
     ["Draw X cards, then gain 2 life unless an opponent pays {X}, where X is the number of creatures you control.", "Sorcery"],

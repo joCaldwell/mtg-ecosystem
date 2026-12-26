@@ -4,7 +4,7 @@
 // control gain hexproof". Every subject receives the same modification at
 // once (CR 608.2c, 611.2c); players and objects stay separate recipients
 // (109.1, 113.1). https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-import type { Amount, Effect, GainedAbility, ObjectRef, PlayerRef, Sentence, SignedAmount, StaticEffect, StaticModifier } from "../ast.ts";
+import type { Amount, CantAction, Effect, GainedAbility, ObjectRef, PlayerRef, Sentence, SignedAmount, StaticEffect, StaticModifier } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parsePhrases } from "./filter-lists.ts";
 
@@ -28,7 +28,11 @@ export function unionSubjects(c: Cursor, objects: ObjectRef[]): ObjectRef[] | nu
     && ["enchanted", "equipped"].includes(objects[1].ref);
   const disjoint = attachedToSource || objects.every((object, index) => index === 0 ? single(object)
     : "filter" in object && object.filter.other === true && objects.slice(0, index).every(single));
-  return disjoint ? objects : c.fail("subjects that cannot overlap, or one union filter");
+  // CR 108.4: no permanent has two controllers.
+  const apart = objects.length === 2 && objects.every(single) && new Set(objects.map(object =>
+    object.ref === "target" && (object.filter.control === "you" || object.filter.control === "opponent") ? object.filter.control : object)).size === 2
+    && objects.every(object => object.ref === "target" && typeof object.filter.control === "string");
+  return disjoint || apart ? objects : c.fail("subjects that cannot overlap, or one union filter");
 }
 
 function sharesFreshChoice(abilities: GainedAbility[]): boolean {
@@ -41,6 +45,7 @@ export interface SubjectListGrammar {
   parsePlayerRef(c: Cursor): PlayerRef | null;
   parsePtModifier(c: Cursor): { power: SignedAmount; toughness: SignedAmount } | null;
   parseGainedAbilities(c: Cursor): GainedAbility[] | null;
+  parseCantAction(c: Cursor): CantAction | null;
 }
 
 /** A successful optional self-copy of another target creature establishes
@@ -99,6 +104,10 @@ export function parseCoordinatedSubjects(c: Cursor, g: SubjectListGrammar): Effe
       return player && c.isWord("and", "each", "gain") ? player : null;
     }) ?? g.parseObjectRef(c))?.phrases;
     if (!subjects || subjects.length < 2) return null;
+    if (subjects.every((subject): subject is ObjectRef => "ref" in subject) && c.word("can't") !== null) {
+      const action = g.parseCantAction(c);
+      return action && (unionSubjects(c, subjects)?.map((what): Effect => ({ effect: "cant", what, action })) ?? null);
+    }
     c.word("each");
     const verb = c.word("get", "gain");
     if (!verb) return null;

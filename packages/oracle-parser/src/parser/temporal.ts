@@ -15,6 +15,15 @@ export function parseTurnLinkedTrigger(c: Cursor): Trigger | null {
     if (!c.words("at", "the", "beginning", "of")) return null;
     if (c.words("that", "combat"))
       return { trigger: "phase-instance", phase: { phase: "that", kind: "combat", scope: "contextual" }, boundary: "beginning" };
+    // "the end step on your next turn"
+    const onNextTurn = c.attempt((c): Trigger | null => {
+      if (c.word("the") === null) return null;
+      const phase = c.words("declare", "attackers", "step") ? "declare-attackers" : c.word("upkeep") !== null ? "upkeep"
+        : c.words("end", "step") ? "end-step" : null;
+      return phase && c.words("on", "your", "next", "turn")
+        ? { trigger: "phase-in-turn", phase, turn: { turn: "next", whose: { player: "you" } } } : null;
+    });
+    if (onNextTurn) return onNextTurn;
     let turn: TurnRef;
     if (c.word("that") !== null) turn = { turn: "that", scope: "contextual" };
     else if (c.words("the", "next")) turn = { turn: "next" };

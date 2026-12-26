@@ -567,10 +567,6 @@ fn clause_in_range(d: &Definition, labels: &crate::SourceLabels, at: crate::Clau
             .map(|s| &s.effect)
         {
             Some(StaticEffect::Continuous(kir::Lasting { changes, .. })) => grant(changes, change),
-            Some(StaticEffect::EnterAsCopy { exceptions, .. }) => matches!(
-                exceptions.get(change as usize),
-                Some(kir::CopyException::Ability { .. })
-            ),
             _ => false,
         },
         crate::ClauseAt::Step { step, change } => match d.grant_steps().get(step as usize) {

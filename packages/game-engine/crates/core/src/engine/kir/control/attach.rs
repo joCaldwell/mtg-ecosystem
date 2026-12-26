@@ -51,11 +51,13 @@ pub(super) fn attach_during_resolution(
             target: Some(target),
         })
         .collect();
+    let mut events = vec![];
     if !occurrences.is_empty() {
         let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-        txn.commit_batch(cause, EventGroup::Simultaneous { occurrences })?;
+        let batch = txn.commit_batch(cause, EventGroup::Simultaneous { occurrences })?;
+        events.extend(batch.occurrences.into_iter().map(|receipt| receipt.id));
     }
-    Ok(())
+    evaluated::record_done(txn, task, events)
 }
 
 pub(super) fn possible(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String> {

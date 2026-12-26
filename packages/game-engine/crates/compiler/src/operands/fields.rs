@@ -102,11 +102,12 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
         with_ability,
         without_ability,
         has_abilities,
+        held_ability,
         counter_constraints,
         relation,
         from_among,
     } = filter;
-    let fields: [(&'static str, bool); 73] = [
+    let fields: [(&'static str, bool); 74] = [
         ("compared", compared.is_some()),
         ("all_of", all_of.is_some()),
         ("any_of", any_of.is_some()),
@@ -177,6 +178,7 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
         ("with_ability", with_ability.is_some()),
         ("without_ability", without_ability.is_some()),
         ("has_abilities", has_abilities.is_some()),
+        ("held_ability", held_ability.is_some()),
         ("counter_constraints", counter_constraints.is_some()),
         ("relation", relation.is_some()),
         ("from_among", from_among.is_some()),
@@ -269,6 +271,7 @@ pub(crate) fn cast_object(what: &ast::TriggerCastWhatObjectFilter) -> Copied<ast
         with_ability,
         without_ability,
         has_abilities,
+        held_ability,
         counter_constraints,
         relation,
         from_among,

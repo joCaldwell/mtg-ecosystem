@@ -179,16 +179,25 @@ export function parseEventResultPlayerQualifier(c: Cursor, g: SubjectGrammar): P
  * more Zombies this way,": the event of a reflexive triggered ability (CR
  * 603.12), or "when one or more cards are exiled this way", whoever did it.
  * Called after "when"; a negated outcome is not an event. */
-export function parseReflexiveOutcome(c: Cursor, g: SubjectGrammar & Pick<ConditionGrammar, "parsePlayerRef">): { of: ObjectFilter; comparison: Comparison } | null {
+export function parseReflexiveOutcome(c: Cursor, g: SubjectGrammar & Pick<ConditionGrammar, "parsePlayerRef" | "parseZoneRef">): { of: ObjectFilter; comparison: Comparison } | null {
   return c.attempt(c => {
     const passive = c.attempt(c => {
       const subject = parseSubject(c, g);
-      const event = subject?.match === "filter" && isSome(subject.comparison) && c.word("is", "are") !== null ? parseResultParticiple(c) : null;
-      return event && c.words("this", "way") && subject?.match === "filter"
+      if (subject?.match !== "filter" || !isSome(subject.comparison) || c.word("is", "are") === null) return null;
+      // "is put onto the battlefield this way": wherever the step put it.
+      const moved = c.isWord("put") ? parseZoneChangeRelation(c, g.parseZoneRef) : null;
+      if (moved) return moved.scope === "this-way" && !moved.period && !moved.from ? { of: { ...subject.filter, relation: moved }, comparison: subject.comparison } : null;
+      const event = parseResultParticiple(c);
+      return event && c.words("this", "way")
         ? { of: { ...subject.filter, relation: { relation: "event-result" as const, event, scope: "this-way" as const } }, comparison: subject.comparison } : null;
     });
     if (passive) return passive;
     const who = g.parsePlayerRef(c);
+    if (who && c.word("put") !== null) {
+      const subject = parseSubject(c, g);
+      if (subject?.match !== "filter" || !c.words("onto", "the", "battlefield", "this", "way")) return null;
+      return { of: { ...subject.filter, relation: { relation: "zone-change", to: { zone: "battlefield" }, scope: "this-way", who } }, comparison: subject.comparison };
+    }
     const done = who && parseResultVerb(c);
     if (!who || !done || done.negate) return null;
     const subject = parseSubject(c, g);

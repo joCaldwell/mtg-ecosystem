@@ -249,8 +249,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   // CR 707.9: a copy shows the copied card as its exceptions change it.
   const legend = metadata.find(c => c.faces.length === 1 && c.faces[0]!.type_line?.startsWith('Legendary Creature — '))!;
   Object.assign(obj, { face_down: false, copied_oracle_id: legend.oracle_id, copy_exceptions: {
-    added_types: ['artifact'], removed_supertypes: ['legendary'], added_keywords: ['haste'], no_mana_cost: true, recolored: ['B'] } });
-  obj.gained_abilities = [{ oracle_id: obj.oracle_id, location: { kind: 'printed', index: 0 } }];
+    added_types: ['artifact'], removed_supertypes: ['legendary'], added_keywords: ['haste'], added_abilities: ['Sacrifice this token.'], no_mana_cost: true, recolored: ['B'] } });
+  obj.gained_abilities = [{ oracle_id: obj.oracle_id, location: { kind: 'activated', index: 0 } }];
   fd.state.observation.view.objects.push({ ...twin, handle: 'linked', zone: { zone: 'exile' }, characteristics: null,
     exiled_by: obj.handle, exiled_until_it_leaves: true, face_down: true });
   obj.keywords = [kw('haste'), kw('first strike')];
@@ -275,6 +275,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.ok(back.links?.[0]?.consequence?.includes('the face-down card'));
   assert.equal(copy.typeLine, legend.faces[0]!.type_line!.replace('Legendary Creature', 'Artifact Creature'));
   assert.ok(copy.text?.endsWith('Haste'));
+  assert.ok(source.rules?.includes('Sacrifice this token.'));
   assert.equal(copy.manaCost, null, 'CR 202.3a: a copy with no mana cost shows none');
   assert.deepEqual(copy.colors, ['B'], 'CR 702.128a: a colour the exception sets shows as an indicator');
   // A token from a recipe reads its keywords as text; a phased-out one is a ghost (CR 702.26b).

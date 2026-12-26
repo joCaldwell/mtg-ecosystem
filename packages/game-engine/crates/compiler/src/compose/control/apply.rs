@@ -157,6 +157,10 @@ fn prefix(
     if step > 0 {
         let mut partial = sentences[sentence].clone();
         partial.steps.truncate(step);
+        // CR 107.3: what comes after this prefix may be all that reads its X.
+        if !partial.steps.iter().any(crate::step_shape::reads_x) {
+            partial.bindings = None;
+        }
         out.push(partial);
     }
     crate::references::copied_sentences(sentences, out)
@@ -263,6 +267,31 @@ struct Moves {
     first: usize,
     source: usize,
     repeated: bool,
+}
+
+/// CR 121.1, 608.2h: a draw moves a library card, never the battlefield
+/// source whose power or counters a condition reads.
+fn may_move_source(node: &Node) -> bool {
+    !matches!(node.unnamed(), Node::Do(Verb::Draw { .. })) && may_move(node)
+}
+
+impl Moves {
+    /// CR 614.15: for the half of a replacement at `start`. The half printed
+    /// before it, from `whole`, does not happen as well.
+    fn for_half(self, block: &[Instruction], whole: usize, start: usize) -> Self {
+        let after = |moved: usize, could_move: fn(&Node) -> bool| {
+            if moved <= whole {
+                return moved;
+            }
+            (names::nodes(&block[start..]).position(could_move))
+                .map_or(block.len(), |i| start + i + 1)
+        };
+        Self {
+            first: after(self.first, may_move),
+            source: after(self.source, may_move_source),
+            ..self
+        }
+    }
 }
 
 /// A forest of properly nested ranges.
@@ -457,6 +486,12 @@ fn render(
     let mut children = tree.children.iter().peekable();
     while at < tree.end {
         if let Some(child) = children.next_if(|c| c.start == at) {
+            let site = match tree.kind {
+                Some(Kind::Instead { .. }) => {
+                    (site.0, site.1.for_half(block, tree.start, child.start))
+                }
+                _ => site,
+            };
             push_wrap(
                 child,
                 render(child, block, site)?,
@@ -586,11 +621,7 @@ fn wrap(
     let moves = Moves {
         base,
         first: first_move(may_move),
-        // CR 121.1, 608.2h: a draw moves a library card, never the
-        // battlefield source whose power or counters this condition reads.
-        source: first_move(|node| {
-            !matches!(node.unnamed(), Node::Do(Verb::Draw { .. })) && may_move(node)
-        }),
+        source: first_move(may_move_source),
         repeated: peeled.repeat.is_some() && names::nodes(&block).any(may_move),
     };
     let names = &site.vars.names;

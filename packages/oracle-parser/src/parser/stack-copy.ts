@@ -7,7 +7,8 @@ import { canonicalSubtypeName } from "../vocab.ts";
 import { Cursor } from "./cursor.ts";
 import type { Token } from "../lexer.ts";
 import { parseAmount, parseFilter, parseObjectRef, parsePlayerRef } from "./refs.ts";
-import { parseStackCopyExceptions } from "./entry-copy.ts";
+import { parseCopyExceptions, startsExceptions } from "./entry-copy.ts";
+import { parseGainedAbilities } from "./effect-modifiers.ts";
 
 type CopyEffect = Extract<Effect, { effect: "copy-stack-object" }>;
 type RetargetEffect = Extract<Effect, { effect: "choose-new-targets" }>;
@@ -189,10 +190,9 @@ export function parseStackCopy(c: Cursor, previousActor?: PlayerRef, proof?: Sta
       if (repetitions) count = repetitions;
     }
     if (count.amount === "fixed" && (!Number.isInteger(count.value) || count.value < 0)) return null;
-    // ", except the copy isn't legendary": the exceptions end the instruction.
-    const hasSpellTarget = what.ref === "target" && what.filter.cls === "spell"
-      && !what.filter.allOf && !what.filter.anyOf;
-    const copyExceptions = c.attempt(c => parseStackCopyExceptions(c, hasSpellTarget));
+    const exceptions = startsExceptions(c) ? parseCopyExceptions(c, parseGainedAbilities) : null;
+    if (exceptions?.entryExceptions.length) return null;
+    const copyExceptions = exceptions?.changes;
     const copied: CopyEffect = { effect: "copy-stack-object", what, who: by.who, count,
       ...(copyExceptions ? { copyExceptions } : {}),
       ...(by.optional ? { optional: true } : {}), ...(by.decidedBy ? { decidedBy: by.decidedBy } : {}) };

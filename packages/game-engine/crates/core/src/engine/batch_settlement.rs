@@ -632,19 +632,22 @@ fn settle_pending_batch(txn: &mut RulesTxn, mut batch: PendingBatch) -> Result<(
             pairs = vec![pair];
         }
         for pair in pairs {
-            let application = txn
-                .damage_application(damage, &pair)?
-                .ok_or("offered damage effect no longer applies")?;
-            let hit = damage
-                .entries
-                .get_mut(pair.damage.0 as usize)
-                .ok_or("missing damage occurrence")?;
-            hit.amount = application.after.clone();
-            if let Some(recipient) = application.recipient_after {
-                hit.recipient = recipient;
+            let hits = damage::chosen_hits(txn, damage, &pair)?;
+            if hits.is_empty() {
+                return Err("offered damage effect no longer applies".into());
             }
-            hit.applied.push(pair.effect);
-            damage.applications.push(application);
+            for application in hits {
+                let hit = damage
+                    .entries
+                    .get_mut(application.damage.0 as usize)
+                    .ok_or("missing damage occurrence")?;
+                hit.amount = application.after.clone();
+                if let Some(recipient) = application.recipient_after {
+                    hit.recipient = recipient;
+                }
+                hit.applied.push(pair.effect);
+                damage.applications.push(application);
+            }
         }
         txn.rules_mut().frame = Frame::SettleBatch {
             batch: Box::new(batch),

@@ -13,8 +13,8 @@ mod create;
 mod validate;
 
 pub(super) use copies::{
-    creator_program_holds, departed_original, matches_origin_recipe, token_copy_definition,
-    token_copy_exceptions,
+    creator_program_holds, departed_original, matches_origin_recipe, shown_copy_exceptions,
+    token_copy_definition,
 };
 pub(super) use validate::{counter_kinds_valid, counter_stacks_valid, validate_row_counters};
 
@@ -169,6 +169,9 @@ pub enum TokenTemplate {
         original_face_down: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         copied_oracle_id: Option<String>,
+        /// CR 707.9: what the copy effect changed in the values it copied.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        changes: Vec<mtg_contracts::kir::CopyChange>,
     },
 }
 
@@ -185,18 +188,6 @@ impl TokenTemplate {
     }
 
     /// The printed card a copy shows (CR 707.2); a recipe token has none.
-    /// CR 707.3, 707.9b: the exceptions a token copy's values carry from
-    /// the copy it was made from.
-    pub(super) fn copy_exceptions(&self) -> &[mtg_contracts::kir::CopyException] {
-        match self {
-            Self::TokenCopy {
-                original_copy: Some(copy),
-                ..
-            } => copy.changes(),
-            _ => &[],
-        }
-    }
-
     pub(super) fn copied_oracle_id(&self) -> Option<&str> {
         match self {
             Self::TokenCopy {

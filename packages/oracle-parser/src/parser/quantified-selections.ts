@@ -57,6 +57,12 @@ export function parseEachOf(c: Cursor, parseSelection: (c: Cursor) => ObjectRef 
   });
 }
 
+/** "another target", or "a third target" after it, which differs from both
+ * of the earlier ones (CR 115.3). */
+export function anotherTarget(c: Cursor): boolean {
+  return c.word("another") !== null || c.attempt(c => c.words("a", "third") && c.isWord("target") ? true : null) === true;
+}
+
 /** CR 115.4: damage instructions can require "another target", "two
  * targets" or similar instead of "target [something]"; eligibility is then
  * the rule's creature/player/planeswalker/battle set, exactly as for "any
@@ -70,7 +76,7 @@ export function parseBareTargets(c: Cursor, startsNoun: (c: Cursor) => boolean):
       if (c.word("target") === null || startsNoun(c)) return null;
       return { ref: "any-target", other: true, ...targetSelectionProvenance(token) };
     }
-    if (c.word("another") !== null) {
+    if (anotherTarget(c)) {
       const token = c.peek();
       if (c.word("target") === null || startsNoun(c)) return null;
       return { ref: "any-target", other: true, ...targetSelectionProvenance(token) };

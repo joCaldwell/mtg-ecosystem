@@ -423,7 +423,9 @@ impl Replacement {
             (ReplacedEvent::DrawCard { player, .. }, _) => Some(EventPattern::Draws {
                 player: player.clone(),
             }),
-            (ReplacedEvent::Damage(event), EventChange::Prevent { .. }) => Some(event.prevented()),
+            (ReplacedEvent::Damage(event), EventChange::Prevent { .. } | EventChange::Nothing) => {
+                Some(event.prevented())
+            }
             (
                 ReplacedEvent::Move {
                     object,

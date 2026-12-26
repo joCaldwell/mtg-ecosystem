@@ -306,8 +306,7 @@ const sole = (filter: ObjectFilter, key: keyof ObjectFilter) => Object.keys(filt
 /** After a complete description, the alternatives that have a description of
  * their own: "legendary creature or creature with mana value 1", "enchantment,
  * tapped artifact, or tapped creature", "an instant card, a sorcery card, or a
- * land card" (predicates only: in a selection, repeated articles in a longer
- * list are separate picks). `own` marks a first description that is known to
+ * land card" (with "and" those are separate picks). `own` marks a first description that is known to
  * be followed by one; `open` one after which "or" can only join another. */
 export function parseAlternatives(c: Cursor, first: ObjectFilter, site: { own: boolean; open: boolean; predicate: boolean }): ObjectFilter | "unclear" | null {
   const members = [first];
@@ -333,7 +332,11 @@ export function parseAlternatives(c: Cursor, first: ObjectFilter, site: { own: b
         const member = parseFilterExpression(c, { predicate: site.predicate });
         return member && members.push(member) ? true : null;
       }
-      if (site.predicate !== (c.word("a", "an") !== null)) return null;
+      // "A snow card, a legendary card, or a Saga card" repeats its article;
+      // the closing "or" makes the list one pick.
+      const article = c.word("a", "an") !== null;
+      if (members.length === 1) articled = article;
+      if (articled !== article || site.predicate && !article) return null;
       if (c.isWord("another", "other", "target", "each", "all", "any", "up")) return null;
       const member = parseFilterExpression(c, { predicate: site.predicate, part: "member" });
       if (!member) return null;

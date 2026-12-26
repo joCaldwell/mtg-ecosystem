@@ -5,7 +5,7 @@ import type { Token } from "../lexer.ts";
 import { CARD_TYPES, COLORS, canonicalSubtypeName, singularize } from "../vocab.ts";
 import { Cursor } from "./cursor.ts";
 import { parseKeyword } from "./keywords.ts";
-import { parseBecomeCopyExceptions } from "./entry-copy.ts";
+import { parseCopyExceptions } from "./entry-copy.ts";
 import { carryPrintedToken } from "../printed/capture.ts";
 import { parseUntargetable } from "./untargetable.ts";
 import { parseAllCreatureTypes } from "./type-grants.ts";
@@ -16,7 +16,7 @@ import { ownNameAsThisToken } from "./token-names.ts";
 import { parseCoordinatedSubjects } from "./subject-lists.ts";
 import { parseAbilitiesOf, parseBareSuspendGrant, parseDeferredCostKeyword, parseKeywordChoiceGrant, parseKeywordFamilyRemoval, parseProtectionChoiceGrant } from "./ability-grants.ts";
 import { parseAmount, parseDuration, parseObjectRef, parsePlayerRef } from "./refs.ts";
-import { type StepParser, followsEarlierSentence, lineParser, parseActor, transactionalStep } from "./effect-core.ts";
+import { type StepParser, followsEarlierSentence, skipAlso, lineParser, parseActor, transactionalStep } from "./effect-core.ts";
 
 export const parseGainControl: StepParser = transactionalStep((c, ctx) => {
   const who = parseActor(c, ctx, "gain", "gains");
@@ -159,7 +159,7 @@ export const parsePlayerGainAbilities: StepParser = transactionalStep((c, ctx, o
 /** A coordinated subject list has no single subject for a later elided
  * verb, so it leaves none behind. */
 export const parseSubjectList: StepParser = transactionalStep((c, ctx) => {
-  const effects = parseCoordinatedSubjects(c, { parseObjectRef, parsePlayerRef, parsePtModifier, parseGainedAbilities });
+  const effects = parseCoordinatedSubjects(c, { parseObjectRef, parsePlayerRef, parsePtModifier, parseGainedAbilities, parseCantAction });
   if (!effects) return null;
   delete ctx.lastSubject;
   delete ctx.lastPlayer;
@@ -262,8 +262,9 @@ export const parseBecome: StepParser = transactionalStep((c, ctx) => {
     // An exception follows the duration it is printed after (CR 707.9).
     const excepted = c.attempt(c => {
       const duration = parseDuration(c) ?? undefined;
-      const copyExceptions = parseBecomeCopyExceptions(c, parseGainedAbilities);
-      return copyExceptions && { duration, copyExceptions };
+      const exceptions = parseCopyExceptions(c, parseGainedAbilities);
+      // It is already on the battlefield, so nothing said of its entry applies.
+      return exceptions && !exceptions.entryExceptions.length ? { duration, copyExceptions: exceptions.changes } : null;
     });
     if (!excepted) return [{ effect: "become", what, spec: { copyOf } }];
     return [{ effect: "become", what, spec: { copyOf, copyExceptions: excepted.copyExceptions }, ...(excepted.duration ? { duration: excepted.duration } : {}) }];
@@ -336,6 +337,7 @@ export function parseTokenSpecLike(c: Cursor): { types?: string[]; subtypes?: st
 }
 
 export const parseRegenerate: StepParser = transactionalStep((c) => {
+  skipAlso(c);
   if (c.word("regenerate", "regenerates") === null) return null;
   const what = parseObjectRef(c);
   if (!what) return null;
@@ -354,7 +356,7 @@ export const parseFight: StepParser = transactionalStep((c) => {
   return [{ effect: "fight", a, b }];
 });
 
-export const parseCant: StepParser = transactionalStep((c) => {
+export const parseCant: StepParser = transactionalStep((c, ctx) => {
   const indefinite = c.isWord("a", "an");
   let what = parseObjectRef(c);
   if (!what) return null;
@@ -371,6 +373,7 @@ export const parseCant: StepParser = transactionalStep((c) => {
   // Explicit targets and definite event references retain their cardinality.
   if (indefinite && what.ref === "filter" && what.count.amount === "fixed" && what.count.value === 1)
     what = { ref: "each", filter: what.filter };
+  ctx.lastSubject = what;
   return [{ effect: "cant", what, action }];
 });
 

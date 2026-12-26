@@ -2,15 +2,15 @@
 // is separate: tapped/attacking do not become copied characteristics.
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import { parsePrintedName } from "./token-names.ts";
-import type { Amount, BecomeSpec, CopyModification, GainedAbility, ObjectRef, PlayerRef,
+import type { Amount, GainedAbility, ObjectRef, PlayerRef,
   PredefinedTokenName, SpecifiedTokenSpec, TokenSpec } from "../ast.ts";
 import { CARD_TYPES, COLORS, SUPERTYPES, canonicalSubtypeName, singularize } from "../vocab.ts";
 import { planeswalkerAlternative } from "./entry.ts";
+import { parseCopyExceptions, startsExceptions } from "./entry-copy.ts";
 import { Cursor } from "./cursor.ts";
 import { isPluralPlayerRef, parseAmount, parseObjectRef, parsePlayerRef } from "./refs.ts";
 
 type AbilityParser = (c: Cursor) => GainedAbility[] | null;
-type CharacteristicParser = (c: Cursor) => BecomeSpec | null;
 type EntryState = { tapped?: true; attacking?: true; attackingDefender?: PlayerRef | ObjectRef; orPlaneswalkerTheyControl?: true; blocking?: ObjectRef };
 const PREDEFINED: PredefinedTokenName[] = ["Treasure", "Food", "Gold", "Walker", "Shard", "Clue", "Blood", "Powerstone", "Incubator", "Map", "Junk", "Lander", "Mutagen", "Vibranium", "Heartwood"];
 /** The predefined token (CR 111.10) of this name, whatever its case. */
@@ -18,7 +18,7 @@ export function predefinedToken(name: string): PredefinedTokenName | undefined {
   return PREDEFINED.find(value => value.toLowerCase() === name.toLowerCase());
 }
 
-function parseEntryState(c: Cursor, prefix: boolean): EntryState | null {
+export function parseEntryState(c: Cursor, prefix: boolean): EntryState | null {
   return c.attempt(c => {
     const state: EntryState = {};
     const first = c.word("tapped", "attacking", "blocking");
@@ -75,42 +75,7 @@ function singleton(ref: ObjectRef): boolean {
   return ref.ref !== "any-target";
 }
 
-function parseCopyModification(c: Cursor, parseAbilities: AbilityParser, parseCharacteristics: CharacteristicParser, continued = false): CopyModification | null {
-  return c.attempt(c => {
-    if (c.words("it's", "not", "legendary") || c.words("it", "isn't", "legendary")
-      || c.words("they're", "not", "legendary") || c.words("they", "aren't", "legendary")
-      // The created token named by its noun instead of a pronoun.
-      || c.words("the", "token", "isn't", "legendary") || c.words("the", "tokens", "aren't", "legendary")
-      || c.words("the", "copy", "isn't", "legendary"))
-      return { modification: "not-legendary" };
-    const abilities = c.attempt(c => {
-      if (!c.words("it", "has") && !c.words("they", "have") && c.word("has", "have") === null
-        && !c.words("the", "token", "has") && !c.words("the", "tokens", "have")) return null;
-      const abilities = parseAbilities(c);
-      return abilities && { modification: "abilities" as const, abilities };
-    });
-    if (abilities) return abilities;
-    if (!c.words("it's") && !c.words("it", "is") && !c.words("they're") && !c.words("they", "are")
-      && !c.words("the", "token", "is") && !c.words("the", "tokens", "are")
-      && !(continued && c.word("is", "are") !== null)) return null;
-    c.word("a", "an");
-    const spec = parseCharacteristics(c);
-    if (!spec) return null;
-    const rider = c.pos;
-    if (c.words("in", "addition", "to")) {
-      if (c.word("its", "their") === null || c.word("other") === null) return null;
-      const inAddition = c.word("types", "colors");
-      if (inAddition !== "types" && inAddition !== "colors") return null;
-      if (inAddition === "types" && !spec.types?.length && !spec.subtypes?.length) return null;
-      if (inAddition === "colors" && !spec.colors?.length) return null;
-      spec.inAddition = inAddition;
-      c.fold(spec, rider);
-    }
-    return { modification: "characteristics", spec };
-  });
-}
-
-function parseCopy(c: Cursor, parseAbilities: AbilityParser, parseCharacteristics: CharacteristicParser): TokenSpec | null {
+function parseCopy(c: Cursor, parseAbilities: AbilityParser): TokenSpec | null {
   return c.attempt(c => {
     if (c.word("token", "tokens") === null) return null;
     if (!c.words("that's", "a", "copy", "of") && !c.words("that", "is", "a", "copy", "of")
@@ -148,24 +113,11 @@ function parseCopy(c: Cursor, parseAbilities: AbilityParser, parseCharacteristic
     if ((copyOf.ref === "that" || copyOf.ref === "related") && copyOf.filter?.attacking?.length)
       return c.fail("represented defender of a token copy entering attacking");
     const token: Extract<TokenSpec, { copyOf: ObjectRef }> = { copyOf };
-    if (!c.attempt(c => c.punct(",") && c.word("except") !== null ? true : null)) return token;
-    const first = parseCopyModification(c, parseAbilities, parseCharacteristics);
-    if (!first) return null;
-    token.modifications = [first];
-    for (;;) {
-      const connector = c.pos;
-      const comma = c.punct(",");
-      const and = c.word("and") !== null;
-      if (!comma && !and) break;
-      const modification = parseCopyModification(c, parseAbilities, parseCharacteristics, true);
-      if (modification) { token.modifications.push(modification); continue; }
-      // These subjects/verbs are still describing the copy exception. Never
-      // leak an unsupported exception into an ordinary subsequent effect.
-      if (c.isWord("it", "it's", "they", "they're", "the", "has", "have", "gains", "loses", "is", "are")
-        || c.done() || c.isPunct(".")) return null;
-      c.pos = connector;
-      break;
-    }
+    if (!startsExceptions(c)) return token;
+    const exceptions = parseCopyExceptions(c, parseAbilities);
+    if (!exceptions) return null;
+    if (exceptions.changes.length) token.copyExceptions = exceptions.changes;
+    if (exceptions.entryExceptions.length) token.entryExceptions = exceptions.entryExceptions;
     return token;
   });
 }
@@ -272,11 +224,11 @@ function parseSpecified(c: Cursor, parseAbilities: AbilityParser): SpecifiedToke
 
 /** The callbacks share effects.ts's quoted-ability and characteristic grammar
  * without importing that module or conflating copy exceptions with effects. */
-export function parseTokenSpec(c: Cursor, parseAbilities: AbilityParser, parseCharacteristics: CharacteristicParser): TokenSpec | null {
+export function parseTokenSpec(c: Cursor, parseAbilities: AbilityParser): TokenSpec | null {
   return c.attempt(c => {
     const prefix = c.isWord("tapped", "attacking") ? parseEntryState(c, true) : {};
     if (!prefix) return null;
-    const token = parseCopy(c, parseAbilities, parseCharacteristics) ?? c.attempt((c): TokenSpec | null => {
+    const token = parseCopy(c, parseAbilities) ?? c.attempt((c): TokenSpec | null => {
       const name = c.anyWord();
       const canonical = name && predefinedToken(name.value);
       if (!canonical || c.word("token", "tokens") === null) return null;

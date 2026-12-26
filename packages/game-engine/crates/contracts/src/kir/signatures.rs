@@ -57,6 +57,9 @@ pub enum EvaluatedVerb {
     ChangeFace,
     Shuffle,
     PartitionLibrary,
+    /// CR 701.3a: its step result is how many were attached; the evaluator
+    /// does not perform it.
+    Attach,
     /// CR 611.2c: a resolved continuous effect. Its step result is the set
     /// it captured; the evaluator does not perform it.
     Continuous,

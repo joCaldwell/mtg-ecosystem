@@ -26,7 +26,7 @@
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
-use mtg_contracts::kir::{Amount, Change, CopyException, Fixed, Lasting, SubtypesValue};
+use mtg_contracts::kir::{Amount, Change, CopyChange, Fixed, Lasting, SubtypesValue};
 
 impl RulesTxn {
     /// A change with nothing to read, as it resolves for `members`
@@ -67,7 +67,7 @@ impl RulesTxn {
         &self,
         targets: &[ObjectId],
         original: Option<ObjectId>,
-        exceptions: &[CopyException],
+        exceptions: &[CopyChange],
         entry: &StackInstance,
     ) -> Result<Option<ResolvedEffectKind>, String> {
         copy_effect(self, targets, original, exceptions, entry)
@@ -120,6 +120,7 @@ fn fixed_resolved_change(
         Change::AddKeywords { keywords } => ResolvedChange::AddKeywords {
             keywords: keywords.clone(),
         },
+        Change::KeywordsAmong { .. } => return Ok(None),
         Change::Protection { from, .. } => match from {
             mtg_contracts::kir::ProtectionFrom::Qualities(qualities)
                 if !qualities.iter().any(Pred::reads_answer) =>
@@ -168,10 +169,26 @@ fn fixed_resolved_change(
         Change::MultiplyPowerToughness { .. } | Change::Controller { .. } | Change::Copy { .. } => {
             return Ok(None);
         }
-        Change::GrantAbility { .. } | Change::AbilitiesOf { .. } => {
+        Change::Name { .. } | Change::GrantAbility { .. } | Change::AbilitiesOf { .. } => {
             return Err("resolving continuous change has no audited executor".into());
         }
     }))
+}
+/// CR 608.2h, 702.1c: each instance of `family` that `objects` have, once.
+pub(in crate::engine::kir) fn keywords_among(
+    txn: &RulesTxn,
+    objects: &[ObjectId],
+    family: KeywordAbility,
+) -> Result<ResolvedChange, String> {
+    let mut keywords: Vec<Keyword> = vec![];
+    for object in objects {
+        for keyword in txn.current_keyword_values(*object)? {
+            if keyword.name.counts_as(family) && !keywords.contains(&keyword) {
+                keywords.push(keyword);
+            }
+        }
+    }
+    Ok(ResolvedChange::AddKeywords { keywords })
 }
 fn grant_step(
     txn: &RulesTxn,
@@ -343,6 +360,9 @@ fn continuous_kind(
                     None => return Ok(None),
                 }
             }
+            Change::KeywordsAmong { keyword, among } => {
+                keywords_among(txn, &txn.kernel_set(frame, among)?, *keyword)?
+            }
             // CR 113.10a, 611.2c: the grant names its step; the ability
             // stays in the face's KIR.
             Change::GrantAbility { .. } => ResolvedChange::GrantAbility {
@@ -358,43 +378,57 @@ fn continuous_kind(
         announced_x,
     }))
 }
+/// CR 113.7a, 707.9a: the ability `entry` is, read from the values `key` it
+/// was activated or triggered from; none for an ability the copy cannot keep.
+fn this_ability(entry: &StackInstance, key: copiable_identity::ValuesKey) -> Option<AbilityKey> {
+    let location = match &entry.kind {
+        StackKind::Activated { ability, .. } => match *ability {
+            ActivatedAbilityIdentity::Printed { index } => {
+                GainedAbilityLocation::Activated { index }
+            }
+            ActivatedAbilityIdentity::Exception { at } => GainedAbilityLocation::Exception { at },
+            _ => return None,
+        },
+        StackKind::Triggered { ability, .. } => match *ability {
+            EffectiveTriggerAbility::Intrinsic { index } => {
+                GainedAbilityLocation::Triggered { index }
+            }
+            EffectiveTriggerAbility::Gained { gained } => return Some(gained),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(AbilityKey { key, location })
+}
 fn copy_effect(
     txn: &RulesTxn,
     targets: &[ObjectId],
     original: Option<ObjectId>,
-    exceptions: &[CopyException],
+    exceptions: &[CopyChange],
     entry: &StackInstance,
 ) -> Result<Option<ResolvedEffectKind>, String> {
     let Some(original) = original else {
         return Ok(None);
     };
     let mut values = CopiedValues::known(txn, original)?;
-    for exception in exceptions {
-        match exception {
-            // CR 707.9a, 113.7a: the printed activated ability resolving,
-            // read from the values it was activated from.
-            CopyException::ThisAbility {} => {
-                let StackKind::Activated {
-                    ability: ActivatedAbilityIdentity::Printed { index },
-                    ..
-                } = entry.kind
-                else {
-                    return Err("this ability names no printed activated ability".into());
-                };
-                let ability = AbilityKey {
-                    key: entry.program_key()?,
-                    location: GainedAbilityLocation::Printed { index },
-                };
-                // CR 708.2: face-down values have no abilities to add to.
-                if !matches!(values, CopiedValues::FaceDown { .. }) {
-                    values.gain(ability);
-                }
-            }
-            CopyException::Ability { .. } => return Err("quoted ability outside entry copy".into()),
-            // CR 707.9b, 708.2: after the original's own changes, so a
-            // copy of this copy keeps them; face-down values take them too.
-            change => values.change(std::slice::from_ref(change)),
-        }
+    if !exceptions.is_empty() {
+        let key = entry.program_key()?;
+        let step = if exceptions.iter().any(|change| change.ability().is_some()) {
+            txn.grant_step(entry.id, |verb| {
+                matches!(verb, Verb::Continuous(Lasting { changes, .. })
+                if changes.iter().any(|change| matches!(
+                    change,
+                    Change::Copy { exceptions: own, .. } if own == exceptions
+                )))
+            })?
+        } else {
+            0
+        };
+        values.except(
+            exceptions,
+            (key, |change| ClauseAt::Step { step, change }),
+            this_ability(entry, key),
+        )?;
     }
     Ok(Some(ResolvedEffectKind::Copy {
         targets: targets.to_vec(),

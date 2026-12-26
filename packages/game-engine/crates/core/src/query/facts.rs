@@ -6,8 +6,8 @@ use std::convert::Infallible;
 use super::{Attacked, Tri};
 use crate::{ObjectId, PlayerId, Zone};
 use mtg_contracts::kir::{
-    Amount, CounterKind, HistoryQuery, MarkIs, MarkName, PickedValue, Ref, Relation, SetExpr,
-    SharedCharacteristic,
+    AbilityTest, Amount, CounterKind, HistoryQuery, MarkIs, MarkName, PickedValue, Ref, Relation,
+    SetExpr, SharedCharacteristic,
 };
 use mtg_contracts::{Characteristics, KeywordAbility, Quantity};
 
@@ -141,6 +141,12 @@ pub trait ObjectFacts {
         self.unsupplied();
         None
     }
+    /// CR 113.1: whether it has such an ability. Only the rules core's live
+    /// readers know every ability of an object.
+    fn has(&self, _ability: AbilityTest) -> Tri {
+        self.unsupplied();
+        Tri::Unknown
+    }
     /// CR 700.9: whether the permanent is modified. Only the rules core's
     /// live reader knows its attachments; views and last-known facts don't.
     fn modified(&self) -> Tri {
@@ -223,6 +229,9 @@ pub(crate) trait TryObjectFacts {
     }
     fn try_modified(&self) -> Result<Tri, Self::Error> {
         Ok(self.facts().modified())
+    }
+    fn try_has(&self, ability: AbilityTest) -> Result<Tri, Self::Error> {
+        Ok(self.facts().has(ability))
     }
     fn try_bears(&self, attachment: &str) -> Result<Tri, Self::Error> {
         Ok(self.facts().bears(attachment))

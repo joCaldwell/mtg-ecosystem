@@ -258,6 +258,7 @@ impl Walk<'_, '_> {
                 | Atom::Equipped
                 | Atom::Enchanted
                 | Atom::BackFaceUp
+                | Atom::Has { .. }
                 | Atom::Modified => {}
                 Atom::History { query, .. } => self.history_reads(query),
                 Atom::Attached { to } => self.pred(to)?,
