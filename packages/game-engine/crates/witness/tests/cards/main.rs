@@ -72,6 +72,7 @@ mod move_replacements;
 mod moved_reads;
 mod names;
 mod next_step_permissions;
+mod noun_readings;
 mod observe_tests;
 mod payment_advice;
 mod per_part_damage;

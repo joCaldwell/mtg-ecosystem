@@ -30,7 +30,7 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 
 use crate::ast;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+use ast::ZoneRefOwner as Owner;
 
 use crate::resolution::vocabulary::{Past, RefEntry, ResolvedRef};
 

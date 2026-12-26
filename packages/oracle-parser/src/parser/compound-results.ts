@@ -2,6 +2,7 @@ import type { Effect, ObjectFilter, ObjectRef, PlayerRef, Sentence } from "../as
 import type { Token } from "../lexer.ts";
 import { Cursor } from "./cursor.ts";
 import { parseBattlefieldEntryDetails } from "./entry.ts";
+import { parseComparedGroup } from "./compared.ts";
 import { isPluralPlayerRef, parseObjectRef } from "./refs.ts";
 import { settleScopedContinuation } from "./for-each.ts";
 
@@ -17,12 +18,12 @@ export function foldMillRepetition(c: Cursor, previous: Sentence): boolean {
     mill.amount.amount !== "fixed" || mill.amount.value !== 2) return false;
   const start = c.pos;
   const repeat = c.attempt(c => {
-    if (!c.words("if", "two", "cards", "that", "share", "a", "color", "were", "milled", "this", "way")
-      || !c.punct(",") || !c.words("repeat", "this", "process") || !c.punct(".") || !c.done()) return null;
-    return true;
+    const compared = c.words("if", "two", "cards") ? parseComparedGroup(c, { parseObjectRef }) : null;
+    if (!compared || !c.words("were", "milled", "this", "way") || !c.punct(",") || !c.words("repeat", "this", "process") || !c.punct(".") || !c.done()) return null;
+    return compared;
   });
   if (repeat) {
-    mill.repeatWhile = { from: "last-iteration", condition: "two-cards-share-color" };
+    mill.repeatWhile = { from: "last-iteration", compared: repeat };
     c.fold(mill, start);
   }
   return Boolean(repeat);

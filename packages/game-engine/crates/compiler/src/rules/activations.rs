@@ -16,7 +16,7 @@ mod spend;
 pub(crate) use production::mana_symbol;
 pub(super) use production::{AddedMana, lower_mana_output, lower_resolving_mana_output};
 use production::{chosen_color_production, own_number, paid_counter_production, production};
-pub(super) use spend::{command_zone_cast_object, spend_purchases};
+pub(super) use spend::spend_purchases;
 pub(crate) use spend::{lower_spend_rule, lower_spend_trigger};
 
 /// CR 605.1a: whether the ability itself adds mana and needs no target. Its

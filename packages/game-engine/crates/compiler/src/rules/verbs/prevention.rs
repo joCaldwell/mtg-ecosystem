@@ -122,10 +122,10 @@ pub(super) fn redirect(
         ..DamageEvent::new(damage_kind(r.kind))
     };
     let to = match &*r.redirect_to {
-        ast::AmountCounterCountOn::PlayerRef(who) if matches!(**who, ast::PlayerRef::You(_)) => {
+        ast::ConditionTargetsTarget::PlayerRef(who) if matches!(**who, ast::PlayerRef::You(_)) => {
             kir::Ref::controller(cx.context)
         }
-        ast::AmountCounterCountOn::ObjectRef(what) => match any_target(cx, what)? {
+        ast::ConditionTargetsTarget::ObjectRef(what) => match any_target(cx, what)? {
             Some(slot) => kir::Ref::Target { slot, member: None },
             None => object(cx, what)?,
         },

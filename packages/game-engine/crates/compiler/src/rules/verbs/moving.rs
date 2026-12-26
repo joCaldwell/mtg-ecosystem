@@ -3,8 +3,8 @@
 //! them here, so one text means one thing wherever it is printed.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition as Position;
+use ast::ZoneRefOwner as Owner;
+use ast::ZoneRefPosition as Position;
 
 /// CR 401.1, 404.1, 608.2c: the player or players a printed zone owner
 /// names. `resolved` is the account's answer to "that player's" or "their".
@@ -433,7 +433,7 @@ pub(super) fn arrival(
         }
         Some(ast::BattlefieldEntryModifiersAttacking::Defender(named)) => {
             let unsupported = || step("move-zone", "entry_attacking_defender");
-            let ast::AmountCounterCountOn::PlayerRef(who) = named.defender.as_ref() else {
+            let ast::ConditionTargetsTarget::PlayerRef(who) = named.defender.as_ref() else {
                 return Err(unsupported());
             };
             Some(
@@ -456,7 +456,7 @@ pub(super) fn arrival(
             (Some(_), Some(_)) => return Err(step("move-zone", "entry_modifier")),
         },
         attached: match attached_to.as_deref() {
-            Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(host)) => {
+            Some(ast::ObjectFilterAttachedTo::ObjectRef(host)) => {
                 Some(attach::entry_host(cx, host)?)
             }
             Some(_) => return Err(step("move-zone", "entry_player_host")),

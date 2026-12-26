@@ -27,10 +27,10 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
         return Err(reject("chooser"));
     }
     let what = match choice.what.as_ref() {
-        ast::AmountCounterCountOn::ObjectRef(what) => what,
+        ast::ConditionTargetsTarget::ObjectRef(what) => what,
         // "Choose an opponent.": one public choice of a player, read by the
         // following instructions as "that player".
-        ast::AmountCounterCountOn::PlayerRef(who)
+        ast::ConditionTargetsTarget::PlayerRef(who)
             if matches!(**who, ast::PlayerRef::AnOpponent(_)) =>
         {
             reads_only(s, &["who", "what"])?;
@@ -121,7 +121,7 @@ pub(crate) fn object_choice(effect: &ast::Effect) -> Option<ObjectChoice<'_>> {
         });
     }
     if let ast::Effect::ChooseRandom(pick) = effect {
-        let ast::AmountCounterCountOn::ObjectRef(what) = pick.what.as_ref() else {
+        let ast::ConditionTargetsTarget::ObjectRef(what) = pick.what.as_ref() else {
             return None;
         };
         return Some(ObjectChoice {
@@ -146,7 +146,7 @@ fn printed_choice(effect: &ast::Effect) -> Option<(&ast::EffectChooseObject, Obj
             (choice, members, "")
         }
         ast::Effect::ForEach(each) => {
-            let ast::AmountCounterCountOn::PlayerRef(members) = each.each.as_ref() else {
+            let ast::ConditionTargetsTarget::PlayerRef(members) = each.each.as_ref() else {
                 return None;
             };
             let [
@@ -173,7 +173,7 @@ fn printed_choice(effect: &ast::Effect) -> Option<(&ast::EffectChooseObject, Obj
         }
         _ => return None,
     };
-    let ast::AmountCounterCountOn::ObjectRef(what) = choice.what.as_ref() else {
+    let ast::ConditionTargetsTarget::ObjectRef(what) = choice.what.as_ref() else {
         return None;
     };
     let found = ObjectChoice { what, members, at };
@@ -504,7 +504,7 @@ pub(super) fn group(
     } = selection;
     // CR 404.1, 608.2c: one pick from a combined pool cannot enforce
     // a separate quantity from each player's zone.
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::ZoneRefOwner as Owner;
     if matches!(
         filter
             .zone

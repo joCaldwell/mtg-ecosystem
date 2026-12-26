@@ -10,11 +10,8 @@ use mtg_contracts::{
 };
 
 /// "[from] that player's graveyard".
-fn their_graveyard(
-    zone: ast::Zone,
-    owner: Option<&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner>,
-) -> bool {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+fn their_graveyard(zone: ast::Zone, owner: Option<&ast::ZoneRefOwner>) -> bool {
+    use ast::ZoneRefOwner as Owner;
     zone == ast::Zone::Graveyard && owner == Some(&Owner::ThatPlayer)
 }
 

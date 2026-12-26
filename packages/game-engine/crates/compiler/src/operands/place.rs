@@ -93,7 +93,7 @@ pub(crate) trait Place {
     fn shared(&mut self, with: &ast::CharacteristicOperand) -> Result<SetExpr, Failure> {
         use crate::compose::linked_exile;
         use ast::CharacteristicOperandObjectWhat::{AffectedObject, ObjectRef};
-        let refused = || operand("describe", "characteristic_relations");
+        let refused = || operand("describe", "compared");
         match with {
             ast::CharacteristicOperand::Object(object) => match object.what.as_ref() {
                 ObjectRef(what) if linked_exile::read(what) => Ok(SetExpr::linked(Pred::default())),

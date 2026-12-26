@@ -145,8 +145,10 @@ export function parsePlayerDamagedEvent(c: Cursor): Trigger | null {
  * and action outcomes describe events and stay with the event grammar. */
 function isStatePredicate(condition: Condition): boolean {
   switch (condition.condition) {
-    case "control": case "control-count": case "count": case "life-total": case "cards-in-hand": case "has-keyword":
+    case "control": case "count": case "life-total": case "has-keyword":
       return true;
+    case "compare":
+      return condition.value.amount === "count" && !!condition.value.who;
     case "not":
       return condition.of.condition === "control";
     case "is-filter":

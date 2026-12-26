@@ -17,7 +17,7 @@ pub(super) fn board_for_each(
 
 /// CR 400.1, 608.2c: whose zone the account says `of`'s cards are in.
 fn zone_of(cx: &mut StepCx<'_>, of: &ast::ObjectFilter) -> Result<Option<PlayerExpr>, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::ZoneRefOwner as Owner;
     match of.zone.as_deref().and_then(|zone| zone.owner.as_deref()) {
         Some(Owner::PlayerRef(who)) => cx.doer(who).map(Some),
         Some(Owner::Their | Owner::ThatPlayer) => referent::zone_owner(cx, of),
@@ -183,7 +183,7 @@ impl crate::operands::Place for Step<'_, '_> {
         }
     }
     fn owner(&mut self, of: &ast::ObjectFilter) -> Result<Option<PlayerExpr>, Failure> {
-        use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+        use ast::ZoneRefOwner as Owner;
         match (
             of.zone.as_deref().and_then(|zone| zone.owner.as_deref()),
             self.mover,
@@ -270,9 +270,9 @@ impl crate::operands::Place for Step<'_, '_> {
             }
             // CR 903.8: how many times the spell of the trigger's event has
             // been cast from the command zone this game.
-            ast::Amount::TimesCast(cast) => {
-                let object = super::super::activations::command_zone_cast_object(cast)
-                    .ok_or_else(|| operand("amount", "times_cast:scope"))?;
+            ast::Amount::Happened(said)
+                if let Some(object) = crate::compose::turn_facts::command_casts_of(&said.of) =>
+            {
                 match pilot_object(cx, object)? {
                     Ref::EventObject {
                         role: kir::EventObjectRole::CastSpell,

@@ -1,37 +1,16 @@
-// Object filter expressions and pooled/each filter entry points.
+// Object filter expressions.
 
-import { parseIndependentFilterList } from "./filter-lists.ts";
 import type { Color, ObjectFilter, PropertyConstraint } from "../ast.ts";
 import { CARD_TYPES, COLORS, STATUS_WORDS, SUPERTYPES, canonicalSubtypeName, singularize } from "../vocab.ts";
 import { Cursor } from "./cursor.ts";
-import { barePluralPair } from "./plural-nouns.ts";
-import { parsePooledFilter } from "./pooled-counts.ts";
-import { type NominalClass, canonicalSubtype, classifyNominal, hasArticleNominalOrTail, hasFilterScope, hoistSelectionPool, joinFilterBranches, nominalAt, nominalOrScope, orCompatible, parseAbilityHead, parseLogicalJoin, parseMixedCardAttributeUnionHead, parseObjectRelationPredicate, parseRepeatedCardUnionHead, typeHeadScope } from "./ref-filter-heads.ts";
+import { parseAlternatives, parseKinds, parseNounList, parseQualityList } from "./filter-lists.ts";
+import { canonicalSubtype, classifyNominal, nominalAt, parseAbilityHead, parseLogicalJoin, parseObjectRelationPredicate } from "./ref-filter-heads.ts";
 import { parseFilterQualifier } from "./ref-filter-qualifiers.ts";
 
 const OUTLAW_TYPES = ["Assassin", "Mercenary", "Pirate", "Rogue", "Warlock"];
 
 export function parseFilter(c: Cursor): ObjectFilter | null {
-  return parseFilterExpression(c, false);
-}
-
-/** Filter governed by one singular "each" ("each creature and planeswalker
- * your opponents control", "for each Aura and Equipment attached to it").
- * The single determiner covers both singular nouns, so they are one union of
- * candidates and the trailing qualifiers restrict every member; an object
- * that is both is still one object (CR 608.2c). Only bare nouns coordinate
- * this way: a prenominal modifier on either noun leaves its scope open. */
-export function parseEachFilter(c: Cursor): ObjectFilter | null {
-  return parseFilterExpression(c, false, true);
-}
-
-/** "for each A you control and each B card in your graveyard" as one count
- * over two pools that cannot overlap (see pooled-counts.ts). */
-export function parsePooledEachFilter(c: Cursor): ObjectFilter | null {
-  return c.attempt((c): ObjectFilter | null => {
-    const first = parseEachFilter(c);
-    return first && (parsePooledFilter(c, first, parseEachFilter, true) ?? first);
-  });
+  return parseFilterExpression(c);
 }
 
 interface FilterHeadState {
@@ -46,19 +25,6 @@ function parseFilterNonPrefix(c: Cursor, f: ObjectFilter, v: string, raw: string
   const rest = v.startsWith("non-") ? v.slice(4) : v.slice(3);
   const restSingular = singularize(rest);
   if (CARD_TYPES.has(restSingular)) {
-    // "a noncreature or Dragon spell": either test, then the shared head.
-    const union = c.attempt((c): ObjectFilter | null => {
-      c.pos++;
-      if (c.word("or") === null) return null;
-      const alternative = c.peek();
-      const nominal = alternative?.kind === "word" && !alternative.possessive ? classifyNominal(alternative.value, alternative.raw) : null;
-      const head = c.peek(1);
-      const sharedHead = head?.kind === "word" && !head.possessive ? classifyNominal(head.value, head.raw) : null;
-      if (!nominal || (nominal.cls !== "type" && nominal.cls !== "subtype") || sharedHead?.cls !== "class") return null;
-      c.pos++;
-      return { anyOf: [{ nonTypes: [restSingular] }, nominal.cls === "type" ? { types: [nominal.word] } : { subtypes: [nominal.word] }] };
-    });
-    if (union) { (f.allOf ??= []).push(union); return true; }
     c.pos++;
     (f.nonTypes ??= []).push(restSingular);
     return true;
@@ -80,13 +46,6 @@ function parseFilterNonPrefix(c: Cursor, f: ObjectFilter, v: string, raw: string
     (f.nonStatus ??= []).push(rest);
     return true;
   }
-  // CR 506.4: "nonattacking" / "nonblocking" — not an attacking
-  // (blocking) creature; no printed antonym status exists.
-  if (rest === "attacking" || rest === "blocking") {
-    c.pos++;
-    (f.nonStatus ??= []).push(rest);
-    return true;
-  }
   if (v.startsWith("non-") && canonicalSubtypeName(raw.slice(4))) {
     c.pos++;
     (f.nonSubtypes ??= []).push(canonicalSubtype(rest));
@@ -97,6 +56,11 @@ function parseFilterNonPrefix(c: Cursor, f: ObjectFilter, v: string, raw: string
 
 function parseFilterPrenominalWord(c: Cursor, f: ObjectFilter, state: FilterHeadState, v: string, raw: string, filterStart: number): "continue" | "fail" | "none" {
   const following = c.peek(1);
+  const qualities = state.sawNominal ? null : parseQualityList(c);
+  if (qualities) {
+    (f.allOf ??= []).push(qualities);
+    return "continue";
+  }
   const ability = parseAbilityHead(c);
   if (ability) {
     if (f.cls && f.cls !== "ability") { c.fail("unambiguous ability selector"); return "fail"; }
@@ -247,151 +211,48 @@ function parseFilterNominalStep(
   c: Cursor,
   f: ObjectFilter,
   state: FilterHeadState,
-  t: { kind: "word"; value: string; raw: string; possessive: boolean },
   filterStart: number,
   predicate: boolean,
-  eachUnion: boolean,
 ): "continue" | "break" | "fail" {
   const nominal = nominalAt(c);
   if (!nominal) return "break";
   state.creatureTail = null;
   // "player" only heads a filter when part of an or-union
   // ("target player or planeswalker") — bare players are PlayerRefs.
-  if (nominal.cls === "player") {
-    const nxt = c.peek(1);
-    if (!(nxt?.kind === "word" && nxt.value === "or")) return "break";
-  }
-  const nominalStart = c.pos;
-  c.pos += nominal.width;
+  const start = c.pos;
+  const list = parseNounList(c, nominal, {
+    before: c.tokens[filterStart - 1], plain: Object.keys(f).every(key => key === "other"), predicate,
+  });
+  if (list === "unclear") { c.fail("unambiguous compound nominal alternatives"); return "fail"; }
+  if (!list.union && list.nouns.every(noun => noun.cls === "player")) { c.pos = start; return "break"; }
   state.sawNominal = true;
-  const record = (n: { cls: NominalClass; word: string }) => {
-    if (n.cls === "type") (f.types ??= []).push(n.word);
-    else if (n.cls === "subtype") (f.subtypes ??= []).push(n.word);
-    else if (n.cls === "player") { if (n.word === "opponent") f.orOpponent = true; else f.orPlayer = true; }
+  state.creatureTail = list.creature;
+  if (list.own) state.independentAlternative = true;
+  if (list.union) {
+    // "Creature token, player, or planeswalker": the type before "token" is
+    // the token's own. Anything more before it has no clear reach.
+    const [token, ...others] = list.union.anyOf!;
+    if (token.cls === "token" && f.types && others.some(other => !other.cls)) {
+      if (Object.keys(f).length > 1) { c.fail("unambiguous compound nominal alternatives"); return "fail"; }
+      token.types = f.types;
+      delete f.types;
+      c.fold(token, filterStart, start);
+      c.fold(list.union, filterStart, start);
+    }
+    (f.allOf ??= []).push(list.union);
+  }
+  for (const { cls, word } of list.nouns) {
+    if (cls === "type") (f.types ??= []).push(word);
+    else if (cls === "subtype") (f.subtypes ??= []).push(word);
+    else if (cls === "player") { if (word === "opponent") f.orOpponent = true; else f.orPlayer = true; }
     else {
       // CR 110.4a: a permanent card/spell has a permanent card type;
       // it is not itself a permanent outside the battlefield.
       // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-      if (f.cls === "permanent" && (n.word === "card" || n.word === "spell")) f.permanent = true;
-      else if (f.cls && f.cls !== n.word) (f.allOf ??= []).push({ cls: f.cls });
-      f.cls = n.word as ObjectFilter["cls"];
+      if (f.cls === "permanent" && (word === "card" || word === "spell")) f.permanent = true;
+      else if (f.cls && f.cls !== word) (f.allOf ??= []).push({ cls: f.cls });
+      f.cls = word as ObjectFilter["cls"];
     }
-  };
-  const alternatives: (typeof nominal & { heads?: string[] })[] = [nominal];
-  const positions = [nominalStart];
-  const memberStatus: (NonNullable<ObjectFilter["status"]>[number] | null)[] = [null];
-  let ambiguousAlternative = false;
-  let listJoined = false;
-  let lastJoin: ReturnType<typeof parseLogicalJoin> = null;
-  const memberAt: number[] = [c.pos];
-  const listStart = c.pos;
-  while (c.attempt((c) => {
-    const before = c.pos;
-    const scope = nominalOrScope(c, nominal);
-    if (scope !== "shared") {
-      state.independentAlternative = scope === "branch";
-      ambiguousAlternative = scope === "ambiguous";
-      return null;
-    }
-    const comma = c.isPunct(",");
-    if (comma) c.punct(",");
-    const join = parseLogicalJoin(c);
-    const plainAnd = join === "and" && !comma;
-    if (!join && !comma) return null;
-    // A shared nominal head unions types: "creature and land cards".
-    // Repeated articles instead introduce separate selections:
-    // "a creature card and a land card" must not become one OR choice.
-    if (c.isWord("a", "an", "another") && (plainAnd || join === "and-or"
-      || (comma && !(predicate && !join && hasArticleNominalOrTail(c))))) return null;
-    if (!plainAnd) c.word("a", "an");
-    // "Auras, Equipment, and modified creatures": in a serial list a
-    // status adjective qualifies only its own member.
-    const memberStart = c.pos;
-    const adjective = c.peek();
-    const status = comma && adjective?.kind === "word" && !adjective.possessive && STATUS_WORDS.has(adjective.value)
-      ? adjective.value as NonNullable<ObjectFilter["status"]>[number] : null;
-    if (status) c.pos++;
-    const nt = c.peek();
-    if (nt?.kind !== "word" || nt.possessive) return null;
-    const n2 = nominalAt(c);
-    if (!n2 || !orCompatible(nominal.cls, n2.cls)) return null;
-    if (plainAnd) {
-      const after = c.peek(1);
-      const head = after?.kind === "word" && !after.possessive ? classifyNominal(after.value, after.raw) : null;
-      const sharedHead = head?.cls === "class" || (nominal.cls === "subtype" && head?.cls === "type");
-      // A modifier before the first noun ("Artifact creatures and Heroes")
-      // may or may not reach the second; only "other" is known to.
-      const plural = Object.keys(f).every(key => key === "other") && barePluralPair(t, nominal.word, nt, n2.word, c.tokens[filterStart - 1]);
-      const singularUnion = eachUnion && Object.keys(f).every(key => key === "other")
-        && [nominal, n2].every(noun => noun.cls === "type" || noun.cls === "subtype")
-        && t.value === nominal.word.toLowerCase() && nt.value === n2.word.toLowerCase();
-      if (!sharedHead && !plural && !singularUnion) return null;
-    }
-    if (status && n2.cls === "player") return null;
-    const heads: string[] = [];
-    while (join) {
-      const noun = c.peek(n2.width + heads.length);
-      const head = noun?.kind === "word" && !noun.possessive ? classifyNominal(noun.value, noun.raw) : null;
-      if (head?.cls !== "type") break;
-      heads.push(head.word);
-    }
-    const reach = typeHeadScope(alternatives, n2, heads);
-    if (reach === "ambiguous") { ambiguousAlternative = true; return null; }
-    const member = reach === "last" ? { ...n2, width: n2.width + heads.length, heads } : n2;
-    positions.push(memberStart);
-    c.pos += member.width;
-    alternatives.push(member);
-    memberStatus.push(status);
-    memberAt.push(before);
-    if (join) { listJoined = true; lastJoin = join; }
-    return true;
-  })) { /* collect alternatives before assigning their logical scope */ }
-  // Per-member statuses belong to a conjunctive list only ("Auras,
-  // Equipment, and modified creatures"); in an "or" list the members are
-  // independently headed descriptions, which their own grammar reads.
-  const firstStatus = memberStatus.findIndex(Boolean);
-  if (firstStatus > 0 && lastJoin !== "and") {
-    c.pos = memberAt[firstStatus];
-    alternatives.length = positions.length = memberStatus.length = firstStatus;
-    if (alternatives.length === 1) listJoined = false;
-  }
-  // A comma-separated list needs its closing conjunction. Otherwise the
-  // comma ends this noun phrase: "you control an Island, creatures …".
-  const closesLater = () => {
-    const position = c.pos;
-    c.punct(",");
-    const join = parseLogicalJoin(c);
-    c.pos = position;
-    return join !== null;
-  };
-  if (alternatives.length > 1 && !listJoined && !closesLater()) {
-    c.pos = listStart;
-    alternatives.length = 1;
-    memberStatus.length = 1;
-    ambiguousAlternative = false;
-    state.independentAlternative = false;
-  }
-  if (ambiguousAlternative) { c.fail("unambiguous compound nominal alternatives"); return "fail"; }
-  if (alternatives.length === 1) record(nominal);
-  else if (alternatives.some(n => n.cls === "player")) {
-    // Preserve the existing simple object-or-player union. More complex
-    // player unions need their own reference grammar.
-    if (alternatives.length !== 2 || alternatives.every(n => n.cls === "player")) { c.fail("simple object-or-player union"); return "fail"; }
-    alternatives.forEach(record);
-  } else {
-    const branches = alternatives.map((n, index): ObjectFilter => c.mark({
-      ...(memberStatus[index] ? { status: [memberStatus[index]] } : {}),
-      ...(n.cls === "type" ? { types: [n.word, ...n.heads ?? []] } : n.cls === "class" ? { cls: n.word as ObjectFilter["cls"] }
-        : { subtypes: [n.word], ...(n.heads ? { types: n.heads } : {}) }),
-    }, positions[index], positions[index] + n.width + (memberStatus[index] ? 1 : 0)));
-    (f.allOf ??= []).push(c.hull({ anyOf: branches }, nominalStart));
-    // "artifact, enchantment, or creature with flying": a keyword or
-    // power/toughness test after bare card types that end in "creature"
-    // describes the creature alternative only (Broken Wings can destroy
-    // any artifact or enchantment). A following shared head noun
-    // ("… cards") cancels this.
-    state.creatureTail = alternatives.every(n => n.cls === "type") && alternatives.at(-1)!.word === "creature"
-      && alternatives.slice(0, -1).every(n => n.word !== "creature") ? branches.at(-1)! : null;
   }
   return "continue";
 }
@@ -449,13 +310,16 @@ function parseFilterPostfixQualifiers(c: Cursor, f: ObjectFilter, creatureTail: 
 
 /** A relative predicate may be adjective-only ("that's white or blue").
  * Ordinary object selections still require a noun. */
-export function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false, listItem = false): ObjectFilter | null {
+export function parseFilterExpression(c: Cursor, { predicate = false, part }: {
+  predicate?: boolean;
+  /** Only the words up to the noun, or one member without the list after it. */
+  part?: "head" | "member";
+} = {}): ObjectFilter | null {
   return c.attempt((c): ObjectFilter | null => {
     const filterStart = c.pos;
-    const repeated = parseRepeatedCardUnionHead(c) ?? parseMixedCardAttributeUnionHead(c);
-    const f: ObjectFilter = repeated ?? {};
+    let f: ObjectFilter = {};
     const state: FilterHeadState = {
-      sawNominal: !!repeated,
+      sawNominal: false,
       independentAlternative: false,
       creatureTail: null,
       exiledPrefix: false,
@@ -535,7 +399,7 @@ export function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion =
       if (prenominal === "fail") return null;
       if (prenominal === "continue") continue;
 
-      const nominal = parseFilterNominalStep(c, f, state, t, filterStart, predicate, eachUnion);
+      const nominal = parseFilterNominalStep(c, f, state, filterStart, predicate);
       if (nominal === "fail") return null;
       if (nominal === "continue") continue outer;
       break;
@@ -547,41 +411,14 @@ export function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion =
       || f.allOf;
     if (!state.sawNominal && !(predicate && hasAdjective)) return c.fail("filter");
 
-    const qualified = parseFilterPostfixQualifiers(c, f, state.creatureTail);
+    if (part === "head") return f;
+    const kinds = part || predicate ? null : parseKinds(c, f, filterStart);
+    if (kinds) { f = kinds; state.independentAlternative = false; state.creatureTail = null; }
 
-    if (listItem) return f;
-    if (!predicate) {
-      const listed = parseIndependentFilterList(c, f, { item: c => parseFilterExpression(c, false, false, true), scoped: hasFilterScope, hoist: hoistSelectionPool });
-      if (listed) return listed;
-    }
-    // Independently repeated noun phrases retain their own qualifiers. The
-    // earlier nominal OR handles shared suffixes ("instant or sorcery card").
+    const qualified = parseFilterPostfixQualifiers(c, f, state.creatureTail);
+    if (part) return f;
     // Do not interpret general AND as intersection: it can enumerate sets.
-    if (qualified || state.independentAlternative || predicate) {
-      // "that's an instant card, a sorcery card, or a land card": a comma list
-      // of predicate descriptions that ends with its own "or" (an unterminated
-      // list stays unsupported).
-      const listed = predicate && !state.independentAlternative ? c.attempt((c): ObjectFilter | null => {
-        if (!c.punct(",") || c.word("a", "an") === null) return null;
-        const rest = parseFilterExpression(c, true);
-        return rest?.anyOf && Object.keys(rest).length === 1 ? rest : null;
-      }) : null;
-      if (listed) {
-        const { other, ...term } = f;
-        return { ...(other ? { other } : {}), anyOf: [term, ...listed.anyOf!] };
-      }
-      const alternative = c.attempt(c => {
-        if (state.independentAlternative) c.punct(",");
-        const join = parseLogicalJoin(c);
-        if (join !== "or" && join !== "and-or") return null;
-        if (join === "and-or" && c.isWord("a", "an", "another")) return null;
-        const articled = c.word("a", "an") !== null;
-        const filter = parseFilterExpression(c, predicate);
-        return filter && { filter, articled };
-      });
-      if (alternative) return joinFilterBranches(f, alternative.filter, alternative.articled) ?? c.fail("explicit scope for alternative filter qualifiers");
-      if (state.independentAlternative) return c.fail("complete alternative filter");
-    }
-    return f;
+    const listed = parseAlternatives(c, f, { own: state.independentAlternative, open: qualified || predicate, predicate });
+    return listed === "unclear" ? c.fail("explicit scope for alternative descriptions") : listed ?? f;
   });
 }

@@ -61,7 +61,7 @@ pub(super) fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
         (
             "during",
             "any" | "this-combat" | "this-turn" | "this-game" | "last-turn" | "own-last-turn"
-            | "turn" | "next-turn",
+            | "own-cast" | "own-entry" | "object-lifetime" | "turn" | "next-turn",
         )
         // CR 500.1: a step or phase of the turn.
         | (
@@ -191,7 +191,7 @@ impl Walker<'_> {
             }
             // CR 608.2c: "each player who searched their library" is each
             // one's own.
-            Relation::Their if path.ends_with("/filter/searched/zone/owner") => {
+            Relation::Their if path.ends_with("/filter/happened/0/zone/owner") => {
                 self.evaluated(path.to_owned());
             }
             Relation::Their => self.player_anaphor(path, Pronoun::Personal),

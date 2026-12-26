@@ -107,7 +107,7 @@ test("card-name catalog resolves faces, longest matches, punctuation and rejects
   for (const bad of [
     "Partner with Unknown Partner",
     "Partner with Stangg Twin",
-    "Search your library for a card named Sol Ring or Llanowar Elves.",
+    "Search your library for a card named Sol Ring or llanowar elves.",
   ]) {
     assert.equal(parseOracleText(bad, undefined, { cardNames: catalog }).ok, false, bad);
   }

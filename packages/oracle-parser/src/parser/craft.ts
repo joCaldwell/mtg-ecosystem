@@ -4,7 +4,8 @@
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Cost, CraftMaterial, KeywordInstance } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
-import { parseCount, parseFilter } from "./refs.ts";
+import { parseComparedGroup } from "./compared.ts";
+import { parseCount, parseFilter, parseObjectRef } from "./refs.ts";
 
 function parseMaterial(c: Cursor): CraftMaterial | null {
   return c.attempt((c): CraftMaterial | null => {
@@ -14,9 +15,10 @@ function parseMaterial(c: Cursor): CraftMaterial | null {
     if (stated?.amount === "fixed" && c.words("or", "more")) count = { amount: "chosen", minimum: stated.value };
     // "Craft with one or more {5}": any permanents and/or graveyard cards.
     if (stated && c.peek()?.kind === "symbol") return { count, filter: {} };
-    if (stated && c.words("that", "share", "a", "card", "type")) {
+    const group = stated && parseComparedGroup(c, { parseObjectRef });
+    if (group) {
       if (stated.amount !== "fixed" || stated.value < 2 || count.amount !== "fixed") return null;
-      return { count, filter: {}, groupConstraints: [{ constraint: "shared-value", characteristic: "card-type" }] };
+      return { count, filter: {}, groupConstraints: [group] };
     }
     const filter = parseFilter(c);
     if (!filter) return null;

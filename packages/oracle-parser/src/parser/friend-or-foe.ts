@@ -3,7 +3,7 @@
 // address the players by their label. No player is targeted (CR 115.1), and
 // the labels are chosen as the instruction resolves (CR 608.2d).
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-import type { Effect, PlayerRef, Sentence } from "../ast.ts";
+import type { Effect, Sentence } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 
 export function parseChooseFriendOrFoe(c: Cursor): Effect[] | null {
@@ -11,15 +11,6 @@ export function parseChooseFriendOrFoe(c: Cursor): Effect[] | null {
     if (!c.words("for", "each", "player") || !c.punct(",")) return null;
     if (!c.words("choose", "friend", "or", "foe")) return null;
     return [{ effect: "choose-friend-or-foe", who: { player: "you" }, players: { player: "each-player" } }];
-  });
-}
-
-/** "each friend" / "each foe". */
-export function parseLabeledPlayers(c: Cursor): PlayerRef | null {
-  return c.attempt((c): PlayerRef | null => {
-    if (c.word("each") === null) return null;
-    const label = c.word("friend", "foe");
-    return label ? { player: "filtered", base: { player: "each-player" }, filter: { friendOrFoe: label as "friend" | "foe" } } : null;
   });
 }
 

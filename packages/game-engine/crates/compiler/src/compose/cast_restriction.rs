@@ -2,10 +2,7 @@
 //! condition]", and the window an activation prints.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use kir::{
-    HistoryAggregate, HistoryCombatRole, HistoryEvent, HistoryPlayer, HistoryQuery, HistoryWindow,
-    Pred,
-};
+use kir::{HistoryPlayer, HistoryWindow};
 use mtg_contracts::{CastRestriction, PlayWindow, TurnWindow, WindowStep};
 
 fn reject(what: &str) -> Failure {
@@ -34,7 +31,14 @@ fn restricted(source: &ast::StaticEffectCastRestriction) -> Result<CastRestricti
     let condition = condition
         .as_deref()
         .map(|clause| match clause {
-            ast::Condition::WasAttacked(attacked) => was_attacked(attacked, window),
+            ast::Condition::Happened(said)
+                if matches!(
+                    said.of.during.as_deref(),
+                    Some(ast::HappenedPeriod::ThisStep)
+                ) =>
+            {
+                was_attacked(&said.of, window)
+            }
             clause => printed_alternative::announced(clause, "/condition", &reject),
         })
         .transpose()?;
@@ -48,31 +52,15 @@ fn restricted(source: &ast::StaticEffectCastRestriction) -> Result<CastRestricti
 /// CR 508.1b, 508.6: "if you've been attacked this step": a creature was
 /// declared as an attacker attacking the player. The step is this combat's
 /// only one with such a declaration.
-fn was_attacked(
-    clause: &ast::ConditionWasAttacked,
-    window: Option<PlayWindow>,
-) -> Result<kir::Cond, Failure> {
+fn was_attacked(said: &ast::Happened, window: Option<PlayWindow>) -> Result<kir::Cond, Failure> {
     let step = PlayWindow::steps(WindowStep::DeclareAttackers, WindowStep::DeclareAttackers);
-    let ast::ConditionWasAttacked {
-        who,
-        during: ast::LitThisStep::ThisStep,
-    } = clause;
-    if !matches!(**who, ast::PlayerRef::You(_)) || window != Some(step) {
+    if !turn_facts::says_you_attacked(said, &["other"]) || window != Some(step) {
         return Err(reject("condition:was-attacked"));
     }
-    let query = HistoryQuery {
-        window: HistoryWindow::Combat,
-        player: HistoryPlayer::Any,
-        event: HistoryEvent::CombatDeclaration {
-            role: HistoryCombatRole::Attacker,
-            participant: Pred::default(),
-            defender: Some(HistoryPlayer::Controller),
-            counterpart: None,
-            candidate: false,
-        },
-        aggregate: HistoryAggregate::Exists {},
-    };
-    Ok(query.compare(kir::Cmp::AtLeast, 1.into()))
+    Ok(turn_facts::you_attacked(
+        HistoryWindow::Combat,
+        HistoryPlayer::Any,
+    ))
 }
 
 fn window(window: &ast::CastWindow) -> Result<PlayWindow, Failure> {

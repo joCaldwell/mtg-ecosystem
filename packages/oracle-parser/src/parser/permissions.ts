@@ -256,8 +256,7 @@ function parsePlay(c: Cursor, options: PlayInstructionOptions): ParsedPlay | nul
       const condition = parseCondition(clause);
       // Summon: Brynhildr: "During any turn you put a lore counter on this
       // Saga" is the same kind of recurring test of the current turn.
-      if (!condition || !clause.done() || !(condition.condition === "attacked" || condition.condition === "player-action-history")
-          || condition.during !== "this-turn") return null;
+      if (!condition || !clause.done() || condition.condition !== "happened" || condition.of.during !== "this-turn") return null;
       c.pos = comma + 1;
       return condition;
     });
@@ -686,11 +685,11 @@ function parseStaticPermission(c: Cursor, complete: boolean): StaticEffect | nul
       activePlayer = true;
     } else if (c.words("during", "your", "turn") || c.words("during", "each", "of", "your", "turns")) {
       if (!c.punct(",")) return null;
-      condition = { condition: "your-turn" };
+      condition = { condition: "turn", who: { player: "you" } };
     }
     // "During each of your turns, you may play a land and cast a spell from
     // …": each counted action is its own allowance for each of your turns.
-    const perTurn = condition?.condition === "your-turn";
+    const perTurn = condition?.condition === "turn";
     if (c.word("if") !== null) {
       const value = parseCondition(c);
       if (!value || !c.punct(",")) return null;

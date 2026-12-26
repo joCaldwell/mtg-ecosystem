@@ -999,7 +999,7 @@ mod cut_tests {
             [(
                 Some(0),
                 Some(1),
-                "unparsed:ref-objects.parseObjectRelation".into()
+                "unparsed:event-outcomes.parseStepResultQualifier".into()
             )]
         );
         let row = row(include_str!(

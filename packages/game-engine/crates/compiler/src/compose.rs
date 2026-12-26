@@ -51,10 +51,7 @@ mod room;
 mod sagas;
 pub(crate) mod takes;
 pub(crate) mod turn_facts;
-pub(crate) use turn_facts::{
-    burial, dealt_or_received, history_amount, mana_spent, moves_this_turn, object_damage,
-    object_declared, player_history, reads_player_history, spent_amount,
-};
+pub(crate) use turn_facts::{burial, candidate_damage, mana_spent, moves_this_turn, spent_amount};
 pub(crate) mod vars;
 
 pub(crate) use abilities::graveyard_source;

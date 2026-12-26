@@ -15,7 +15,8 @@ export function parsePlayerGroupActor(c: Cursor, player: (c: Cursor) => PlayerRe
     const second = player(c);
     // Other groups introduce independent choices, quantifiers, reciprocal
     // roles or optional per-player decisions; those need distinct scopes.
-    if (!second || !["target-opponent", "that-player"].includes(second.player) || c.word("each") === null) return null;
+    const named = second?.player === "filtered" && second.filter.other && Object.keys(second.filter).length === 1 ? second.base : second;
+    if (!second || !named || !["target-player", "target-opponent", "that-player"].includes(named.player) || c.word("each") === null) return null;
     return { player: "group", members: [c.mark({ player: "you" }, start, start + 1), second], multiplicity: "per-member-occurrence" };
   });
 }

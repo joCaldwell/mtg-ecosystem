@@ -6,7 +6,7 @@ import { Cursor } from "./cursor.ts";
 import { type StackCopyInputProof } from "./stack-copy.ts";
 import { isPluralTargetPlayers, parsePluralTargetPlayers } from "./player-targets.ts";
 import { parsePlayerGroupActor } from "./player-actors.ts";
-import { splitsSharedScope } from "./shared-scope.ts";
+import { parsePhrases } from "./filter-lists.ts";
 import { parseObjectSelection, parsePlayerRef, parseZoneRef } from "./refs.ts";
 
 // Late-bound full-line parser, used for quoted abilities ("gains '{T}: …'").
@@ -65,59 +65,28 @@ export function transactionalStep(parser: StepParser): StepParser {
 /** "target creature and target land" → list; single ref → [ref]. */
 export function parseObjectRefList(c: Cursor, parseSelection = parseObjectSelection): ObjectRef[] | null {
   return c.attempt((c): ObjectRef[] | null => {
-    const first = parseSelection(c);
-    if (!first) return null;
-    const refs = [first];
-    let sharedScope = false;
-    let lastStart = c.pos;
-    const item = (c: Cursor, previous: ObjectRef): { ref: ObjectRef; startPos: number; shared: boolean } | null => {
-      const start = c.peek();
-      const startPos = c.pos;
+    const list = parsePhrases<ObjectRef>(c, (c, previous) => {
+      const start = c.pos;
       // "All creatures and graveyards": the determiner "all" distributes over
       // the elided "all graveyards", every card in each graveyard (CR 404.1).
       // A zone-qualified first member ("all cards from your hand and
       // graveyards") instead lists zones, which this ellipsis cannot read.
-      const nxt = previous.ref === "all" && !previous.filter.zone && c.word("graveyards") !== null
-        ? c.mark<ObjectRef>({ ref: "zone-cards", zone: "graveyard", owner: { player: "each-player" } }, startPos)
-        : parseSelection(c);
-      if (!nxt) return null;
+      if (previous?.ref === "all" && !previous.filter.zone && c.word("graveyards") !== null)
+        return c.mark<ObjectRef>({ ref: "zone-cards", zone: "graveyard", owner: { player: "each-player" } }, start);
+      const ref = parseSelection(c);
       // A pronoun followed by a finite verb is the subject of the next
       // instruction ("tap that creature and it doesn't untap ..."), not
       // another object of this one.
-      if ((nxt.ref === "it" || nxt.ref === "them") && c.isWord(...PRONOUN_SUBJECT_VERBS)) return null;
-      return { ref: nxt, startPos, shared: splitsSharedScope(previous, nxt, start) };
-    };
-    while (
-      c.attempt((c) => {
-        // "A, B, and C": a comma list of objects closed by "and" (only
-        // after the first object; an unclosed comma ends the phrase).
-        const items: { ref: ObjectRef; startPos: number; shared: boolean }[] = [];
-        if (refs.length === 1) {
-          while (c.attempt(c => {
-            if (!c.punct(",") || c.isWord("and")) return null;
-            const next = item(c, items.at(-1)?.ref ?? refs[refs.length - 1]);
-            return next && items.push(next);
-          })) { /* middle members */ }
-          if (items.length && !c.punct(",")) return null;
-        }
-        if (c.word("and") === null) return null;
-        const last = item(c, items.at(-1)?.ref ?? refs[refs.length - 1]);
-        if (!last) return null;
-        for (const next of [...items, last]) {
-          lastStart = next.startPos;
-          if (next.shared) sharedScope = true;
-          refs.push(next.ref);
-        }
-        return true;
-      })
-    ) { /* keep going */ }
-    if (sharedScope) return c.fail("represented shared qualifier of coordinated 'each' nouns");
+      return previous && (ref?.ref === "it" || ref?.ref === "them") && c.isWord(...PRONOUN_SUBJECT_VERBS) ? null : ref;
+    });
+    if (!list) return null;
+    const refs = list.phrases;
     // A slot group owns the entire coordinated card extraction. Combining
     // it with a second ordinary list would erase branch/source scope when
     // its parser rejected mixed conjunctions in the full noun phrase.
     if (refs.length > 1 && refs.some(ref => ref.ref === "card-extraction-group"))
       return c.fail("one complete coordinated card-extraction group");
-    shareTrailingCardSource(c, refs, lastStart);
+    shareTrailingCardSource(c, refs, list.lastAt);
     const cardFilters = refs.flatMap(ref => "filter" in ref && ref.filter.cls === "card" ? [ref.filter] : []);
     if (cardFilters.some(hasSelectionPool) && cardFilters.some(filter => !hasSelectionPool(filter)))
       return c.fail("unambiguous source scope for coordinated card selections");

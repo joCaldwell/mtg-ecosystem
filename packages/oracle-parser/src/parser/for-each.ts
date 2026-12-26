@@ -2,7 +2,8 @@
 // CR 608.2e/f, 101.4: each action spans the members before the next action;
 // this is not a sequential JavaScript-style loop over whole instruction lists.
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-import type { Effect, ObjectFilter, ObjectRef, PlayerRef, Sentence } from "../ast.ts";
+import { resultParticiple } from "./happened.ts";
+import type { Effect, ObjectFilter, ObjectRef, PlayerRef, Sentence, ZoneRef } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { Cursor } from "./cursor.ts";
 import { isPluralPlayerRef, parseObjectRef, parsePlayerRef } from "./refs.ts";
@@ -85,7 +86,7 @@ function ownLibrariesOnly(each: ObjectRef | PlayerRef, steps: Effect[]): boolean
   });
 }
 
-const PARTICIPLES: Record<string, string> = { exile: "exiled", reveal: "revealed", destroy: "destroyed", sacrifice: "sacrificed", discard: "discarded", mill: "milled" };
+const EARLIER = ["exile", "reveal", "destroy", "sacrifice", "discard", "mill"];
 
 /** The participle of the earlier event that produced "each <card> <event>
  * this way", when the loop body cannot itself perform that event. */
@@ -93,14 +94,13 @@ function earlierEventParticiple(each: ObjectRef | PlayerRef, body: Sentence[]): 
   if (!("ref" in each) || each.ref !== "each") return undefined;
   const relation = each.filter.relation;
   if (relation?.relation !== "event-result" || relation.scope !== "this-way" || relation.who) return undefined;
-  const participle = PARTICIPLES[relation.event];
-  if (!participle) return undefined;
+  if (!EARLIER.includes(relation.event)) return undefined;
   // Only bodies made of instructions that can never exile, reveal, destroy,
   // sacrifice, discard or mill anything (a keyword action such as discover,
   // CR 701.57, exiles cards) leave the earlier event as the sole antecedent.
   const steps = body.flatMap(sentence => sentence.condition || sentence.otherwise ? [null] : sentence.steps);
   return steps.every(step => step && EVENTLESS_EFFECTS.has(step.effect) && !JSON.stringify(step).includes('"effects"'))
-    ? participle : undefined;
+    ? resultParticiple(relation.event) : undefined;
 }
 
 const EVENTLESS_EFFECTS = new Set<Effect["effect"]>(["create-token", "draw", "damage", "gain-life", "lose-life", "put-counters", "pump", "gain-abilities"]);
@@ -347,6 +347,13 @@ function librarySearched(search: Extract<Effect, { effect: "search" }>): string 
   return zones.length === 1 && zones[0].zone === "library" ? JSON.stringify(zones[0].owner) : null;
 }
 
+/** "Each player who searched <zone> this way", and nothing else of them. */
+function searchersOf(who: ObjectRef | PlayerRef): { zone: ZoneRef; base: PlayerRef } | null {
+  if (!("player" in who) || who.player !== "filtered" || Object.keys(who.filter).join() !== "happened" || who.filter.happened!.length !== 1) return null;
+  const { act, who: actor, zone, scope, ...rest } = who.filter.happened![0];
+  return act === "search" && actor === "candidate" && zone && scope === "this-way" && !Object.keys(rest).length ? { zone, base: who.base } : null;
+}
+
 function markSearchShuffle(c: Cursor, loop: Loop, next: Sentence): boolean {
   if (next.condition || next.otherwise) return false;
   // Exactly one shuffle, and it is a direct instruction of that sentence.
@@ -357,13 +364,13 @@ function markSearchShuffle(c: Cursor, loop: Loop, next: Sentence): boolean {
     JSON.stringify(shuffle.library.owner) !== JSON.stringify(shuffle.who)) return false;
   const shuffler = JSON.stringify(shuffle.who);
   const objectLoop = "ref" in loop.each;
-  const searchers = '{"player":"filtered","base":{"player":"each-player"},"filter":{"searched":{"zone":{"zone":"library","owner":"their"},"scope":"this-way"}}}';
+  const searchers = searchersOf(shuffle.who);
   const matches = ownSearches(loop).every(search => {
     const library = librarySearched(search);
     const who = JSON.stringify(search.who);
     if (library === '"your"') return who === '{"player":"you"}' && shuffler === '{"player":"you"}';
     if (library === '"that-player"') return objectLoop && shuffler === '{"player":"that-player"}';
-    if (library === '"their"') return objectLoop && who === '{"player":"controller","of":{"ref":"it"}}' && shuffler === searchers;
+    if (library === '"their"') return objectLoop && who === '{"player":"controller","of":{"ref":"it"}}' && searchers?.base.player === "each-player" && searchers.zone.zone === "library" && searchers.zone.owner === "their";
     return false;
   });
   if (!matches) return false;
@@ -379,9 +386,7 @@ function markSearchShuffle(c: Cursor, loop: Loop, next: Sentence): boolean {
 function shufflesAllSearchers(loop: Loop, next: Sentence): boolean {
   if (next.condition || next.otherwise || next.bindings || next.steps.length !== 1) return false;
   const [shuffle] = next.steps;
-  if (shuffle.effect !== "shuffle" || shuffle.optional || shuffle.forEach || !("player" in shuffle.who) ||
-    shuffle.who.player !== "filtered" || shuffle.who.base.player !== "each-player" ||
-    Object.keys(shuffle.who.filter).length !== 1 || shuffle.who.filter.searched?.scope !== "this-way" ||
+  if (shuffle.effect !== "shuffle" || shuffle.optional || shuffle.forEach || searchersOf(shuffle.who)?.base.player !== "each-player" ||
     shuffle.library.zone !== "library" || JSON.stringify(shuffle.library.owner) !== JSON.stringify(shuffle.who)) return false;
   return hasOwnNode(loop.effects, isSearch) && !hasNode(loop.effects, node => node.effect === "create-delayed-trigger" ||
     node.effect === "create-reflexive-trigger");
@@ -435,9 +440,8 @@ function unsettledLoops(value: unknown, found: Loop[] = []): Loop[] {
 }
 
 function searchesAnyLibrary(who: ObjectRef | PlayerRef, base: "each-player" | "each-opponent"): boolean {
-  return "player" in who && who.player === "filtered" && who.base.player === base &&
-    Object.keys(who.filter).length === 1 && who.filter.searched?.zone.zone === "library" &&
-    who.filter.searched.zone.owner === "any";
+  const searchers = searchersOf(who);
+  return searchers?.base.player === base && searchers.zone.zone === "library" && searchers.zone.owner === "any";
 }
 
 /** CR 701.23h: a final shuffle can refer to all players who participated

@@ -125,7 +125,7 @@ pub(crate) fn plays_trigger(plays: &ast::TriggerPlays) -> Result<EventPattern, F
 /// are the zones of the player the reader passes; an owner the vocabulary
 /// can't say, a library, or a position within a zone has none.
 pub(crate) fn cast_origin(zone: &ast::ZoneRef) -> Option<kir::HistoryZone> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::ZoneRefOwner as Owner;
     if zone.position.is_some() || zone.depth.is_some() {
         return None;
     }

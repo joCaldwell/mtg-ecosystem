@@ -1,6 +1,7 @@
 // Token characteristics are copiable values (CR 111.3, 707.9). Entry state
 // is separate: tapped/attacking do not become copied characteristics.
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+import { parsePrintedName } from "./token-names.ts";
 import type { Amount, BecomeSpec, CopyModification, GainedAbility, ObjectRef, PlayerRef,
   PredefinedTokenName, SpecifiedTokenSpec, TokenSpec } from "../ast.ts";
 import { CARD_TYPES, COLORS, SUPERTYPES, canonicalSubtypeName, singularize } from "../vocab.ts";
@@ -232,9 +233,9 @@ function parseSpecified(c: Cursor, parseAbilities: AbilityParser): SpecifiedToke
     const parseName = (): boolean => {
       if (c.word("named") === null) return true;
       if (spec.name) return false;
-      const name = c.next();
-      if (name?.kind !== "card-name") return false;
-      spec.name = name.value;
+      const name = parsePrintedName(c, true);
+      if (!name) return false;
+      spec.name = name;
       return true;
     };
     // CR 111.4: the explicitly specified name is a copiable characteristic,
