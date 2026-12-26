@@ -44,6 +44,7 @@ pub(super) fn compose_face(
     mut deferred: Option<&mut Blockers>,
     // CR 702.102d: the lowered left half a fused lowering continues.
     seed: Option<&fuse::Seed<'_>>,
+    evidence: &mut keywords::Evidence,
 ) -> Result<Definition, Failure> {
     {
         binding_gate(
@@ -202,6 +203,9 @@ pub(super) fn compose_face(
             }
             _ => Ok(()),
         });
+        if lowered.is_ok() && seed.is_none() {
+            evidence.block(&typed_blocks[block]);
+        }
         backups.extend(gated::Backup::printed(&typed_blocks[block], &definition));
         if let Err(failure) = lowered {
             match deferred.as_deref_mut() {

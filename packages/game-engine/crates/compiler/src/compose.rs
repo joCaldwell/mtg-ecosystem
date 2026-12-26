@@ -419,6 +419,7 @@ fn compose_text(
     // CR 709.5: the halves a Room's both-unlocked lowering reads again.
     let fused_input =
         (fuse::printed(card) || card.is_room()).then(|| (card.faces.clone(), typed_faces.clone()));
+    let mut evidence = keywords::Evidence::default();
     let mut lowered = Vec::new();
     let faces = std::mem::take(&mut card.faces).into_iter().zip(typed_faces);
     for (index, (face, typed_blocks)) in faces.enumerate() {
@@ -432,6 +433,7 @@ fn compose_text(
             &resolution,
             deferred.as_deref_mut(),
             None,
+            &mut evidence,
         );
         match result {
             Ok(face) => lowered.push(face),
@@ -456,8 +458,8 @@ fn compose_text(
     let mut front = lowered
         .pop()
         .ok_or_else(|| invalid("faces", "no lowered face"))?;
+    evidence.check(&card.source)?;
     if let Some(mut back) = back {
-        keywords::printed(&card.source, &front, Some(&back))?;
         match card.layout {
             // CR 202.3b, 712.6d: the back face's mana value uses the front
             // face's mana cost.
@@ -503,8 +505,6 @@ fn compose_text(
             }
         }
         front.capabilities = front.requirements();
-    } else {
-        keywords::printed(&card.source, &front, None)?;
     }
     Ok(front)
 }
@@ -551,6 +551,7 @@ fn continued_face(
         resolution,
         None,
         Some(&seed),
+        &mut keywords::Evidence::default(),
     )?;
     Ok(right)
 }

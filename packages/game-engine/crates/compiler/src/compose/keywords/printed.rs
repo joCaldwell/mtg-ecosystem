@@ -2,118 +2,104 @@
 //! 702.1).
 use super::*;
 
-/// The source's keyword list (Scryfall `keywords`) and the lowered keywords
-/// must name the same whole keywords. A source that lists flash while its
-/// AST has no flash block, or the reverse, is rejected rather than given the
-/// wrong timing or combat abilities (CR 702.8, 702.9, 702.19).
-pub(in crate::compose) fn printed(
-    source: &crate::ingest::Source,
-    front: &Definition,
-    back: Option<&Definition>,
-) -> Result<(), Failure> {
-    let faces = || std::iter::once(front).chain(back);
-    let snow = Atom::Supertype {
-        supertype: kir::Supertype::Snow,
-    };
-    let mut lowered: Vec<KeywordAbility> = faces()
-        .flat_map(|face| &face.keywords)
-        // It doesn't list snow landwalk.
-        .filter(|k| !(k.quality.iter()).any(|quality| quality.0.contains(&snow)))
-        .map(|k| k.name)
-        .collect();
-    // CR 711.2: Scryfall also lists keywords printed under a level symbol.
-    if source.is_leveler() {
-        for ability in &front.static_abilities {
-            if let StaticEffect::Continuous(kir::Lasting {
-                hold:
-                    kir::Open {
-                        scope: kir::Scope::Source,
-                        condition: Some(_),
-                    },
-                changes,
-            }) = &ability.effect
-            {
-                for change in changes {
-                    if let kir::Change::AddKeywords { keywords } = change {
-                        lowered.extend(keywords.iter().map(|k| k.name));
-                    }
+/// Scryfall indexes a card's own abilities and some mentions elsewhere
+/// in the text (https://scryfall.com/docs/api/cards#gameplay-fields).
+/// Keep that distinction while the checked AST still has its printed roles.
+#[derive(Default)]
+pub(in crate::compose) struct Evidence {
+    required: BTreeSet<&'static str>,
+    mentioned: BTreeSet<&'static str>,
+}
+
+impl Evidence {
+    fn record(&mut self, name: KeywordAbility, required: bool) {
+        // CR 702.11d, 702.14a: named abilities can also index their family.
+        for &family in KeywordAbility::ALL {
+            if family.facts().whole && name.counts_as(family) {
+                self.mentioned.insert(family.name());
+                if required {
+                    self.required.insert(family.name());
                 }
             }
         }
     }
-    let mismatch = || unsupported("source.keywords", "keyword list differs from the AST");
-    // An absent list cannot witness the AST's keywords; an empty one can.
-    let listed: BTreeSet<String> = source
-        .keywords()
-        .ok_or_else(mismatch)?
-        .iter()
-        .map(|k| k.to_lowercase())
-        .collect();
-    // A spell's metadata can index a keyword its effect grants (CR 113.10a,
-    // 611.2c). A missing printed keyword still fails.
-    let given = |test: &dyn Fn(&kir::Change) -> bool| {
-        back.is_none()
-            && matches!(
-                front.characteristics.kind,
-                CardKind::Instant | CardKind::Sorcery
-            )
-            && front
-                .spell_programs()
-                .flat_map(|program| &program.instructions)
-                .any(|instruction| {
-                    matches!(instruction.verb(), Some(kir::Verb::Continuous(kir::Lasting { changes, .. }))
-                        if changes.iter().any(test))
-                })
-    };
-    // It lists keywords it names only as counters ("from among menace, ...").
-    let counted = |name: KeywordAbility| {
-        (faces().flat_map(|face| &face.static_abilities)).any(|ability| {
-            matches!(&ability.effect, StaticEffect::EntersWithCounters {
-                kind: kir::CounterKind::Keyword { keyword }, .. } if *keyword == name)
-        })
-    };
-    // CR 702.131a: a spell's ascend is one of its steps.
-    let ascends = (faces().flat_map(Definition::spell_programs))
-        .flat_map(|program| &program.instructions)
-        .any(
-            |step| matches!(step, Instruction::Kernel { node, .. } if *node == kir::Node::ascend()),
-        );
-    let protection = |k: KeywordAbility| {
-        k.is_color_protection() || k == KeywordAbility::ProtectionFromEverything
-    };
-    for name in KeywordAbility::ALL {
-        if !name.facts().whole || protection(*name) {
-            continue;
+
+    fn word(&mut self, word: &str) {
+        if word == "protection" {
+            self.mentioned.insert("protection");
+        } else if let Some(name) = held_keyword(word) {
+            self.record(name, false);
         }
-        // CR 702.11d, 702.14a: the list names the family beside the keyword,
-        // and a landwalk of another land by its words.
-        let observed = listed.contains(name.name());
-        if observed != lowered.iter().any(|k| k.counts_as(*name))
-            && !(observed
-                && (counted(*name)
-                    || (*name == KeywordAbility::Ascend && ascends)
-                    || given(&|change| {
-                        change.grants_keywords() && change.possible_keywords().contains(name)
-                    })))
+    }
+
+    /// Only a successfully lowered block supplies evidence. Level bands
+    /// are already split into their own printed blocks (CR 711.2).
+    pub(in crate::compose) fn block(&mut self, ability: &ast::Ability) {
+        use ast::AbilityNode as N;
+        ability.visit_tree(|path, event| match event {
+            ast::TreeEvent::Node(N::Keyword(keyword)) => {
+                let intrinsic = matches!(ability, ast::Ability::Keywords(row)
+                    if row.keywords.iter().any(|one| std::ptr::eq(one, keyword)));
+                if keyword.keyword == "protection" {
+                    self.mentioned.insert("protection");
+                    if intrinsic {
+                        self.required.insert("protection");
+                    }
+                } else if let Some(name) =
+                    named(keyword).or_else(|| KeywordAbility::named(&keyword.keyword))
+                {
+                    // CR 702.14: a qualified snow walk has no consistent
+                    // index entry. Its printed quality was proved by the recipe.
+                    let qualified = name == KeywordAbility::Landwalk
+                        && keyword.filter.as_deref().is_some_and(|filter| {
+                            strings(&filter.supertypes).iter().any(|s| s == "snow")
+                        });
+                    self.record(name, intrinsic && !qualified);
+                }
+            }
+            ast::TreeEvent::Node(N::Filter(filter)) => {
+                for word in strings(&filter.with_ability)
+                    .iter()
+                    .chain(strings(&filter.without_ability))
+                    .chain(&filter.ability_keyword)
+                {
+                    self.word(word);
+                }
+            }
+            ast::TreeEvent::Node(N::CastFilter(filter)) => {
+                for word in strings(&filter.with_ability)
+                    .iter()
+                    .chain(strings(&filter.without_ability))
+                    .chain(&filter.ability_keyword)
+                {
+                    self.word(word);
+                }
+            }
+            // CR 122.1b: a keyword counter mentions the ability it gives.
+            ast::TreeEvent::Scalar(word, _) if path.ends_with("/counter/type") => self.word(word),
+            _ => {}
+        });
+    }
+
+    pub(in crate::compose) fn check(&self, source: &crate::ingest::Source) -> Result<(), Failure> {
+        let mismatch = || unsupported("source.keywords", "keyword list differs from the AST");
+        let listed: BTreeSet<_> = source
+            .keywords()
+            .ok_or_else(mismatch)?
+            .iter()
+            .map(|word| word.to_lowercase())
+            .collect();
+        if self.required.iter().any(|word| !listed.contains(*word))
+            || listed.iter().any(|word| {
+                (word == "protection"
+                    || KeywordAbility::named(word).is_some_and(|k| k.facts().whole))
+                    && !self.mentioned.contains(word.as_str())
+            })
         {
             return Err(mismatch());
         }
+        Ok(())
     }
-    let intrinsic = faces().any(|face| !face.protection_qualities.is_empty())
-        || lowered.iter().any(|k| k.is_color_protection());
-    let observed = listed.contains("protection");
-    if observed != intrinsic
-        && !(observed
-            && given(&|change| {
-                matches!(
-                    change,
-                    kir::Change::ColorProtection { .. } | kir::Change::QualityProtection { .. }
-                )
-            }))
-    {
-        return Err(mismatch());
-    }
-    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
