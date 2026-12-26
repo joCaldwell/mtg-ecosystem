@@ -37,6 +37,10 @@ import { dismissReveal, observeReveals, revealPace, type RevealFeed } from '../p
 
 /** Connection states worth a line on a table that is already showing. */
 const TROUBLE = new Set(['retrying', 'rate-limited', 'unavailable', 'disconnected', 'unauthorized', 'incompatible', 'blocked', 'locks-unavailable']);
+/** A finished game's result in the site's words. */
+export type SiteResult = { readonly kind: 'win'; readonly winner: number } | { readonly kind: 'draw' };
+/** Where a session that waits for nothing more has stopped reading. */
+const GONE = new Set(['unavailable', 'disconnected', 'rate-limited']);
 /** Periodic mid-game replay checkpoint intervals (the host's 8 MiB ring covers ~29+ min). */
 const ROUND_SAVE_INTERVAL_MS = 15 * 60_000;
 const HIDDEN_SAVE_INTERVAL_MS = 5 * 60_000;
@@ -65,7 +69,7 @@ const leave = (back: LiveBack | undefined) => back && { label: back.label, href:
 
 /** Shared standalone/product composition. Host owns routing; one session owns
  * all authorization, reads, discovery, journal and command effects. */
-export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, endNote, closed = false, company, images = textOnlyImages, tokenPrintings, requestFetch, account, back: way, startHand, savedRecording, initialReplay }: {
+export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, endNote, closed = false, result, company, images = textOnlyImages, tokenPrintings, requestFetch, account, back: way, startHand, savedRecording, initialReplay }: {
   readonly session: ReadSession<File>; readonly snapshot: ReadSnapshot;
   readonly headingLevel?: 1 | 2; readonly emptyActions?: ReactNode; readonly diagnostics?: boolean;
   /** The host's word for a game that is not live ("Paused", "Seat 4 wins"):
@@ -75,6 +79,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   readonly endNote?: string | undefined;
   /** The host ended the game for good: a question left open is not asked. */
   readonly closed?: boolean;
+  /** The site's own word on a finished game's result, told once the last views can't come any more. */
+  readonly result?: SiteResult | null | undefined;
   /** The other people of a shared game. */
   readonly company?: Company | undefined;
   /** Where card images come from: the product's own origin, or text only. */
@@ -102,6 +108,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // A limit holds the game, or the host is making room past it: its bar
   // stands in for every question until the game moves on.
   const outcome = snapshot.read?.outcome;
+  const told = !outcome && result && (savedRecording || closed && GONE.has(snapshot.connection)) ? result : null;
   const limit = interactive && !outcome ? snapshot.read?.stop ?? null : null;
   const request = closed || limit ? null : observation?.decision ?? null;
   const coinPrompt = observation && request?.player === observation.view.viewer ? request.token : null;
@@ -273,10 +280,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   useEffect(() => { if (!savedRecording && log?.scope === coinScope) recording?.remember(log); }, [savedRecording, recording, log, coinScope]);
   function openRecap() {
     setReview(null);
-    const result = winner ?? (outcome ? 'draw' : undefined);
+    const result = winner ?? (outcome || told ? 'draw' : undefined);
     if (!recording || recording.steps.length < 2) return way?.recap?.(result);
     const { rounds, partial } = recording.timeline();
-    way?.recap?.(result, { rounds: [...rounds.keys()], partial, saved: Boolean(savedRecording || replaySaved), watch: (round) => seek(round === undefined ? 0 : rounds.get(round) ?? 0) });
+    way?.recap?.(result, { rounds: [...rounds.keys()], partial: partial || !!told, saved: Boolean(savedRecording || replaySaved), watch: (round) => seek(round === undefined ? 0 : rounds.get(round) ?? 0) });
   }
   const watching = useRef(false), keepOwn = useRef<() => Promise<unknown> | undefined>(() => undefined);
   const latestLog = useRef<(() => { log: LiveLog; cards: readonly PrintedCard[] }) | null>(null);
@@ -314,7 +321,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     label.departed_creator_oracle_id ? [{ creator_oracle_id: label.departed_creator_oracle_id, source_name: label.text }] : [])],
     [passed, cause, candidates]);
   const tokens = useTokenPrintings(tokenPrintings, savedRecording ? savedRecording.steps : snapshot.trail, creators, requestFetch);
-  const winner = outcome?.outcome === 'win' ? outcome.player : undefined;
+  const winner = outcome?.outcome === 'win' ? outcome.player : told?.kind === 'win' ? told.winner : undefined;
   const shownLog = useMemo(() => savedRecording ? savedRecording.at(savedRecording.steps.length - 1).log : log?.scope === coinScope ? log : null,
     [savedRecording, log, coinScope]);
   const logPanel = useMemo(() => {
@@ -672,7 +679,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         held={kept.current?.passes ?? null} onHeldChange={holdPasses}
         rules={rules.rules} onRulesChange={(next) => { setRules({ game, rules: next }); saveRules(account, game, next, ended); }}
         {...display} log={logPanel}
-        checkDraft={session.checkDraft} findNames={findNames} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} over={frame ? null : over} endNote={frame ? null : endNote ?? null} company={company} cursor={snapshot.read?.next} ended={!frame && ended} winner={frame ? undefined : winner}
+        checkDraft={session.checkDraft} findNames={findNames} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} over={frame ? null : over} endNote={frame ? null : endNote ?? null} company={company} cursor={snapshot.read?.next} ended={!frame && (ended || !!told)} winner={frame ? undefined : winner}
         beats={beats} departed={departed} stackFlight={playback.arrival} casts={casts} onCastsSeen={clearCasts}
         // The session, not the shown snapshot: a kept final table has no running seat to release.
         menu={[

@@ -227,6 +227,12 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
   };
   retryCommand = async (): Promise<void> => { await this.#run?.commands?.reconcile(true); };
   cancelQueuedCommand = async (): Promise<void> => { await this.#run?.commands?.cancelQueued(); };
+  /** The end is read: asking once more from there tells the site this page has it, so the host need not wait for it. */
+  async #ended(run: Run): Promise<void> {
+    // Not the run's own signal: leaving the table now must not take it back.
+    void run.transport?.poll(this.#snapshot.read!.next, this.#effects.cancellation().signal, null, 0).catch(() => {});
+    await run.commands?.awaitInFlight(3_000);
+  }
   /** The host says this game will not run again: an outage is no longer waited out. */
   gameOver = (): void => { this.#over = true; };
   stop = (): void => { this.#joinIntent++; if (this.#run) this.#finish(this.#run); this.#publish(empty()); };
@@ -292,8 +298,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
                 pending.cancelled = true;
                 pending.onDone('aborted');
               }
-              await run.commands?.awaitInFlight(3_000);
-              return;
+              return await this.#ended(run);
             }
             const bf = run.backfill;
             const commandBusy = this.#snapshot.command.phase === 'sending' || this.#snapshot.command.phase === 'unresolved';
@@ -354,7 +359,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
                 if (BigInt(page.next) >= untilBig || !page.has_more || !page.entries.length) {
                   if (run.backfill === bf) run.backfill = null;
                   bf.onDone(BigInt(page.next) >= untilBig ? 'complete' : 'gap');
-                  if (current.outcome && run.backfillHolds === 0) { await run.commands?.awaitInFlight(3_000); return; }
+                  if (current.outcome && run.backfillHolds === 0) return await this.#ended(run);
                   continue;
                 }
                 if (current.outcome) continue;
@@ -380,8 +385,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
                 if (!this.#current(run)) return;
                 continue;
               }
-              await run.commands?.awaitInFlight(3_000);
-              return;
+              return await this.#ended(run);
             }
             const pollCancel = this.#effects.cancellation();
             run.pollCancel = pollCancel;
@@ -426,8 +430,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
           await run.commands?.read();
           if (!this.#current(run)) return;
           if (read.outcome && !run.backfill && run.backfillHolds === 0) {
-            await run.commands?.awaitInFlight(3_000);
-            return;
+            return await this.#ended(run);
           }
           // Long poll is bounded at 20s in the adapter. An empty page (the
           // bound elapsed, or a host that answers at once) waits 100ms first;

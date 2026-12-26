@@ -144,7 +144,7 @@ export interface StoredGame {
    * player can go on, `stopped` when it can't. It stays `active`: its host
    * runs, its seats keep reading, and no think time counts. */
   limit_stop?: LimitStopKind;
-  /** When the host published the outcome; its seats keep serving reads briefly. */
+  /** When the host published the outcome; its seats keep serving reads until their pages have it. */
   completed_at?: number;
   /** Durable acknowledgment that every automated consumer has stopped. */
   consumers_stopped: boolean;
@@ -229,6 +229,8 @@ export interface GameView extends Pick<StoredGame, "id" | "format" | "state" | "
   lobby_id?: string;
   /** Transient phrases and nudges for this viewer, kept in memory on the site only. */
   signals?: GameSignal[];
+  /** Over, but its host still answers this seat's reads, so its last views can come yet. */
+  readable?: true;
 }
 /** Why a match is over: `decided` has a winner, the rest have none.
  * `replaced`: something else was started; `refused`: a deck is no longer

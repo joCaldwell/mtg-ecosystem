@@ -300,6 +300,19 @@ test("ended games without a table lead to recap or replay, and never jump before
     rep.resolve(null); await flush(); c.render();
     assert.deepEqual(JSON.parse(JSON.stringify(recaps)), [[gameId, { replace: true }]]);
   } finally { c.stop(); }
+  // One whose host still answers is opened from its seat, to its end; the session gives up only once it doesn't.
+  const l = rig(true, null, { ...baseHost, getReplay: () => { throw new Error("The seat comes first"); } });
+  try {
+    const over = (readable: boolean) => { const { game } = l.status("completed", { kind: "win", winner: 0 }); return { game: { ...game, ...(readable && { readable }) } }; };
+    const session = () => elements(l.render()).find(n => n.type === "GameSession")?.props;
+    recaps.length = 0;
+    l.reads[0]!.resolve(over(true)); await flush();
+    assert.equal(session(), undefined);
+    l.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); await flush();
+    assert.deepEqual([session()?.over, session()?.readable, recaps.length], [true, true, 0]);
+    l.nextPoll(); l.reads[1]!.resolve(over(false)); await flush();
+    assert.deepEqual([session()?.readable, session()?.result.winner], [false, 0]);
+  } finally { l.stop(); }
   // Ending your own solo game saves its replay, then goes to recap, also when the save hangs; practice goes to replay.
   for (const save of ["lands", "hangs"]) {
     const upload = deferred(), end = rig(true, null, { ...baseHost, onRecap: () => {}, saveReplay: () => upload.promise, endGame: async () => end.status("interrupted") });

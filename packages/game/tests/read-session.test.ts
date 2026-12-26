@@ -357,9 +357,10 @@ test('backfill pages ring entries inside the single poll loop without overlappin
   // C: Game ends while an async restore holds the loop -> backfill still runs before closing.
   {
     const endPoll = deferred<StreamPage>();
-    const r3 = rig({
+    const asked3: string[] = [], r3 = rig({
       async resume() { return { ...structuredClone(original), next: '100' }; },
       async poll(after, signal) {
+        asked3.push(after);
         if (after === '100') return await endPoll.promise;
         if (after === '50') return { protocol_version: 2, next: '100', has_more: false, entries: [viewEntry('51'), viewEntry('100')] };
         return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
@@ -376,6 +377,7 @@ test('backfill pages ring entries inside the single poll loop without overlappin
     await run3;
     assert.deepEqual(got3, ['51', '100']);
     assert.equal(out3, 'complete');
+    assert.equal(asked3.at(-1), '101', 'the site hears that this page has the end');
   }
 
   // D: A stalled backfill page breaks off immediately when the player submits a command, letting live poll proceed.
