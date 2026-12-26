@@ -469,7 +469,7 @@ export function useDecisionRow({
     // alone doesn't say what happens, so the bar names it too.
     const listed = asked.reason.reason === 'priority' || stackDecision.stage?.open ? []
       : promptTableOptions(pick, (handle, { index }) => reachable.has(handle) && asked.candidates[index]?.candidate !== 'replacement')
-      .filter((option) => option.index !== pick.pass && !(stage.galleryOn && option.handle && stage.galleryIds.includes(option.handle)) && !(stackDecision.view && option.hit));
+      .filter((option) => option.index !== pick.pass && !(stage.galleryOn && option.handle && stage.galleryIds.includes(option.handle)));
     const slots = pick.single || pick.ordered ? null : namedSlots(asked, explanation);
     const active = slots ? state.armed ?? tableSlotOrder(asked, state.picks)[0] ?? null : null;
     const slotButtons: RowOption[] = (slots ?? []).map(({ slot, name }, i) => ({ id: `slot:${slot}`, label: name, disabled: !current || (asked.shape.shape === 'pick' && takenSlot(asked, asked.shape.slots[slot]!)),

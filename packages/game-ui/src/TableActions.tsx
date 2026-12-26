@@ -287,6 +287,8 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   useBarFlow(bar);
   const [fit, setFit] = useState<BarFit | null>(null);
   const [open, setOpen] = useState<string | null>(shut ? null : layoutKey);
+  // The options move into the tray under the focus: it goes to the tray's toggle, never to another answer.
+  const refocus = useRef(false);
   const probing = fit?.key !== layoutKey || fit.voided !== voided;
   useLayoutEffect(() => {
     const element = bar.current;
@@ -330,7 +332,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
       const more = zone('extra') && zone('extra') + (r ? gap : 0), roomy = more > 0 && !tight && words <= 640 && chrome + l + c + r + 2 * more <= room;
       setFit({ key: layoutKey, room, voided, width: Math.min(room, chrome + l + (tight ? toggle : c) + r + (roomy ? more : 0)), tray: tight, stacked: null, extra: roomy, ...(roomy && { shift: more }) });
     }
-    refocus.current = !!zc?.querySelector(':focus-visible');
+    refocus.current ||= !!zc?.querySelector(':focus-visible');
     // Measured again, a tray the player opened stays so.
     setOpen((was) => shut && was !== layoutKey ? null : layoutKey);
   });
@@ -338,7 +340,11 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   useEffect(() => {
     const element = bar.current && roomOf(bar.current);
     if (!element || typeof ResizeObserver === 'undefined') return;
-    const watch = new ResizeObserver(() => setFit((was) => was && Math.abs(roomWidth(element) - was.room) > 1 ? null : was));
+    const watch = new ResizeObserver(() => {
+      // Measuring takes the tray and its toggle away, and the focus with them.
+      refocus.current ||= !!bar.current?.querySelector(':is([data-zone="c"], [data-tray]) :focus-visible');
+      setFit((was) => was && Math.abs(roomWidth(element) - was.room) > 1 ? null : was);
+    });
     watch.observe(element);
     return () => watch.disconnect();
   }, []);
@@ -350,12 +356,11 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   // table's prompt row keeps its room, so the board fits above it, not under
   // it. A longer list lies over the table.
   const trayRef = useRef<HTMLDivElement>(null);
-  // The button pressed by key goes with the options into the tray: the focus follows to their first.
-  const refocus = useRef(false);
   useLayoutEffect(() => {
-    if (refocus.current && tray) (trayRef.current ?? bar.current?.querySelector('[data-zone="c"]'))?.querySelector('button')?.focus();
+    if (probing) return;
+    if (refocus.current && tray) bar.current?.querySelector<HTMLElement>('[data-zone="c"] > [aria-expanded]')?.focus();
     refocus.current = false;
-  }, [tray]);
+  }, [tray, probing]);
   useLayoutEffect(() => {
     const own = trayRef.current, row = bar.current?.closest<HTMLElement>('[data-play-prompt]');
     if (!own || !row) return;
@@ -388,7 +393,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
       <TableAction tabIndex={-1}><svg viewBox="0 0 16 16" /> {trayLabel}</TableAction>
     </span>}
     {probing && extra && <span className={styles.toggleProbe} data-zone="extra" aria-hidden="true" inert>{extra}</span>}
-    {trayOpen && <div ref={trayRef} className={styles.tray} role="group" aria-label={trayLabel}>
+    {trayOpen && <div ref={trayRef} className={styles.tray} data-tray="" role="group" aria-label={trayLabel}>
       <div className={styles.trayList}>{options}</div>
     </div>}
   </section>;

@@ -399,7 +399,19 @@ test('which replacement applies first is chosen on the stage, its words whole, w
   await page.locator('[data-stage-card] [data-face]').first().focus();
   await page.keyboard.press('Escape');
   await expect(page.locator('[data-play-prompt]').getByText('Choose', { exact: true })).toBeVisible();
-  await expect(offered).toHaveCount(3);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await expect(offered).toHaveText(['Show cards', /^Card 1/, /^Card 2/]);
+  // The choices go into a list under the focus: Space answers none of them.
+  await offered.nth(1).focus();
+  await page.keyboard.press('Tab');
+  await expect(offered.nth(2)).toBeFocused();
+  await page.setViewportSize({ width: 1024, height: 768 });
+  const list = page.getByRole('button', { name: 'Choices', exact: true });
+  await expect(list).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(list).toHaveAttribute('aria-expanded', 'false');
+  await list.click();
+  expect(proof.commands).toEqual([]);
   await page.getByRole('button', { name: 'Show cards', exact: true }).click();
   await page.locator('[data-stage-card]').nth(1).getByRole('button', { name: /^Choose / }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
