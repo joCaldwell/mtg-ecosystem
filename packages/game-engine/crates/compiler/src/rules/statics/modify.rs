@@ -131,9 +131,7 @@ fn pt_modifier(
                     if let ast::ConditionTargetsTarget::ObjectRef(on) = &*count.on
                         && refers_to_member(on, what)? =>
                 {
-                    if m.value_scope.is_none() {
-                        return Err(gap("modifier:member-scope"));
-                    }
+                    // The resolved binder covers singular and plural pronouns.
                     *reads_member = true;
                     crate::operands::lower_counter_amount(count, |_| {
                         Ok(crate::operands::CounterHolder::Object(Ref::BoundVar {
@@ -251,8 +249,16 @@ fn abilities_modifier(
     // CR 113.10, 613.1f: one layer-6 effect may add keywords and
     // quoted abilities; each kind is its own change.
     let (mut keywords, mut quoted) = (Vec::new(), Vec::new());
+    // The printed noun proves the recipient for keyword lowering,
+    // without becoming a live filter on the attachment.
+    let proof = match what {
+        ast::ObjectRef::Variant29(host) if host.noun == "creature" => {
+            &Scope::attached(Pred::creature())
+        }
+        _ => affects,
+    };
     for grant in &m.abilities {
-        if let Some(recipe) = (site.keyword)(grant, affects)? {
+        if let Some(recipe) = (site.keyword)(grant, proof)? {
             let (names, abilities) = recipe.given()?;
             keywords.extend(names);
             quoted.extend(abilities);
@@ -489,13 +495,7 @@ fn group(
                 // layer-4 effect beside the printed sentence's other changes.
                 let affects = match &affects {
                     Scope::Source => Scope::Source,
-                    _ if affects.attachment()
-                        == Some(&[kir::Atom::Type {
-                            kind: CardKind::Creature,
-                        }]) =>
-                    {
-                        Scope::attached(Pred(vec![]))
-                    }
+                    _ if affects.attachment().is_some() => affects.clone(),
                     _ if affects.is_set() => affects.clone(),
                     _ => return Err(gap("modifier:all-creature-types:scope")),
                 };

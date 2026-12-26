@@ -184,7 +184,7 @@ pub(in crate::rules) fn redirect_rule(
         r.by.as_deref()
             .map(|source| by.dealer(source))
             .transpose()?;
-    event.each_source = r.event_scope.sources == ast::DamagePreventionEventScopeSources::Each;
+    event = read_apart(event, &r.event_scope);
     Ok(kir::Replacement {
         uses,
         ..kir::Replacement::each(

@@ -22,11 +22,11 @@ pub(super) fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure
         R::Each(x) => matching(&x.filter, spell),
         R::All(x) => matching(&x.filter, spell),
         // CR 301.5, 303.4: the host is whatever the source is attached to;
-        // [`attachment_kinds`] matched "equipped" or "enchanted" to the
+        // [`crate::compose::attachment_words`] matched "equipped" or "enchanted" to the
         // card's subtype.
-        R::Variant29(x)
-            if !spell && x.noun != "player" && crate::references::names_attached_host(what) =>
-        {
+        R::Variant29(x) if !spell && x.noun != "player" => {
+            // CR 303.4m: the repeated noun identifies the host. Its type
+            // may change before attachment legality is checked again.
             Ok(Scope::attached(Pred(vec![])))
         }
         // CR 301.5f: a spell is attached to nothing; no attachment scope
@@ -55,17 +55,25 @@ pub(super) fn qualify(
         clause = &not.of;
         negative = !negative;
     }
-    if let ast::Condition::IsFilter(is) = clause {
-        let host = crate::references::names_attached_host(&is.what);
+    let local = match clause {
+        ast::Condition::IsFilter(is) if is.time.is_none() => Some((
+            &*is.what,
+            Printed::rule().describe(&is.filter, Thing::Permanent),
+        )),
+        ast::Condition::Status(status) if status.time.is_none() => {
+            crate::compose::condition::status_atom(&status.status)
+                .map(|atom| (&*status.what, Ok(Pred(vec![atom]))))
+        }
+        _ => None,
+    };
+    if let Some((what, pred)) = local {
+        let host = crate::references::names_attached_host(what);
         let member = subject
-            .map(|what| modify::refers_to_member(&is.what, what))
+            .map(|set| modify::refers_to_member(what, set))
             .transpose()?
             .unwrap_or(false);
         if host || member {
-            if is.time.is_some() {
-                return Err(gap("conditional:is_filter:time"));
-            }
-            let mut pred = Printed::rule().describe(&is.filter, Thing::Permanent)?;
+            let mut pred = pred?;
             if negative {
                 pred = Pred(vec![kir::Atom::Not { is: pred }]);
             }

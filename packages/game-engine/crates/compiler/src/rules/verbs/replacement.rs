@@ -341,8 +341,11 @@ impl Replacing for StepCx<'_> {
         replacement: Replacement,
         sentences: &[ast::Sentence],
     ) -> Result<Replacement, Failure> {
-        crate::rules::statics::plain_steps(sentences)
-            .ok_or_else(|| step("create-replacement", "control"))?;
+        // CR 615.5: with_body also reads "if damage is prevented this way".
+        if !matches!(replacement.change, kir::EventChange::Prevent { .. }) {
+            crate::rules::statics::plain_steps(sentences)
+                .ok_or_else(|| step("create-replacement", "control"))?;
+        }
         with_body(
             replacement,
             sentences,

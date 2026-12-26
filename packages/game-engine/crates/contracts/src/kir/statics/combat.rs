@@ -576,8 +576,12 @@ pub(super) fn validate_combat_rule(
             };
             on_battlefield
                 && (declaration_scope_valid(affects, definition, kind)
-                    || rules.iter().all(|rule| rule.banned().is_some())
-                        && permanents_valid(affects, definition))
+                    // CR 508.1a, 509.1a: an animated permanent can carry
+                    // a declaration rule before it becomes a creature.
+                    || permanents_valid(affects, definition)
+                        && rules.iter().all(|rule| matches!(rule, CombatRule::Declare {
+                            says, ..
+                        } if !matches!(says, CombatSays::Price { .. } | CombatSays::Optional { .. }))))
                 && !rules.is_empty()
                 && rules.iter().all(|rule| {
                     rule.valid(
