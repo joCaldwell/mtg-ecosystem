@@ -131,7 +131,9 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
     ? offers.map((option) => { const card = shownBy(option)!;
       // A hit says what it comes to first ("Colossal Dreadmaw · 6 → 0 to you"); the card above names the effect.
       const lead = option.hit && [card.face.name, option.hit.line].find((name) => name && option.label.startsWith(`${name} · `));
-      const lines = option.hit ? [[lead ? option.label.slice(lead.length + 3) : option.label, option.detail].filter(Boolean).join('. ')] : [(!outcomes && option.detail) || option.label];
+      // A bare keyword ("Dredge 3") goes on with core's words for what it does.
+      const does = /[a-z\d]$/i.test(option.detail) && option.label.startsWith(`${card.face.name}: `) ? `: ${option.label.slice(card.face.name.length + 2)}` : '';
+      const lines = option.hit ? [[lead ? option.label.slice(lead.length + 3) : option.label, option.detail].filter(Boolean).join('. ')] : [!outcomes && option.detail ? option.detail + does : option.label];
       return { options: [option], card: { ...card, id: `effect:${option.index}`,
         onStack: { ability: true, tone: 0, controller: player, lines } } satisfies PlayCard }; })
     : null;

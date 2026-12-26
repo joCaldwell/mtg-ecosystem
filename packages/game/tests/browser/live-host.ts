@@ -105,7 +105,11 @@ export async function host(page: Page, mode: HostMode, options: HostOptions = {}
   }
   if (mode === 'divide') for (const object of hand.slice(0, 2)) object.zone = { zone: 'battlefield' } as never;
   if (mode === 'name') Object.assign(hand[1]!, { zone: { zone: 'battlefield' }, controller: 1 });
-  if (mode === 'replace') for (const object of hand.slice(1, 3)) Object.assign(object, { zone: { zone: 'battlefield' }, controller: 1 });
+  if (mode === 'replace') {
+    Object.assign(hand[1]!, { zone: { zone: 'graveyard', owner: 0 } });
+    read.state.observation.view.players[0]!.graveyard = [hand[1]!.handle];
+    Object.assign(hand[2]!, { zone: { zone: 'battlefield' }, controller: 1 });
+  }
 
   const name = mode === 'type' ? 'Creature type' : mode === 'search' ? 'Library' : mode === 'scry' ? 'Opt' : mode === 'put-back' ? 'Brainstorm' : 'Test';
   const submit = mode === 'attack' ? 'Attack' : mode === 'block' ? 'Block' : mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : mode === 'put-back' ? 'Set order' : mode === 'triggers' ? 'Stack' : mode === 'divide' ? 'Deal damage' : 'Pay';
@@ -117,7 +121,7 @@ export async function host(page: Page, mode: HostMode, options: HostOptions = {}
     ...(mode === 'discard' ? { empty: 'Discard none' } : mode === 'search' ? { empty: 'Find nothing' } : mode === 'attack' ? { empty: 'No attacks' } : mode === 'block' ? { empty: 'No blocks' } : {}),
     ...(mode === 'attack' ? { slots: [{ name: 'Card 1', requirement: 'Card 1 must attack' }, { name: 'Card 2' }] } : {}),
     candidates: request.candidates.map((c, i) => ({
-      text: c.candidate === 'creature_type' ? c.kind : c.candidate === 'action' ? c.action.action : `Card ${i + 1}`,
+      text: mode === 'replace' ? `Card ${i + 1}: words for a wide bar, a list in a narrow one` : c.candidate === 'creature_type' ? c.kind : c.candidate === 'action' ? c.action.action : `Card ${i + 1}`,
       verb: mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : 'Choose',
       ...(mode === 'replace' ? { source: { ability: 0, kind: 'effect', object: hand[i + 1]!.handle, oracle_id: hand[i + 1]!.oracle_id!, text: 'If one or more artifact tokens would be created under your control, those tokens plus an additional 1/1 colorless Thopter artifact creature token with flying are created instead. '.repeat(2) } } : {}),
       ...(mode === 'triggers' ? { ...(i !== 1 ? { text: 'Warden', ordinal: i || 1 } : {}), source: { ability: 0, kind: 'triggered' as const, object: hand[+(i !== 1)]!.handle, oracle_id: hand[+(i !== 1)]!.oracle_id!, text: 'You gain 1 life.' } } : {}),

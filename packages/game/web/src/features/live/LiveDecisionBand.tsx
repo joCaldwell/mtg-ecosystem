@@ -59,6 +59,8 @@ export interface LiveDecisionBandInput extends DecisionRowInput {
   readonly unseen: RefObject<boolean>;
   readonly hold: () => void;
   readonly late: LateSpace;
+  /** A stage is open over the table: no list opens over it by itself. */
+  readonly stageOpen: boolean;
   /** Goes back from what an attack or block costs to choosing it. */
   readonly redeclare: () => void;
 }
@@ -69,7 +71,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const {
     scope, model, view, request, asked, explanation, current, catching, identity, requestKey,
     status, limit, inFlight, answeredFor, pressed, cardAt, state, respond,
-    autopilot, payment, stage, bar, company, nudge, cursor, beatHurried, spaceHeld, setSpaceHeld, unseen, hold, late, redeclare,
+    autopilot, payment, stage, bar, company, nudge, cursor, beatHurried, spaceHeld, setSpaceHeld, unseen, hold, late, redeclare, stageOpen,
   } = input;
 
   const waiting = useWaiting(view, company, cursor, input.over !== null);
@@ -172,9 +174,9 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
     } : null} /> : row ? <TableDecisionBar label={row.name} busy={row.busy}
       // A row of other commits under the same request, as the opening hand's
       // after the setup row its draft was not ready for, measures again.
-      layoutKey={`${requestKey}:${state.focus ?? ''}:${row.layout ?? ''}:${commits.map((action) => action.id).join()}:${always ? 'always' : ''}:${passiveNudge ? 'nudge' : ''}`}
+      layoutKey={`${requestKey}:${state.focus ?? ''}:${row.layout ?? ''}:${stageOpen ? 'stage' : ''}:${commits.map((action) => action.id).join()}:${always ? 'always' : ''}:${passiveNudge ? 'nudge' : ''}`}
       name={!row.progress && !barAlert && row.prompt && saysName(row.prompt, row.name) ? null : row.name && <PlayManaText text={row.name} />} progress={row.aside ? <TableSetAsideMark count={row.aside} /> : row.progress} prompt={row.passive && waiting.length ? <>Waiting for <WaitingFor people={waiting} /></> : row.prompt ? <PlayManaText text={row.prompt} /> : null} promptTitle={row.about ?? row.prompt}
-      alert={barAlert} options={rowOptions} note={row.note && <span className={row.steadyNote ? styles.steadyNote : undefined}><PlayManaText text={row.note} /></span>} trayed={row.trayed || !!row.find} shut={row.shut} trayLabel={row.trayLabel}
+      alert={barAlert} options={rowOptions} note={row.note && <span className={row.steadyNote ? styles.steadyNote : undefined}><PlayManaText text={row.note} /></span>} trayed={row.trayed || !!row.find} shut={stageOpen} trayLabel={row.trayLabel}
       find={row.find && <TableActionFind key={requestKey} start={row.find.start} label={`Find: ${row.prompt}`} value={row.find.text} count={row.find.count} onChange={row.find.onChange} />}
       commits={commits.length ? commits.map((action) => rowButton(action, action.id === row.primary)) : passiveNudge}
       extra={always && <Always of={always} busy={row.busy} onTake={autopilot.takeAnswer} />}

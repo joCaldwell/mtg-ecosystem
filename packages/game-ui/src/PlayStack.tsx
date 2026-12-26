@@ -306,13 +306,13 @@ function RowBody({ card, count }: { card: PlayCard; count: number }) {
   const [failed, setFailed] = useState(false);
   const retry = useRetry(() => setFailed(true));
   const art = failed || play.settings.textCards ? null : card.face.art;
-  const name = count > 1 ? `${stackName(card)} · ${card.onStack?.copy ? 'copy ' : ''}×${count}` : stackName(card);
   return <span className={styles.row} style={seatStyle(card.onStack?.tone)}>
     <PlayEffectArt key={art ? retry.attempt : 'face'} image={art ?? card.face.image} name={card.face.name} onError={art ? retry.error : undefined}
       className={`${styles.thumb}${ability ? ` ${styles.round}` : ''}${art ? ` ${styles.crop}` : ''}`} />
     <span className={styles.rowText}>
       <span className={styles.identity}>
-        <span className={styles.rowName} data-card-reference="">{name}</span>
+        <span className={styles.rowName} data-card-reference="">{count > 1
+          ? <><span className={styles.counted}>{stackName(card)}</span><span className={styles.times}>{` · ${card.onStack?.copy ? 'copy ' : ''}×${count}`}</span></> : stackName(card)}</span>
         <span className={styles.controller}>{card.onStack?.controller}</span>
       </span>
       <RowSub card={card} />

@@ -116,7 +116,7 @@ export function ReplayTable({ endNote, recording, index, seek, exit, stackAt, pl
     : choice && decision && decision_context ? byName([askedPrompt(decision, decision_context), answer].filter(Boolean).join(' → '))
     : event ? eventText
     : view.priority != null ? `${seat(view.priority)} ${view.priority === view.viewer ? 'have' : 'has'} priority` : '';
-  const description = [roundName(round), phase, actor, caption].filter(Boolean).join(', ');
+  const description = [!view.setup && roundName(round), phase, actor !== phase && actor, caption].filter(Boolean).join(', ');
   const pct = (i: number) => `${last > 0 ? 100 * i / last : 0}%`;
   const unit = only ? 'decision' : 'action';
   const toggle = playing ? 'Pause' : next === undefined ? 'Restart replay' : 'Play';
