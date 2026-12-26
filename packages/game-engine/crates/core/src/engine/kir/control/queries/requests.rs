@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use mtg_contracts::kir::{CardPick, ChoiceDomain, Node, ValueDomain, ValueKind};
+use mtg_contracts::kir::{CardPick, ChoiceDomain, Node, SetExpr, ValueDomain, ValueKind};
 
 use super::super::{AskKind, Stage, StepProgress, Task, choosing, execution, finding, in_turn};
 use crate::engine::{
@@ -340,7 +340,10 @@ pub(in crate::engine::kir::control) fn offered_pick(
     let objects: Vec<_> = remaining
         .iter()
         .copied()
-        .filter(|id| txn.current(*id).is_ok() && permitted.contains(id))
+        .filter(|id| {
+            permitted.contains(id)
+                && (matches!(set, SetExpr::DamageSources { .. }) || txn.current(*id).is_ok())
+        })
         .collect();
     if let (Some(together), Some((picked, maximum))) = (node.found_together(), task.found_so_far())
     {

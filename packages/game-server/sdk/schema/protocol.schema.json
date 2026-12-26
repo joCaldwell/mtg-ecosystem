@@ -3658,6 +3658,10 @@
           "description": "CR 601.2b-c, 601.2f: this cast's cost isn't the printed one, or has no\nprinted one, and is known only once hybrid symbols, targets or X are\nannounced.",
           "type": "boolean"
         },
+        "priced": {
+          "description": "CR 118.12, 608.2d: accepting this optional offer pays a cost or\ngives something up. The player must decide each time.",
+          "type": "boolean"
+        },
         "source": {
           "anyOf": [
             {

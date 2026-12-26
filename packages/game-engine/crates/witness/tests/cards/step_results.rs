@@ -65,11 +65,14 @@ fn step_result_pronouns_name_created_targeted_and_returned_objects() {
 fn later_steps_act_on_an_earlier_steps_result() {
     run_cases(&[
         (
-            "felidar retreat gives vigilance to exactly the creatures it countered",
-            &[FELIDAR_RETREAT],
-            "any; 0B Felidar Retreat; 0H Forest; 0B Grizzly Bears*2; 1B Grizzly Bears; libs Island*4",
+            "Felidar Retreat grants vigilance even when replacements halve one counter to zero",
+            &[
+                FELIDAR_RETREAT,
+                record!("5a3fdf5a-bff8-4896-b288-3f43f9a72d9b"),
+            ],
+            "any; 0B Felidar Retreat; 0H Forest; 0B Grizzly Bears*2; 1B Vorinclex, Monstrous Raider; libs Island*4",
             "land 1; mode 1; settle",
-            "ctr 2:+1=1; ctr 3:+1=1; has_kw 2=vigilance; has_kw 3=vigilance; ctr 4:+1=0; no_kw 4=vigilance",
+            "ctr 2:+1=0; ctr 3:+1=0; has_kw 2=vigilance; has_kw 3=vigilance; ctr 4:+1=0; no_kw 4=vigilance",
         ),
         (
             "fractal harness counters and equips the token it created",

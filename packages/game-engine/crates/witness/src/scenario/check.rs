@@ -310,6 +310,17 @@ fn check_view_and_stack(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) ->
         "instr" => assert_eq!(context().instruction.unwrap().text, rhs, "{raw}"),
         "then" => assert_eq!(context().then.as_deref().unwrap_or("-"), rhs, "{raw}"),
         "prompt" => assert_eq!(context().prompt, rhs, "{raw}"),
+        "priced" => {
+            let at = g
+                .next_test_decision()
+                .index(&Candidate::Flag { flag: Flag::Accept })
+                .unwrap();
+            assert_eq!(
+                context().candidates[at as usize].priced,
+                parse_bool(rhs),
+                "{raw}"
+            );
+        }
         "vote" => {
             let vote = context().vote.map_or("-".into(), |id| id.to_string());
             assert_eq!(vote, rhs, "{raw}");

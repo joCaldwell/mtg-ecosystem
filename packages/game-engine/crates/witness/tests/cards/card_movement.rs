@@ -80,14 +80,14 @@ fn card_movement_eternal_witness_self_exile_and_ponder_scenarios() {
                 record!("280148c5-3a2f-48f7-a147-4578f2068073"),
             ],
             "any; 0B Admiral Brass, Unsinkable; 0B Elemental Bond; 0G Kukemssa Pirates; libs Island*4",
-            "choice; t 2; choice; opt y; settle_stack",
+            "choice; t 2; choice; chk priced 0=n; opt y; settle_stack",
             "zone 2=B; pt 2=4/4; has_kw 2=haste; hand 0=1",
         ),
         (
             "thrilling discovery discards two chosen cards, then draws three",
             &[THRILLING_DISCOVERY],
             "0H Thrilling Discovery; 0B Mountain; 0B Plains; 0H Grizzly Bears*3",
-            "cast 0; pay 1,2; choice; opt y; choice; chk reason=0:ResolveDiscard; pickc 3,4; settle",
+            "cast 0; pay 1,2; choice; chk priced 0=y; opt y; choice; chk reason=0:ResolveDiscard; pickc 3,4; settle",
             "zone 3=G0; zone 4=G0; zone 5=H0; hand 0=4; life 0=42",
         ),
         (

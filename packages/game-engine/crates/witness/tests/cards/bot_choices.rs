@@ -74,7 +74,7 @@ fn bots_take_what_is_free_and_split_piles_evenly() {
         (
             &[record!("49136bdc-bc50-49a2-999a-1ef9c16ea130")],
             "any; 0B Smuggler's Copter; 0B Grizzly Bears; 0H Forest; libs Island*3".into(),
-            "act 0; pickc 1; settle; atk 0->1",
+            "act 0; pickc 1; settle; atk 0->1; to_choice; chk priced 0=y",
             "chk hand 0=1; chk gy 0=0",
         ),
         // CR 614.12a: the land is free, but the life it then asks for isn't.

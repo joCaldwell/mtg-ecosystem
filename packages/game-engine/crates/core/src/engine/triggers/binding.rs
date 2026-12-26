@@ -152,6 +152,23 @@ impl EventBinding {
         }
     }
 
+    /// CR 609.7a: each named incarnation, including the exact attackers
+    /// counted by the trigger and any merged permanent's other successors.
+    pub(in crate::engine) fn named_sources<'a>(
+        &'a self,
+        witness: &'a TriggerEventWitness,
+    ) -> impl Iterator<Item = (ObjectId, Option<&'a ObjectBefore>)> {
+        self.objects
+            .values()
+            .flat_map(|row| {
+                let facts = row.last_known.as_deref().unwrap_or(&row.facts);
+                row.objects()
+                    .map(move |id| (id, (id == facts.object).then_some(facts)))
+            })
+            .chain(self.attackers.iter().map(|&id| (id, None)))
+            .chain(witness.grouped_sources())
+    }
+
     pub(in crate::engine) fn all_facts(&self) -> impl Iterator<Item = &ObjectBefore> {
         (self.objects.values())
             .flat_map(|row| [Some(&row.facts), row.last_known.as_ref()])
