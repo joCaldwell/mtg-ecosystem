@@ -231,6 +231,7 @@ fn borrowed<'a>(
                 GrantedRef::Activated(a) => {
                     a.limit().is_some()
                         || a.modal.as_ref().is_some_and(|m| m.unchosen.is_some())
+                        || a.cost().terms.is_loyalty()
                         || mtg_contracts::kir::activated_apart(a).is_err()
                         || a.programs().any(|p| p.counts_its_uses())
                 }

@@ -102,6 +102,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Airbend(_)
         | E::Earthbend(_)
         | E::Endure(_)
+        | E::EmpowerJace(_)
         | E::Recruit(_)
         | E::Blight(_)
         | E::RedirectDamage(_) => Some(EffectFamily::CombatAndCounters),
@@ -171,7 +172,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::ChaosEnsues(_)
         | E::Behold(_)
         | E::CollectEvidence(_)
-        | E::EmpowerJace(_)
         | E::Vote(_)
         | E::Amass(_)
         | E::Variant75(_)
@@ -692,6 +692,10 @@ fn dispatch_combat_and_counters(
         E::Variant75(e) if e.effect == ast::EffectVariant75Effect::Adapt => {
             reads_only(s, &["amount"])?;
             keyword_actions::adapt(cx, &e.amount)
+        }
+        E::EmpowerJace(e) => {
+            reads_only(s, &["who", "amount"])?;
+            keyword_actions::empower(cx, e)
         }
         E::Endure(e) => {
             reads_only(s, &["what", "amount"])?;

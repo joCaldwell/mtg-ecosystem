@@ -136,6 +136,12 @@ fn holder_of(to: &Holders<'_>, ability: &GrantedAbility) -> Definition {
     if matches!(ability,GrantedAbility::Activated(a) if a.counts_as(crate::KeywordAbility::Crew)) {
         return bare(CardKind::Artifact, Some("Vehicle"));
     }
+    // CR 606.1: only a planeswalker's own ability is a loyalty ability here.
+    if matches!(ability, GrantedAbility::Activated(a) if a.cost().terms.is_loyalty())
+        && to.requires(CardKind::Planeswalker)
+    {
+        return bare(CardKind::Planeswalker, None);
+    }
     let attached = match ability {
         GrantedAbility::Static(a) => {
             matches!(&a.effect, StaticEffect::Continuous(l) if l.hold.scope.attachment().is_some())
@@ -341,18 +347,15 @@ fn names_holder(effect: &StaticEffect) -> bool {
     })
 }
 
-/// CR 113.6, 606.3, 607.5a: whether an activated ability of a card works as
-/// another object's. It works on the battlefield, is no loyalty ability and
-/// reads nothing its own card's other abilities recorded.
+/// CR 113.6, 607.5a: whether an activated ability of a card works as
+/// another object's. It works on the battlefield and reads nothing its own
+/// card's other abilities recorded.
 pub fn activated_apart(a: &crate::ActivatedAbility) -> Result<(), String> {
     let conditions = (a.restriction.iter())
         .filter_map(|r| r.condition.as_ref())
         .chain(a.cost_changes.iter().filter_map(|c| c.when.as_ref()));
     if a.functioning_zone != FunctioningZone::Battlefield {
         return refused("zone");
-    }
-    if a.cost().terms.is_loyalty() {
-        return refused("loyalty");
     }
     let links = conditions.into_iter().any(statics::reads_linked)
         || a.programs().any(|program| {

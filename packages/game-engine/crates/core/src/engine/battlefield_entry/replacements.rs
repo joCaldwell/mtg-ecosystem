@@ -338,8 +338,9 @@ fn apply_entry_replacements(
     for mark in rules.marks {
         entrant.marks.give(mark);
     }
-    // CR 306.5b: intrinsic loyalty is independent of printed abilities.
-    if let Some(loyalty) = &definition.characteristics.loyalty {
+    // CR 306.5b: intrinsic loyalty is independent of printed abilities. Zero
+    // (CR 701.71a) places nothing.
+    if let Some(loyalty) = (definition.characteristics.loyalty.as_ref()).filter(|n| !n.is_zero()) {
         counters
             .entry(CounterKind::Loyalty)
             .or_default()

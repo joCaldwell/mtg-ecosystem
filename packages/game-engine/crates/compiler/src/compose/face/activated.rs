@@ -148,20 +148,7 @@ pub(super) fn lower_loyalty_block(
     // CR 606.4: the printed loyalty change is the sole cost, and CR 107.3a:
     // a [-X] cost announces X on activation.
     let text = &face.result.lines[block.block].text;
-    let ast::AbilityLoyaltyCost { sign, amount } = &**cost;
-    let sign = match **sign {
-        ast::AbilityLoyaltyCostSign::N1 => 1,
-        ast::AbilityLoyaltyCostSign::Minus1 => -1,
-        ast::AbilityLoyaltyCostSign::N0 => 0,
-    };
-    use ast::AbilityLoyaltyCostAmount as Amount;
-    let printed_cost = match (sign, &**amount) {
-        (1, Amount::Number(n)) if *n > 0 => format!("+{n}"),
-        (-1, Amount::Number(n)) if *n > 0 => format!("-{n}"),
-        (-1, Amount::X) => "-X".to_owned(),
-        (0, Amount::Number(0)) => "0".to_owned(),
-        _ => return Err(unsupported("compose.cost", "unsupported loyalty cost")),
-    };
+    let (printed_cost, header) = loyalty_header(cost)?;
     if face.kind != CardKind::Planeswalker
         || text.split_once(": ").map(|(cost, _)| cost) != Some(printed_cost.as_str())
     {
@@ -211,23 +198,9 @@ pub(super) fn lower_loyalty_block(
             None,
         ),
     )?;
-    definition.activated.push(ActivatedAbility {
-        keyword: None,
-        name: None,
-        modal: None,
-        cost_changes: vec![],
-        functioning_zone: FunctioningZone::Battlefield,
-        restriction: None,
-        price: CostTerm::Loyalty {
-            up: sign > 0,
-            n: match **amount {
-                Amount::Number(n) => kir::CostN::of(n),
-                Amount::X => kir::CostN::X,
-            },
-        }
-        .into(),
-        program,
-    });
+    definition
+        .activated
+        .push(ActivatedAbility { program, ..header });
     labels.activated.push(block.label);
     Ok(())
 }
@@ -342,9 +315,8 @@ fn lower_priced(
     let keyword = keyword.and_then(|k| KeywordAbility::named(k.as_str()));
     // The whole ability as one that uses the stack.
     let whole = |peeled: &control::Peeled<'_>| -> Result<ActivatedAbility, Failure> {
-        let lower = |sentences: &[ast::Sentence]| {
-            activation(costs, sentences, timing, idx, printed_costs, block.vars)
-        };
+        let header = activation_header(costs, timing, printed_costs)?;
+        let lower = |sentences: &[ast::Sentence]| activation(&header, sentences, idx, block.vars);
         let mut ability = lower(&peeled.sentences)?;
         let site = control::Site {
             resolution: face.resolution,
