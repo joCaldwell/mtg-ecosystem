@@ -114,7 +114,8 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
 });
 test('hovering an exiler names its card and lights the closed pile, and the open pile names the exiler', async ({ page }) => {
   await host(page, false, (view) => {
-    Object.assign(view.objects.find(o => o.handle === 'v0-o0')!, { zone: { zone: 'exile' }, exiled_by: 'v0-o1' });
+    Object.assign(view.objects.find(o => o.handle === 'v0-o0')!, { zone: { zone: 'exile' } });
+    view.links = [{ kind: 'linked_exile', from: 'v0-o0', to: 'v0-o1', gives: [] }];
   });
   const pile = page.getByRole('button', { name: /^Exile, .*Exiled by Plains/ });
   await page.getByRole('button', { name: /Plains, .*Exiled Isamaru/ }).hover();

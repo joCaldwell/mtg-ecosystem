@@ -17,13 +17,20 @@ impl Walk<'_, '_> {
         if !value.offers() {
             return kind("a value choice offers distinct values");
         }
-        if matches!(value, ValueDomain::CounterKind)
-            && !matches!(body.unnamed(), Node::Do(
-                Verb::TransferCounters { counter: CounterPick::Chosen { of }, .. }
-                | Verb::RemoveCounters { counter: CounterPick::Chosen { of }, .. }
-            ) if of.answer_var() == Some(var))
-        {
-            return unaudited("counter kind needs one transfer or removal");
+        if let ValueDomain::CounterKind { on } = value {
+            self.expect(on, &[RefKind::Object], "whose counter")?;
+            // CR 122.5, 609.3: what is moved or taken comes off there.
+            let from = match body.unnamed().verb() {
+                Some(Verb::TransferCounters { from, .. }) => Some(from),
+                Some(Verb::RemoveCounters { from, .. }) => match from {
+                    SetExpr::One { object } => Some(object),
+                    _ => return unaudited("a chosen kind from several permanents"),
+                },
+                _ => None,
+            };
+            if from.is_some_and(|from| from != on) {
+                return unaudited("a chosen kind from another permanent");
+            }
         }
         let Some(named) = value.kind() else {
             return kind("no player names a coin or a die");

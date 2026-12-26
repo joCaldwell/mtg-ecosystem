@@ -13,7 +13,7 @@ use crate::engine::{
     ObjectHandle, ObjectId, PlayerId, Quantity, RulesTxn, Shape, TargetUse, Viewer, Zone,
     battlefield_entry, frame, kir, replacement::ReplacementChoice,
 };
-use mtg_contracts::kir::{Rule, Subject};
+use mtg_contracts::kir::{CounterPick, Rule, Subject};
 use mtg_contracts::{
     Keyword,
     kir::{
@@ -119,7 +119,10 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
         }) => {
             if matches!(
                 first_step(body).verb(),
-                Some(Verb::AddExistingCounters { .. })
+                Some(Verb::AddExistingCounters {
+                    proliferate: true,
+                    ..
+                })
             ) {
                 return ("Choose players to proliferate", "Proliferate", "No players");
             }
@@ -186,7 +189,10 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             if let Node::Choose { body, .. } = first
                 && matches!(
                     first_step(body).verb(),
-                    Some(Verb::AddExistingCounters { .. })
+                    Some(Verb::AddExistingCounters {
+                        proliferate: true,
+                        ..
+                    })
                 )
             {
                 return (
@@ -424,7 +430,7 @@ fn plain_words(step: &Node) -> Option<Selection> {
         Node::Choose {
             domain:
                 ChoiceDomain::Value {
-                    kind: mtg_contracts::kir::ValueDomain::CounterKind,
+                    kind: mtg_contracts::kir::ValueDomain::CounterKind { .. },
                 },
             body,
             ..
@@ -920,7 +926,7 @@ fn gives_up(step: &Node, chooser: Option<&PlayerExpr>) -> bool {
             } => true,
             PutCounters { parts } => parts
                 .iter()
-                .any(|p| p.counter == CounterKind::MinusOneMinusOne),
+                .any(|p| p.counter.named() == Some(&CounterKind::MinusOneMinusOne)),
             Damage { .. } => accepted_damage(verb).is_some(),
             _ => false,
         },
@@ -1150,7 +1156,7 @@ fn paid_per_counter(txn: &RulesTxn, node: &Node) -> Option<String> {
         times:
             Some(CostN::Is(
                 times @ Amount::CountersOn {
-                    counter: Some(counter),
+                    counter: CounterPick::Named(counter),
                     ..
                 },
             )),

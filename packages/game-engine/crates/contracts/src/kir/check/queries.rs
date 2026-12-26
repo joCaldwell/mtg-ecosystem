@@ -31,7 +31,7 @@ pub fn uses_links(node: &Node) -> bool {
     walk.node(node, false).is_err()
         || walk.reads_links
         || node.any_verb(&mut |verb| *verb == Verb::ReturnFromLinkedExile)
-        || node.link().is_some()
+        || node.write().is_some()
         || node.any_node(&mut |node| {
             let condition = match node {
                 Node::If { condition, .. } => condition,
@@ -443,6 +443,7 @@ pub(super) fn scan_env() -> Env<'static> {
         given: None,
         links: Links::any(),
         aura: true,
+        spell_grantor: false,
         granted: false,
         context: Context::Spell,
         source_zone: FunctioningZone::Stack,
@@ -515,7 +516,10 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
                 ) => {
                     out.insert(Capability::DiceRollV1);
                 }
-                (ChoiceBy::Random { .. }, ChoiceDomain::Objects { .. }) => {
+                (
+                    ChoiceBy::Random { .. },
+                    ChoiceDomain::Objects { .. } | ChoiceDomain::Players { .. },
+                ) => {
                     out.insert(Capability::RandomChoiceV1);
                 }
                 _ => {}

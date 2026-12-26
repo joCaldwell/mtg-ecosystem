@@ -203,20 +203,12 @@ impl RulesTxn {
     /// The line that says the static ability `key`, by its place on the face
     /// that has it.
     pub(in crate::engine) fn static_block(&self, key: StaticKey) -> Option<u32> {
-        match (key.at, key.source) {
-            (StaticAt::Given { grant }, _) => {
-                let face = grant_face(self, grant).ok()?;
-                match grant {
-                    GrantKey::Effect { step, .. } => Some(face.grant_steps().get(step as usize)?.0),
-                    GrantKey::Static { static_ability, .. } => line_of(face, static_ability),
-                    GrantKey::Borrowed { .. } => None,
-                }
-            }
-            (StaticAt::Printed { index }, StaticSource::Object(id)) => {
-                line_of(self.copiable_definition(id).ok()?, index)
-            }
-            _ => None,
-        }
+        let face = match (key.at, key.source) {
+            (StaticAt::Given { grant }, _) => grant_face(self, grant),
+            (_, StaticSource::Object(id)) => self.copiable_definition(id),
+            _ => return None,
+        };
+        block_on(face.ok()?, key.at)
     }
 
     /// CR 604.1, 611.3a: the rules `wanted` takes of the static abilities
@@ -351,6 +343,43 @@ impl RulesTxn {
     }
 }
 
+/// A static ability as it worked when it was used, whatever its holder has
+/// become since (CR 113.7a, 800.4a).
+pub(in crate::engine) struct UsedStatic<'a> {
+    pub(in crate::engine) ability: &'a StaticAbility,
+    pub(in crate::engine) values: Option<ValuesKey>,
+    pub(in crate::engine) block: Option<u32>,
+}
+
+/// The ability at `at` of the object `holder` describes, or the one `given`
+/// says something gave it.
+pub(in crate::engine) fn used_static<'a>(
+    txn: &'a RulesTxn,
+    at: StaticAt,
+    holder: &ObjectBefore,
+    given: Option<&StaticOrigin>,
+) -> Result<Option<UsedStatic<'a>>, String> {
+    let (face, values, ability) = match (at, given) {
+        (StaticAt::Printed { index }, None) => {
+            let face = txn.fact_definition(holder)?;
+            let ability = face.static_abilities.get(index as usize);
+            (face, txn.fact_key(holder)?, ability)
+        }
+        (StaticAt::Given { .. }, Some(origin)) => (
+            txn.face_definition(origin.key)?,
+            Some(origin.key),
+            Some(txn.static_text(origin)?),
+        ),
+        _ => return Ok(None),
+    };
+    let block = block_on(face, at);
+    Ok(ability.map(|ability| UsedStatic {
+        ability,
+        values,
+        block,
+    }))
+}
+
 fn printed_statics<'a>(
     txn: &'a RulesTxn,
     sources: Option<&'a [CardId]>,
@@ -366,11 +395,11 @@ fn printed_statics<'a>(
                     FunctioningZone::Battlefield,
                     txn.copiable_definition(source.id).ok()?,
                 )
-            } else if graveyard && matches!(source.zone, Zone::Graveyard { .. }) {
-                (
-                    FunctioningZone::Graveyard,
-                    txn.physical_definition(*id).ok()?,
-                )
+            } else if graveyard
+                && let Some(zone) = super::public_zone(source.zone)
+                && source.exiled_face_down.is_none()
+            {
+                (zone, txn.physical_definition(*id).ok()?)
             } else {
                 return None;
             };
@@ -460,6 +489,19 @@ fn read_given<'a, 'g>(
         })
     };
     given.into_iter().map(read).collect()
+}
+
+/// The line of `face` that says the static ability `at`.
+fn block_on(face: &Definition, at: StaticAt) -> Option<u32> {
+    match at {
+        StaticAt::Given { grant } => match grant {
+            GrantKey::Effect { step, .. } => Some(face.grant_steps().get(step as usize)?.0),
+            GrantKey::Static { static_ability, .. } => line_of(face, static_ability),
+            GrantKey::Borrowed { .. } => None,
+        },
+        StaticAt::Printed { index } => line_of(face, index),
+        StaticAt::Step { .. } => None,
+    }
 }
 
 fn line_of(face: &Definition, index: u32) -> Option<u32> {

@@ -210,6 +210,12 @@ impl RulesTxn {
         is_live(self, player)
     }
 
+    /// CR 800.4a: whether a player has left this game.
+    #[inline]
+    pub(crate) fn someone_left(&self) -> bool {
+        someone_left(self)
+    }
+
     #[inline]
     pub(super) fn next_live(&self, after: PlayerId) -> Option<PlayerId> {
         next_live(self, after)
@@ -267,6 +273,9 @@ fn is_live(txn: &RulesTxn, player: PlayerId) -> bool {
         .get(player.0 as usize)
         .is_some_and(|p| p.status == PlayerStatus::Live)
         && !txn.state.rules.losing_players.contains(&player)
+}
+fn someone_left(txn: &RulesTxn) -> bool {
+    !txn.seating().all().all(|player| txn.is_live(player))
 }
 fn next_live(txn: &RulesTxn, after: PlayerId) -> Option<PlayerId> {
     (txn.seating().after(after))

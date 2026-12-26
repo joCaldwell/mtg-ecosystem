@@ -1239,7 +1239,7 @@ export type Effect = EffectBase &
     | { effect: "remove-counters"; counter: CounterSpec | "any"; count: Amount | "all"; from: ObjectRef; upTo?: true }
     /** CR 701.10e: give the player or permanent as many counters of that kind
      * as it already has. "each-kind" doubles every kind separately. */
-    | { effect: "double-counters"; on: ObjectRef; counter: CounterSpec | "each-kind" }
+    | { effect: "double-counters"; on: ObjectRef | PlayerRef; counter: CounterSpec | "each-kind" }
     /** "Put its counters on …" / "put those counters on …": for each kind of
      * counter the referenced object has, or had as it last existed on the
      * battlefield (CR 608.2h), put that many counters of that kind on `on`.
@@ -1252,9 +1252,13 @@ export type Effect = EffectBase &
         /** "the same number and kind of counters": as many of each kind as
          * the triggering event put on its object (CR 122.1, 603.2). */
         | { ref: "same-number-and-kind"; scope: "trigger-event" }
-        /** Pick one counter kind already on that object, then optionally add
-         * one more of that kind. No kind is available on an empty object. */
-        | { of: ObjectRef; select: "one-existing-counter-kind"; placement: "optional"; phaseOrder: "choose-all-then-place" }; on: ObjectRef;
+        /** One more counter of a kind already on that object: of one kind
+         * its controller picks as the instruction is carried out, or of
+         * each. No kind is available on an empty object. `condition` is
+         * tested with the kind picked ("if it doesn't have a counter of
+         * that kind on it"). */
+        | { of: ObjectRef; select: "one-existing-counter-kind" | "each-existing-counter-kind"; placement?: "optional";
+            phaseOrder?: "choose-all-then-place"; condition?: Condition }; on: ObjectRef;
         /** The printed actor ("they put …", "you may put …"); absent, you. */
         who?: PlayerRef }
     /** CR 122.5: remove counters from `from`, then put them onto `to`. If either
@@ -3199,7 +3203,7 @@ export interface PlayerFilter {
   handSize?: Comparison;
   lifeTotal?: Comparison;
   /** Each candidate player's counters are counted independently (CR 122.1). */
-  counterConstraints?: { counter: CounterSpec | "any"; comparison: Comparison }[];
+  counterConstraints?: { counter: CounterSpec | "any" | "that-kind"; comparison: Comparison }[];
   controls?: { filter: ObjectFilter; comparison: Comparison };
   /** "Players who chose war": the candidate's own choice in the named-option
    * choice of this object's linked ability was this printed option (CR
@@ -3309,9 +3313,6 @@ export type ObjectRef =
   | { ref: "targeted-by"; source: ObjectRef | { ref: "affected-object" }; filter: ObjectFilter }
   /** Symbolic event/linked referent; antecedent resolution is a later pass. */
   | { ref: "related"; filter: ObjectFilter; relation: ObjectRelation; number: "singular" | "plural" }
-  /** CR 702.95b: both members of a soulbond pair — `of` and the creature
-   * it is paired with. Denotes nothing while `of` is unpaired. */
-  | { ref: "soulbond-pair"; of: ObjectRef }
   /** Complement of the selected objects in the contextual or stated pool.
    * `own-preceding-choices`: the objects chosen from this player's own
    * permanents by the preceding choice, whoever chose them. */
@@ -3353,6 +3354,7 @@ export type ObjectRelation = {
   period?: "this-turn";
   who?: PlayerRef;
 } & (
+  | { relation: "linked-object"; source: ObjectRef; kind: "paired"; ends: "both" }
   /** What the named event actually did, after replacement and impossibility
    * (CR 608.2c, 609.3, 614.6). The enclosing filter describes each object as
    * that event happened to it, not its current state (608.2h–i). "die" is
@@ -3630,7 +3632,7 @@ export interface ObjectFilter {
    * description, printed or given by an effect. */
   heldAbility?: { ability: ObjectFilter; held: boolean };
   /** Conjunctive counter-count requirements on the selected object itself. */
-  counterConstraints?: { counter: CounterSpec | "any"; comparison: Comparison }[];
+  counterConstraints?: { counter: CounterSpec | "any" | "that-kind"; comparison: Comparison }[];
   relation?: ObjectRelation;
   /** Selection is limited to this previously established pool of objects. */
   fromAmong?: ObjectRef;

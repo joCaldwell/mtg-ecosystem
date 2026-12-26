@@ -8,7 +8,8 @@ use mtg_contracts::{
 };
 
 use super::super::super::{Stage, Task};
-use super::super::{StepProgress, StepResult, departed_facts, hidden::any_number};
+use super::super::hidden::{PlayerCounts, any_number, count_of, counts_fit};
+use super::super::{StepProgress, StepResult, departed_facts};
 use crate::engine::{
     Candidate, CommittedBatch, Decision, EventFacts, EventGroup, InstructionOutcome, ObjectId,
     PlayerId, ProposedEvent, Quantity, Reason, Rules, RulesTxn, Zone, ZoneAction,
@@ -168,10 +169,7 @@ pub(super) fn perform_sacrifice(
         }
         return txn.commit_kernel_moves(task, chosen, block);
     }
-    if amount == Quantity::zero() || players.is_empty() {
-        return txn.complete_evaluated(&task, Some(performed), [empty]);
-    }
-    if let Some(object) = operands.designated() {
+    if let Some(object) = (operands.designated()).filter(|_| amount > Quantity::zero()) {
         // CR 701.21a: a player sacrifices only a permanent they
         // control; a new incarnation is not "it" (CR 400.7).
         let Resolved::Present(object) = txn.evaluated_object(&task, object)? else {
@@ -185,11 +183,26 @@ pub(super) fn perform_sacrifice(
             .collect();
         return txn.commit_kernel_moves(task, chosen, block);
     }
-    let mut task = task;
+    let counts = players.into_iter().map(|p| (p, amount.clone())).collect();
+    ask_sacrifices(txn, task, counts, empty, performed)
+}
+
+/// CR 101.4, 701.21a: each player chooses as many as their number, in turn
+/// order, before any permanent is sacrificed.
+pub(in crate::engine::kir::control::evaluated) fn ask_sacrifices(
+    txn: &mut RulesTxn,
+    mut task: Task,
+    counts: PlayerCounts,
+    empty: InstructionOutcome,
+    performed: StepResult,
+) -> Result<(), String> {
+    if counts.iter().all(|(_, count)| count.is_zero()) {
+        return txn.complete_evaluated(&task, Some(performed), [empty]);
+    }
     task.stage = Stage::Step(StepProgress::Collect {
-        remaining: players,
+        remaining: counts.iter().map(|(player, _)| *player).collect(),
         chosen: vec![],
-        count: amount,
+        counts,
         shown: Some(PickFate::Sacrificed),
     });
     txn.install_kernel(task);
@@ -236,7 +249,7 @@ fn kernel_sacrifice_candidates(
 
 fn collect_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, String> {
     let Stage::Step(StepProgress::Collect {
-        remaining, count, ..
+        remaining, counts, ..
     }) = &task.stage
     else {
         return Ok(None);
@@ -250,7 +263,8 @@ fn collect_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>
         .and_then(|verb| verb.row().evaluated)
         .ok_or("missing collection signature")?;
     let options = txn.collection_candidates(task, &operands, player)?;
-    let count = (count.to_u32().unwrap_or(u32::MAX) as usize).min(options.len());
+    let count = count_of(counts, player).to_u32().unwrap_or(u32::MAX) as usize;
+    let count = count.min(options.len());
     let reason = match operands {
         Evaluated::Discard { .. } => Reason::ResolveDiscard,
         Evaluated::Sacrifice { player, .. }
@@ -301,7 +315,7 @@ fn step_collect(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let Stage::Step(StepProgress::Collect {
         mut remaining,
         mut chosen,
-        count,
+        counts,
         shown,
     }) = task.stage.clone()
     else {
@@ -320,8 +334,10 @@ fn step_collect(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let input = txn.rules_mut().pending.take();
     let options = txn.collection_candidates(&task, &operands, player)?;
     if !options.is_empty() {
-        let wanted = (count.to_u32().unwrap_or(u32::MAX) as usize).min(options.len());
+        let wanted = count_of(&counts, player).to_u32().unwrap_or(u32::MAX) as usize;
+        let wanted = wanted.min(options.len());
         let objects = match input {
+            None if wanted == 0 => vec![],
             None if wanted == options.len() && !operands.up_to() => options.clone(),
             input => input.ok_or("missing object choice")?.objects()?,
         };
@@ -338,7 +354,7 @@ fn step_collect(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     task.stage = Stage::Step(StepProgress::Collect {
         remaining,
         chosen,
-        count,
+        counts,
         shown,
     });
     txn.install_kernel(task);
@@ -474,7 +490,7 @@ fn validate_collect(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Res
     let StepProgress::Collect {
         remaining,
         chosen,
-        count,
+        counts,
         shown,
     } = progress
     else {
@@ -495,39 +511,27 @@ fn validate_collect(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Res
             what: None,
         } if shown.is_none() && (amount.is_some() || up_to) => {
             let bound = (amount, up_to);
-            return txn.validate_private_choices(task, player, remaining, chosen, count, bound);
+            return txn.validate_private_choices(task, player, remaining, chosen, counts, bound);
         }
         _ => return Err("invalid object collection mode".into()),
     };
-    let order = txn.apnap_seats().collect::<Vec<_>>();
-    let position = |p: &PlayerId| order.iter().position(|q| q == p);
-    let per_player = count.to_u32().unwrap_or(u32::MAX) as usize;
-    if *count <= Quantity::zero()
+    let players = match txn.evaluated_players(task, player)? {
+        Resolved::Present(players) => players,
+        Resolved::Absent(_) => vec![],
+    };
+    let most = |p| count_of(counts, p).to_u32().unwrap_or(u32::MAX) as usize;
+    if !counts_fit(txn, counts, remaining, &players)
         || operands.designated().is_some()
-        || remaining
-            .iter()
-            .chain(chosen.iter().map(|(p, _)| p))
-            .any(|p| !txn.seating().has(*p))
-        || remaining
-            .windows(2)
-            .any(|w| position(&w[0]) >= position(&w[1]))
         || chosen.iter().any(|(p, _)| remaining.contains(p))
         || chosen
             .chunk_by(|a, b| a.0 == b.0)
-            .any(|group| group.len() > per_player)
+            .any(|group| group.len() > most(group[0].0))
         || chosen.iter().map(|(_, o)| o).collect::<BTreeSet<_>>().len() != chosen.len()
         || chosen
             .iter()
             .any(|(_, o)| !txn.state.rules.cards.contains_key(&o.card))
     {
         return Err("invalid object collection".into());
-    }
-    if let Resolved::Present(players) = txn.evaluated_players(task, player)?
-        && remaining
-            .iter()
-            .any(|p| !players.contains(p) && txn.is_live(*p))
-    {
-        return Err("object collection names another player".into());
     }
     Ok(())
 }

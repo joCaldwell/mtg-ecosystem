@@ -2,7 +2,9 @@
 //! payment offer tells them and as the rest of the payment must expect them.
 use crate::engine::condition::compare;
 use crate::engine::decision_context::verb_words;
-use mtg_contracts::kir::{Amount, Cond, CounterKind, DamageTo, Deed, Rule, SetExpr, Subject, Whom};
+use mtg_contracts::kir::{
+    Amount, Cond, CounterKind, CounterPick, DamageTo, Deed, Rule, SetExpr, Subject, Whom,
+};
 use mtg_contracts::kir::{Node, Ref, Verb};
 use mtg_contracts::{CostTerm, Instruction, ManaAbility, On, Quantity};
 use mtg_view::{ManaEffect, ManaSteps};
@@ -52,8 +54,10 @@ pub(crate) fn holds_once_paid(
     let Cond::Compare {
         left:
             Amount::CountersOn {
-                object: Ref::Source,
-                counter: Some(kind),
+                on: SetExpr::One {
+                    object: Ref::Source,
+                },
+                counter: CounterPick::Named(kind),
             },
         cmp,
         right: Amount::Fixed { value },

@@ -189,6 +189,83 @@ fn assemble_the_legion_counts_its_own_muster_counters() {
     );
 }
 
+/// CR 122.1, 608.2d, 701.10e: one more counter of a kind already there, or as
+/// many again; none of it is proliferating.
+#[test]
+fn another_counter_of_a_kind_already_there() {
+    const BROKER: &str = record!("2b3d76e7-faaa-4e6f-9e21-a88dd719247e");
+    const COURIER: &str = record!("a01746f3-8e6f-47ce-a95b-e44556d1f73e");
+    run_cases(&[
+        (
+            "Powerful Broker gives a player one more of each kind",
+            &[BROKER, record!("3f661b58-e8ca-412c-bdac-af151162de12")],
+            "any; 0B Powerful Broker; 0H Prologue to Phyresis; 0B Island*2; libs Forest*9",
+            "play 1 pay=2,3 check; use 0 t=p1 check",
+            "poison 1=2; poison 2=1",
+        ),
+        (
+            "Powerful Broker gives a permanent one more of each kind",
+            &[BROKER, SPONTANEOUS_FLIGHT, SPIKE_FEEDER],
+            "any; 0B Powerful Broker; 0H Spike Feeder; 0H Spontaneous Flight; 0B Forest*3; 0B Plains*3",
+            "play 1 pay=3..=5 check; play 2 t=1 pay=6..=8 check; use 0 t=1 check",
+            "ctr 1:+1=3; ctr 1:kw:flying=2; fate 0=-",
+        ),
+        (
+            "Aven Courier puts the chosen kind where there is none",
+            &[COURIER, SPONTANEOUS_FLIGHT, SPIKE_FEEDER],
+            "any; 0B Aven Courier; 0B Grizzly Bears; 0H Spike Feeder; 0H Spontaneous Flight; 0B Forest*3; 0B Plains*3",
+            "play 2 pay=4..=6 check; play 3 t=2 pay=7..=9 check; atk 0->1; t 1; to_choice; pick 0; settle_stack; restore",
+            "ctr 1:+1=1; ctr 1:kw:flying=0",
+        ),
+        (
+            "Aven Courier puts none where the target has that kind",
+            &[COURIER, SPIKE_FEEDER],
+            "any; 0B Aven Courier; 0H Spike Feeder; 0B Forest*3",
+            "play 1 pay=2..=4 check; atk 0->1; t 1; to_choice; pick 0; settle_stack",
+            "ctr 1:+1=2; stack=0",
+        ),
+        (
+            "Aven Courier asks nothing when there is no counter",
+            &[COURIER],
+            "any; 0B Aven Courier; 0B Grizzly Bears",
+            "atk 0->1; t 1; pass 4; req; chk reason=0:Priority",
+            "stack=0; ctr 1:+1=0",
+        ),
+        (
+            "Ichormoon Gauntlet's kind is left over when its permanent leaves with its owner",
+            &[
+                record!("9fc7aba7-eda2-4134-9c10-31ee35201b72"),
+                record!("650bf82e-7f83-470c-bf4a-34281bfe9341"),
+                record!("a1f3da21-af6d-450e-bf0b-985d158418e6"),
+                counter_placements::DOUBLING_SEASON,
+            ],
+            "any; 0B Ichormoon Gauntlet; 0H Battlegrowth*2; 0B Forest*2; 2B Grizzly Bears; 2B Hardened Scales; 2B Doubling Season; libs Island*6",
+            "cast 1; t 5; pay 3; t 5; to_choice; pick 0; settle_stack; cast 2; t 5; pay 4; t 5; to_choice; pick 0; to_choice; concede 2; restore; settle_stack",
+            "stack=0; zone 2=G0",
+        ),
+        (
+            "Contractual Safeguard leaves the chosen creature out",
+            &[
+                record!("8ac43884-9f03-4945-98ea-c744d0403f32"),
+                SPIKE_FEEDER,
+            ],
+            "any; 0H Contractual Safeguard; 0H Spike Feeder; 0B Grizzly Bears*2; 1B Grizzly Bears; 0B Forest*3; 0B Plains*3",
+            "play 1 pay=5..=7 check; cast 0; pay 8..=10; to_choice; pickc 1; to_choice; pick 0; settle_stack",
+            "ctr 1:+1=2; ctr 2:+1=1; ctr 3:+1=1; ctr 4:+1=0",
+        ),
+        (
+            "Aetheric Amplifier doubles its controller's counters alone",
+            &[
+                record!("295cd8e1-0830-46c1-9957-556afd4bcee6"),
+                record!("4262a726-d1da-4bdc-ab14-73212aa83f9c"),
+            ],
+            "any; 0B Aetheric Amplifier; 0H Tune the Narrative; 0B Island*5; libs Forest*9",
+            "play 1 pay=2 check; act 0; mode 1; pay 3..=6; settle_stack",
+            "energy 0=4; energy 1=0",
+        ),
+    ]);
+}
+
 #[path = "counter_placements.rs"]
 mod counter_placements;
 

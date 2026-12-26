@@ -70,6 +70,7 @@ impl Instance<'_> {
 
 /// One ordinary ability a keyword stands for.
 pub(crate) enum Piece {
+    Spell(kir::Node),
     Static(StaticAbility),
     Triggered(TriggeredAbility),
     Activated(ActivatedAbility),
@@ -97,6 +98,7 @@ impl Recipe {
         }
         let pieces = (self.pieces.into_iter())
             .map(|piece| match piece {
+                Piece::Spell(_) => Err(gap(&self.keywords, "spell")),
                 Piece::Triggered(a) => Ok(kir::GrantedAbility::Triggered(a)),
                 Piece::Activated(a) => Ok(kir::GrantedAbility::Activated(a)),
                 Piece::Static(a) => match a.effect {
@@ -127,6 +129,7 @@ impl Recipe {
         token.keywords.extend(self.keywords);
         for piece in self.pieces {
             match piece {
+                Piece::Spell(_) => return Err(unsupported("keyword", "spell on token")),
                 Piece::Static(a) => token.static_abilities.push(a),
                 Piece::Triggered(a) => token.triggered.push(a),
                 Piece::Activated(a) => token.activated.push(a),
@@ -141,11 +144,22 @@ impl Recipe {
         label: u32,
         definition: &mut Definition,
         labels: &mut SourceLabels,
-    ) {
+        single_unpaid_spell: bool,
+    ) -> Result<(), Failure> {
         definition.keywords.extend(self.keywords);
         definition.protection_qualities.extend(self.qualities);
         for piece in self.pieces {
             match piece {
+                Piece::Spell(node) => {
+                    let program = definition
+                        .spell
+                        .as_mut()
+                        .filter(|_| single_unpaid_spell)
+                        .ok_or_else(|| {
+                            unsupported("keyword", "spell piece outside printed spell")
+                        })?;
+                    program.instructions.push(kernel(node, label));
+                }
                 Piece::Static(a) => {
                     definition.static_abilities.push(a);
                     labels.statics.push(label);
@@ -160,6 +174,7 @@ impl Recipe {
                 }
             }
         }
+        Ok(())
     }
 }
 
@@ -329,6 +344,8 @@ fn row(name: K) -> Option<Row> {
         K::Champion => permanent(FILTER, champion),
         K::Riot | K::Unleash => permanent(NONE, counters_or),
         K::Tribute => permanent(NUMBER, tribute),
+        K::Cipher => any(NONE, encoded),
+        K::Soulbond => creature(NONE, entry_trigger),
         K::Evolve | K::Exploit | K::Ravenous => permanent(NONE, entry_trigger),
         K::ForMirrodin | K::JobSelect | K::LivingWeapon => permanent(NONE, token_equipment),
         K::Hideaway => permanent(NUMBER, entry_trigger),
@@ -548,6 +565,10 @@ pub(in crate::compose) fn casts(keyword: &ast::KeywordInstance) -> bool {
 /// What an object with this keyword has. Every site calls this, and nothing
 /// else turns a printed name into a keyword.
 pub(crate) fn expand(instance: &Instance<'_>) -> Result<Recipe, Failure> {
+    for_face(instance, false)
+}
+
+pub(crate) fn for_face(instance: &Instance<'_>, spell: bool) -> Result<Recipe, Failure> {
     let keyword = instance.keyword;
     if keyword.keyword == "protection" {
         return protected(instance);
@@ -573,6 +594,15 @@ pub(crate) fn expand(instance: &Instance<'_>) -> Result<Recipe, Failure> {
         && !(matches!(name, K::Bloodthirst | K::Reinforce) && is_x(keyword))
     {
         instance.n()?;
+    }
+    if spell && name == K::Ascend {
+        return Ok(Recipe {
+            pieces: vec![Piece::Spell(kir::Node::ascend())],
+            ..Default::default()
+        });
+    }
+    if name == K::Cipher && !spell {
+        return Err(instance.refuse("spell"));
     }
     let holds = match row.holder {
         KeywordHolder::Any => true,
@@ -615,6 +645,11 @@ pub(crate) fn expand(instance: &Instance<'_>) -> Result<Recipe, Failure> {
         }
         _ => vec![one(None)],
     };
+    let keywords = if spell && name == K::Cipher {
+        Vec::new()
+    } else {
+        keywords
+    };
     Ok(Recipe {
         keywords,
         qualities: vec![],
@@ -638,4 +673,49 @@ fn protected(instance: &Instance<'_>) -> Result<Recipe, Failure> {
         qualities: p.qualities,
         pieces: vec![],
     })
+}
+
+/// CR 702.99a. The trigger belongs to the host. Its grantor is the
+/// particular card in exile, including after the trigger has been stacked.
+fn encoded(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    use kir::{Amount, Node, Past, Permit, PlayPrice, Ref, SetExpr, Verb};
+    let you = PlayerExpr::you(Context::Triggered);
+    let copy = Node::Do(Verb::CopyCard {
+        what: SetExpr::One {
+            object: Ref::Grantor,
+        },
+        count: Amount::fixed(1),
+    })
+    .keep(0);
+    let permit = Permit::cast_one(
+        SetExpr::Past {
+            of: Past::Step { id: 0 },
+            reached: Some(kir::ZoneExpr::Exile),
+            filter: Pred::default(),
+        },
+        you.clone(),
+        PlayPrice::free(),
+    );
+    let offer = Node::Optional {
+        chooser: you,
+        up_to: false,
+        node: Box::new(Node::Seq(vec![copy, Node::Do(Verb::Play { permit })])),
+    };
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    program.instructions.push(kernel(offer, i.block));
+    let event = kir::EventAct::DealsDamage
+        .of(Pred::source())
+        .damage(kir::DamageKindFilter::Combat, kir::DamageDealer::Permanent)
+        .to_player(PlayerExpr::EachPlayer)
+        .into();
+    let grant = kir::Change::GrantAbility {
+        ability: kir::GrantedAbility::Triggered(trigger_on(event, program)),
+    };
+    Ok(vec![
+        Piece::Spell(Node::encode_choice()),
+        Piece::Static(StaticAbility {
+            functioning_zone: FunctioningZone::Exile,
+            effect: kir::StaticEffect::continuous(kir::Scope::encoded_host(), vec![grant]),
+        }),
+    ])
 }

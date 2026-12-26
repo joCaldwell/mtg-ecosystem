@@ -253,32 +253,12 @@ fn recover_journal(
     advance_to(game, case.boundary, quantum);
 }
 
-/// Whether `MTG_RECOVERY=full` selects the full recovery matrix, and the full
-/// step counts of trimmed recovery tests. Any other value is rejected, so a
-/// mistyped request never silently runs the default.
-pub(super) fn full_recovery() -> bool {
-    static FULL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *FULL.get_or_init(|| match std::env::var("MTG_RECOVERY") {
-        Ok(value) if value == "full" => true,
-        Ok(value) if value.is_empty() => false,
-        Ok(value) => panic!("MTG_RECOVERY must be unset or \"full\", not {value:?}"),
-        Err(std::env::VarError::NotPresent) => false,
-        Err(error) => panic!("MTG_RECOVERY: {error}"),
-    })
-}
-
 /// Prove that the case's recorded inputs recover its exact state across trace
-/// modes and step budgets. Called directly by the `recovery` corpus and under
-/// `MTG_RECOVERY=full` (`npm run check:engine:slow`).
-///
-/// By default this replays to the boundary in Off, drives the journal in
+/// modes and step budgets. Replays to the boundary in Off, drives the journal in
 /// Detailed at quantum 1 through the same decision ids, and restores and forks
-/// that game. `MTG_RECOVERY=full` replays every trace mode at quanta 1 and
-/// `u64::MAX` (docs/game-engine-development.md#choose-focused-checks).
+/// that game. `assert_recoverable_matrix` proves all four trace modes at quanta
+/// 1 and `u64::MAX` on `recovery::corpus` boundaries.
 pub fn assert_recoverable(case: JournalCase) {
-    if full_recovery() {
-        return assert_recoverable_matrix(case);
-    }
     let off = Game::replay_to_verified(
         case.prepared.as_ref().clone(),
         &case.inputs,
@@ -295,13 +275,12 @@ pub fn assert_recoverable(case: JournalCase) {
     assert_restores_and_forks(&game);
 }
 
-/// A recovery checkpoint at a pending decision inside a scenario. Per PR only
-/// the first such checkpoint in each test (libtest runs each test on its own
+/// A recovery checkpoint at a pending decision inside a scenario. Only the
+/// first such checkpoint in each test (libtest runs each test on its own
 /// thread) is proven; the scenario's end keeps `assert_restorable`.
-/// `MTG_RECOVERY=full` proves every one with the full matrix.
 pub fn assert_recoverable_pending(game: &Game) {
     thread_local!(static PROVEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-    if full_recovery() || !PROVEN.with(|proven| proven.replace(true)) {
+    if !PROVEN.with(|proven| proven.replace(true)) {
         assert_recoverable(game.into());
     }
 }
@@ -319,7 +298,10 @@ struct RecoveryPrefix {
     games: Vec<Game>,
 }
 
-fn assert_recoverable_matrix(case: JournalCase) {
+/// Prove that the case's recorded inputs recover its exact state across all
+/// four trace modes (`Off`, `Compact`, `Stream`, `Detailed`) at both quanta
+/// (`1`, `u64::MAX`), comparing against fresh replays and restoring/forking each.
+pub fn assert_recoverable_matrix(case: JournalCase) {
     // Libtest runs each test on its own thread. Only keep the last proved
     // checkpoint; another scenario or a divergent branch starts from admission.
     thread_local! {
@@ -386,21 +368,17 @@ fn assert_restores_and_forks(game: &Game) {
 
 /// Restore `snapshot` of `game` with every check of `Game::restore`: strict
 /// decode, identity and hash, state invariants, and an independent replay of
-/// its accepted inputs compared in state and trace. Per PR, successive
-/// snapshots of one run in a test share that trace mode's `SnapshotVerifier`,
-/// so each proof replays only the inputs after the previous one; core's
+/// its accepted inputs compared in state and trace. Successive snapshots of one
+/// run in a test share that trace mode's `SnapshotVerifier`, so each proof
+/// replays only the inputs after the previous one; core's
 /// `sequence_verification_matches_standalone_restore` proves the two agree.
 /// A snapshot of another run (or any sequence error) restarts its mode from a
-/// fresh verifier, whose verdict stands. `MTG_RECOVERY=full` always restores
-/// standalone.
+/// fresh verifier, whose verdict stands.
 pub fn restore_snapshot(game: &Game, snapshot: &str) -> Game {
     thread_local!(static VERIFIERS: std::cell::RefCell<Vec<(TraceMode, SnapshotVerifier)>> =
         const { std::cell::RefCell::new(Vec::new()) });
     let mode = game.trace.mode;
     let fresh = || SnapshotVerifier::for_verified_replay_shared(Arc::clone(&game.prepared), mode);
-    if full_recovery() {
-        return fresh().verify(snapshot).unwrap();
-    }
     VERIFIERS.with_borrow_mut(|verifiers| {
         let shared = verifiers
             .iter_mut()
@@ -416,6 +394,22 @@ pub fn restore_snapshot(game: &Game, snapshot: &str) -> Game {
     })
 }
 
+/// Whether `MTG_RESTORE_EACH_STEP=1` enables mid-step snapshot restoration at
+/// every open card question inside scenarios (`engine:batch`). Any value other
+/// than unset, empty, `"0"`, or `"1"` panics so a mistyped flag fails loudly.
+fn restore_each_step() -> bool {
+    static EACH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *EACH.get_or_init(|| match std::env::var("MTG_RESTORE_EACH_STEP") {
+        Ok(value) if value == "1" => true,
+        Ok(value) if value.is_empty() || value == "0" => false,
+        Ok(value) => {
+            panic!("MTG_RESTORE_EACH_STEP must be unset, \"0\", or \"1\", not {value:?}")
+        }
+        Err(std::env::VarError::NotPresent) => false,
+        Err(error) => panic!("MTG_RESTORE_EACH_STEP: {error}"),
+    })
+}
+
 /// A checkpoint inside a scenario: the state validates, and its snapshot
 /// restores (`restore_snapshot`) and re-encodes to the same bytes.
 pub fn assert_restorable(game: &Game) {
@@ -427,6 +421,16 @@ pub fn assert_restorable(game: &Game) {
         restore_snapshot(game, &snapshot).snapshot().unwrap(),
         snapshot
     );
+}
+
+/// Mid-step checkpoint at an open card question: runs `assert_restorable` when
+/// `MTG_RESTORE_EACH_STEP=1` is set (`engine:batch`); per-task runs skip the
+/// mid-step round-trip and still check scenario end states via `assert_restorable`.
+#[track_caller]
+pub fn assert_restorable_step(game: &Game) {
+    if restore_each_step() {
+        assert_restorable(game);
+    }
 }
 
 impl Game {

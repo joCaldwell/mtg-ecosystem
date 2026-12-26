@@ -346,6 +346,11 @@ impl CardKind {
         )
     }
 
+    /// CR 110.4: a card type a permanent can have.
+    pub fn is_permanent_type(self) -> bool {
+        !matches!(self, Self::Instant | Self::Sorcery | Self::Kindred)
+    }
+
     /// CR 205.2a: all admitted card types in declaration order. Battle
     /// remains outside the admitted set.
     pub const CARD_TYPES: [CardKind; 8] = [
@@ -570,12 +575,6 @@ pub enum FunctioningZone {
     /// Reserved for the source card's own graveyard-move replacement and
     /// characteristic-defining abilities (CR 604.3).
     Any,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Chooser {
-    Controller,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

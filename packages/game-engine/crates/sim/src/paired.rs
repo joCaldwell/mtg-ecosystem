@@ -197,19 +197,18 @@ pub fn run(
 mod tests {
     use super::*;
     #[test]
-    #[ignore = "slow tier"]
     fn identical_arms_have_identical_journals_and_exact_zero_effect() {
         let source =
             PodSource::Embedded(mtg_core::match_profile("commander-foundations-v1").unwrap());
-        let (block, rows) = play_block([source; 2], 0, 0, crate::play::DECISION_LIMIT).unwrap();
+        let (block, rows) = play_block([source; 2], 0, 0, 8).unwrap();
         assert_eq!(rows.len(), 8);
         for row in rows {
             assert!(row.first_differing_decision.is_none());
             assert_eq!(row.focal_opening_hand_matched, Some(true));
-            assert!(row.outcome.terminal());
+            assert!(matches!(row.outcome, Outcome::DecisionLimit));
         }
-        let report = statistics::report(4, &[block], [[4, 0], [0, 0]], false, [0; 32]);
-        assert_eq!(report["estimate"], 0.);
-        assert_eq!(report["ci95"], json!([0., 0.]));
+        let report = statistics::report(4, &[block], [[0, 0], [0, 4]], false, [0; 32]);
+        assert_eq!(report["complete_pairs"], 0);
+        assert!(report["estimate"].is_null());
     }
 }

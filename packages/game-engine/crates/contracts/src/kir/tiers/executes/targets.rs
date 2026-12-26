@@ -96,7 +96,7 @@ pub(in crate::kir) fn validate_resolution_targets(
             || t.number.each.is_some()
             || (t.number.computed_count())
                 .is_some_and(|count| !t.number.is_optional() || !site.knows(count))
-            || t.chooser != Chooser::Controller
+            || !t.picker.is_you()
             || t.stage != EvaluationStage::Announcement
             || !announced_x && t.has_announced_x_bound()
     }) {
@@ -109,8 +109,8 @@ pub(in crate::kir) fn validate_resolution_targets(
 }
 
 /// CR 115.6, 601.2c: a printed number, "any number of", "one or more", X or
-/// a number the text defines, exactly or as the most; or one optional pick for
-/// each player, limited to what that player controls or owns.
+/// a number the text defines, exactly or as the most; or one pick, or up
+/// to one, for each player, limited to what that player controls or owns.
 fn validate_number(target: &TargetSpec) -> Result<(), String> {
     let number = &target.number;
     if let Some(players) = &number.each {
@@ -118,9 +118,8 @@ fn validate_number(target: &TargetSpec) -> Result<(), String> {
             return cell("target", "per_player_set");
         }
         let pick = target.pick_atom();
-        if *number != TargetNumber::one_for_each(players.clone())
-            || !target.things.iter().all(|kind| kind.is.0.contains(&pick))
-        {
+        let one = |least| *number == TargetNumber::one_for_each(players.clone(), least);
+        if !(one(0) || one(1)) || !target.things.iter().all(|kind| kind.is.0.contains(&pick)) {
             return cell("target", "per_player_pick_unbound");
         }
         return Ok(());
@@ -140,37 +139,24 @@ fn validate_number(target: &TargetSpec) -> Result<(), String> {
     Ok(())
 }
 
-/// CR 601.2c, 608.2b: a condition on the whole of a group of objects. A group
-/// that must be filled shares one quality and no pick with another group, so
-/// counting its candidates says whether it can be. A total is summed over every
-/// pick of the announcement, so its group is the only one.
+/// CR 601.2c, 608.2b: a condition on the whole of a group of objects. A total
+/// is summed over every pick of the announcement, so its group is the only one
+/// and may be left empty.
 fn validate_together(p: &SpellProgram, target: &TargetSpec) -> Result<(), String> {
     let Some(together) = &target.together else {
         return Ok(());
     };
     let battlefield = target.permanent().is_some();
     let graveyard = target.graveyard().is_some();
-    let countable = matches!(together, Together::Same { .. })
-        && target.number.fixed().is_some()
-        && target.distinct_from.is_empty()
-        && !(p.targets.iter()).any(|other| other.distinct_from.contains(&target.slot));
-    if !(target.number.is_optional() || countable)
-        || target.number.each.is_some()
-        || !(battlefield || graveyard)
-    {
-        return cell("target", "together:group");
-    }
+    let objects = target.number.each.is_none() && (battlefield || graveyard);
     let valid = match together {
+        _ if !objects => false,
         Together::Same {
             by,
             with: Some(player),
         } => {
             ((*by == Compared::Owner && graveyard)
-                || (*by == Compared::Controller
-                    && battlefield
-                    && target.number.is_one()
-                    && *player < target.slot
-                    && p.targets.len() == 2))
+                || (*by == Compared::Controller && battlefield && *player < target.slot))
                 && (p.targets.get(*player as usize)).is_some_and(|spec| {
                     spec.is_player() && spec.number.is_one() && spec.mode == target.mode
                 })
@@ -179,10 +165,17 @@ fn validate_together(p: &SpellProgram, target: &TargetSpec) -> Result<(), String
             Compared::Owner => graveyard,
             Compared::Controller => battlefield,
             Compared::LandType => false,
-            Compared::Name | Compared::Power | Compared::ManaValue => true,
+            Compared::Name
+            | Compared::CardType
+            | Compared::PermanentType
+            | Compared::CreatureType
+            | Compared::Power
+            | Compared::ManaValue => true,
         },
         Together::TotalAtMost { amount, .. } => {
-            p.targets.len() == 1 && (amount.as_fixed().is_some() || amount.is_announced_x())
+            p.targets.len() == 1
+                && target.number.is_optional()
+                && (amount.as_fixed().is_some() || amount.is_announced_x())
         }
         // Only a cost asks for a least total.
         Together::TotalAtLeast { .. } | Together::Each { .. } => false,
@@ -257,7 +250,7 @@ fn validate_things(
     }
     let site = kir::TargetSite {
         event,
-        per_player: t.number.each.is_some(),
+        per_player: t.names_pick_player(),
         links,
     };
     t.things
@@ -329,8 +322,54 @@ pub(super) fn validate_program_targets(
     }
     for t in &p.targets {
         validate_things(t, event, links)?;
+        validate_picker(p, t, event, links)?;
     }
     Ok(())
+}
+
+/// CR 601.2c, 603.3d: the targets one player picks are one question, so what
+/// ties groups together stays inside it. Another player, or chance, picks a
+/// printed number.
+fn validate_picker(
+    p: &SpellProgram,
+    target: &TargetSpec,
+    event: Option<&kir::EventPattern>,
+    links: kir::Links,
+) -> Result<(), String> {
+    let tied = (target.distinct_from.iter().copied()).chain(target.related_player());
+    for other in tied {
+        let between = other.min(target.slot)..=other.max(target.slot);
+        if (between.into_iter())
+            .any(|slot| (p.targets.get(slot as usize)).is_none_or(|t| t.picker != target.picker))
+        {
+            return cell("target", "picker:linked");
+        }
+    }
+    if target.picker.is_you() {
+        return Ok(());
+    }
+    let divided = (p.divided_group()).is_some_and(|group| group.slot == target.slot);
+    if divided || target.number.fixed().is_none() {
+        return cell("target", "picker:number");
+    }
+    match &target.picker {
+        Picker::You | Picker::Opponent => Ok(()),
+        Picker::Player { who } => {
+            let site = kir::TargetSite {
+                event,
+                per_player: false,
+                links,
+            };
+            if site.names_one(who) {
+                Ok(())
+            } else {
+                cell("target", "picker:player")
+            }
+        }
+        // One draw answers it.
+        Picker::Chance if target.number.is_one() && target.together.is_none() => Ok(()),
+        Picker::Chance => cell("target", "chance:number"),
+    }
 }
 
 /// CR 303.4a: the Aura's one announced target encodes the enchant predicate.
@@ -339,7 +378,7 @@ pub(super) fn enchant_target(targets: &[TargetSpec]) -> bool {
     if t.slot != 0
         || t.selection_id.is_empty()
         || t.stage != EvaluationStage::Announcement
-        || t.chooser != Chooser::Controller
+        || !t.picker.is_you()
         || t.mode.is_some()
     {
         return false;

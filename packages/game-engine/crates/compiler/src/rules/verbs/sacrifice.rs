@@ -87,26 +87,20 @@ pub(super) fn lower(
     if selection.group_constraints.is_some() || selection.random.is_some() {
         return Err(step("sacrifice", "choice"));
     }
-    // CR 101.4, 608.2h: each member of the group sacrifices among the
-    // permanents it controls with the greatest stat, measured once as
-    // the sacrifice is performed; the choices come in APNAP order and
-    // the permanents leave together.
-    if player.is_group() && crate::operands::names_extreme(&selection.filter) {
-        if up_to || for_each.is_some() {
-            return Err(operand("sacrifice_filter", "greatest:player"));
-        }
-        let path = crate::references::player_path(who)
-            .ok_or_else(|| operand("sacrifice_filter", "chooser"))?;
-        return super::for_each::member_loop(cx, &path, player, |cx, var| {
-            member_sacrifice(cx, sacrifice, selection, var)
-        });
-    }
     let count = match for_each.as_deref() {
         Some(_) if any => return Err(step("sacrifice", "choice")),
         Some(each) => Some(pilot_each_filter(cx, each, &selection.count, None)?),
         None => (!any).then(|| cx.number(&selection.count)).transpose()?,
     };
-    let filter = cx.permanents(&selection.filter, None)?;
+    // CR 608.2h: "the greatest ... among creatures they control" repeats the
+    // member who sacrifices on the set.
+    let member = matches!(
+        &player,
+        PlayerExpr::Is {
+            who: Ref::BoundVar { .. }
+        }
+    );
+    let filter = cx.permanents(&selection.filter, member.then_some(&player))?;
     Ok(cx.act(Verb::Sacrifice {
         player,
         count,
@@ -189,35 +183,4 @@ fn kept_rest(
         up_to: false,
         what,
     })))
-}
-
-/// CR 608.2h: member `var` of a group sacrifices among the permanents it
-/// controls whose stat is the greatest among those it controls.
-fn member_sacrifice(
-    cx: &mut StepCx<'_>,
-    sacrifice: &ast::EffectSacrifice,
-    selection: &ast::ObjectRefFilter,
-    var: u32,
-) -> Result<Instruction, Failure> {
-    let who = &sacrifice.who;
-    let member = PlayerExpr::Is {
-        who: Ref::BoundVar { id: var },
-    };
-    let player = cx.doer(who)?;
-    if player != member {
-        return Err(operand("sacrifice_filter", "member"));
-    }
-    let count = cx.number(&selection.count)?;
-    // The archive repeats the population on the set, so its controller, who
-    // has to be the member, is the permanent's too.
-    let filter = cx.permanents(&selection.filter, Some(&member))?;
-    if !filter.0.contains(&Atom::ControlledBy { player: member }) {
-        return Err(operand("sacrifice_filter", "greatest:population"));
-    }
-    Ok(cx.act(Verb::Sacrifice {
-        player,
-        count: Some(count),
-        up_to: false,
-        what: SetExpr::battlefield(filter),
-    }))
 }

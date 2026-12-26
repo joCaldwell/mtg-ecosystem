@@ -48,8 +48,10 @@ pub(in crate::kir) fn permit(permit: &Permit, stands: Stands<'_>) -> Result<(), 
     }
     // CR 702.34a: flashback is only on instant and sorcery cards.
     if price.as_ref().is_some_and(PlayPrice::exiles)
-        && !(requires_instant_or_sorcery(&permit.spell)
-            || cards.filter().is_some_and(requires_instant_or_sorcery))
+        && !(permit.spell.requires_instant_or_sorcery()
+            || cards
+                .filter()
+                .is_some_and(Pred::requires_instant_or_sorcery))
     {
         return unaudited("flashback requires instant or sorcery cards");
     }
@@ -227,24 +229,6 @@ fn gain(program: &crate::SpellProgram) -> bool {
             } => super::super::given::given(ability, &super::super::lasting::Holders::resolved(super::super::lasting::Holder::Captured)).is_ok(),
             _ => false,
         })
-}
-
-// CR 702.34a: one conjunct must require instant or sorcery in every branch.
-fn requires_instant_or_sorcery(filter: &Pred) -> bool {
-    let spell = |kinds: &[CardKind]| {
-        !kinds.is_empty()
-            && kinds
-                .iter()
-                .all(|kind| matches!(kind, CardKind::Instant | CardKind::Sorcery))
-    };
-    filter.0.iter().any(|atom| match atom {
-        Atom::Type { kind } => spell(std::slice::from_ref(kind)),
-        Atom::AnyType { kinds } => spell(kinds),
-        Atom::AnyOf { alternatives } => {
-            !alternatives.is_empty() && alternatives.iter().all(requires_instant_or_sorcery)
-        }
-        _ => false,
-    })
 }
 
 impl Walk<'_, '_> {

@@ -443,9 +443,7 @@ impl CostChange {
                 set,
                 characteristic: DistinctCharacteristic::Color,
             }) => one(set),
-            Some(Amount::CountersOn { object, counter }) => {
-                *object == Ref::Recipient && counter.is_some()
-            }
+            Some(Amount::CountersOn { on, counter }) => one(on) && counter.named().is_some(),
             _ => false,
         }
     }

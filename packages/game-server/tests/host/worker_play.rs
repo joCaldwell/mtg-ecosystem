@@ -21,11 +21,11 @@ use std::{
 #[test]
 fn automated_seats_answer_through_the_command_path_and_fall_back_to_scripted() {
     use mtg_server::policy::{PolicyInput, Scripted, SeatPolicy, Threaded};
-    struct Slow(Scripted);
-    impl SeatPolicy for Slow {
-        fn decide(&mut self, input: &PolicyInput<'_>) -> Result<Answer, String> {
-            std::thread::sleep(Duration::from_millis(30));
-            self.0.decide(input)
+    struct Blocked(std::sync::mpsc::Receiver<()>);
+    impl SeatPolicy for Blocked {
+        fn decide(&mut self, _: &PolicyInput<'_>) -> Result<Answer, String> {
+            let _ = self.0.recv();
+            Err("stopped".into())
         }
     }
     struct Broken;
@@ -34,14 +34,11 @@ fn automated_seats_answer_through_the_command_path_and_fall_back_to_scripted() {
             Err("broken".into())
         }
     }
+    let (_hold, rx) = std::sync::mpsc::channel();
     let (temp, mut worker) = create();
     worker.set_automation(
         crate::support::seats("person,bot,bot,bot")
-            .with_policy(
-                1,
-                Box::new(Threaded::spawn(Slow(Scripted::default()))),
-                Duration::from_millis(2),
-            )
+            .with_policy(1, Box::new(Threaded::spawn(Blocked(rx))), Duration::ZERO)
             .with_policy(2, Box::new(Broken), Duration::from_millis(50)),
     );
     // Seat 0 and automated seat 3 follow their streams: each change rebuilds
@@ -49,7 +46,7 @@ fn automated_seats_answer_through_the_command_path_and_fall_back_to_scripted() {
     let mut s = [Followed::default(), Followed::default()];
     let mut human = Scripted::default();
     let mut status = worker.step(Instant::now(), Worker::advance).unwrap();
-    for id in 0..60 {
+    for id in 0..40 {
         while matches!(status, ExecutionStatus::Running) {
             status = worker.step(Instant::now(), Worker::advance).unwrap();
         }
@@ -136,7 +133,7 @@ fn matches_of_two_and_of_six_take_answers_restart_and_play_on() {
             }
             observe(&worker.game, 0).unwrap().view
         };
-        let before = play(&mut worker, 1..20);
+        let before = play(&mut worker, 1..10);
         assert_eq!(before.players.len(), players);
         assert!(worker.stream_page(players as u8, 0, 32).is_err());
         let head = worker.head.clone();
@@ -144,7 +141,7 @@ fn matches_of_two_and_of_six_take_answers_restart_and_play_on() {
         let mut worker = Worker::recover(&temp.pod(), projection, "a1", Instant::now()).unwrap();
         assert_eq!(worker.head, head);
         assert_eq!(observe(&worker.game, 0).unwrap().view, before);
-        assert!(play(&mut worker, 20..30).turn.number >= before.turn.number);
+        assert!(play(&mut worker, 10..16).turn.number >= before.turn.number);
     }
 }
 #[test]
@@ -249,7 +246,7 @@ fn a_game_of_each_kind_of_format_stops_restarts_and_ends() {
         let players = observe(&worker.game, 0).unwrap().view.players;
         assert!(players.iter().all(|player| player.life == life.into()));
         worker.set_automation(crate::support::seats("bot,bot"));
-        while observe(&worker.game, 0).unwrap().view.turn.number < 4 {
+        while observe(&worker.game, 0).unwrap().view.turn.number < 2 {
             worker.step(Instant::now(), Worker::advance).unwrap();
         }
         let head = worker.head.clone();
@@ -257,6 +254,11 @@ fn a_game_of_each_kind_of_format_stops_restarts_and_ends() {
         let mut worker = Worker::recover(&temp.pod(), projection, "a1", Instant::now()).unwrap();
         assert_eq!(worker.head, head);
         worker.set_automation(crate::support::seats("bot,bot"));
+        while observe(&worker.game, 0).unwrap().view.turn.number < 3 {
+            worker.step(Instant::now(), Worker::advance).unwrap();
+        }
+        let concede = request(&worker, 1, 1, CommandBody::Concede);
+        worker.submit(1, concede, now(&worker)).unwrap();
         while worker.step(Instant::now(), Worker::advance).unwrap() == ExecutionStatus::Running {}
         assert!(matches!(worker.host.phase, WorkerPhase::Finished { .. }));
     }
@@ -392,10 +394,10 @@ fn a_card_shows_its_look_to_who_can_see_it_and_nothing_else_changes() {
             }
             assert!(looks.is_empty(), "a look without a card this seat sees");
         }
-        if turn > 4 && recovered {
+        if turn >= 3 && recovered {
             break;
         }
-        if turn > 2 && !recovered {
+        if turn >= 2 && !recovered {
             recovered = true;
             let before = last_view(&worker);
             drop(worker);

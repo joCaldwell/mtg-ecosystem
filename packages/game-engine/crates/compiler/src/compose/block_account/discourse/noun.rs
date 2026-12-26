@@ -7,6 +7,7 @@ impl Walker<'_> {
     fn demonstrative(&self, path: &str) -> Option<&ast::ObjectFilter> {
         match self.paths.object(path)? {
             ast::ObjectRef::That(that) => Some(&that.filter),
+            ast::ObjectRef::ChoiceResult(chosen) => Some(&chosen.filter),
             _ => None,
         }
     }
@@ -14,7 +15,7 @@ impl Walker<'_> {
     /// Whether the description at `at` says every word of the anaphor's noun
     /// ("a Sliver deals damage to a creature, destroy that creature"). `None`
     /// when either prints no noun to compare.
-    pub(super) fn restates(&self, path: &str, at: &str) -> Option<bool> {
+    pub(in super::super) fn restates(&self, path: &str, at: &str) -> Option<bool> {
         use ast::ObjectFilterCls::{Card, Permanent};
         let noun = self.demonstrative(path)?;
         let kind = |filter: &ast::ObjectFilter| {

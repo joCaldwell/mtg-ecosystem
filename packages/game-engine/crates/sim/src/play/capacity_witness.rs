@@ -1,14 +1,5 @@
-//! Test-only staged pods and the COR-5 capacity witness. Four mirrored decks of
-//! Krenko, Mob Boss and 99 Mountains, compiled from the pinned fixture cut
-//! (`archive-manifest-r7-candidate-e68e2fbd…`), play Develop decisions except
-//! that every attack declaration is empty. Krenko's "{T}: Create X 1/1 red
-//! Goblin creature tokens, where X is the number of Goblins you control." then
-//! doubles each board until the engine's 512 live-token room truncates the
-//! game. That capacity is a finite engine resource, not a rules outcome. These
-//! full games run in the slow tier (`npm run check:engine:slow`); the per-PR
-//! typed-fault witness is mtg-witness `token_creation`'s small Krenko board.
+//! Test-only staged pods (`bulk_artifact`, `witness_catalog`, `fixture_cards`).
 use super::*;
-use crate::events::EventSink;
 use mtg_contracts::{
     CURRENT_IR_VERSION, JsonByteProof, RULES_EDITION, RULES_SHA256,
     bulk_catalog::{
@@ -17,14 +8,8 @@ use mtg_contracts::{
     },
     canonical, fixture_archive,
 };
-use mtg_core::{DeckRole, DynamicDeckEntry, Reason, Shape};
+use mtg_core::{DeckRole, DynamicDeckEntry};
 use std::collections::BTreeMap;
-
-const KRENKO_MOB_BOSS: &str =
-    include_str!("../../../../tests/fixtures/cards/68418069-f615-40ef-ae0d-764192acae00.json");
-const MOUNTAIN: &str =
-    include_str!("../../../../tests/fixtures/cards/a3fb7228-e76b-4e96-a40e-20b5fed75685.json");
-pub(crate) const SEED_DOMAIN: &str = "cor5-krenko";
 
 /// One deck row: a card name, its role and its quantity.
 pub(crate) type DeckRow<'a> = (&'a str, DeckRole, u32);
@@ -143,116 +128,6 @@ pub(crate) fn witness_catalog(raws: &[&str]) -> Catalog {
         definitions,
     }
 }
-
-/// The Krenko mirror, lowered from exact pinned source.
-pub(crate) fn krenko_artifact() -> (BulkArtifact, [Vec<DynamicDeckEntry>; 4]) {
-    let catalog = witness_catalog(&[KRENKO_MOB_BOSS, MOUNTAIN]);
-    let deck: &[DeckRow] = &[
-        ("Krenko, Mob Boss", DeckRole::Commander, 1),
-        ("Mountain", DeckRole::Main, 99),
-    ];
-    bulk_artifact(catalog, [deck; 4])
-}
-
-/// One driven witness game: the game at its end and its retained evidence.
-pub(crate) struct Driven<C> {
-    pub game: Game,
-    pub evidence: Evidence<C>,
-}
-
-/// Drive `prepared` from the opening with accepted inputs only: Develop
-/// decisions with zero mulligans, except legal empty attack declarations.
-pub(crate) fn drive<C: Serialize + Clone>(
-    catalog: &Catalog,
-    prepared: Prepared,
-    config: C,
-    mode: TraceMode,
-    mut sink: Option<&mut dyn EventSink>,
-) -> Driven<C> {
-    const QUANTUM: u64 = 1024;
-    let mut strategy = Strategy::new(catalog, Policy::Develop);
-    let mut game = Game::with_trace(prepared, mode);
-    let (mut advances, mut work, mut queries) = (0, 0, 0);
-    let mut stream_losses = vec![];
-    let mut survivor_counts = vec![4];
-    let outcome = loop {
-        advances += 1;
-        work += 1;
-        let next = game.advance(Budget::new(QUANTUM));
-        if let Some(sink) = sink.as_deref_mut() {
-            game.drain_trace(&mut |record| {
-                if let mtg_core::EvidenceRecord::Batch { batch } = &record.record {
-                    stream_losses.extend(batch.player_losses());
-                }
-                sink.record(record).unwrap();
-            });
-        }
-        let living = game.live_players().len();
-        if survivor_counts.last() != Some(&living) {
-            survivor_counts.push(living);
-        }
-        let request = match next {
-            Advance::Suspended { .. } => continue,
-            Advance::AwaitingDecision(request) => request,
-            Advance::Fault(error) if game.typed_fault().is_some() => {
-                break format!("resource_truncation: {error}");
-            }
-            other => panic!("capacity witness ended before truncation: {other:?}"),
-        };
-        assert!(
-            game.turn().number <= 80,
-            "capacity witness did not truncate"
-        );
-        let observation = observe(&game, request.player, QUANTUM, &mut work, &mut queries).unwrap();
-        let answer = match (&request.reason, &request.shape) {
-            (Reason::Attackers, Shape::Declare(problem)) => problem.default_answer(),
-            _ => strategy.choose_with_game(&observation, &game).unwrap(),
-        };
-        game.respond(request.player, request.id, answer.clone())
-            .unwrap();
-        if let Some(sink) = sink.as_deref_mut() {
-            sink.decision(&observation, &answer).unwrap();
-        }
-    };
-    let final_state_sha256 = game.state_digest().unwrap();
-    let evidence = Evidence {
-        config,
-        policy: Policy::Develop,
-        mulligans: [0; 4].into(),
-        journal: game.replay_journal(),
-        trace_mode: mode,
-        losses: if mode == TraceMode::Stream {
-            stream_losses
-        } else {
-            losses(&game)
-        },
-        checkpoints: vec![],
-        outcome,
-        winner: None,
-        decisions: game.journal().len(),
-        advances,
-        rule_steps: game.rule_boundary(),
-        query_calls: queries,
-        work_limit: WORK_LIMIT,
-        quantum: QUANTUM,
-        turns: game.turn().number,
-        final_state_sha256,
-        surviving_seats: game.live_players(),
-        survivor_counts,
-        elapsed_millis: 0,
-    };
-    Driven { game, evidence }
-}
-
-/// The witness pod: `seed_for("cor5-krenko", 0)`, seat 0 starts, no rotation.
-pub(crate) fn krenko_pod(template: &mtg_core::DynamicPodTemplate<'_>) -> mtg_core::DynamicPod {
-    template
-        .prepare(PlayerId(0), seed_for(SEED_DOMAIN, 0), 0)
-        .unwrap()
-}
-
-/// The witness's typed capacity fault.
-pub(crate) const FAULT: &str = "token capacity exceeded";
 
 #[cfg(test)]
 mod tests {

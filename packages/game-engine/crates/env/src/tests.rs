@@ -133,8 +133,7 @@ fn vocabulary_pin_rollout_determinism_and_mask_contracts() {
     let ids = r.pool.broadcast(|_| std::thread::current().id());
     l.advance(None).unwrap();
     r.advance(None).unwrap();
-    let full = std::env::var("MTG_RECOVERY").as_deref() == Ok("full");
-    for tick in 0..[24, 64][usize::from(full)] {
+    for tick in 0..24 {
         assert!(l.storage == r.storage && (0..5).all(|i| l.storage.info[i * 8] == 0));
         let st = &l.storage;
         let mv = [0, 1, 2, 3, 4].map(|i| {

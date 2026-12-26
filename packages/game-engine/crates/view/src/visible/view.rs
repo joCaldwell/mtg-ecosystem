@@ -15,6 +15,54 @@ pub struct VisibleAttacker<O = ObjectHandle> {
     pub blockers: Vec<O>,
 }
 
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum VisibleLinkKind {
+    LinkedExile,
+    UntilSourceLeaves,
+    Paired,
+    Encoded,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "LinkLine")]
+pub struct LinkLine<O> {
+    pub by: O,
+    pub text: VisibleAbilityLine,
+}
+
+/// CR 406.3, 607.2a, 610.3. Only public endpoints, expressed in this viewer's handles.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "VisibleLink")]
+pub struct VisibleLink<O> {
+    pub kind: VisibleLinkKind,
+    pub from: O,
+    pub to: O,
+    pub gives: Vec<LinkLine<O>>,
+}
+
+impl<O> VisibleLink<O> {
+    pub fn convert<T: for<'a> From<&'a O>>(self) -> VisibleLink<T> {
+        VisibleLink {
+            kind: self.kind,
+            from: T::from(&self.from),
+            to: T::from(&self.to),
+            gives: self
+                .gives
+                .into_iter()
+                .map(|line| LinkLine {
+                    by: T::from(&line.by),
+                    text: line.text,
+                })
+                .collect(),
+        }
+    }
+}
+
 impl<O> VisibleAttacker<O> {
     pub fn convert<T: for<'a> From<&'a O>>(self) -> VisibleAttacker<T> {
         VisibleAttacker {
@@ -110,6 +158,8 @@ pub struct PermittedView<O = ObjectHandle> {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub emblems: Vec<VisibleEmblem>,
     pub combat: Vec<VisibleAttacker<O>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<VisibleLink<O>>,
     pub viewer: PlayerId,
     pub active: Option<PlayerId>,
     pub turn_owner: PlayerId,

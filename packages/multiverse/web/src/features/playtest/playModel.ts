@@ -356,7 +356,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
         ?JSON.stringify([obj.oracle_id, obj.printing?.image_normal, obj.token, obj.face, obj.face_down, !!obj.phased_out, obj.controller, obj.owner, entered, obj.attacking !== null,
           obj.attacking_permanent?.id ?? !!obj.attacking_permanent, obj.damage ?? 0, obj.blocking ?? null, !!obj.prepared, obj.class_level ?? 1, obj.locked ?? [], obj.goaded ?? [], !!obj.monstrous, obj.copied ?? null,
           // Permanents holding different cards stay apart; the same names may pile, as live.
-          obj.exiled_with?.cards.map((held) => f.objects[held]?.oracle_id).sort() ?? [], Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
+          obj.links?.rows.map(({ other }) => f.objects[other]?.oracle_id).sort() ?? [], Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
       // A blocked attacker stands beside its like, as its blockers are its own.
       ...(blockers.length ? { stackPart: blockers.join(" ") } : {}),

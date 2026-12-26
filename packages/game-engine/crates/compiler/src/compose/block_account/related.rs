@@ -57,6 +57,14 @@ impl Walker<'_> {
         printed_ref: Option<&str>,
     ) -> Proof<()> {
         match related {
+            _ if matches!(
+                related.relation.as_ref(),
+                ast::ObjectRelation::LinkedObject(_)
+            ) && related.number == ast::ObjectRefCopyResultNumber::Plural =>
+            {
+                self.refer(path.to_owned(), bound_var(path));
+            }
+
             // CR 701.21a, 701.9a: "the sacrificed creature" or "the
             // discarded card" is the one object the block's sacrifice or
             // discard selected; CR 118.8: "the exiled card" or "the

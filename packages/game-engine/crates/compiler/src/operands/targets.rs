@@ -47,6 +47,17 @@ pub(crate) struct Occurrence<'a> {
     pub id: &'a str,
     pub count: Option<&'a ast::Amount>,
     pub up_to: Option<bool>,
+    pub picker: PickedBy<'a>,
+}
+
+/// Who chooses a printed target, as the text says it.
+#[derive(Clone, Copy)]
+pub(crate) enum PickedBy<'a> {
+    You,
+    /// "Of an opponent's choice", "of their choice".
+    Of(&'a ast::PlayerRef),
+    /// "Chosen at random".
+    Chance,
 }
 
 impl<'a> Occurrence<'a> {
@@ -55,11 +66,14 @@ impl<'a> Occurrence<'a> {
         count: Option<&'a ast::Amount>,
         up_to: Option<bool>,
         random: Option<ast::True>,
-        delegated: bool,
+        chosen_by: Option<&'a ast::PlayerRef>,
     ) -> Result<Self, Failure> {
-        if random.is_some() || delegated {
-            return Err(operand("target", "chooser"));
-        }
+        let picker = match (random, chosen_by) {
+            (None, None) => PickedBy::You,
+            (None, Some(who)) => PickedBy::Of(who),
+            (Some(_), None) => PickedBy::Chance,
+            (Some(_), Some(_)) => return Err(operand("target", "picker")),
+        };
         let id = id
             .as_deref()
             .filter(|s| !s.is_empty())
@@ -67,7 +81,12 @@ impl<'a> Occurrence<'a> {
         if up_to.is_some() && count.is_none() {
             return Err(operand("target", "up_to"));
         }
-        Ok(Self { id, count, up_to })
+        Ok(Self {
+            id,
+            count,
+            up_to,
+            picker,
+        })
     }
 }
 
@@ -78,14 +97,14 @@ pub(crate) fn target_occurrence(what: &ast::ObjectRef) -> Result<Occurrence<'_>,
             Some(&t.count),
             t.up_to,
             t.random,
-            t.chosen_by.is_some(),
+            t.chosen_by.as_deref(),
         ),
         ast::ObjectRef::AnyTarget(t) => Occurrence::new(
             &t.selection_id,
             t.count.as_deref(),
             t.up_to,
             t.random,
-            t.chosen_by.is_some(),
+            t.chosen_by.as_deref(),
         ),
         _ => Err(operand("target", format!("ref_{}", variant(what)))),
     }
@@ -118,13 +137,27 @@ pub(crate) fn together(
 ) -> Result<Option<Together>, Failure> {
     use ast::ComparedRanksAttribute as Attribute;
     use ast::{ComparedDiffersCharacteristic as Property, ComparedSharesCharacteristic as Shared};
+    let refused = || operand("target", "group_constraints");
+    let shared = |shared: &ast::ComparedShares| match shared.characteristic {
+        _ if shared.among.is_some() => Err(refused()),
+        Shared::Controller => Ok(Compared::Controller),
+        Shared::Name => Ok(Compared::Name),
+        Shared::CardType => Ok(Compared::CardType),
+        Shared::PermanentType => Ok(Compared::PermanentType),
+        Shared::CreatureType => Ok(Compared::CreatureType),
+        Shared::Color | Shared::LandType => Err(refused()),
+    };
     Ok(match constraints {
         None => None,
-        Some([ast::Compared::Shares(shared)]) if shared.characteristic == Shared::Controller => {
-            Some(Together::Same {
-                by: Compared::Controller,
-                with: None,
-            })
+        Some([ast::Compared::Shares(same)]) => Some(Together::Same {
+            by: shared(same)?,
+            with: None,
+        }),
+        // "That share no creature types".
+        Some([ast::Compared::Not(inner)])
+            if let ast::Compared::Shares(none) = inner.of.as_ref() =>
+        {
+            Some(Together::Different { by: shared(none)? })
         }
         Some([ast::Compared::Differs(different)]) => Some(Together::Different {
             by: match different.characteristic {
@@ -144,7 +177,7 @@ pub(crate) fn together(
                 amount: number(&sum.comparison.value)?,
             })
         }
-        Some(_) => return Err(operand("target", "group_constraints")),
+        Some(_) => return Err(refused()),
     })
 }
 
@@ -230,6 +263,8 @@ pub(crate) enum TargetRequirement {
     /// Any object (CR 109.2-b); the contracts say what each verb may do to a
     /// spell or a card.
     Permanent,
+    /// "Target permanent or player".
+    PermanentOrPlayer,
     /// The compiler currently admits only a creature in this operand.
     AdmittedCreature,
     /// A creature or planeswalker, including "target player or planeswalker".
@@ -240,7 +275,7 @@ pub(crate) enum TargetRequirement {
 impl TargetRequirement {
     pub(crate) fn noncreature_rejection(self) -> Option<&'static str> {
         match self {
-            Self::Permanent => None,
+            Self::Permanent | Self::PermanentOrPlayer => None,
             Self::AdmittedCreature => Some("recipient_type_not_admitted"),
             Self::Stack => Some("stack_object"),
             Self::DamageRecipient => Some("damage_recipient_type"),

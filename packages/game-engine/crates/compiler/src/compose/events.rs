@@ -584,10 +584,10 @@ pub(super) fn in_zone(pattern: &EventPattern, zone: FunctioningZone) -> Option<E
 }
 
 /// The host whose controller `who` is.
-pub(super) fn host_of(who: &ast::PlayerRef) -> Option<&ast::ObjectRefVariant29> {
+pub(super) fn host_of(who: &ast::PlayerRef) -> Option<&ast::ObjectRefVariant28> {
     match who {
         ast::PlayerRef::Controller(who) => match &*who.of {
-            ast::ObjectRef::Variant29(host) => Some(host),
+            ast::ObjectRef::Variant28(host) => Some(host),
             _ => None,
         },
         _ => None,
@@ -607,7 +607,7 @@ fn group_if_needed(event: impl Into<EventPattern>, grouped: bool) -> EventPatter
 /// object it is attached to (CR 301.5, 303.4) or one filtered object.
 fn subject(card: &Card<'_>, what: &ast::ObjectRef) -> Result<Pred, Failure> {
     match what {
-        ast::ObjectRef::Variant29(host) => attached_host(card, host),
+        ast::ObjectRef::Variant28(host) => attached_host(card, host),
         ast::ObjectRef::This(_) if crate::references::names_source(what) => Ok(Pred::source()),
         ast::ObjectRef::SelfObject(_) => Ok(Pred::source()),
         ast::ObjectRef::Commander(commander)

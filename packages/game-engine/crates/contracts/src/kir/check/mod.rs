@@ -105,6 +105,8 @@ pub struct Env<'a> {
     /// CR 113.10a, 201.5a: the program is an activated ability a static
     /// grants in quotes, so `Ref::Grantor` names the granting object.
     pub granted: bool,
+    /// CR 707.12. The granting static is printed on an instant or sorcery in exile.
+    pub spell_grantor: bool,
     /// CR 506.1, 500.2: the program runs only inside a combat phase: its
     /// trigger event or activation window says so
     /// ([`crate::kir::EventPattern::only_in_combat`],
@@ -590,6 +592,25 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     /// One instruction of a program; `last` when none follows it.
     fn instruction(&mut self, node: &Node, last: bool) -> Result<(), KirError> {
+        if !self.scan
+            && let Some(crate::kir::LinkWrite::Join { kind, .. }) = node.write()
+        {
+            let valid = match kind {
+                crate::kir::LinkKind::Paired => {
+                    self.env.context == Context::Triggered
+                        && [false, true].into_iter().any(|another| {
+                            let (event, _, expected) = Node::pair_entry(another);
+                            self.env.event == Some(&event) && *node == expected
+                        })
+                }
+                crate::kir::LinkKind::Encoded => {
+                    last && self.env.context == Context::Spell && *node == Node::encode_choice()
+                }
+            };
+            if !valid {
+                return unaudited("invalid relation producer");
+            }
+        }
         if let Some(link) = node.link() {
             let valid = match link {
                 0 => {
@@ -613,12 +634,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                 .capabilities
                 .insert(crate::Capability::LinkedZoneReturnV1);
         }
-        let node = if node.link().is_some() && node.kept().is_none() {
+        self.departs = last && node.spell_departure().is_some();
+        let node = if node.write().is_some() && node.kept().is_none() {
             node.unnamed()
         } else {
             node
         };
-        self.departs = last && node.spell_departure().is_some();
         if self.gathers(node) {
             self.gathering(node)?;
         } else if node.kept().is_some() || self.joins(node) {

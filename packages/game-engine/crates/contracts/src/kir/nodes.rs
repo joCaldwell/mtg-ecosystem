@@ -288,9 +288,9 @@ pub enum Divided {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ValueDomain {
-    /// CR 122.5: existing kinds that the enclosed transfer can move, or
-    /// the enclosed removal can take.
-    CounterKind,
+    /// CR 122.1, 122.5: a kind of counter on this permanent; under a
+    /// transfer, one it can move.
+    CounterKind { on: Ref },
     /// CR 205.3m: one creature type: any, or one of the types the card lists,
     /// and none of `except` ("other than Wall").
     CreatureType {
@@ -485,6 +485,124 @@ pub enum InspectVisibility {
     Unshown,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum LinkWrite {
+    Result { link: u32 },
+    Join { kind: LinkKind, other: Ref },
+}
+
+impl Node {
+    pub fn write(&self) -> Option<&LinkWrite> {
+        if let Self::Keep { link, .. } = self {
+            link.as_ref()
+        } else {
+            None
+        }
+    }
+
+    /// CR 702.95a. The same pool is checked on triggering, on resolution
+    /// and on selection. Use battlefield existence, never last known facts.
+    pub fn pair_entry(another: bool) -> (EventPattern, Cond, Self) {
+        let you = PlayerExpr::you(Context::Triggered);
+        let creature = Atom::Type {
+            kind: CardKind::Creature,
+        };
+        let controlled = Atom::ControlledBy {
+            player: you.clone(),
+        };
+        let other = Atom::IsNot {
+            object: Ref::Source,
+        };
+        let mut eligible = vec![
+            creature.clone(),
+            controlled.clone(),
+            Atom::isnt(Atom::Related {
+                kind: LinkKind::Paired,
+                ends: Ends::Both,
+                source: None,
+            }),
+        ];
+        let mut this = eligible.clone();
+        this.push(Atom::Is {
+            object: Ref::Source,
+        });
+        eligible.push(other.clone());
+        let event = if another {
+            eligible.push(Atom::Is {
+                object: Ref::EventObject {
+                    role: EventObjectRole::Subject,
+                },
+            });
+            EventAct::Enters
+                .of(Pred(vec![creature, controlled, other]))
+                .into()
+        } else {
+            EventPattern::self_enters()
+        };
+        let set = SetExpr::battlefield(Pred(eligible));
+        let condition = Cond::All {
+            conditions: vec![
+                Cond::Exists {
+                    set: SetExpr::battlefield(Pred(this)),
+                },
+                Cond::Exists { set: set.clone() },
+            ],
+        };
+        (
+            event,
+            condition,
+            Self::join_choice(LinkKind::Paired, you, set, Self::Seq(vec![])),
+        )
+    }
+
+    /// CR 702.99a. The optional choice is the last instruction of a spell.
+    pub fn encode_choice() -> Self {
+        let you = PlayerExpr::you(Context::Spell);
+        let set = SetExpr::battlefield(Pred(vec![
+            Atom::Type {
+                kind: CardKind::Creature,
+            },
+            Atom::ControlledBy {
+                player: you.clone(),
+            },
+        ]));
+        Self::join_choice(
+            LinkKind::Encoded,
+            you,
+            set,
+            Self::Do(Verb::Move {
+                what: SetExpr::One {
+                    object: Ref::Source,
+                },
+                to: Destination::exile(),
+            }),
+        )
+    }
+
+    fn join_choice(kind: LinkKind, player: PlayerExpr, set: SetExpr, body: Self) -> Self {
+        Self::Keep {
+            id: None,
+            link: Some(LinkWrite::Join {
+                kind,
+                other: Ref::BoundVar { id: 0 },
+            }),
+            node: Box::new(Self::Choose {
+                var: 0,
+                chooser: ChoiceBy::decision(player),
+                domain: ChoiceDomain::Objects {
+                    set,
+                    minimum: Amount::fixed(0),
+                    maximum: Amount::fixed(1),
+                    together: None,
+                },
+                body: Box::new(body),
+                keep: None,
+            }),
+        }
+    }
+}
+
 /// Control over verbs. A node is performed in written order (CR 608.2c).
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -502,7 +620,7 @@ pub enum Node {
         id: Option<u32>,
         /// CR 607.2a: this instruction leaves a result on its source.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        link: Option<u32>,
+        link: Option<LinkWrite>,
         node: Box<Node>,
     },
     /// CR 608.2h, 400.7: snapshot the objects counted by the body's

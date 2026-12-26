@@ -50,7 +50,7 @@ impl TargetSpec {
             slot,
             mode: None,
             selection_id: selection_id.into(),
-            chooser: Chooser::Controller,
+            picker: Picker::You,
             stage: EvaluationStage::Announcement,
             things,
             number: crate::TargetNumber::default(),
@@ -62,8 +62,8 @@ impl TargetSpec {
         self.number = number;
         self
     }
-    pub fn with_chooser(mut self, chooser: Chooser) -> Self {
-        self.chooser = chooser;
+    pub fn with_picker(mut self, picker: Picker) -> Self {
+        self.picker = picker;
         self
     }
     pub fn with_stage(mut self, stage: EvaluationStage) -> Self {

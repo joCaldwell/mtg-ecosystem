@@ -51,13 +51,17 @@ impl RulesTxn {
 
     #[inline]
     pub(in crate::engine) fn instruction_link(&self) -> Result<Option<u32>, String> {
+        Ok(self.writing_instruction()?.link())
+    }
+
+    pub(in crate::engine) fn writing_instruction(&self) -> Result<&Node, String> {
         let frame = self.kernel_root()?;
         let program = self.program_for(self.entry(frame.stack_id)?)?;
         let Instruction::Kernel { node, .. } = program
             .instructions
             .get(frame.cursor as usize)
             .ok_or("missing kept instruction")?;
-        Ok(node.link())
+        Ok(node)
     }
 
     pub(in crate::engine) fn node_at(&self, task: &Task) -> Result<(&Node, u32), String> {

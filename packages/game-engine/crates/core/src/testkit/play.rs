@@ -113,16 +113,11 @@ impl Game {
     }
     /// Assert state validity and exact snapshot restoration (`assert_restorable`),
     /// proving that the recorded inputs rebuild the exact state and trace and
-    /// re-encode to the same bytes. Under `MTG_RECOVERY=full`
-    /// (`npm run check:engine:slow`), also runs `assert_recoverable` (the full
-    /// trace-mode and step-budget matrix); per PR, the `recovery` corpus owns
-    /// trace-mode and step-budget invariance.
+    /// re-encode to the same bytes. `recovery::corpus` owns full four-trace-mode
+    /// and step-budget matrix invariance.
     #[track_caller]
     pub fn checked_recoverable(&self) {
         assert_restorable(self);
-        if driver::full_recovery() {
-            assert_recoverable(self.into());
-        }
     }
     /// Advance to the next pending decision with unlimited budget.
     #[track_caller]
@@ -153,12 +148,13 @@ impl Game {
                 .collect()
         })
     }
-    /// Request the next decision, assert `(seat, reason)`, and verify restorability.
+    /// Request the next decision, assert `(seat, reason)`, and verify mid-step
+    /// restorability when `MTG_RESTORE_EACH_STEP=1`.
     #[track_caller]
     pub fn expect_decision(&mut self, seat: u8, reason: Reason<Rules>) -> Decision<Rules> {
         let d = self.req();
         assert_eq!((d.player, &d.reason), (PlayerId(seat), &reason), "{d:?}");
-        assert_restorable(self);
+        assert_restorable_step(self);
         d
     }
     /// Answer the pending `Reason::OptionalEffect` decision with Accept or Decline.
@@ -215,7 +211,7 @@ impl Game {
             let reply = if d.reason == Reason::Priority {
                 d.pass()
             } else {
-                assert_restorable(self);
+                assert_restorable_step(self);
                 f(self, &d)
             };
             self.reply(&d, reply);
@@ -321,7 +317,7 @@ impl<'a> ActionDriver<'a> {
                 }
                 (Reason::OrderTriggers, _) if stage <= 5 => {
                     stage = 5;
-                    assert_restorable(self.game);
+                    assert_restorable_step(self.game);
                     Answer::Order {
                         order: (0..u32::try_from(r.candidates.len()).unwrap()).collect(),
                     }

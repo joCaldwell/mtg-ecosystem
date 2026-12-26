@@ -1,7 +1,7 @@
 //! Which choice of objects "those creatures", "that card" and "the rest"
 //! name (CR 608.2c).
 use super::*;
-use crate::rules::{acted_operand, object_choice};
+use crate::rules::{ObjectChoice, acted_operand, object_choice};
 
 /// The choice of objects that the mention at `path`, the object an
 /// instruction acts on, reads, and which of its objects it names. The choice
@@ -71,6 +71,49 @@ pub(super) fn chosen(paths: &AbilityPaths<'_>, path: &str, plural: bool) -> Opti
     }
 }
 
+/// CR 608.2c-d: the one choice of objects made before `path` in its block.
+fn only<'a>(paths: &'a AbilityPaths<'_>, path: &str) -> Option<(String, ObjectChoice<'a>)> {
+    let mut step = discourse::mode_step(path)?.to_owned();
+    let mut found = None;
+    while let Some(earlier) = before(paths, &step) {
+        if let Some(printed) = paths.effect(&earlier).and_then(object_choice) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some((format!("{earlier}{}", printed.at), printed));
+        }
+        step = earlier;
+    }
+    found
+}
+
+/// CR 608.2c: "all other permanents" after one choice are all but the chosen.
+pub(super) fn left_out(paths: &AbilityPaths<'_>, path: &str) -> Option<ResolvedRef> {
+    let (choice, _) = only(paths, path)?;
+    Some(ResolvedRef::Past(Past::Picked(choice)))
+}
+
+/// The choice an "each [kind] chosen this way" at `path` names, whose own
+/// words print the same kind.
+pub(super) fn this_way(paths: &AbilityPaths<'_>, path: &str) -> Option<ResolvedRef> {
+    let filter = crate::operands::group_filter(paths.object(path)?)?;
+    let Some(ast::ObjectRelation::EventResult(relation)) = filter.relation.as_deref() else {
+        return None;
+    };
+    let read = ["cls", "types", "relation"];
+    if relation.event != ast::ObjectRelationEventResultEvent::Choose
+        || relation.scope != ast::ObjectRelationEventResultScope::ThisWay
+        || relation.period.is_some()
+        || relation.who.is_some()
+        || !(crate::operands::present_fields(filter).iter()).all(|field| read.contains(field))
+    {
+        return None;
+    }
+    let (choice, printed) = only(paths, path)?;
+    (filter.types.is_none() || filter.types == printed.filter()?.types)
+        .then_some(ResolvedRef::Past(Past::Picked(choice)))
+}
+
 /// CR 701.38b: the vote for objects before `path`, whose leaders it names.
 pub(super) fn vote(paths: &AbilityPaths<'_>, path: &str) -> Option<String> {
     let step = before(paths, discourse::mode_step(path)?)?;
@@ -99,10 +142,7 @@ fn before(paths: &AbilityPaths<'_>, step: &str) -> Option<String> {
 
 /// CR 608.2c: what `what` names of a choice: its rest, or the chosen
 /// objects when the mention agrees with the choice in number and noun.
-fn part(
-    printed: &crate::rules::ObjectChoice<'_>,
-    what: &ast::ObjectRef,
-) -> Option<fn(String) -> Past> {
+fn part(printed: &ObjectChoice<'_>, what: &ast::ObjectRef) -> Option<fn(String) -> Past> {
     if printed.pool().is_some() {
         let number = match what {
             ast::ObjectRef::Rest(_) => return Some(Past::Rest),

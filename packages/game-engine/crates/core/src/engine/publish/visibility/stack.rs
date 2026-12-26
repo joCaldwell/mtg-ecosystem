@@ -641,7 +641,7 @@ fn project_stack_entry<
         mode_mask: chosen_modes
             .as_ref()
             .map(|modes| modes.iter().fold(0, |mask, &index| mask | (1 << index))),
-        mode_chooser: (instance.declaration.mode_chooser).filter(|_| chosen_modes.is_some()),
+        mode_chooser: instance.declaration.mode_chooser,
         chosen_modes,
         chosen_mode_labels: chosen_mode_labels.unwrap_or_default(),
         mode_targets,

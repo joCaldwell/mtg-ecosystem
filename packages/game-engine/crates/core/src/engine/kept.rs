@@ -449,7 +449,7 @@ pub(in crate::engine) fn listed(domain: &ChoiceDomain) -> Option<Vec<PickedValue
             ValueDomain::CardType { among } => (among.iter())
                 .map(|&kind| PickedValue::CardType { kind })
                 .collect(),
-            ValueDomain::CounterKind
+            ValueDomain::CounterKind { .. }
             | ValueDomain::Number { .. }
             | ValueDomain::CardName { .. }
             | ValueDomain::Coin { .. }

@@ -9,7 +9,7 @@ use super::*;
 /// what the source attaches as, and rejects the rest.
 pub(crate) fn attached_host(
     card: &crate::compose::Card<'_>,
-    host: &ast::ObjectRefVariant29,
+    host: &ast::ObjectRefVariant28,
 ) -> Result<Pred, Failure> {
     if !card.attaches_as(host.r#ref) {
         return Err(unsupported("trigger.what", "host_without_attachment"));
@@ -58,7 +58,7 @@ pub(crate) fn lower_attack_subject(
 /// (CR 201.5, 700.7), or one filter with a fixed count.
 #[derive(Clone, Copy)]
 pub(crate) enum Subject<'a> {
-    Host(&'a ast::ObjectRefVariant29),
+    Host(&'a ast::ObjectRefVariant28),
     Source,
     Filter(&'a ast::ObjectFilter, u32),
 }
@@ -70,7 +70,7 @@ impl<'a> Subject<'a> {
             ast::ObjectRef::This(_) => {
                 crate::references::names_source(what).then_some(Self::Source)
             }
-            ast::ObjectRef::Variant29(host) => Some(Self::Host(host)),
+            ast::ObjectRef::Variant28(host) => Some(Self::Host(host)),
             ast::ObjectRef::Filter(one)
                 if one.up_to.is_none()
                     && one.group_constraints.is_none()
