@@ -92,6 +92,12 @@ test('at priority a graveyard cast puts up no bar, payable or not, and is cast f
   expect(proof.commands).toEqual([]);
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(choice).toHaveCount(0);
+  // With another board shown, the player's own chip counts none of what they may only do.
+  await page.getByRole('button', { name: "Show Seat 2's board", exact: true }).click();
+  const home = page.getByRole('button', { name: 'Show your board', exact: true });
+  await expect(home).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByRole('button', { name: /to choose on your board/ })).toHaveCount(0);
+  await home.click();
   const pile = page.getByRole('button', { name: /^Graveyard, 2 cards.*1 to choose\. Open$/ });
   await pile.press('Enter');
   await expect(pass).not.toHaveAttribute('aria-keyshortcuts', 'Space');
