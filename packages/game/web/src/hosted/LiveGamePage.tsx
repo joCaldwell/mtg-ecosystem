@@ -20,10 +20,10 @@ const REFUSALS = 12;
 // seat requests once active still count at the normal five-second cadence.
 const statusDelay = (game: GameView) => game.state === "provisioning" || game.starting ? 700 : 5_000;
 /** Waits a moment for a save before going on. A slow one lands by itself later. */
-export async function briefly(work: Promise<unknown> | undefined): Promise<void> {
+export async function briefly(work: Promise<unknown> | undefined, limit = 1_500): Promise<void> {
   if (!work) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([work.catch(() => {}), new Promise<void>(resolve => { timer = setTimeout(resolve, 1_500); })]);
+  await Promise.race([work.catch(() => {}), new Promise<void>(resolve => { timer = setTimeout(resolve, limit); })]);
   clearTimeout(timer);
 }
 /** Immediate fixed-layout table shell shown the moment Start is clicked, while
@@ -121,7 +121,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   /** Takes the seat back, once the page runs; set beside its requests. */
   const sitDown = useRef<() => void>(() => {});
   /** The table's way to save what it saw, which outlives the table. */
-  const keep = useRef<(() => Promise<unknown> | undefined) | undefined>(undefined);
+  const keep = useMemo<{ current: (() => Promise<unknown> | undefined) | undefined; restoring?: Promise<void> | undefined }>(() => ({ current: undefined }), [gameId]);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; resumedLaunch.current = null; }; }, []);
   // The tab keeps a finished game's final table only while it stays on that game.
@@ -432,8 +432,14 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   }
   const reporting = useReport(gameId, REPORT_NOTE_MAX, api.reportGame);
   const report = game && !denied && game.reportable ? reporting : undefined;
+  // Both rematch exits can race a recording still being restored at the end.
+  const beforeRematch = async () => {
+    // The session can still be filling a gap from the host for up to ten seconds.
+    if (keep.restoring) await briefly(keep.restoring, 10_000);
+    await briefly(keep.current?.());
+  };
   function recap(result: number | "draw" | undefined, replay?: ReplayLink) {
-    onRecap?.(game?.state === "interrupted" || result === undefined ? null : result === "draw" ? { kind: "draw" } : { kind: "win", winner: result }, replay);
+    onRecap?.(game?.state === "interrupted" || result === undefined ? null : result === "draw" ? { kind: "draw" } : { kind: "win", winner: result }, replay, beforeRematch);
   }
   // The score before this game: the table adds its result once it has shown it.
   const played = game?.match, place = played?.games.findIndex(({ id }) => id === gameId) ?? -1;
@@ -443,7 +449,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
     ...(!played.closed && place === played.games.length - 1 && onSideboard ? { sideboard: () => onSideboard(played.id) } : {}),
   } : undefined;
   const canBranch = !!api.branchGame && game?.state === "completed" && game.reportable && !denied;
-  const backToPlay = host.useBackToPlay(game?.lobby_id, ended && !replaying && !denied ? gameId : undefined);
+  const backToPlay = host.useBackToPlay(game?.lobby_id, ended && !replaying && !denied ? gameId : undefined, beforeRematch);
   const finalBack = practice && leavePractice
     ? { label: "Back to replay", go: leavePractice, practice: true, replayBack: !endable ? returnToReplay : undefined,
         holdDecisionToken: practice.decision_token }

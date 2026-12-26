@@ -229,8 +229,8 @@ export const gameBrowserHost: GameBrowserHost = {
     navigate({ page: "play" });
   },
   takeLaunch,
-  useBackToPlay(lobby, finishedGame) {
-    const rematch = useLobbyRematch(lobby, finishedGame, "table");
+  useBackToPlay(lobby, finishedGame, beforeRematch) {
+    const rematch = useLobbyRematch(lobby, finishedGame, "table", beforeRematch);
     const route = { page: "play" as const, lobby };
     return { rematch, href: href(route) + (lobby ? "#back" : ""), go: () => navigate(route, lobby ? { hash: "back" } : {}) };
   },
