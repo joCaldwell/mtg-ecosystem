@@ -682,13 +682,19 @@ pub(super) fn legal_prices(
         }
         if cast.target_timing {
             let test = timing_test(definition).ok_or("missing timing rule")?;
-            let source = txn.current(spell)?;
+            let source = casting::proposal_object(
+                txn,
+                txn.current(spell)?,
+                cast.face,
+                cast.face_down,
+                player,
+            )?;
             let by = targets::Targeting::proposed(player, true, values, None, None);
             let [spec] = program.targets.as_slice() else {
                 return Ok(Some(casting::OUT_OF_TIME));
             };
             for candidate in txn.legal_targets(&by, spec, None)? {
-                if timing_candidate(txn, source, test, &candidate)? {
+                if timing_candidate(txn, &source, test, &candidate)? {
                     return Ok(None);
                 }
             }

@@ -257,14 +257,15 @@ impl Walk<'_, '_> {
                 Atom::IsNot { object } => {
                     self.expect(object, &[RefKind::Object, RefKind::Pool], "excluded object")?;
                 }
-                // CR 201.5: identity with a reference is an event pattern's
-                // comparison; a resolving set never names one object this way.
+                // CR 201.5: an entry trigger may name the entrant. A read
+                // scan has no event pattern, but still records the operand
+                // checked against the trigger at admission.
                 Atom::Is {
                     object:
                         other @ Ref::EventObject {
                             role: crate::kir::EventObjectRole::Subject,
                         },
-                } if self.env.event.is_some_and(|event| event.enters()) => {
+                } if self.scan || self.env.event.is_some_and(|event| event.enters()) => {
                     self.expect(other, &[RefKind::Object], "entrant")?;
                 }
                 Atom::Related {

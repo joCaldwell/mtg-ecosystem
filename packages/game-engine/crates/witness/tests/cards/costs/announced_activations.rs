@@ -125,6 +125,12 @@ fn hybrid_x_and_phyrexian_activated_announcements() {
 #[test]
 fn simulator_develop_announces_x_and_hybrid_phyrexian_activations() {
     let mut g = setup(
+        &[record!("327c5ca2-4eeb-49cb-84fb-f6a4b06b24bc")],
+        "any; 0H Rats' Feast; 0B Swamp*4; 1G Grizzly Bears*2; 2G Grizzly Bears; libs Forest*4",
+    );
+    assert_eq!(develop(&mut g).1, Some(2.into()));
+
+    let mut g = setup(
         &[SILKLASH_SPIDER],
         "profile=r4-cost-witness; unstarted; 0B Silklash Spider; 0B Forest*4; 1B Storm Crow; 1B Birds of Paradise; libs Island*4",
     );

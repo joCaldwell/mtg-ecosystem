@@ -67,11 +67,14 @@ fn library_search_scry_surveil_and_shuffle_scenarios() {
             "zone 7=B; ctrl 7=0; lib 1=1; shuffles 0=0; shuffles 1=1",
         ),
         (
-            "a card found in a library and exiled face down stays unknown to its owner and playable by the searcher",
-            &[record!(witness_only "6d56aeb1-0a50-46b6-abdb-cd6575a98dc3")],
-            "empty; 0H Praetor's Grasp; 0B Swamp*4; 1L Sol Ring; 1L Forest",
-            "cast 0; t p1; pay 1..=3; choice; pickc 5; settle",
-            "zone 5=E; face_down 5=y; seen 0,E=1; seen 1,E=0; can_cast 5=y; shuffles 1=1",
+            "CR 109.5: the searcher can cast the hidden card at flash timing targeting their own permanent",
+            &[
+                record!(witness_only "6d56aeb1-0a50-46b6-abdb-cd6575a98dc3"),
+                record!("a92ae7b0-cbbb-44a8-bfd8-2a68f4c1ce1a"),
+            ],
+            "empty; 0H Praetor's Grasp; 0B Swamp*3; 0B Island*4; 1L Flash Photography; 1L Forest",
+            "cast 0; t p1; pay 1..=3; choice; pickc 8; settle; to BeginCombat",
+            "zone 8=E; face_down 8=y; seen 0,E=1; seen 1,E=0; can_cast 8=y; shuffles 1=1",
         ),
         (
             "a card in the graveyard must be found when the library may be said to hold none",
