@@ -230,6 +230,8 @@ pub(crate) enum TargetRequirement {
     /// Any object (CR 109.2-b); the contracts say what each verb may do to a
     /// spell or a card.
     Permanent,
+    /// "Target permanent or player".
+    PermanentOrPlayer,
     /// The compiler currently admits only a creature in this operand.
     AdmittedCreature,
     /// A creature or planeswalker, including "target player or planeswalker".
@@ -240,7 +242,7 @@ pub(crate) enum TargetRequirement {
 impl TargetRequirement {
     pub(crate) fn noncreature_rejection(self) -> Option<&'static str> {
         match self {
-            Self::Permanent => None,
+            Self::Permanent | Self::PermanentOrPlayer => None,
             Self::AdmittedCreature => Some("recipient_type_not_admitted"),
             Self::Stack => Some("stack_object"),
             Self::DamageRecipient => Some("damage_recipient_type"),

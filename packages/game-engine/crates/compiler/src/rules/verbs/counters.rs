@@ -6,27 +6,30 @@ pub(super) fn double(
     cx: &mut StepCx<'_>,
     effect: &ast::EffectDoubleCounters,
 ) -> Result<Instruction, Failure> {
-    let on = if is_set(&effect.on) {
-        pilot_board_set(cx, &effect.on, None)?
-    } else {
-        SetExpr::One {
-            object: pilot_object(cx, &effect.on)?,
+    let (on, players) = match effect.on.as_ref() {
+        ast::ConditionTargetsTarget::ObjectRef(on) => {
+            let on = named::acts_on(cx, on, TargetRequirement::Permanent)?;
+            (Some(on), None)
         }
+        ast::ConditionTargetsTarget::PlayerRef(who) => (None, Some(cx.doer(who)?)),
     };
-    let counter = match effect.counter.as_ref() {
-        ast::EffectDoubleCountersCounter::CounterSpec(kind) => {
-            Some(object_counter_kind(&kind.r#type)?)
+    let kind = match (effect.counter.as_ref(), &on) {
+        (ast::EffectDoubleCountersCounter::CounterSpec(kind), Some(on)) => {
+            Some((object_counter_kind(&kind.r#type)?, on))
         }
-        ast::EffectDoubleCountersCounter::EachKind => None,
+        (ast::EffectDoubleCountersCounter::CounterSpec(_), None) => {
+            return Err(step("double-counters", "player_kind"));
+        }
+        (ast::EffectDoubleCountersCounter::EachKind, _) => None,
     };
-    Ok(cx.act(match counter {
-        Some(kind) => {
+    Ok(cx.act(match kind {
+        Some((kind, on)) => {
             let own = Amount::counters_on(Ref::Recipient, kind.clone());
-            Verb::put_counters(on, kind, own)
+            Verb::put_counters(on.clone(), kind, own)
         }
         None => Verb::AddExistingCounters {
-            on: Some(on),
-            players: None,
+            on,
+            players,
             number: kir::OfEachKind::AsHeld,
             proliferate: false,
         },
@@ -54,7 +57,7 @@ pub(super) fn put_of(
         }
         Of::ThoseCounters(_) => return Err(step("put-counters-of", "those_counters")),
         Of::SameNumberAndKind(_) => return Err(step("put-counters-of", "event_counters")),
-        Of::Select(_) => return Err(step("put-counters-of", "chosen_kind")),
+        Of::Select(existing) => return one_more(cx, existing, &e.on),
     };
     let on = named::acts_on(cx, &e.on, TargetRequirement::Permanent)?;
     Ok(cx.act(Verb::AddExistingCounters {
@@ -63,6 +66,118 @@ pub(super) fn put_of(
         number: kir::OfEachKind::HeldBy { object: held },
         proliferate: false,
     }))
+}
+
+/// CR 122.1, 608.2d: one more counter of each kind already on `existing.of`,
+/// or of one kind there that the controller chooses, on what `on` names.
+fn one_more(
+    cx: &mut StepCx<'_>,
+    existing: &ast::EffectPutCountersOfCountersSelect,
+    on: &ast::ObjectRef,
+) -> Result<Instruction, Failure> {
+    use ast::EffectPutCountersOfCountersSelectSelect as Select;
+    let refused = |detail| step("put-counters-of", detail);
+    let ast::EffectPutCountersOfCountersSelect {
+        of,
+        select,
+        placement: None,
+        phase_order: None,
+        condition,
+    } = existing
+    else {
+        return Err(refused("optional"));
+    };
+    let or_player = matches!(&**of, ast::ObjectRef::Target(t) if t.filter.or_player == Some(true));
+    let chosen = matches!(&**of, ast::ObjectRef::Filter(_));
+    let requirement = match or_player {
+        true => TargetRequirement::PermanentOrPlayer,
+        false => TargetRequirement::Permanent,
+    };
+    let held = match named::acts_on(cx, of, requirement)? {
+        SetExpr::One { object } => object,
+        SetExpr::Pool { pool } if chosen => {
+            // CR 608.2d: only a permanent with a counter offers one.
+            if let Some((_, _, kir::ChoiceDomain::Objects { set, .. })) = &mut cx.choice
+                && let SetExpr::Matching { filter, .. } = set
+            {
+                filter.0.push(kir::Atom::Counters {
+                    counter: None,
+                    cmp: kir::Cmp::AtLeast,
+                    value: 1.into(),
+                });
+            }
+            pool
+        }
+        _ => return Err(refused("holders")),
+    };
+    // CR 608.2c: "it", "that permanent": the holder this instruction named.
+    let on = match on {
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => SetExpr::One { object: held },
+        // CR 608.2c: "each other creature" leaves the chosen one out.
+        ast::ObjectRef::Each(each) if chosen && each.filter.other == Some(true) => {
+            let mut filter = each.filter.as_ref().clone();
+            filter.other = None;
+            let mut rest = cx.permanents(&filter, None)?;
+            rest.0.push(kir::Atom::IsNot { object: held });
+            SetExpr::battlefield(rest)
+        }
+        on => named::acts_on(cx, on, TargetRequirement::Permanent)?,
+    };
+    if *select == Select::EachExistingCounterKind {
+        if condition.is_some() || on != (SetExpr::One { object: held }) {
+            return Err(refused("elsewhere"));
+        }
+        return Ok(cx.act(Verb::AddExistingCounters {
+            on: Some(on),
+            players: or_player.then_some(PlayerExpr::Is { who: held }),
+            number: kir::OfEachKind::Fixed { count: 1.into() },
+            proliferate: false,
+        }));
+    }
+    if or_player {
+        return Err(refused("player_kind"));
+    }
+    let only = match condition.as_deref() {
+        None => None,
+        Some(only) => Some(lacks_kind(only).ok_or_else(|| refused("condition"))?),
+    };
+    Ok(kind_chosen(cx, held, |counter| {
+        let placed = kir::Node::Do(Verb::PutCounters {
+            parts: vec![kir::CounterPart {
+                on: on.clone(),
+                counter: counter.clone(),
+                amount: Amount::fixed(1),
+            }],
+        });
+        let Some((cmp, value)) = only else {
+            return placed;
+        };
+        kir::Node::If {
+            condition: kir::Cond::Compare {
+                left: Amount::CountersOn { on, counter },
+                cmp,
+                right: Amount::Fixed { value },
+            },
+            then: Box::new(placed),
+            otherwise: None,
+        }
+    }))
+}
+
+/// "If it [has N] counters of that kind on it", of the recipient.
+fn lacks_kind(only: &ast::Condition) -> Option<(kir::Cmp, crate::Quantity)> {
+    let ast::Condition::IsFilter(is) = only else {
+        return None;
+    };
+    let kind = crate::compose::condition::counter_comparison(is)?;
+    let it = matches!(&*is.what, ast::ObjectRef::It(_));
+    let chosen = matches!(
+        &*kind.counter,
+        ast::ObjectFilterCounterConstraintsItemCounter::ThatKind
+    );
+    let (cmp, bound) =
+        crate::operands::fixed_comparison(&kind.comparison, "condition", "that_kind").ok()?;
+    (it && chosen).then(|| (cmp, bound.into()))
 }
 
 /// What each member of a printed group chooses to put counters on.
@@ -238,7 +353,7 @@ pub(super) fn remove(
     cx: &mut StepCx<'_>,
     e: &ast::EffectRemoveCounters,
 ) -> Result<Instruction, Failure> {
-    use ast::ObjectFilterCounterConstraintsItemCounter as Kind;
+    use ast::ObjectRelationCountersPutCounter as Kind;
     use kir::{CounterPick, Divided};
     let up_to = e.up_to.is_some();
     let from = named::acts_on(cx, &e.from, TargetRequirement::Permanent)?;
@@ -271,15 +386,13 @@ pub(super) fn remove(
         return Err(step("remove-counters", "several_kinds"));
     };
     if amount == Amount::fixed(1) && !up_to {
-        let var = cx.vars.bind().id();
-        return Ok(Instruction::Kernel {
-            source_block: cx.source_block,
-            node: kind_chosen(cx, var, object, |of| Verb::RemoveCounters {
+        return Ok(kind_chosen(cx, object, |counter| {
+            kir::Node::Do(Verb::RemoveCounters {
                 from,
-                counter: CounterPick::Chosen { of },
+                counter,
                 amount: Some(amount),
-            }),
-        });
+            })
+        }));
     }
     let kinds = Divided::Kinds {
         of: object,
@@ -294,17 +407,24 @@ pub(super) fn remove(
     }))
 }
 
-/// CR 608.2d: `verb` with one kind of counter named as it is performed.
-fn kind_chosen(cx: &StepCx<'_>, var: u32, on: Ref, verb: impl FnOnce(Ref) -> Verb) -> kir::Node {
-    kir::Node::Choose {
+/// CR 608.2d: `body` with one kind of counter on `on` named as it is
+/// performed.
+fn kind_chosen(
+    cx: &StepCx<'_>,
+    on: Ref,
+    body: impl FnOnce(kir::CounterPick) -> kir::Node,
+) -> Instruction {
+    let var = cx.vars.bind().id();
+    let of = Ref::answer(var);
+    cx.act_node(kir::Node::Choose {
         var,
         chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
         domain: kir::ChoiceDomain::Value {
             kind: kir::ValueDomain::CounterKind { on },
         },
-        body: Box::new(kir::Node::Do(verb(Ref::answer(var)))),
+        body: Box::new(body(kir::CounterPick::Chosen { of })),
         keep: None,
-    }
+    })
 }
 
 /// CR 122.5: a named kind transfers directly. An unspecified kind is
@@ -313,7 +433,7 @@ pub(super) fn transfer(
     cx: &mut StepCx<'_>,
     e: &ast::EffectMoveCounters,
 ) -> Result<Instruction, Failure> {
-    use ast::ObjectFilterCounterConstraintsItemCounter as Kind;
+    use ast::ObjectRelationCountersPutCounter as Kind;
     use kir::CounterPick;
     let ast::CostRemoveCountersCount::Amount(count) = &*e.count else {
         return Err(step("move-counters", "count"));
@@ -340,18 +460,14 @@ pub(super) fn transfer(
             amount: Amount::Fixed { value: amount },
             counter: CounterPick::Named(object_counter_kind(&spec.r#type)?),
         })),
-        Kind::Any => {
-            let var = cx.vars.bind().id();
-            Ok(Instruction::Kernel {
-                source_block: cx.source_block,
-                node: kind_chosen(cx, var, from, |of| Verb::TransferCounters {
-                    from,
-                    to: SetExpr::One { object: to },
-                    amount: Amount::Fixed { value: amount },
-                    counter: CounterPick::Chosen { of },
-                }),
+        Kind::Any => Ok(kind_chosen(cx, from, |counter| {
+            kir::Node::Do(Verb::TransferCounters {
+                from,
+                to: SetExpr::One { object: to },
+                amount: Amount::Fixed { value: amount },
+                counter,
             })
-        }
+        })),
     }
 }
 
@@ -439,7 +555,7 @@ fn divided_transfer(
     e: &ast::EffectMoveCounters,
     count: &ast::Amount,
 ) -> Result<Instruction, Failure> {
-    use ast::ObjectFilterCounterConstraintsItemCounter as Kind;
+    use ast::ObjectRelationCountersPutCounter as Kind;
     let (Kind::CounterSpec(spec), ast::ObjectRef::Each(to)) = (&*e.counter, &*e.to) else {
         return Err(step("move-counters", "split"));
     };

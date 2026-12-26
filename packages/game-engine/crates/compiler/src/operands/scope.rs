@@ -769,7 +769,7 @@ pub(crate) fn counters_put_set(what: &ast::ObjectRef) -> Option<Result<SetExpr, 
     // A named kind belongs to a step before the choice, if any.
     if matches!(
         &*relation.counter,
-        ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(_)
+        ast::ObjectRelationCountersPutCounter::CounterSpec(_)
     ) {
         return None;
     }
@@ -779,7 +779,7 @@ pub(crate) fn counters_put_set(what: &ast::ObjectRef) -> Option<Result<SetExpr, 
         || relation.who.is_some()
         || !matches!(
             &*relation.counter,
-            ast::ObjectFilterCounterConstraintsItemCounter::Any
+            ast::ObjectRelationCountersPutCounter::Any
         )
         || present_fields(filter) != ["types", "relation"]
         || filter.types.as_deref() != Some(&["creature".to_owned()])

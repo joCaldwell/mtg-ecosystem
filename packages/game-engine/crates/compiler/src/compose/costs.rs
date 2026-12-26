@@ -785,10 +785,7 @@ fn holder_paying(cost: &ast::Cost, subject: &ast::ObjectRef) -> Result<kir::Pred
 /// cost is paid; counters among several permanents are another cost.
 fn chosen_counter_removal(cost: &ast::Cost, remove: &ast::CostRemoveCounters) -> Option<CostTerm> {
     // Counters of one kind on the source are a cost of their own.
-    let any = matches!(
-        &*remove.counter,
-        ast::ObjectFilterCounterConstraintsItemCounter::Any
-    );
+    let any = matches!(&*remove.counter, ast::ObjectRelationCountersPutCounter::Any);
     if remove.distributed.is_some() || crate::references::names_source(&remove.from) && !any {
         return None;
     }
@@ -798,10 +795,10 @@ fn chosen_counter_removal(cost: &ast::Cost, remove: &ast::CostRemoveCounters) ->
     };
     let amount = fixed_positive_amount(count).ok()?;
     let counter = match &*remove.counter {
-        ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(spec) => {
+        ast::ObjectRelationCountersPutCounter::CounterSpec(spec) => {
             kir::CounterPick::Named(crate::operands::object_counter_kind(&spec.r#type).ok()?)
         }
-        ast::ObjectFilterCounterConstraintsItemCounter::Any if amount == Quantity::from(1) => {
+        ast::ObjectRelationCountersPutCounter::Any if amount == Quantity::from(1) => {
             kir::CounterPick::Any
         }
         _ => return None,

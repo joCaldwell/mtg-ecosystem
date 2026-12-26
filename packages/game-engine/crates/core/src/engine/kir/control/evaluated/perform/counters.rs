@@ -1,8 +1,8 @@
 //! Evaluated counter placement, existing-counter proliferation, player counter awards, and validation.
 
 use mtg_contracts::kir::{
-    self, Amount, CounterKind, CounterPart, CounterPick, Evaluated, OfEachKind, PlayerExpr, Ref, Resolved, SetExpr, StepRole,
-    Verb, VerbSignature,
+    self, Amount, CounterKind, CounterPart, CounterPick, Evaluated, OfEachKind, PlayerExpr, Ref,
+    Resolved, SetExpr, StepRole, Verb, VerbSignature,
 };
 
 use super::super::super::{Stage, Task, chosen_kind};

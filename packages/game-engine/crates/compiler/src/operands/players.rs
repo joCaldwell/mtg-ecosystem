@@ -217,10 +217,10 @@ pub(crate) fn event_player(who: &ast::PlayerRef) -> Option<PlayerExpr> {
 
 /// CR 122.1: the one kind of counter players have that `counter` names.
 pub(crate) fn named_player_counter(
-    counter: &ast::ObjectFilterCounterConstraintsItemCounter,
+    counter: &ast::ObjectRelationCountersPutCounter,
 ) -> Option<kir::PlayerCounterKind> {
     match counter {
-        ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(spec) => {
+        ast::ObjectRelationCountersPutCounter::CounterSpec(spec) => {
             kir::PlayerCounterKind::named(&spec.r#type)
         }
         _ => None,

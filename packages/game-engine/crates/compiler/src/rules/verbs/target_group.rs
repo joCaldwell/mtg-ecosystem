@@ -36,13 +36,6 @@ pub(super) fn field(step: &mut ast::Effect) -> Option<&mut ast::ObjectRef> {
         }
         ast::Effect::RemoveFromCombat(removal) => &mut removal.what,
         ast::Effect::PutCounters(counters) => &mut counters.on,
-        ast::Effect::DoubleCounters(d)
-            if matches!(&*d.counter, ast::EffectDoubleCountersCounter::EachKind)
-                && matches!(&*d.on, ast::ObjectRef::Target(t) if t.up_to.is_none()
-                    && matches!(&*t.count, ast::Amount::Chosen(n) if n.minimum == 0 && n.maximum.is_none())) =>
-        {
-            &mut d.on
-        }
         ast::Effect::DistributeCounters(d) if plain_distribution(d) => &mut d.among,
         ast::Effect::Exile(exile) => &mut exile.what,
         ast::Effect::ReturnToHand(movement) => &mut movement.what,

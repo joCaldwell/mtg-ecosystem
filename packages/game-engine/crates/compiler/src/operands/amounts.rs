@@ -482,7 +482,7 @@ pub(crate) fn lower_counter_amount(
     resolve: impl FnOnce(&ast::ConditionTargetsTarget) -> Result<CounterHolder, Failure>,
 ) -> Result<Amount, Failure> {
     let ast::AmountCounterCount { counter, on, total } = count;
-    use ast::ObjectFilterCounterConstraintsItemCounter as Counter;
+    use ast::ObjectRelationCountersPutCounter as Counter;
     Ok(match resolve(on)? {
         CounterHolder::Objects(on) => Amount::CountersOn {
             on,

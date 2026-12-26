@@ -1117,6 +1117,7 @@ spelling! { EffectMoveZoneOrder: Self::Any => Some("any"), Self::Random => Some(
 spelling! { EffectMultiplyPtFactor: Self::Double => Some("double"), Self::Triple => Some("triple") }
 spelling! { EffectMultiplyPtStat: Self::Power => Some("power"), Self::Toughness => Some("toughness"), Self::Both => Some("both") }
 spelling! { EffectPayCostTimes: Self::AnyNumber => Some("any-number"), _ => None }
+spelling! { EffectPutCountersOfCountersSelectSelect: Self::OneExistingCounterKind => Some("one-existing-counter-kind"), Self::EachExistingCounterKind => Some("each-existing-counter-kind") }
 spelling! { EffectRepeatProcessTimes: Self::AnyNumber => Some("any-number"), _ => None }
 spelling! { EffectReturnToHandTo: Self::Your => Some("your"), Self::Owner => Some("owner"), Self::Their => Some("their") }
 spelling! { EffectRollDiceAdjustmentsItemOperation: Self::Add => Some("add"), Self::Subtract => Some("subtract") }
@@ -1235,7 +1236,6 @@ spelling! { LitNext: Self::Next => Some("next") }
 spelling! { LitNonland: Self::Nonland => Some("nonland") }
 spelling! { LitNumeric: Self::Numeric => Some("numeric") }
 spelling! { LitOmit: Self::Omit => Some("omit") }
-spelling! { LitOneExistingCounterKind: Self::OneExistingCounterKind => Some("one-existing-counter-kind") }
 spelling! { LitOneOrMore: Self::OneOrMore => Some("one-or-more") }
 spelling! { LitOnePerLegalTarget: Self::OnePerLegalTarget => Some("one-per-legal-target") }
 spelling! { LitOneResult: Self::OneResult => Some("one-result") }
@@ -1312,7 +1312,7 @@ spelling! { ObjectFilterChosenColorWhich: Self::Chosen => Some("chosen"), Self::
 spelling! { ObjectFilterChosenTypeKind: Self::Land => Some("land"), Self::Card => Some("card"), Self::Creature => Some("creature"), Self::Artifact => Some("artifact"), Self::Enchantment => Some("enchantment"), Self::Planeswalker => Some("planeswalker") }
 spelling! { ObjectFilterCls: Self::Ability => Some("ability"), Self::Card => Some("card"), Self::Spell => Some("spell"), Self::Source => Some("source"), Self::Permanent => Some("permanent"), Self::Token => Some("token") }
 spelling! { ObjectFilterControl: Self::ThatPlayer => Some("that-player"), Self::Opponent => Some("opponent"), Self::You => Some("you"), Self::NotYou => Some("not-you") }
-spelling! { ObjectFilterCounterConstraintsItemCounter: Self::Any => Some("any"), _ => None }
+spelling! { ObjectFilterCounterConstraintsItemCounter: Self::Any => Some("any"), Self::ThatKind => Some("that-kind"), _ => None }
 spelling! { ObjectFilterOwn: Self::Opponent => Some("opponent"), Self::You => Some("you"), Self::NotYou => Some("not-you") }
 spelling! { ObjectFilterParityParity: Self::Odd => Some("odd"), Self::Even => Some("even"), _ => None }
 spelling! { ObjectFilterParityProperty: Self::Power => Some("power"), Self::ManaValue => Some("mana-value") }
@@ -1324,6 +1324,7 @@ spelling! { ObjectRefReplacementEventObjectRole: Self::Source => Some("source"),
 spelling! { ObjectRefTriggerEventObjectEvent: Self::Cast => Some("cast"), Self::Activate => Some("activate"), Self::Enter => Some("enter") }
 spelling! { ObjectRefVariant29Ref: Self::Equipped => Some("equipped"), Self::Enchanted => Some("enchanted") }
 spelling! { ObjectRefZoneCardsZone: Self::Hand => Some("hand"), Self::Graveyard => Some("graveyard"), Self::Library => Some("library") }
+spelling! { ObjectRelationCountersPutCounter: Self::Any => Some("any"), _ => None }
 spelling! { ObjectRelationEventResultEvent: Self::Cast => Some("cast"), Self::Reveal => Some("reveal"), Self::Sacrifice => Some("sacrifice"), Self::Discard => Some("discard"), Self::Exile => Some("exile"), Self::Mill => Some("mill"), Self::Return => Some("return"), Self::Die => Some("die"), Self::Draw => Some("draw"), Self::Destroy => Some("destroy"), Self::Tap => Some("tap"), Self::Counter => Some("counter"), Self::Choose => Some("choose"), Self::Create => Some("create"), Self::Goad => Some("goad") }
 spelling! { ObjectRelationEventResultScope: Self::Contextual => Some("contextual"), Self::ThisWay => Some("this-way") }
 spelling! { ObjectRelationTappedForCostAction: Self::Crew => Some("crew"), Self::Saddle => Some("saddle"), Self::Convoke => Some("convoke") }
@@ -1977,7 +1978,7 @@ rewrite! { EffectPutSticker, |this, path, f| { at(path, "decidedBy", |path| this
 rewrite! { EffectRemoveCounters, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "count", |path| this.count.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectDoubleCounters, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "on", |path| this.on.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectPutCountersOfCountersVariant0, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
-rewrite! { EffectPutCountersOfCountersSelect, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
+rewrite! { EffectPutCountersOfCountersSelect, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; at(path, "condition", |path| this.condition.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectPutCountersOf, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "counters", |path| this.counters.rewrite(path, f))?; at(path, "on", |path| this.on.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectMoveCounters, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "count", |path| this.count.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "to", |path| this.to.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectDistributeCounters, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "count", |path| this.count.rewrite(path, f))?; at(path, "among", |path| this.among.rewrite(path, f))?; Ok(()) } }
@@ -3099,6 +3100,13 @@ impl Visit for ObjectRelationLinkedCreation {
         if let Some(value) = self.period.spelling() { at(path, "period", |path| walk.scalar(path, value)); }
         at(path, "who", |path| self.who.visit(path, walk));
         at(path, "source", |path| self.source.visit(path, walk));
+    }
+}
+
+impl Visit for ObjectRelationCountersPutCounterCounterSpec {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if !walk.operands { return; }
+        if let Some(value) = self.r#type.spelling() { at(path, "type", |path| walk.scalar(path, value)); }
     }
 }
 
@@ -9651,10 +9659,12 @@ impl Visit for EffectPutCountersOfCountersSameNumberAndKind {
 impl Visit for EffectPutCountersOfCountersSelect {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        if walk.printed.is_some() && self.condition.is_some() { walk.clause(path, "condition", PrintedClause::Condition); }
         at(path, "of", |path| self.of.visit(path, walk));
         if let Some(value) = self.select.spelling() { at(path, "select", |path| walk.scalar(path, value)); }
         if let Some(value) = self.placement.spelling() { at(path, "placement", |path| walk.scalar(path, value)); }
         if let Some(value) = self.phase_order.spelling() { at(path, "phaseOrder", |path| walk.scalar(path, value)); }
+        at(path, "condition", |path| self.condition.visit(path, walk));
     }
 }
 
@@ -13087,6 +13097,15 @@ impl Visit for ObjectRelationZoneChangeFrom {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         if let Self::ZoneRef(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for ObjectRelationCountersPutCounter {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if !walk.operands { return; }
+        if let Self::CounterSpec(member) = self {
             member.visit(path, walk);
         }
     }

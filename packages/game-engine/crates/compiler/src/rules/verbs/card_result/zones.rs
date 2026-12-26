@@ -413,8 +413,7 @@ fn given_counters(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<S
     let Some(ast::ObjectRelation::CountersPut(relation)) = set.filter.relation.as_deref() else {
         return Ok(None);
     };
-    let ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) = &*relation.counter
-    else {
+    let ast::ObjectRelationCountersPutCounter::CounterSpec(counter) = &*relation.counter else {
         return Ok(None);
     };
     let refused = || operand("filter", "relation:counters-put");
@@ -440,7 +439,9 @@ fn given_counters(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<S
         _ => false,
     };
     match parts.as_slice() {
-        [part] if part.counter.named() == Some(&kind) && creatures(&part.on) => Ok(Some(SetExpr::kept(id))),
+        [part] if part.counter.named() == Some(&kind) && creatures(&part.on) => {
+            Ok(Some(SetExpr::kept(id)))
+        }
         _ => Err(refused()),
     }
 }
