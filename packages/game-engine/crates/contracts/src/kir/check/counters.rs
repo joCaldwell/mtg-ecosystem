@@ -119,7 +119,7 @@ impl VerbDesc for Counters {
             // (recipients, kind) pair is one clause written twice.
             Verb::PutCounters { parts } => {
                 if let Some((_, participant)) = &walk.action
-                    && !matches!(parts.as_slice(), [CounterPart { on:SetExpr::One{object}, counter:CounterKind::PlusOnePlusOne, .. }] if object == participant)
+                    && !matches!(parts.as_slice(), [CounterPart { on:SetExpr::One{object}, counter:CounterPick::Named(CounterKind::PlusOnePlusOne), .. }] if object == participant)
                 {
                     return unaudited("unrelated keyword action placement");
                 }
@@ -138,8 +138,18 @@ impl VerbDesc for Counters {
                     },
                 ) in parts.iter().enumerate()
                 {
-                    if matches!(counter, CounterKind::Named { name } if name.is_empty()) {
-                        return kind("empty counter name");
+                    match counter {
+                        CounterPick::Named(CounterKind::Named { name }) if name.is_empty() => {
+                            return kind("empty counter name");
+                        }
+                        CounterPick::Named(_) => {}
+                        CounterPick::Chosen { of } => {
+                            walk.expect(of, &[RefKind::Value(ValueKind::CounterKind)], "counter")
+                                .map(drop)?;
+                        }
+                        CounterPick::Any | CounterPick::Each => {
+                            return kind("a part places one kind");
+                        }
                     }
                     if parts[..index]
                         .iter()
@@ -422,7 +432,12 @@ impl VerbDesc for Counters {
             }
             Verb::PutCounters { parts } => {
                 for part in parts {
-                    capabilities(&part.counter, &part.amount, out);
+                    if let Some(counter) = part.counter.named() {
+                        counter_capabilities(counter, out);
+                    }
+                    if part.amount.is_announced_x() {
+                        out.insert(Capability::AnnouncedXEffectsV1);
+                    }
                 }
             }
             Verb::Mark { .. } | Verb::MarkExiled { .. } => {}
@@ -468,7 +483,7 @@ impl Walk<'_, '_> {
     fn audit_evaluated_counters(
         &self,
         on: &SetExpr,
-        counter: &CounterKind,
+        counter: &CounterPick,
         amount: &Amount,
     ) -> Result<Tiers, KirError> {
         if !counter.valid() {
@@ -476,7 +491,7 @@ impl Walk<'_, '_> {
         }
         self.audit_counter_holder(on)?;
         let fixed = amount.as_fixed().is_some_and(|n| *n >= Quantity::from(1));
-        if *counter == CounterKind::PlusOnePlusOne && fixed {
+        if counter.named() == Some(&CounterKind::PlusOnePlusOne) && fixed {
             if *on == SetExpr::source() {
                 return Ok(Tiers::HOSTING);
             }

@@ -559,7 +559,7 @@ impl Verb {
         Self::PutCounters {
             parts: vec![CounterPart {
                 on,
-                counter,
+                counter: CounterPick::Named(counter),
                 amount,
             }],
         }

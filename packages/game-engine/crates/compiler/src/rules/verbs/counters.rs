@@ -274,7 +274,7 @@ pub(super) fn remove(
         let var = cx.vars.bind().id();
         return Ok(Instruction::Kernel {
             source_block: cx.source_block,
-            node: kind_chosen(cx, var, |of| Verb::RemoveCounters {
+            node: kind_chosen(cx, var, object, |of| Verb::RemoveCounters {
                 from,
                 counter: CounterPick::Chosen { of },
                 amount: Some(amount),
@@ -295,12 +295,12 @@ pub(super) fn remove(
 }
 
 /// CR 608.2d: `verb` with one kind of counter named as it is performed.
-fn kind_chosen(cx: &StepCx<'_>, var: u32, verb: impl FnOnce(Ref) -> Verb) -> kir::Node {
+fn kind_chosen(cx: &StepCx<'_>, var: u32, on: Ref, verb: impl FnOnce(Ref) -> Verb) -> kir::Node {
     kir::Node::Choose {
         var,
         chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
         domain: kir::ChoiceDomain::Value {
-            kind: kir::ValueDomain::CounterKind,
+            kind: kir::ValueDomain::CounterKind { on },
         },
         body: Box::new(kir::Node::Do(verb(Ref::answer(var)))),
         keep: None,
@@ -344,7 +344,7 @@ pub(super) fn transfer(
             let var = cx.vars.bind().id();
             Ok(Instruction::Kernel {
                 source_block: cx.source_block,
-                node: kind_chosen(cx, var, |of| Verb::TransferCounters {
+                node: kind_chosen(cx, var, from, |of| Verb::TransferCounters {
                     from,
                     to: SetExpr::One { object: to },
                     amount: Amount::Fixed { value: amount },

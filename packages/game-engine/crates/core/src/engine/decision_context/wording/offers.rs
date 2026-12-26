@@ -431,7 +431,7 @@ fn plain_words(step: &Node) -> Option<Selection> {
         Node::Choose {
             domain:
                 ChoiceDomain::Value {
-                    kind: mtg_contracts::kir::ValueDomain::CounterKind,
+                    kind: mtg_contracts::kir::ValueDomain::CounterKind { .. },
                 },
             body,
             ..
@@ -927,7 +927,7 @@ fn gives_up(step: &Node, chooser: Option<&PlayerExpr>) -> bool {
             } => true,
             PutCounters { parts } => parts
                 .iter()
-                .any(|p| p.counter == CounterKind::MinusOneMinusOne),
+                .any(|p| p.counter.named() == Some(&CounterKind::MinusOneMinusOne)),
             Damage { .. } => accepted_damage(verb).is_some(),
             _ => false,
         },

@@ -329,7 +329,10 @@ pub(super) fn prevention_followup(
                 ) {
                     return more();
                 }
-                phrases.push(format!("Put that many {} counters on it", p.counter.name()));
+                let Some(kind) = p.counter.named() else {
+                    return more();
+                };
+                phrases.push(format!("Put that many {} counters on it", kind.name()));
             }
             _ => return more(),
         }

@@ -45,7 +45,10 @@ fn shared_kind<'a>(nodes: impl IntoIterator<Item = &'a Node>) -> Option<(&'stati
             }
             Verb::PutCounters { parts } => kinds.extend(
                 (parts.iter().filter(|part| shared(&part.amount)))
-                    .map(|part| Some(("Put", format!("{} counter", counter_name(&part.counter))))),
+                    .map(|part| {
+                        let kind = counter_name(part.counter.named()?);
+                        Some(("Put", format!("{kind} counter")))
+                    }),
             ),
             Verb::TransferCounters {
                 counter, amount, ..

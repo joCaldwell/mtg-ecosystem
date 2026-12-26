@@ -254,8 +254,8 @@ fn validate_choose_binding(
             {
                 return Err("invalid chosen value binding".into());
             }
-            if matches!(kind, kir::ValueDomain::CounterKind)
-                && !matches!(task.value(*var), Some(kir::PickedValue::CounterKind { counter }) if prefix.movable_kinds(txn)?.contains(counter))
+            if let kir::ValueDomain::CounterKind { on } = kind
+                && !matches!(task.value(*var), Some(kir::PickedValue::CounterKind { counter }) if prefix.offered_kinds(txn, on)?.contains(counter))
             {
                 return Err("invalid counter selection".into());
             }

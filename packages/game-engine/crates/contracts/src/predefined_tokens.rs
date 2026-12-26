@@ -718,7 +718,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                         on: kir::SetExpr::One {
                             object: kir::Ref::target(0),
                         },
-                        counter: kir::CounterKind::PlusOnePlusOne,
+                        counter: kir::CounterPick::Named(kir::CounterKind::PlusOnePlusOne),
                         amount: Amount::fixed(1),
                     }],
                 }],
@@ -877,7 +877,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                     Verb::PutCounters {
                         parts: vec![kir::CounterPart {
                             on: kir::SetExpr::source(),
-                            counter: kir::CounterKind::PlusOnePlusOne,
+                            counter: kir::CounterPick::Named(kir::CounterKind::PlusOnePlusOne),
                             amount: Amount::fixed(1),
                         }],
                     },

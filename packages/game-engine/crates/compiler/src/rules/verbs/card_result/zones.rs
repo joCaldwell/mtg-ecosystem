@@ -440,7 +440,7 @@ fn given_counters(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<S
         _ => false,
     };
     match parts.as_slice() {
-        [part] if part.counter == kind && creatures(&part.on) => Ok(Some(SetExpr::kept(id))),
+        [part] if part.counter.named() == Some(&kind) && creatures(&part.on) => Ok(Some(SetExpr::kept(id))),
         _ => Err(refused()),
     }
 }

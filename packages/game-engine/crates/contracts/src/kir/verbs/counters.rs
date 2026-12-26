@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 #[serde(deny_unknown_fields)]
 pub struct CounterPart {
     pub on: SetExpr,
-    pub counter: CounterKind,
+    /// One kind: a named one, or the one an enclosing choice named.
+    pub counter: CounterPick,
     pub amount: Amount,
 }
 

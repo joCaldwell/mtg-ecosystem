@@ -1,11 +1,11 @@
 //! Evaluated counter placement, existing-counter proliferation, player counter awards, and validation.
 
 use mtg_contracts::kir::{
-    self, Amount, CounterPart, Evaluated, OfEachKind, PlayerExpr, Ref, Resolved, SetExpr, StepRole,
+    self, Amount, CounterKind, CounterPart, CounterPick, Evaluated, OfEachKind, PlayerExpr, Ref, Resolved, SetExpr, StepRole,
     Verb, VerbSignature,
 };
 
-use super::super::super::{Stage, Task};
+use super::super::super::{Stage, Task, chosen_kind};
 use super::super::{ResultObject, StepProgress, StepResult};
 use crate::engine::{
     Actual, Binder, CounterHolder, CounterPlacementMember, EventGroup, Frame, FrameLink,
@@ -123,7 +123,7 @@ pub(super) fn perform_counters(
         amounts.push(amount.max(Quantity::zero()));
         recipients.push(objects);
     }
-    let members = counter_members(parts, &amounts, &recipients)?;
+    let members = counter_members(&task, parts, &amounts, &recipients)?;
     if members.is_empty() {
         return txn.complete_evaluated(&task, Some(performed), [empty]);
     }
@@ -159,27 +159,39 @@ pub(in crate::engine::kir::control::evaluated) fn own_amount(
     binder.amount(txn, &part.amount)
 }
 
+/// CR 608.2d: the kind one part places.
+fn placed_kind(task: &Task, counter: &CounterPick) -> Result<CounterKind, String> {
+    match counter {
+        CounterPick::Named(kind) => Ok(kind.clone()),
+        CounterPick::Chosen { of } => chosen_kind(task, of),
+        CounterPick::Any | CounterPick::Each => Err("a part places one kind".into()),
+    }
+}
+
 /// CR 122.6, 608.2c: the folded members of a placement whose parts read
 /// one amount per part or, for a balance, one per recipient in part order.
 fn counter_members(
+    task: &Task,
     parts: &[CounterPart],
     amounts: &[Quantity],
     recipients: &[Vec<ObjectId>],
 ) -> Result<Vec<CounterPlacementMember>, String> {
     let mut amounts = amounts.iter();
     let mut rows = vec![];
-    for (part, objects) in parts.iter().zip(recipients) {
+    let kinds = (parts.iter().map(|part| placed_kind(task, &part.counter)))
+        .collect::<Result<Vec<_>, _>>()?;
+    for ((part, kind), objects) in parts.iter().zip(&kinds).zip(recipients) {
         if part.amount.reads_per_recipient() {
             for object in objects {
                 rows.push((
-                    &part.counter,
+                    kind,
                     amounts.next().ok_or("missing recipient balance")?,
                     std::slice::from_ref(object),
                 ));
             }
         } else {
             rows.push((
-                &part.counter,
+                kind,
                 amounts.next().ok_or("missing placement amount")?,
                 objects.as_slice(),
             ));
@@ -526,7 +538,7 @@ fn validate_kernel_counters(
     };
     // CR 122.6, 608.2c: the members are exactly the fold of the parts as
     // read; a holder's same-kind contributions arrive as one member.
-    if tx.has_players() || tx.members != counter_members(parts, amounts, recipients)? {
+    if tx.has_players() || tx.members != counter_members(task, parts, amounts, recipients)? {
         return Err("kernel counter placement differs from its step".into());
     }
     Ok(())
