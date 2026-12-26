@@ -244,8 +244,8 @@ fn no_opponent_is_told_a_merged_permanents_library_order() {
 #[test]
 fn an_order_and_a_look_reach_only_the_seat_that_may_know_them() {
     use VisibleTableEvent as E;
-    let told = |card, board: &str, script: &str| {
-        let mut g = setup(&[card], board);
+    let told = |cards: &[&str], board: &str, script: &str| {
+        let mut g = setup(cards, board);
         g.capture_table_events(|g| exec(g, script)).map(|events| {
             let kept = |e: &E| matches!(e, E::LibraryPlaced { .. } | E::LookedAt { .. });
             let looked = |e: &E| matches!(e, E::Revealed { looked: true, .. });
@@ -259,48 +259,48 @@ fn an_order_and_a_look_reach_only_the_seat_that_may_know_them() {
     };
     // Goblin Ringleader shows four cards to all; its controller arranges them.
     let seats = told(
-        record!("4100e486-0d27-436c-8429-76bc2c1a26ab"),
+        &[record!("4100e486-0d27-436c-8429-76bc2c1a26ab")],
         "any; empty; 0H Goblin Ringleader; 0B Mountain*4; 0L Swamp; 0L Forest; 0L Island; 0L Plains",
         "play 0 pay=1..=4 prio; to_choice; orderc 8,5,7,6; settle",
     );
     let (owner, others) = seats.split_first().unwrap();
-    let placed = |cards, ordered| {
+    let placed = |count, cards, ordered| {
         vec![E::LibraryPlaced {
             owner: PlayerId(0),
             end: LibraryEnd::Bottom,
-            count: 4,
+            count,
             cards,
             ordered,
             actor: None,
         }]
     };
     let mut cards = ids(&["Plains", "Swamp", "Island", "Forest"]);
-    assert_eq!(*owner, placed(cards.clone(), true));
+    assert_eq!(*owner, placed(4, cards.clone(), true));
     cards.sort();
-    assert_eq!(others, [(); 3].map(|()| placed(cards.clone(), false)));
-    // Two creatures go on top of their owner's library in view of all, and
-    // Portent's caster arranges them: that owner gets the order only as caster.
-    for (caster_owns, board, target) in [
-        (false, "1B Grizzly Bears; 1B Colossal Dreadmaw", "p1"),
-        (true, "0B Grizzly Bears; 0B Colossal Dreadmaw", "p0"),
-    ] {
-        let mut g = setup(
-            &[
-                record!("e744dbb6-2d56-462a-8d49-d79c73944048"),
-                record!("30cc8f7b-3c28-40f5-8f8f-157e8212280b"),
-            ],
-            &format!("any; empty; 0H Portent; 0H Time Ebb*2; 0B Island*7; {board}"),
+    assert_eq!(others, [(); 3].map(|()| placed(4, cards.clone(), false)));
+    let ebb = record!("30cc8f7b-3c28-40f5-8f8f-157e8212280b");
+    // CR 701.22a: knowing the old top does not reveal the scry selection.
+    let scry = record!("ac641490-ca14-48d7-8cc4-b69ce984befa");
+    let board =
+        "any; empty; 0H Preordain; 0H Time Ebb; 0B Island*4; 0B Grizzly Bears; 0L Forest; 0L Swamp";
+    for (bottom, name) in [(6, "Grizzly Bears"), (7, "Forest")] {
+        let script = format!("play 1 t=6 pay=2..=4; cast 0; pay 5; choice; pickc {bottom}; settle");
+        let seats = told(&[scry, ebb], board, &script);
+        assert_eq!(seats[0], placed(1, ids(&[name]), false));
+        assert_eq!(seats[1..], [(); 3].map(|()| placed(1, vec![], false)));
+    }
+    // CR 401.4: Portent reorders the entire known pair, hiding only the order.
+    let portent = record!("e744dbb6-2d56-462a-8d49-d79c73944048");
+    for owner in [0, 1] {
+        let board = format!(
+            "any; empty; 0H Portent; 0H Time Ebb*2; 0B Island*7; {owner}B Grizzly Bears; {owner}B Colossal Dreadmaw"
         );
-        exec(&mut g, "play 1 t=10 pay=3..=5; play 2 t=11 pay=6..=8");
-        let script = format!("play 0 t={target} pay=9 prio; choice; orderc 10,11; choice");
-        let seats = g.capture_table_events(|g| exec(g, &script));
-        let ordered = seats[usize::from(!caster_owns)]
-            .iter()
-            .find_map(|e| match e {
-                E::LibraryPlaced { cards, ordered, .. } => Some((cards.len(), *ordered)),
-                _ => None,
-            });
-        assert_eq!(ordered, Some((2, caster_owns)));
+        let script = format!(
+            "play 1 t=10 pay=3..=5; play 2 t=11 pay=6..=8; play 0 t=p{owner} pay=9 prio; choice; orderc 10,11; choice"
+        );
+        let seats = told(&[portent, ebb], &board, &script);
+        let placed = |e: &E| matches!(e, E::LibraryPlaced { cards, ordered, .. } if cards.len() == 2 && *ordered == (owner == 0));
+        assert!(seats[owner].iter().any(placed));
     }
     // Cards picked from a private look are revealed without the order they lay in.
     let revealed = [
@@ -327,7 +327,7 @@ fn an_order_and_a_look_reach_only_the_seat_that_may_know_them() {
     assert_eq!(revealed[0], revealed[1]);
     // Extortion's controller looks at a hand.
     let seats = told(
-        record!("8841fdb9-0565-4ef5-814c-293c14242741"),
+        &[record!("8841fdb9-0565-4ef5-814c-293c14242741")],
         "empty; 0H Extortion; 0B Swamp*5; 1H Forest",
         "cast 0; t p1; pay 1..=5; choice",
     );

@@ -834,9 +834,14 @@ impl Task {
     /// CR 701.20e: whether `object` is one of several cards that not everyone
     /// was shown.
     pub(in crate::engine) fn looks_among(&self, object: ObjectId) -> bool {
+        self.private_subset(object, &[object])
+    }
+    /// CR 701.20e: a choice within a private look, unlike reordering the entire pool.
+    pub(in crate::engine) fn private_subset(&self, object: ObjectId, placed: &[ObjectId]) -> bool {
         self.bindings.values().any(|binding| {
             matches!(binding, Binding::Inspected { cards, shown_to, .. }
-                if *shown_to != Shown::All && cards.len() > 1 && cards.contains(&object))
+                if *shown_to != Shown::All && cards.contains(&object)
+                    && cards.iter().any(|card| !placed.contains(card)))
         })
     }
     /// The filter by which `set` finds cards among those a search shows.
