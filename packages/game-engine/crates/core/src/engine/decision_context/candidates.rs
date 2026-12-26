@@ -329,11 +329,31 @@ fn replacement_candidate_label(
             effect,
             source: object,
         } => {
-            source = (txn.resolve_effect_handle(viewer, effect).ok())
-                .and_then(|effect| sources::effect_candidate_source(txn, viewer, &effect));
-            match object {
+            let resolved = txn.resolve_effect_handle(viewer, effect).ok();
+            source = resolved
+                .as_ref()
+                .and_then(|effect| sources::effect_candidate_source(txn, viewer, effect));
+            let name = match object {
                 Some(object) => object_candidate_text(txn, viewer, object, false),
                 None => source_text(&source, "Replacement effect"),
+            };
+            if let Some(EffectKey::StaticAbility {
+                source: id,
+                ability,
+            }) = resolved
+                && let Ok(holder) = txn.current(id)
+                && let Ok(definition) = txn.physical_definition(id.card)
+                && let Some(n) = definition
+                    .static_abilities
+                    .get(ability as usize)
+                    .and_then(mtg_contracts::StaticAbility::dredge_amount)
+            {
+                format!(
+                    "{name} ({} · dredge {n})",
+                    player_name(holder.static_player())
+                )
+            } else {
+                name
             }
         }
         ReplacementOption::Damage { effect, damage } => {

@@ -135,6 +135,16 @@ impl<'a> Counting<'a> {
         if let SetExpr::Union { parts } = set {
             return parts.iter().all(|set| self.size(set));
         }
+        // CR 401.3, 702.52a: the size is public. No card identity is read.
+        if let SetExpr::Matching {
+            zone: ZoneExpr::Library { of },
+            filter,
+        } = set
+        {
+            return matches!(self.read, Read::Condition)
+                && *of == PlayerExpr::static_controller()
+                && filter.is_empty();
+        }
         let counted = || {
             attachment_count(set)
                 .map_or_else(|| self.site.counts(set), |set| self.site.counts(&set))

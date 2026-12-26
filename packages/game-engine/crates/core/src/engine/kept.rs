@@ -282,7 +282,7 @@ impl RulesTxn {
     /// chosen player".
     pub(in crate::engine) fn seats(&self, source: &Object) -> PlayerView {
         PlayerView {
-            you: source.controller,
+            you: source.static_player(),
             enchanted_player: source.attached_to.and_then(AttachmentHost::player),
             chosen: self.kept(source).players(),
         }

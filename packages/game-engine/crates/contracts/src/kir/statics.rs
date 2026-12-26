@@ -841,24 +841,21 @@ impl crate::StaticAbility {
             StaticEffect::DefinePowerToughness { power, toughness } => {
                 validate_define_power_toughness(self.functioning_zone, power, toughness, definition)
             }
-            StaticEffect::Rule { rule, condition } => validate_rule(
-                self.functioning_zone,
-                rule,
-                condition.as_ref(),
-                definition,
-                on_battlefield,
-            ),
+            StaticEffect::Rule { rule, condition } => {
+                validate_rule(self, rule, condition.as_ref(), definition, on_battlefield)
+            }
         }
     }
 }
 
 fn validate_rule(
-    functioning_zone: crate::FunctioningZone,
+    ability: &crate::StaticAbility,
     rule: &StaticRule,
     condition: Option<&Cond>,
     definition: &crate::Definition,
     on_battlefield: bool,
 ) -> Result<(), String> {
+    let functioning_zone = ability.functioning_zone;
     let invalid = |reason| Err(format!("cell:static:{reason}"));
     let multiplier = match rule {
         StaticRule::CostChange { change, .. } => change.for_each.as_ref(),
@@ -912,13 +909,9 @@ fn validate_rule(
                 && !event.each_recipient
                 && damage_event_valid(event, definition)
         }
-        StaticRule::Replacement { replacement } => validate_replacement(
-            replacement,
-            functioning_zone,
-            condition,
-            definition,
-            on_battlefield,
-        )?,
+        StaticRule::Replacement { replacement } => {
+            validate_replacement(replacement, ability, condition, definition, on_battlefield)?
+        }
         StaticRule::CantBeCountered { .. }
         | StaticRule::RestrictStackActions
         | StaticRule::CostChange { .. }

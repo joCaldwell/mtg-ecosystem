@@ -228,7 +228,7 @@ fn rule_holds(txn: &RulesTxn, source: &Object, condition: Option<&Cond>) -> Resu
     };
     txn.evaluate_condition(
         &Binder::sourced(
-            source.controller,
+            source.static_player(),
             matches!(source.zone, Zone::Battlefield | Zone::Graveyard { .. }).then_some(source.id),
         ),
         condition,

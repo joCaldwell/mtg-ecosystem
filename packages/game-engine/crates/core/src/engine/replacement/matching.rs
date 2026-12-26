@@ -51,7 +51,7 @@ pub(in crate::engine) enum Reader<'a> {
 impl Reader<'_> {
     pub(in crate::engine) fn you(self) -> PlayerId {
         match self {
-            Self::Static(holder) => holder.controller,
+            Self::Static(holder) => holder.static_player(),
             Self::Installed { you, .. } => you,
         }
     }
@@ -169,71 +169,48 @@ pub(in crate::engine) fn active_replacements<'t>(
     Ok(printed.chain(installed).collect())
 }
 
-/// The battlefield statics `watches` selects whose condition holds, by
-/// source and printed order.
+/// CR 113.6: read each source in its functioning zone, in instance order.
 pub(in crate::engine) fn live_rules<'t>(
     txn: &'t RulesTxn,
     watches: impl Fn(&StaticRule) -> bool,
 ) -> Result<Vec<LiveRule<'t>>, String> {
+    selected_rules(txn, |_, _, rule| watches(rule))
+}
+
+fn selected_rules<'t>(
+    txn: &'t RulesTxn,
+    watches: impl Fn(ObjectId, u32, &StaticRule) -> bool,
+) -> Result<Vec<LiveRule<'t>>, String> {
     let mut rules = vec![];
-    for holder in txn.battlefield_static_sources(None) {
-        let mut functions = None;
-        for (index, ability) in (0u32..).zip(&txn.copiable_definition(holder.id)?.static_abilities)
+    for (holder, key, effect) in txn.indexed_statics(None, true) {
+        let StaticEffect::Rule { rule, condition } = effect else {
+            continue;
+        };
+        if watches(holder.id, key.index, rule)
+            && !txn.printed_abilities_lost(holder.id)?
+            && txn.rule_holds(holder, condition.as_ref())?
         {
-            let StaticEffect::Rule { rule, condition } = &ability.effect else {
-                continue;
-            };
-            if ability.functioning_zone != FunctioningZone::Battlefield || !watches(rule) {
-                continue;
-            }
-            let functions = match functions {
-                Some(functions) => functions,
-                None => *functions.insert(!txn.printed_abilities_lost(holder.id)?),
-            };
-            if functions && txn.rule_holds(holder, condition.as_ref())? {
-                rules.push(LiveRule {
-                    holder,
-                    ability: index,
-                    rule,
-                });
-            }
+            rules.push(LiveRule {
+                holder,
+                ability: key.index,
+                rule,
+            });
         }
     }
     rules.sort_by_key(|live| (live.holder.id, live.ability));
     Ok(rules)
 }
 
-/// The static rule `ability` of the permanent `source`, if it functions.
+/// The given source incarnation and ability must still function.
 pub(in crate::engine) fn live_rule(
     txn: &RulesTxn,
     source: ObjectId,
     ability: u32,
 ) -> Result<Option<LiveRule<'_>>, String> {
-    let Some(holder) = txn
-        .battlefield_static_sources(None)
-        .find(|holder| holder.id == source)
-    else {
-        return Ok(None);
-    };
-    let definition = txn.copiable_definition(source)?;
-    let Some(StaticAbility {
-        effect: StaticEffect::Rule { rule, condition },
-        functioning_zone: FunctioningZone::Battlefield,
-        ..
-    }) = definition.static_abilities.get(ability as usize)
-    else {
-        return Ok(None);
-    };
-    let functions =
-        !txn.printed_abilities_lost(source)? && txn.rule_holds(holder, condition.as_ref())?;
-    Ok(functions.then_some(LiveRule {
-        holder,
-        ability,
-        rule,
-    }))
+    Ok(selected_rules(txn, |id, index, _| id == source && index == ability)?.pop())
 }
 
-/// The functioning battlefield replacements of events of these `kinds`, in
+/// The functioning replacements of events of these `kinds`, in
 /// instance order.
 pub(in crate::engine) fn live_replacements<'t>(
     txn: &'t RulesTxn,

@@ -49,8 +49,8 @@ pub(in crate::engine) use grants::{
     granted_programs, valid_grant_record,
 };
 pub(in crate::engine) use removals::{Removal, first_layer};
-pub(super) use summary::graveyard_grantor;
 pub(in crate::engine) use summary::is_self_pt_only_continuous;
+pub(super) use summary::{graveyard_grantor, graveyard_static};
 
 /// One static ability of one functioning object incarnation, or of one
 /// emblem in the command zone (CR 114.4).

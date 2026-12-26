@@ -285,6 +285,14 @@ pub struct CounterStack {
     pub timestamp: u64,
 }
 impl Object {
+    /// CR 108.4a, 109.5: a static ability in a graveyard addresses the owner.
+    pub(in crate::engine) fn static_player(&self) -> PlayerId {
+        match self.zone {
+            Zone::Graveyard { owner } => owner,
+            _ => self.controller,
+        }
+    }
+
     /// CR 301.5, 303.4b: whether this object is attached to `host`, an
     /// exact incarnation. The one attachment relation: a scope's host atom
     /// and a duration's attachment atom both read this record.

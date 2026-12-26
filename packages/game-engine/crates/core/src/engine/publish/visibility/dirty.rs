@@ -337,7 +337,7 @@ pub(super) fn reuse_object_cores(
                         .all(|face| {
                             !(face.static_abilities.iter())
                                 .any(|a| a.functioning_zone == FunctioningZone::Any)
-                                && !ability_layers::graveyard_grantor(face)
+                                && !ability_layers::graveyard_static(face)
                         })
                 })
         });

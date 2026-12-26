@@ -258,6 +258,15 @@ fn row(name: K) -> Option<Row> {
         _ if name.facts().whole || name.deck_construction() && name != K::PartnerWith => NAME,
         K::PartnerWith => any(&[&["pairedWith"]], partner_with),
 
+        K::Dredge => any(NUMBER, |i| {
+            let n = i.n()?;
+            if n == 0 || i.line.is_none() {
+                return Err(i.refuse("printed positive amount"));
+            }
+            Ok(vec![Piece::Static(StaticAbility::dredge(
+                i64::from(n).into(),
+            ))])
+        }),
         K::Affinity => any(FILTER, affinity),
         K::SplitSecond => any(NONE, split_second),
         K::Undaunted => any(NONE, undaunted),

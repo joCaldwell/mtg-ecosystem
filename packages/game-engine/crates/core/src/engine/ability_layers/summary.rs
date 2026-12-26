@@ -10,6 +10,17 @@ use mtg_contracts::kir::{
     SubtypeFamily, ZoneExpr,
 };
 
+/// CR 113.6: graveyard rules and continuous effects share the source index.
+pub(in crate::engine) fn graveyard_static(definition: &Definition) -> bool {
+    definition.static_abilities.iter().any(|a| {
+        a.functioning_zone == FunctioningZone::Graveyard
+            && matches!(
+                a.effect,
+                StaticEffect::Rule { .. } | StaticEffect::Continuous(_)
+            )
+    })
+}
+
 /// CR 113.6b, 613.7a: the printed grant needs a timestamp even when
 /// its remaining condition is false. Other graveyard rules do not.
 pub(in crate::engine) fn graveyard_grantor(definition: &Definition) -> bool {

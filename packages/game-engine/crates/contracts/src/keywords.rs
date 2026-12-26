@@ -301,6 +301,7 @@ keywords! {
     Devoid "devoid" card();
     Disguise "disguise" card();
     Disturb "disturb" card();
+    Dredge "dredge" card();
     Emerge "emerge" card();
     Enchant "enchant" card();
     Entwine "entwine" card();
