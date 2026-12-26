@@ -108,6 +108,20 @@ fn check_state(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
             let count = g.tokens(parse_u8(seat), name).len();
             assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
         }
+        "room" | "completed" => {
+            let p = &g.state.rules.players[usize::from(parse_u8(arg))];
+            if key == "room" {
+                assert_eq!(
+                    p.dungeon
+                        .and_then(|d| d.current())
+                        .map_or("-", |room| room.name),
+                    rhs,
+                    "{raw}"
+                );
+            } else {
+                assert_eq!(p.completed.values().sum::<u32>(), parse_u32(rhs), "{raw}");
+            }
+        }
         "marks" => {
             let marks = g.state.rules.players[usize::from(parse_u8(arg))]
                 .marks

@@ -130,6 +130,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::ExchangeValues(_)
         | E::Variant103(_)
         | E::GetEmblem(_)
+        | E::Venture(_)
         | E::SetDayNight(_)
         | E::AddPhases(_)
         | E::AddTurns(_)
@@ -168,7 +169,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::ChaosEnsues(_)
         | E::Behold(_)
         | E::CollectEvidence(_)
-        | E::Venture(_)
         | E::EmpowerJace(_)
         | E::Vote(_)
         | E::Amass(_)
@@ -849,6 +849,11 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
                 ast::EffectVariant4Effect::EndTurn => Ok(cx.act(Verb::EndTurn {})),
                 ast::EffectVariant4Effect::EndCombat => Err(step(name, "end_combat")),
             }
+        }
+        E::Venture(e) => {
+            reads_only(s, &["who"])?;
+            let player = cx.doer(&e.who)?;
+            Ok(cx.act(Verb::Venture { player, into: None }))
         }
         E::SetDayNight(e) => {
             reads_only(s, &["to"])?;

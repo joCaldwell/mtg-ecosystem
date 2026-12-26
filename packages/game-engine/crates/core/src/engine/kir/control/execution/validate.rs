@@ -263,6 +263,14 @@ fn validate_ask_stage(
     node: &Node,
 ) -> Result<(), String> {
     match (ask, node) {
+        (AskKind::Route { chooser }, Node::Do(Verb::Venture { player, .. })) => {
+            if txn.control_players(task, player)? != [*chooser]
+                || crate::engine::dungeons::destinations(txn, *chooser, None).len() < 2
+            {
+                return Err("invalid route choice".into());
+            }
+            Ok(())
+        }
         (AskKind::Divide { .. }, node) => txn.validate_division(task, node),
         (AskKind::Mana { .. }, node) => txn.validate_mana(task, node),
         (AskKind::Choosing { .. }, node) => choosing::validate(txn, task, node),

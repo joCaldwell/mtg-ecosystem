@@ -237,7 +237,7 @@ fn offered_effect(txn: &RulesTxn, key: &ReplacementKey) -> Result<Candidate<Rule
     let source = match effect {
         EffectKey::Resolved { id } => installed_replacements(txn)
             .find(|(row, ..)| row.id == id)
-            .map(|(row, ..)| row.origin.source),
+            .and_then(|(row, ..)| row.origin.source),
         EffectKey::StaticAbility { source, .. } => Some(source),
         _ => None,
     };

@@ -128,7 +128,9 @@ fn player_facts(
     let at = &At::Player(seat);
     let amounts = player.counters.values().chain(player.mana.values());
     out.unless(
-        player.starting_life > Quantity::zero()
+        player.dungeon.is_none_or(|d| d.current().is_some())
+            && player.completed.values().all(|&count| count > 0)
+            && player.starting_life > Quantity::zero()
             && !(amounts.chain([&player.ring_temptations])).any(Quantity::is_negative),
         at,
         Code::BadValue,

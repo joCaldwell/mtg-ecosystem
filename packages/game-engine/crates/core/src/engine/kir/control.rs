@@ -326,6 +326,9 @@ enum Stage {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "stage", rename_all = "snake_case", deny_unknown_fields)]
 enum AskKind {
+    Route {
+        chooser: PlayerId,
+    },
     Optional {
         chooser: PlayerId,
     },
@@ -1135,7 +1138,7 @@ impl Task {
             | Stage::Repeat { .. }
             // Worked out each time, from the members left (`in_turn`).
             | Stage::Order { .. } => None,
-            Stage::Ask(AskKind::Optional { chooser })
+            Stage::Ask(AskKind::Route {chooser}) | Stage::Ask(AskKind::Optional { chooser })
             | Stage::Ask(AskKind::Pick { chooser, .. })
             | Stage::Ask(AskKind::PickInspected { chooser, .. })
             | Stage::Ask(AskKind::Divide { chooser, .. })
@@ -1260,6 +1263,17 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
     let Frame::Kernel { task } = &txn.state.rules.frame else {
         return None;
     };
+    if let Stage::Ask(AskKind::Route { chooser }) = task.stage {
+        let d = *dungeons::destinations(txn, chooser, None).get(usize::from(index))?;
+        return Some(
+            if d.room == 0 {
+                d.name.title()
+            } else {
+                d.current()?.name
+            }
+            .into(),
+        );
+    }
     let (Node::Choose { domain, .. }, _) = txn.node_at(task).ok()? else {
         return None;
     };

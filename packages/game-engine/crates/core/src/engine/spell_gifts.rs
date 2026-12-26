@@ -478,7 +478,10 @@ pub(super) fn given_options(
         if let &SpellGift::Option { step } = gives
             && instead
         {
-            let key = effect.origin.face_key();
+            let key = effect
+                .origin
+                .face_key()
+                .ok_or("missing spell option face")?;
             let gift = installed_option(txn.face_definition(key)?, step)
                 .ok_or("missing installed cast option")?;
             let grant = GrantKey::Effect {

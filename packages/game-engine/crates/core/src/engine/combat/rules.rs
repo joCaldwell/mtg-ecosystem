@@ -241,12 +241,17 @@ fn combat_rules<'a>(
                 // CR 113.7a: the source's own values, not those that lent it
                 // the ability; while it is face down (CR 708.2), those that
                 // printed the ability.
-                source: RuleSource::Effect(
-                    effect.origin.source,
-                    (effect.origin.own_key)
-                        .filter(|_| !txn.is_face_down(effect.origin.source))
-                        .unwrap_or(effect.origin.source_key),
-                ),
+                source: match effect.origin.source.zip(effect.origin.source_key.face()) {
+                    Some((source, key)) => RuleSource::Effect(
+                        source,
+                        effect
+                            .origin
+                            .own_key
+                            .filter(|_| !txn.is_face_down(source))
+                            .unwrap_or(key),
+                    ),
+                    None => RuleSource::Emblem,
+                },
                 holder: Holder::resolved(effect.origin.controller),
                 affects: Affects::Set(affects),
                 rules,

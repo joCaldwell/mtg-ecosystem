@@ -579,6 +579,7 @@ impl Verb {
             | Self::InstallReplacement { .. }
             | Self::InstallRule { .. } => Row::own(You).lasting(),
             Self::Attach { what, .. } => Row::own(You).takes(what),
+            Self::Venture { player, .. } => Row::own(Players(player)),
             Self::Fight { .. } | Self::AddPhases { .. } | Self::SetDayNight { .. } => Row::own(You),
             Self::CopyStackObject { copier, .. } => Row::own(Players(copier)),
             Self::AddTurns { player, .. }

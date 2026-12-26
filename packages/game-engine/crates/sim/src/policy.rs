@@ -734,6 +734,8 @@ impl Strategy<'_> {
                         | mtg_core::ChooseValueKind::Parity
                         | mtg_core::ChooseValueKind::CardType
                         | mtg_core::ChooseValueKind::Instruction
+                        | mtg_core::ChooseValueKind::Dungeon
+                        | mtg_core::ChooseValueKind::Room
                         | mtg_core::ChooseValueKind::Word,
                 },
                 Shape::Pick { .. },

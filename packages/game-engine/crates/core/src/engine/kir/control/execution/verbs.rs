@@ -85,3 +85,70 @@ pub(super) fn step_member_result(
     }
     txn.schedule(task.resume, actions.into_iter())
 }
+
+/// CR 701.49a-d. A specified quality governs only a player who began outside.
+/// At the bottom, complete before asking, even with a room on the stack.
+pub(super) fn venture(
+    txn: &mut RulesTxn,
+    mut task: Task,
+    node: &mtg_contracts::kir::Node,
+    block: u32,
+) -> Result<(), String> {
+    use super::{AskKind, Stage};
+    use crate::engine::{Candidate, ProposedEvent, dungeons};
+    use mtg_contracts::kir::Node;
+    let Node::Do(Verb::Venture { player, into }) = node else {
+        return Err("invalid route".into());
+    };
+    let answering = matches!(task.stage, Stage::Ask(AskKind::Route { .. }));
+    let Some(player) = txn
+        .control_players(&task, player)?
+        .first()
+        .copied()
+        .filter(|p| txn.is_live(*p))
+    else {
+        return txn.return_kernel(task.resume);
+    };
+    let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+    let current = txn.state.rules.players[player.0 as usize].dungeon;
+    if let Some(d) = current
+        && d.current().is_some_and(|room| room.exits.is_empty())
+    {
+        txn.commit(
+            ProposedEvent::CompleteDungeon {
+                player,
+                dungeon: d.name,
+            },
+            cause.clone(),
+        )?;
+    }
+    let start = if current.is_none() && !answering {
+        *into
+    } else {
+        None
+    };
+    let options = dungeons::destinations(txn, player, start);
+    let destination = if answering {
+        let input = txn.rules_mut().pending.take().ok_or("missing route")?;
+        let Candidate::Instruction { index } = input.one()? else {
+            return Err("invalid route choice".into());
+        };
+        *options.get(*index as usize).ok_or("unavailable room")?
+    } else if let [only] = options.as_slice() {
+        *only
+    } else {
+        task.stage = Stage::Ask(AskKind::Route { chooser: player });
+        txn.install_kernel(task);
+        return Ok(());
+    };
+    txn.commit(
+        ProposedEvent::Venture {
+            player,
+            destination,
+        },
+        cause,
+    )?;
+    txn.kernel_results()?
+        .push(InstructionOutcome::Effect { actual: None });
+    txn.return_kernel(task.resume)
+}

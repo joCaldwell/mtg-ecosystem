@@ -64,6 +64,7 @@ pub(super) enum PublicEmblemSource {
         step: u32,
     },
     Ring,
+    Dungeon(mtg_contracts::dungeons::DungeonName),
 }
 
 #[mtg_de::via_value]
@@ -588,6 +589,7 @@ fn project_sampled_world(
                 face: face.face(),
                 step,
             },
+            emblems::EmblemSource::Dungeon(name) => PublicEmblemSource::Dungeon(name),
             emblems::EmblemSource::Ring => PublicEmblemSource::Ring,
         };
         times.insert(grant.timestamp);

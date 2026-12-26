@@ -257,6 +257,25 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
     if !txn.still_offered(task)? {
         return Ok(None);
     }
+    if matches!(task.stage, Stage::Ask(AskKind::Route { .. })) {
+        let options = crate::engine::dungeons::destinations(txn, player, None);
+        let kind = if txn.state.rules.players[player.0 as usize].dungeon.is_some() {
+            mtg_view::ChooseValueKind::Room
+        } else {
+            mtg_view::ChooseValueKind::Dungeon
+        };
+        return Ok(Some(
+            txn.pick(
+                player,
+                Reason::ChooseValue { kind },
+                (0..options.len() as u8)
+                    .map(|index| Candidate::Instruction { index })
+                    .collect(),
+                1,
+                1,
+            ),
+        ));
+    }
     if matches!(task.stage, Stage::Ask(AskKind::Divide { .. })) {
         return txn.division_request(task, player);
     }

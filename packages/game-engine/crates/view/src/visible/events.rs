@@ -100,6 +100,8 @@ impl TableKeywordAction {
             | Kir::Proliferate
             | Kir::CommitCrime
             | Kir::Behold
+            | Kir::Venture
+            | Kir::CompleteDungeon
             | Kir::Exploit => return None,
         })
     }
