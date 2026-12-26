@@ -230,20 +230,6 @@ impl CopiedValues {
         }
     }
 
-    /// CR 707.9b: the copy exceptions in the values the object shows.
-    pub(crate) fn shown_changes(&self) -> Vec<CopyChange> {
-        let mut shown = match self {
-            Self::Merged {
-                host: Some(host),
-                over: false,
-                ..
-            } => host.shown_changes(),
-            _ => vec![],
-        };
-        shown.extend_from_slice(self.changes());
-        shown
-    }
-
     /// CR 731.2e: how the component a face-up object merged over is face
     /// down, if it is.
     pub(crate) fn covered(&self) -> Option<FaceDown> {

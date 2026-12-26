@@ -104,29 +104,71 @@ fn origin_copy_exceptions(
     Ok(candidates)
 }
 
-/// CR 707.9: every exception a token or spell copy's values carry, for
-/// display: the copy effect its original had (CR 707.9b, 707.3) and its own.
-pub(in crate::engine) fn token_copy_exceptions(
+/// CR 707.9, 707.3: every exception in the values `card` has as `copy`, or
+/// its own without one, in order: those of what it copied, however many
+/// copies back, then the copy's own. Face-down values have none (CR 708.2).
+pub(in crate::engine) fn shown_copy_exceptions(
+    txn: &RulesTxn,
+    card: CardId,
+    face_down: Option<FaceDown>,
+    copy: Option<&CopiedValues>,
+) -> Result<Vec<CopyChange>, String> {
+    if face_down.is_some() {
+        return Ok(vec![]);
+    }
+    let Some(copy) = copy else {
+        return (txn.state.rules.tokens.get(&card))
+            .map_or_else(|| Ok(vec![]), |token| token_exceptions(txn, card, token));
+    };
+    let mut exceptions = match copy {
+        CopiedValues::Card { key, .. } => shown_copy_exceptions(txn, key.card(), None, None)?,
+        CopiedValues::FaceDown { .. } => vec![],
+        // CR 731.2a: the top component's values are the ones shown.
+        CopiedValues::Merged {
+            over: true,
+            component,
+            ..
+        } => shown_copy_exceptions(txn, component.card(), None, None)?,
+        CopiedValues::Merged { host, covered, .. } => {
+            shown_copy_exceptions(txn, card, *covered, host.as_deref())?
+        }
+    };
+    exceptions.extend_from_slice(copy.changes());
+    Ok(exceptions)
+}
+
+fn token_exceptions(
     txn: &RulesTxn,
     id: CardId,
     token: &TokenIdentity,
 ) -> Result<Vec<CopyChange>, String> {
-    let mut exceptions = token.spec.copy_exceptions().to_vec();
-    let TokenTemplate::TokenCopy {
-        original,
-        original_face_down,
-        original_copy,
-        ..
-    } = &token.spec
-    else {
-        return Ok(exceptions);
+    let (original, face_down, copy) = match &token.spec {
+        TokenTemplate::TokenCopy {
+            original,
+            original_face_down,
+            original_copy,
+            ..
+        } => (*original, *original_face_down, original_copy.as_ref()),
+        TokenTemplate::SpellCopy {
+            original,
+            original_face_down,
+            changes,
+            ..
+        } => {
+            let down = FaceDown::cast(txn, original.card, *original_face_down)?;
+            let mut exceptions = shown_copy_exceptions(txn, original.card, down, None)?;
+            exceptions.extend_from_slice(changes);
+            return Ok(exceptions);
+        }
+        _ => return Ok(vec![]),
     };
+    let mut exceptions = shown_copy_exceptions(txn, original.card, face_down, copy)?;
     if origin_copy_exceptions(txn, token)?
         .iter()
         .any(|candidate| !candidate.is_empty())
     {
         let base = txn
-            .copied_definition(*original, *original_face_down, original_copy.as_ref())?
+            .copied_definition(original, face_down, copy)?
             .changed_definition();
         exceptions.extend(own_copy_exceptions(txn, id, token, &base)?);
     }

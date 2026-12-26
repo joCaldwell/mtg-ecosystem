@@ -3,7 +3,7 @@
 //! - `events`: continuous-effect lifecycle, creation, and cleanup events.
 //! - `settle`: damage settlement, life loss/gain results, and damage-driven counter placements.
 use super::*;
-use mtg_contracts::kir::CounterKind;
+use mtg_contracts::kir::{CounterKind, PreventionAmount};
 
 mod events;
 mod settle;
@@ -502,7 +502,16 @@ fn damage_offer(
             }
         }
         if !pairs.is_empty() {
-            let pairs = contested(txn, tx, pairs)?;
+            let mut pairs = contested(txn, tx, pairs)?;
+            // One choice stands for every hit such an effect changes.
+            let mut offered = BTreeSet::new();
+            let mut whole = vec![];
+            for pair in pairs {
+                if !whole_event(txn, &pair.effect)? || offered.insert(pair.effect) {
+                    whole.push(pair);
+                }
+            }
+            pairs = whole;
             return Ok(Some((player, recipient.entity(), pairs)));
         }
     }
@@ -539,6 +548,64 @@ fn contested(
         return Ok(pairs);
     }
     Ok(open)
+}
+
+/// CR 616.1, 700.1: the hits `pair`'s effect changes once chosen: all the
+/// recipient would be dealt at once that it applies to, or the one it is
+/// offered for when it reads or is used up by single hits.
+pub(in crate::engine) fn chosen_hits(
+    txn: &RulesTxn,
+    tx: &DamageGroup,
+    pair: &DamageEffectCandidate,
+) -> Result<Vec<DamageApplication>, String> {
+    let recipient = (tx.entries.iter())
+        .find(|d| d.id == pair.damage)
+        .ok_or("missing damage occurrence")?
+        .recipient;
+    let whole = whole_event(txn, &pair.effect)?;
+    let mut hits = vec![];
+    for d in &tx.entries {
+        if d.id != pair.damage && !(whole && d.recipient == recipient) {
+            continue;
+        }
+        let hit = DamageEffectCandidate {
+            effect: pair.effect,
+            damage: d.id,
+        };
+        hits.extend(txn.damage_application(tx, &hit)?);
+    }
+    Ok(hits)
+}
+
+/// Whether the effect takes all the damage dealt at once to a recipient as
+/// one event and changes all of it alike.
+fn whole_event(txn: &RulesTxn, effect: &EffectKey) -> Result<bool, String> {
+    let replacement = match effect {
+        EffectKey::StaticAbility { ability } => {
+            txn.live_damage_rule(*ability)?.map(|(_, rule)| rule)
+        }
+        EffectKey::Resolved { id } => (txn.state.rules.effects.iter())
+            .find(|e| e.id == *id)
+            .and_then(|e| match &e.kind {
+                ResolvedEffectKind::Replacement { replacement, .. } => Some(&**replacement),
+                _ => None,
+            }),
+        _ => None,
+    };
+    // CR 122.1c, 702.16e: a shield counter or protection prevents it all.
+    let Some(replacement) = replacement else {
+        return Ok(true);
+    };
+    let one = matches!(&replacement.event, ReplacedEvent::Damage(event) if !event.each_source);
+    let all = matches!(
+        replacement.change,
+        EventChange::Nothing
+            | EventChange::Redirect { .. }
+            | EventChange::Prevent {
+                amount: PreventionAmount::All
+            }
+    );
+    Ok(one && all && !used_up(txn, effect))
 }
 
 /// CR 615.7-8: whether applying the effect to one hit can leave less of it

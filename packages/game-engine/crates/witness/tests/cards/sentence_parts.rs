@@ -93,6 +93,29 @@ fn a_copy_keeps_its_exceptions() {
             "tok 0:Grizzly Bears=0; zone 1=B",
         ),
         (
+            "CR 701.40a, 707.9a: the trigger a copy of a face-down creature gains is its own",
+            &[
+                record!(witness_only "112f2b3f-32e7-40b1-b80e-0b99184a840c"),
+                record!("c15c13d2-8db9-4801-a1f0-f087f2551c92"),
+                BEARS,
+            ],
+            "any; 0B Scroll of Fate; 0H Grizzly Bears; 0H Electroduplicate; 0B Mountain*3; libs Forest*8",
+            "act 0; to_choice; pickc 1; settle; cast 2; t 1; pay 3..=5; settle; chk pt T0=2/2; chk written T0=At the beginning of the end step, sacrifice this token.; restore; to End; settle; recover",
+            "tok 0=0; face_down 1=y",
+        ),
+        (
+            "CR 707.3, 707.9a: a copy of that copy has the exceptions too, and shows them",
+            &[
+                record!(witness_only "112f2b3f-32e7-40b1-b80e-0b99184a840c"),
+                record!("211868ca-662b-4054-bf50-c9e16bb58c49"),
+                record!("42226b87-0746-4ebf-9fd0-108d508462af"),
+                BEARS,
+            ],
+            "any; 0H Electroduplicate; 0B Grizzly Bears; 0B Mountain*3; 0H Wake the Reflections; 0B Plains; 0H Clone; 0B Island*4; libs Forest*8",
+            "cast 0; t 1; pay 2..=4; settle; cast 5; pay 6; settle; chk tok 0:Grizzly Bears=2; chk written T-1=At the beginning of the end step, sacrifice this token.; cast 7; pay 8..=11; to_choice; pickc T-1; settle; chk written 7=At the beginning of the end step, sacrifice this token.; to End; settle; recover",
+            "tok 0:Grizzly Bears=0; zone 1=B",
+        ),
+        (
             "CR 707.10f: a copied permanent spell resolves as a token with the copy's exceptions",
             &[
                 record!(witness_only "1c9f2b6e-a0eb-493e-8c43-3a14f6d95a53"),
@@ -218,4 +241,32 @@ fn damage_can_become_something_else() {
         "cast 0; t 4; pay 6; to_choice; pickc 4; restore; settle; chk ctr 4:+1=4; cast 1; t p1; pay 7; settle; chk life 1=40; cast 2; t 4; pay 8; to_choice; pickc 3; settle; chk pt 4=2/2; to_turn 1; atk 4->0; blk 10->4,11->4; to PostcombatMain; settle; recover",
         "ctr 4:+1=6; life 1=40",
     )]);
+}
+
+#[test]
+fn one_effect_applies_to_the_whole_damage_event() {
+    let hydra = [
+        record!(witness_only "4f5a7b65-b7f4-4bad-acfd-35edfb8f86a7"),
+        record!("1380f0cc-e875-46ec-a802-c6684bf3965c"),
+        BEARS,
+    ];
+    let board =
+        "any; 0B Phytohydra; 0H Protection Magic; 0B Plains*2; 1B Grizzly Bears*2; libs Forest*8";
+    let blocked = "play 1 t=0 pay=2,3; chk ctr 0:shield=1; atk 0->1; blk 4->0,5->0; to_choice; dmg_dist 4=1,5=0; to_choice; chk offer_count=2; restore";
+    run_cases(&[
+        (
+            "CR 122.1c, 510.2, 616.1: replacing the damage of two blockers leaves the shield counter none to prevent",
+            &hydra,
+            board,
+            &format!("{blocked}; pickc 0; settle; recover"),
+            "ctr 0:+1=4; ctr 0:shield=1",
+        ),
+        (
+            "or the counter prevents all of it and is removed",
+            &hydra,
+            board,
+            &format!("{blocked}; pick 1; settle; recover"),
+            "ctr 0:+1=0; ctr 0:shield=0; zone 0=B",
+        ),
+    ]);
 }

@@ -612,9 +612,14 @@ fn visible_damage_effect_candidate(
     pair: &DamageEffectCandidate,
 ) -> Result<VisibleDamageEffectCandidate, String> {
     let tx = txn.pending_damage()?;
-    let a = txn
-        .damage_application(tx, pair)?
+    let mut hits = damage::chosen_hits(txn, tx, pair)?.into_iter();
+    let mut a = hits
+        .next()
         .ok_or("offered damage effect no longer applies")?;
+    for hit in hits {
+        a.before.add(&hit.before);
+        a.after.add(&hit.after);
+    }
     let d = tx
         .entries
         .iter()
