@@ -21,10 +21,11 @@
 //!   do/don't, ..." pair is a kept [`Node::Pay`] and the next sentence,
 //!   which reads it.
 //!   A controller's optional sacrifice of one creature uses the same route.
-//! * CR 614.15: a typed "instead" alternative to one step, announcing and
-//!   binding nothing the step does not by the block account's answer for
-//!   each reference, is one [`Node::If`] with both branches; no later step
-//!   reads either (`self_replacement_read`). Its condition may read the
+//! * CR 614.15: a typed "instead" and what it replaces, each with its own
+//!   control, is one [`Node::If`] with both branches. The alternative
+//!   announces nothing the original does not, by the block account's answer
+//!   for each reference, and no later step reads either
+//!   (`self_replacement_read`). Its condition may read the
 //!   instruction's own announced target now when no earlier step may have
 //!   moved any object and neither branch acts beyond that target.
 //! * CR 608.2c: typed "if"/"unless" is [`Node::If`] over a condition the
@@ -66,7 +67,9 @@ pub(super) use condition::compare_fixed;
 pub(crate) use condition::{decision_read, decision_sentence, required_action};
 pub(super) use instead::by_cost;
 pub(crate) use instead::doubled_damage;
-use instead::{Instead, instead, names_only_the_originals, names_result_of, referent, sides};
+use instead::{
+    Instead, Side, defined_inside, names_only_the_originals, names_result_of, referent, sides,
+};
 pub(crate) use optional::{asks_itself, offer, optional, optional_or, with_decider};
 use optional::{may_move, on_decline};
 pub(crate) use payments::asked;
@@ -133,8 +136,6 @@ enum Kind<'e> {
         condition: &'e ast::Condition,
         /// CR 608.2c-d: the controller may choose the alternative.
         choice: bool,
-        /// The original was theirs to choose too.
-        offered: bool,
     },
     /// Keep one printed branch together, including its own control.
     Branch,

@@ -465,7 +465,10 @@ export const parseSearch: StepParser = transactionalStep((c, ctx) => {
   const zones = parseSearchZones(c);
   if (!zones) return null;
   if (c.word("for") === null) return null;
-  const what = parseCardExtraction(c);
+  const start = c.pos;
+  // "any card" is a card with no quality stated.
+  const what = c.words("any", "card") ? c.mark({ ref: "filter" as const, filter: c.mark({ cls: "card" as const }, start), count: { amount: "fixed" as const, value: 1 } }, start)
+    : parseCardExtraction(c);
   if (!what) return null;
   return [{ effect: "search", who, zones, for: what }];
 });

@@ -818,6 +818,17 @@ impl Carriers {
                 {
                     clauses.retain(|(at, _)| !contains_path(path, at));
                 }
+                // CR 614.15: "those permanents and/or players" are the
+                // original's targets named again, their number with them.
+                ast::AbilityNode::Object(ast::ObjectRef::AnyTarget(_))
+                    if path.rsplit_once("/instead/").is_some_and(|(at, _)| {
+                        matches!(paths.effect(at), Some(ast::Effect::SelfReplacement(step))
+                            if step.target_policy
+                                == ast::EffectSelfReplacementTargetPolicy::RetainOriginal)
+                    }) =>
+                {
+                    clauses.retain(|(at, _)| !contains_path(path, at));
+                }
                 ast::AbilityNode::Object(ast::ObjectRef::AnyTarget(target)) => {
                     if matches!(target.count.as_deref(), Some(ast::Amount::Chosen(count))
                         if count.minimum == 0 && count.maximum.is_none())

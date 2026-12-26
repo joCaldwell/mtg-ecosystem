@@ -4,7 +4,7 @@
 // effect-actions.ts (draw/life/damage/tokens/choices/mana/dice), effect-zones.ts (zones/counters/library/reveal/look),
 // effect-modifiers.ts (P/T, gained abilities, become, control, fight, cant).
 
-import type { Condition, Effect, ObjectRef, PlayerRef, Sentence } from "../ast.ts";
+import type { Amount, Condition, Effect, ObjectRef, PlayerRef, Sentence } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseDelayedPrefix } from "./delayed.ts";
 import { parsePlayInstruction, parsePermissionSpellAbilities } from "./permissions.ts";
@@ -22,7 +22,8 @@ import { parseObjectActions } from "./object-actions.ts";
 import { foldFaceDownCharacteristics, followsFaceInstruction, matchesDestroyedThisWay, parseStatusAction } from "./status-actions.ts";
 import { parseStickerAction } from "./stickers.ts";
 import { parseOfferedDamageFallback } from "./unless-damage.ts";
-import { parseSelfReplacement, withSelfReplacement } from "./self-replacement.ts";
+import { parseSelfReplacement, sentenceEnd, withSelfReplacement } from "./self-replacement.ts";
+import { replaceSearchQuantity } from "./paragraph-replacement.ts";
 import { foldCounterDestination } from "./counter-destination.ts";
 import { parseModalEffect } from "./modal.ts";
 import { SentenceRecorder, recordWhole } from "./sentence-spans.ts";
@@ -104,6 +105,24 @@ function damageTheChoosers({ condition, steps }: Sentence): void {
       step.to = { to: "player", ref: condition.who };
 }
 
+/** "Count the number of permanents you control. Your life total becomes that
+ * number.": the second sentence's one number is what the first counts. */
+function parseCountedNumber(c: Cursor, ctx: EffectContext): Sentence[] | null {
+  if (!c.isWord("count")) return null;
+  return c.attempt(c => {
+    const start = c.pos;
+    c.next();
+    const amount = parseAmount(c);
+    if (amount?.amount !== "count" || !c.punct(".")) return null;
+    const rest = parseSentences(c, ctx);
+    const step = rest?.length === 1 && rest[0].steps.length === 1 && !rest[0].condition ? rest[0].steps[0] : undefined;
+    if (!step || !("amount" in step) || (step.amount as Amount | undefined)?.amount !== "that-number") return null;
+    (step as { amount: Amount }).amount = amount;
+    c.fold(step, start);
+    return rest;
+  });
+}
+
 export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null {
   const previousSubject = ctx.lastSubject;
   const previousPlayer = ctx.lastPlayer;
@@ -117,6 +136,8 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
     if (exchange) return exchange;
     const topMana = parseLibraryTopMana(c);
     if (topMana) return [{ steps: [topMana] }];
+    const counted = parseCountedNumber(c, ctx);
+    if (counted) return counted;
     const sentences: Sentence[] = [];
     const recorder = new SentenceRecorder(c, sentences, ctx.modalOptions);
     while (!c.done()) {
@@ -136,6 +157,15 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
           // The step prints the instruction it replaces too.
           c.fold(replacement, recorder.lastStart());
           sentences[sentences.length - 1] = withSelfReplacement(lastSentence, replacement);
+          continue;
+        }
+        // "Search your library for two basic land cards instead of one."
+        const end = sentenceEnd(c);
+        const quantity = end < 0 ? null : replaceSearchQuantity(lastSentence, c.tokens.slice(c.pos, end), body => parseSentences(body, { modalOptions: ctx.modalOptions }));
+        if (quantity) {
+          c.pos = Math.min(end + 1, c.tokens.length);
+          c.fold(quantity.steps[0], recorder.lastStart());
+          sentences[sentences.length - 1] = quantity;
           continue;
         }
         if (foldCounterDestination(c, lastSentence)) continue;
@@ -333,9 +363,13 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
       }
       const regeneration = s.steps[0];
       if (regeneration?.effect === "cant" && regeneration.action === "be-regenerated") {
+        // "Creatures destroyed this way" names its instruction: the one
+        // destruction of that sentence, whatever is done after it.
+        const destroys = regeneration.what.ref === "related" ? previousSentence?.steps.filter(step => step.effect === "destroy") : undefined;
+        const destroyed = destroys?.length === 1 ? destroys[0] : previous;
         if (!regeneration.duration) {
           if (previousSentence?.otherwise || s.steps.length !== 1 || s.condition || s.otherwise || s.bindings ||
-              regeneration.optional || regeneration.forEach || !foldRegenerationRider(c, previous, regeneration.what, from))
+              regeneration.optional || regeneration.forEach || !foldRegenerationRider(c, destroyed, regeneration.what, from))
             return c.fail("unambiguous preceding destruction for regeneration rider");
           continue;
         }

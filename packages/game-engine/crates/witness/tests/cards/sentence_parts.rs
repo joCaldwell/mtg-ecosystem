@@ -113,3 +113,31 @@ fn a_copy_keeps_its_exceptions() {
         ),
     ]);
 }
+
+#[test]
+fn an_instead_replaces_only_what_it_names() {
+    run_cases(&[
+        (
+            "CR 614.15: the replaced step stays inside the payment that allows it",
+            &[
+                record!(witness_only "b11c250c-f191-4c52-ba02-a9176f163447"),
+                record!(witness_only "c071be90-0531-40cc-af46-0cbe80c4ddd4"),
+                BEARS,
+            ],
+            "any; 0B Emiel the Blessed; 0H Pearled Unicorn*2; 0H Grizzly Bears; 0B Plains*8; 0B Forest*3; libs Forest*8",
+            "cast 1; pay 4..=6; to_choice; hyb W; pay 7; settle; chk ctr 1:+1=2; cast 2; pay 8..=10; to_choice; opt n; settle; chk ctr 2:+1=0; cast 3; pay 12,13; to_choice; hyb W; pay 11; settle; recover",
+            "ctr 1:+1=2; ctr 3:+1=1",
+        ),
+        (
+            "CR 608.2c, 608.2e: what every opponent does is one action inside either half",
+            &[
+                record!(witness_only "96480e86-70a8-401d-abf8-a7d509311b73"),
+                BEARS,
+                ORNITHOPTER,
+            ],
+            "any; 0H Extract a Confession; 1B Grizzly Bears; 1B Ornithopter; 0B Swamp*2; libs Forest*8",
+            "cast 0; pay 3,4; to_choice; pickc 2; settle; recover",
+            "zone 1=B; zone 2=G1",
+        ),
+    ]);
+}

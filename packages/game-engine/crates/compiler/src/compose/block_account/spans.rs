@@ -104,6 +104,15 @@ fn belongs(owner: &str, fields: &SpanFields<'_>, known: usize) -> Proof<Sentence
     if owner.is_empty() && fields.block.effects.is_some_and(|all| known < all.len()) {
         return Ok(Sentence::Next);
     }
+    // CR 614.15: a paragraph replaces all that the one before it says.
+    if owner.is_empty()
+        && let Some(last) = fields.block.effects.and_then(<[_]>::last)
+        && let Some((_, replacement)) = self_replacement(last)
+        && let ast::EffectSelfReplacementOriginal::InstructionSequence(all) = &*replacement.original
+        && all.sequence.len() > 1
+    {
+        return Ok(Sentence::Of(format!("/effects/{}", known - 1)));
+    }
     let Some(below) = owner.strip_prefix("/effects/") else {
         let field = owner.split('/').nth(1).filter(|field| !field.is_empty());
         return field

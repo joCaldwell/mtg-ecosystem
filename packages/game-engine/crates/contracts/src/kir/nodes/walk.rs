@@ -336,6 +336,9 @@ impl Node {
                         || depth == 1
                             && (matches!(root, Self::Seq(_)) || root.distributes_selection())
                             && node.distributes_tokens()
+                        || depth == 1
+                            && matches!(root, Self::If { .. })
+                            && distributes_player_actions(*var, body)
                 }
                 Self::ForEach {
                     var,

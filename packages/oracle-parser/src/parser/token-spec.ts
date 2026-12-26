@@ -18,7 +18,7 @@ export function predefinedToken(name: string): PredefinedTokenName | undefined {
   return PREDEFINED.find(value => value.toLowerCase() === name.toLowerCase());
 }
 
-function parseEntryState(c: Cursor, prefix: boolean): EntryState | null {
+export function parseEntryState(c: Cursor, prefix: boolean): EntryState | null {
   return c.attempt(c => {
     const state: EntryState = {};
     const first = c.word("tapped", "attacking", "blocking");

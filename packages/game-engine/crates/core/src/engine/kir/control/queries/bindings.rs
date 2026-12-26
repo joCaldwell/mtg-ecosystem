@@ -348,6 +348,8 @@ fn player_action_scope<'txn>(
             child
         }
         (Node::Choose { body, .. }, [0, 0]) if node.distributes_selection() => body.as_ref(),
+        // CR 608.2c: the whole of what one half of an "if" does.
+        (Node::If { .. }, [half, 0, ..]) if let Some(child) = node.child(*half) => child,
         (_, [0, ..]) => node,
         _ => return Ok(None),
     };

@@ -390,15 +390,15 @@ impl Walk<'_, '_> {
         condition: &Cond,
         then: &Node,
         otherwise: Option<&Node>,
-        delay: bool,
+        nested: [bool; 2],
     ) -> Result<(), KirError> {
         self.condition(condition)?;
-        self.control_body(then, !delay)?;
+        self.control_body(then, nested[0])?;
         if let Some(otherwise) = otherwise {
             if !self.scan {
                 self.otherwise(condition, otherwise)?;
             }
-            self.control_body(otherwise, true)?;
+            self.control_body(otherwise, nested[1])?;
         }
         Ok(())
     }
