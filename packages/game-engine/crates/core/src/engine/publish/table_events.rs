@@ -649,12 +649,7 @@ impl TableEvents {
                                 .map(|m| m.successor)
                                 .collect();
                             let count = *count as u32;
-                            Beat::Did(
-                                *player,
-                                TableKeywordAction::Mill { count },
-                                milled,
-                                None,
-                            )
+                            Beat::Did(*player, TableKeywordAction::Mill { count }, milled, None)
                         }
                         Facet::Did {
                             player,
@@ -685,12 +680,7 @@ impl TableEvents {
                                 Some(CompletedAction::Player { chosen, .. }) => (*chosen, None),
                                 None => (None, None),
                             };
-                            Beat::Did(
-                                *player,
-                                action,
-                                named.into_iter().collect(),
-                                receipt,
-                            )
+                            Beat::Did(*player, action, named.into_iter().collect(), receipt)
                         }
                         _ => continue,
                     };
@@ -786,9 +776,7 @@ impl TableEvents {
                     });
                     // CR 701.17a, 701.24a: keyword actions and shuffles go last,
                     // after every move. The sort is stable.
-                    rows.sort_by_key(|row| {
-                        matches!(row.beat, Beat::Did(..) | Beat::Shuffled(_))
-                    });
+                    rows.sort_by_key(|row| matches!(row.beat, Beat::Did(..) | Beat::Shuffled(_)));
                     for row in rows {
                         row.publish(before, after, viewer, events, marked);
                     }

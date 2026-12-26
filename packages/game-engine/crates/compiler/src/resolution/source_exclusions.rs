@@ -71,8 +71,7 @@ pub(crate) fn attack_count(paths: &AbilityPaths<'_>, refs: &[RefEntry], path: &s
     ]
     .iter()
     .all(|at| {
-        attack_subject(refs, at)
-            && (paths.event_of(at)).is_some_and(super::printed_events::attacks)
+        attack_subject(refs, at) && (paths.event_of(at)).is_some_and(super::printed_events::attacks)
     })
 }
 

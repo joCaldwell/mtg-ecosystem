@@ -4,8 +4,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Atom, Cmp, Context, EventObjectRole, EventPlayerRole, MarkChange, MarkHolder, Node,
-    Past, PlayerCounterKind, PlayerExpr, Pred, Ref, Rule, SetExpr, Verb,
+    Amount, Atom, Cmp, Context, EventAct, EventObjectRole, EventPlayerRole, MarkChange, MarkHolder,
+    Node, Past, PlayerCounterKind, PlayerExpr, Pred, Ref, Rule, SetExpr, Verb,
 };
 use mtg_contracts::marks::{MAX_SPEED, MarkShare};
 use std::sync::LazyLock;
@@ -82,7 +82,7 @@ impl RuleTriggeredAbility {
                 MarkName::Monarch,
                 PlayerExpr::ControllerOf {
                     object: Ref::EventObject {
-                        role: EventObjectRole::DealtDamage,
+                        role: EventObjectRole::Subject,
                     },
                 },
             )
@@ -104,8 +104,7 @@ impl RuleTriggeredAbility {
         }
         static UPKEEP: LazyLock<SpellProgram> =
             LazyLock::new(|| venture(EventPlayerRole::ActivePlayer));
-        static TAKEN: LazyLock<SpellProgram> =
-            LazyLock::new(|| venture(EventPlayerRole::ActingPlayer));
+        static TAKEN: LazyLock<SpellProgram> = LazyLock::new(|| venture(EventPlayerRole::Actor));
         // CR 603.4, 608.2h, 729.1: without rad counters as it resolves, the
         // player mills nothing and every later number is zero.
         static RADIATION: LazyLock<SpellProgram> = LazyLock::new(|| {

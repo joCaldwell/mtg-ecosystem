@@ -520,7 +520,8 @@ impl HistoryQuery {
                 if one.not_from.is_none()
                     && !one.thing().reads_targets()
                     && (acting
-                        || player == HistoryPlayer::Any && who == Some(&PlayerExpr::EachPlayer)) =>
+                        || player == HistoryPlayer::Any
+                            && who == Some(&PlayerExpr::EachPlayer)) =>
             {
                 HistoryEvent::Cast {
                     filter: HistoryCast {
@@ -874,8 +875,7 @@ impl HistoryQuery {
                             event.is(EventAct::Casts)
                                 || event.enters_itself()
                                 || own()
-                                    && (event.reads_own_payment()
-                                        || event.is(EventAct::StepBegins))
+                                    && (event.reads_own_payment() || event.is(EventAct::StepBegins))
                         }) || who.paid && own()
                             || who.entering && self.cast_number())
             }

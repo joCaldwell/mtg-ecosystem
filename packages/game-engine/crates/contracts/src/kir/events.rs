@@ -160,9 +160,14 @@ pub enum EventCause {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "much", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Much {
-    Is { cmp: Cmp, count: u32 },
+    Is {
+        cmp: Cmp,
+        count: u32,
+    },
     /// The total comes to this many or, being removed, falls below it.
-    Reaches { count: u32 },
+    Reaches {
+        count: u32,
+    },
 }
 
 impl Much {
@@ -255,11 +260,19 @@ pub enum Detail {
     },
     /// CR 702.29a: a discard that paid the card's own cycling cost, or the
     /// sort of ability activated.
-    Ability { sort: AbilitySort },
-    Step { step: BeginningStep },
-    Turned { to: Turned },
+    Ability {
+        sort: AbilitySort,
+    },
+    Step {
+        step: BeginningStep,
+    },
+    Turned {
+        to: Turned,
+    },
     /// CR 607.2a: the ability at this place on the card.
-    Link { ability: u32 },
+    Link {
+        ability: u32,
+    },
 }
 
 /// The second party of an act.
@@ -334,7 +347,9 @@ pub enum EventPattern {
     /// unit, "when that mana is spent to cast [spell]". Only spending a unit
     /// whose rule names this ability raises it (see
     /// [`crate::ManaSpendEffect::Trigger`]). The spell is matched on the stack.
-    ManaSpent { spell: Pred },
+    ManaSpent {
+        spell: Pred,
+    },
 }
 
 impl From<Happening> for EventPattern {
@@ -502,6 +517,19 @@ impl Happening {
         match self.detail {
             Some(Detail::Step { step }) => Some(step),
             _ => None,
+        }
+    }
+
+    /// CR 106.12a: the type the mana must have, and whether any mana ability
+    /// of the thing makes it, not only one it is tapped for.
+    pub fn production(&self) -> (Option<&ProducedType>, bool) {
+        match &self.detail {
+            Some(Detail::Tap {
+                produced,
+                any_ability,
+                ..
+            }) => (produced.as_ref(), *any_ability),
+            _ => (None, false),
         }
     }
 
@@ -774,9 +802,7 @@ impl EventPattern {
     /// CR 107.3e: every alternative is a cast of a spell whose mana cost
     /// contains `{X}`, so the cast it names announced an X.
     pub fn casts_x_spell(&self) -> bool {
-        self.all(|one| {
-            one.act == EventAct::Casts && one.thing().0.contains(&Atom::ManaCostX {})
-        })
+        self.all(|one| one.act == EventAct::Casts && one.thing().0.contains(&Atom::ManaCostX {}))
     }
 
     /// CR 603.6e, 603.10a: the source's host dies or leaves the battlefield.
@@ -833,10 +859,7 @@ impl EventPattern {
 
     /// "At the beginning of your upkeep" (CR 503.1a).
     pub fn your_upkeep() -> Self {
-        Self::step(
-            BeginningStep::Upkeep,
-            PlayerExpr::you(Context::Triggered),
-        )
+        Self::step(BeginningStep::Upkeep, PlayerExpr::you(Context::Triggered))
     }
 
     /// CR 500.1: a step begins in the turn of a player among `active`.

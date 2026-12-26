@@ -4,9 +4,10 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Atom, Change, Cmp, CombatAct, CombatOther, CombatRule, CombatSays,
-    Context, DamageDealer, DamageKindFilter, EventAct, EventObjectRole, EventPattern, HistoryQuery, Lasting, Node, Open, Past, PlayerExpr,
-    Pred, Ref, Rule, Scope, SetExpr, Stat, StaticEffect, Supertype, Take, Verb, Waits, ZoneExpr,
+    Amount, Atom, Change, Cmp, CombatAct, CombatOther, CombatRule, CombatSays, Context,
+    DamageDealer, DamageKindFilter, EventAct, EventObjectRole, EventPattern, HistoryQuery, Lasting,
+    Node, Open, Past, PlayerExpr, Pred, Ref, Rule, Scope, SetExpr, Stat, StaticEffect, Supertype,
+    Take, Verb, Waits, ZoneExpr,
 };
 use mtg_contracts::{BeginningStep, StaticAbility, TriggerCondition, TriggeredAbility};
 use std::sync::LazyLock;

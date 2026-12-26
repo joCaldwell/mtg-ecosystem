@@ -31,9 +31,7 @@ pub(super) fn check_trigger_occurrence(
             }
             _ => false,
         },
-        TriggerOccurrenceId::Cast(id) => {
-            cast == Some(id.cast) && id.cast.0 < rules.next_stack_id
-        }
+        TriggerOccurrenceId::Cast(id) => cast == Some(id.cast) && id.cast.0 < rules.next_stack_id,
         TriggerOccurrenceId::ManaSpent(id) => {
             cast == Some(id.cast)
                 && (rules.history.cast(id.cast))
@@ -94,9 +92,9 @@ fn recorded(txn: &RulesTxn, deed: &Deed) -> bool {
             matches!(fact, HistoryFact::Life { gain, amount }
                 if *gain == (act == EventAct::GainsLife) && Some(amount) == much)
         }),
-        (EventAct::Discards, Proof::Discard { cycled, .. }) => fact(&|fact| {
-            matches!(fact, HistoryFact::Discarded { cycled: recorded, .. } if recorded == cycled)
-        }),
+        (EventAct::Discards, Proof::Discard { cycled, .. }) => fact(
+            &|fact| matches!(fact, HistoryFact::Discarded { cycled: recorded, .. } if recorded == cycled),
+        ),
         (_, Proof::Counters { change, ordinal }) => {
             let in_history = |player: PlayerId| {
                 let same = |fact: &HistoryFact| {

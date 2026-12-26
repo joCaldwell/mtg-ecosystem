@@ -6,7 +6,7 @@ use crate::engine::{CreatureRestriction, Quantity, TargetSpec};
 use mtg_contracts::kir::{
     Amount, Atom, CardPick, Change, ChoiceDomain, ClearedStatus, Cmp, CombatAct, CombatObstacle,
     CombatOther, CombatRule, CombatSays, Cond, CostChange, CounterKind, CounterPick, DayNight,
-    Deed, Domain, EventChange, Fixed, InspectSource, InspectVisibility, EventAct, Lasting,
+    Deed, Domain, EventAct, EventChange, Fixed, InspectSource, InspectVisibility, Lasting,
     LibraryPartitionDestination, ManaChange, MarkChange, MarkHolder, MarkName, Node, PlayAction,
     PlayerCounterKind, PlayerExpr, PlayerResult, Ref, ReplacedEvent, Rule, SearchZone, SetExpr,
     SpellRuleGift, Subject, SubtypeFamily, SubtypesValue, TokenPart, TokenSpec, TurnPart,
@@ -802,16 +802,7 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
             EventAct::CompletesDungeon => "Complete a dungeon".into(),
             EventAct::Tempts => "The Ring tempts you".into(),
             EventAct::ManifestsDread => "Manifest dread".into(),
-            EventAct::Surveils
-            | EventAct::Exerts
-            | EventAct::Exploits
-            | EventAct::Beholds
-            | EventAct::Scries
-            | EventAct::Shuffles
-            | EventAct::Searches
-            | EventAct::Proliferates
-            | EventAct::CommitsCrime
-            | EventAct::WinsClash => inner(body, limit)?,
+            _ => inner(body, limit)?,
         },
         Node::Optional { chooser, node, .. } if chooser.is_you() => inner(node, limit)?,
         Node::BindObjects { body, .. } | Node::ForEach { body, .. } => inner(body, limit)?,

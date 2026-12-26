@@ -214,10 +214,7 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
             of: Past::Event { role },
             ..
         } => {
-            let StackKind::Triggered {
-                deed, binding, ..
-            } = &entry.kind
-            else {
+            let StackKind::Triggered { deed, binding, .. } = &entry.kind else {
                 return Err("event members outside a triggered ability".into());
             };
             deed.live_members(binding, txn, *role)?

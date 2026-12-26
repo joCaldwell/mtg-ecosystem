@@ -191,10 +191,7 @@ fn event_trigger(
             return cell("trigger", "match_if:intervening_if");
         }
     }
-    if a.condition.once_each_turn()
-        && pattern
-            .any(|one| one.act == kir::EventAct::BecomesTarget)
-    {
+    if a.condition.once_each_turn() && pattern.any(|one| one.act == kir::EventAct::BecomesTarget) {
         return cell("trigger", "target_announcement:once_each_turn");
     }
     if a.condition.action_once_each_turn() {

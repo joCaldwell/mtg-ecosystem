@@ -3,6 +3,7 @@
 //! at production, then use each seat's existing trigger-instance order.
 use super::*;
 use crate::query::mana_made::Units;
+use mtg_contracts::kir::EventAct;
 
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

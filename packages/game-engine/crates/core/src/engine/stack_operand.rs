@@ -8,7 +8,8 @@ pub(super) struct StackOperand<'a> {
     pub id: StackId,
     pub holds: StackPlace,
     pub legal: bool,
-    pub event_cast: Option<&'a CastOccurrence>,
+    /// CR 707.10c: the cast that is the event.
+    pub event_cast: Option<(&'a CastOccurrence, &'a ObjectBefore)>,
     appearance: Option<ObjectId>,
     actor: Option<PlayerId>,
 }
@@ -100,7 +101,7 @@ pub(super) fn trigger_stack_operand<'a>(
             holds: StackPlace::SPELLS,
             legal: true,
             appearance: deed.subject(),
-            event_cast: Some(cast),
+            event_cast: deed.facts().map(|spell| (&**cast, spell)),
             actor: deed.who,
         }),
         (TriggerOccurrenceId::Target(occurrence), Proof::Target { is_spell, .. }) => {

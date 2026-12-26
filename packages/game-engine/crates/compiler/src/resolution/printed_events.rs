@@ -57,7 +57,10 @@ pub(crate) fn attacks(trigger: &ast::Trigger) -> bool {
     every(trigger, |event| {
         matches!(
             event,
-            T::Attacks(_) | T::PlayerAttacks(_) | T::BecomesBlocked(_) | T::AttacksAndIsntBlocked(_)
+            T::Attacks(_)
+                | T::PlayerAttacks(_)
+                | T::BecomesBlocked(_)
+                | T::AttacksAndIsntBlocked(_)
         )
     })
 }

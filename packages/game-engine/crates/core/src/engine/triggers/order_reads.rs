@@ -125,8 +125,7 @@ impl TriggerReads {
                 .collect();
             read.sort_unstable();
             reads.extend(read.into_iter().map(|(object, gone, was)| {
-                let (role_key, label, saw) =
-                    mtg_view::event_object_role_display(role, told);
+                let (role_key, label, saw) = mtg_view::event_object_role_display(role, told);
                 TriggerEventRead::Object {
                     role: role_key,
                     label,

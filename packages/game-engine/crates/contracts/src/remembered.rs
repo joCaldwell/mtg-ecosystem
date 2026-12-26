@@ -5,14 +5,11 @@ use crate::kir::Past;
 use crate::{
     Definition, FunctioningZone, TriggeredAbility,
     kir::{
-        Amount, Destination, EventAct, HistoryAggregate, HistoryField, HistoryQuery,
-        HistoryWindow, Ref, Rule, SetExpr, TapCost, Until, Verb,
+        Amount, Destination, EventAct, HistoryAggregate, HistoryField, HistoryQuery, HistoryWindow,
+        Ref, Rule, SetExpr, TapCost, Until, Verb,
     },
 };
-use crate::{
-    ManaTest, SourceMarks, StaticEffect,
-    kir::EntryChoice,
-};
+use crate::{ManaTest, SourceMarks, StaticEffect, kir::EntryChoice};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeSet;

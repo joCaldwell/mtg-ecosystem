@@ -5,10 +5,9 @@ use crate::engine::effects::Holder;
 use crate::engine::history_query;
 use crate::engine::kir::control;
 use crate::engine::{
-    Binder, CastOptionKey, Object, ObjectBefore, Quantity, RulesTxn, TargetUse,
-    Zone, deeds::Deed,
+    Binder, CastOptionKey, Object, ObjectBefore, Quantity, RulesTxn, TargetUse, Zone,
 };
-use mtg_contracts::kir::{Atom, Cond, Past, Pred, Ref, SetExpr};
+use mtg_contracts::kir::{Atom, Cond, EventAct, Past, Pred, Ref, SetExpr};
 use std::borrow::Cow;
 
 impl Binder<'_> {
@@ -201,7 +200,7 @@ impl Binder<'_> {
                 let event = self
                     .event()
                     .ok_or("an event's object outside its trigger")?;
-                match event.departure_facts(*role) {
+                match (self.trigger).and_then(|read| event.departure_facts(read.deed, *role)) {
                     Some(facts) => last(Some(facts.clone())),
                     None => last(event.measured_object(txn, *role)?),
                 }

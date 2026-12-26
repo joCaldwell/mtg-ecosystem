@@ -11,7 +11,7 @@ use super::*;
 use chosen_cost::contribution::TapWitness;
 use history_query::HistoryId;
 use mtg_contracts::kir::{
-    ActRow, EventAct, EventObjectRole, EventPlayerRole, Turned as Turn,
+    ActRow, EventAct, EventObjectRole, EventPattern, EventPlayerRole, Turned as Turn,
 };
 use triggers::{ActivationOccurrence, CastOccurrence};
 
@@ -19,8 +19,8 @@ mod check;
 mod make;
 mod matching;
 
-pub(in crate::engine) use make::{Bundle, Deeds, Watched};
-pub(in crate::engine) use matching::Reader;
+pub(in crate::engine) use make::{Bundle, Deeds, Watched, act_bit};
+pub(in crate::engine) use matching::{Reader, repeats_placement};
 
 /// One thing that happened, with the facts its descriptions and the text it
 /// triggers can read, frozen as it happened (CR 603.10).
@@ -156,7 +156,10 @@ pub enum Proof {
     During(Box<ActionDone>),
     Mark(Mark),
     Turned(Turn),
-    Step { turn: Box<TurnState>, owner: PlayerId },
+    Step {
+        turn: Box<TurnState>,
+        owner: PlayerId,
+    },
     /// CR 607.2a: the place of the static ability that applied.
     Link(u32),
     /// CR 118.12, 603.12: a resolving instruction's price was paid, or the
@@ -242,10 +245,19 @@ pub struct DeclaredAttacker {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::engine) enum DeedKey {
     Member(EventId),
-    CounterUnit { member: EventId, ordinal: u32 },
-    Part { member: EventId, object: ObjectId },
+    CounterUnit {
+        member: EventId,
+        ordinal: u32,
+    },
+    Part {
+        member: EventId,
+        object: ObjectId,
+    },
     /// CR 509.3b, 509.3d: both views of a declaration name the same pair.
-    Pair { blocker: ObjectId, attacker: ObjectId },
+    Pair {
+        blocker: ObjectId,
+        attacker: ObjectId,
+    },
 }
 
 impl Thing {
@@ -478,9 +490,9 @@ impl Deed {
     pub(in crate::engine) fn told(&self) -> Option<EventAct> {
         match &self.proof {
             Proof::Resolved { of, .. } => *of,
-            Proof::Together(members) => {
-                self.act.filter(|act| members.iter().all(|member| member.is(*act)))
-            }
+            Proof::Together(members) => self
+                .act
+                .filter(|act| members.iter().all(|member| member.is(*act))),
             _ => self.act,
         }
     }
@@ -556,9 +568,7 @@ impl Deed {
     /// its `ZoneChangeSuccessor`.
     pub(in crate::engine) fn others(&self, role: EventObjectRole) -> Vec<ObjectId> {
         match self.change() {
-            Some(change)
-                if role == EventObjectRole::ZoneChangeSuccessor && self.looks_back() =>
-            {
+            Some(change) if role == EventObjectRole::ZoneChangeSuccessor && self.looks_back() => {
                 change.landed().skip(1).collect()
             }
             _ => vec![],

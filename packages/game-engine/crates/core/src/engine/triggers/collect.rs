@@ -62,7 +62,7 @@ impl RulesTxn {
             proof: Proof::Copy(copy),
             ..Deed::of(EventAct::Copies)
         };
-        self.observe(
+        self.see(
             None,
             &TriggerOccurrenceId::Copy(CopyOccurrenceId { copy }),
             &deed.into(),
@@ -90,7 +90,7 @@ impl RulesTxn {
             }),
             ..Deed::of(EventAct::Activates)
         };
-        self.observe(
+        self.see(
             None,
             &TriggerOccurrenceId::Activation(ActivationOccurrenceId { activation }),
             &deed.into(),
@@ -109,7 +109,7 @@ impl RulesTxn {
             proof: Proof::Turned(if won { Turned::Won } else { Turned::Lost }),
             ..Deed::of(EventAct::FlipsCoin)
         };
-        self.observe(
+        self.see(
             None,
             &TriggerOccurrenceId::Random(RandomOccurrenceId { outcome }),
             &deed.into(),
@@ -190,7 +190,7 @@ fn collect_triggers(
                 public_order,
                 seen: &mut seen,
             };
-            txn.observe(Some(published), &batch, bundle)?;
+            txn.see(Some(published), &batch, bundle)?;
         }
         start = end;
     }
@@ -227,7 +227,7 @@ fn collect_cast_triggers(txn: &mut RulesTxn, entry: &StackInstance) -> Result<()
         });
     }
     let event = TriggerOccurrenceId::Cast(CastOccurrenceId { cast: entry.id });
-    txn.observe(None, &event, &bundle)?;
+    txn.see(None, &event, &bundle)?;
     let mut staged = txn.fork();
     staged.in_rule_step = txn.in_rule_step;
     match collect_mana_spent_triggers(&mut staged, cast) {

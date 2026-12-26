@@ -52,9 +52,7 @@ pub(super) fn trigger_player_mentions(
         // CR 116.2a: the player who played the land.
         Trigger::Plays(plays) if named(&plays.who) => Some(("who", Role::Actor)),
         Trigger::Draws(draws) if named(&draws.who) => Some(("who", Role::Actor)),
-        Trigger::Activate(activated) if named(&activated.who) => {
-            Some(("who", Role::Actor))
-        }
+        Trigger::Activate(activated) if named(&activated.who) => Some(("who", Role::Actor)),
         Trigger::Discards(event) if named(&event.who) => Some(("who", Role::Actor)),
         Trigger::Cycle(event) if named(&event.who) => Some(("who", Role::Actor)),
         Trigger::Sacrifices(event) if named(&event.who) => Some(("who", Role::Actor)),
@@ -66,9 +64,7 @@ pub(super) fn trigger_player_mentions(
         Trigger::PlayerDealtDamage(event) if named(&event.who) && event.grouping.is_none() => {
             Some(("who", Role::Other))
         }
-        event if events::acting_player(event).is_some_and(named) => {
-            Some(("who", Role::Actor))
-        }
+        event if events::acting_player(event).is_some_and(named) => Some(("who", Role::Actor)),
         Trigger::Mills(event) if event.who.as_deref().is_some_and(named) => {
             Some(("who", Role::Actor))
         }
@@ -83,9 +79,7 @@ pub(super) fn trigger_player_mentions(
         {
             Some(("of", Role::Actor))
         }
-        Trigger::PlayerAttacks(attack) if named(&attack.who) => {
-            Some(("who", Role::Actor))
-        }
+        Trigger::PlayerAttacks(attack) if named(&attack.who) => Some(("who", Role::Actor)),
         // CR 508.3b.
         Trigger::IsAttacked(attack) if named(&attack.who) => Some(("who", Role::Other)),
         // CR 508.1b, 508.5: the player attacked, or whose planeswalker is

@@ -3,16 +3,16 @@ use super::{
     CreatorProgram, Firing, Origin, ResolutionTrigger, ResolutionTriggerKey, insert_row,
     keyed_rows, row_mut, taken,
 };
+use crate::engine::deeds::{Deed, Moved, Proof, Thing};
 use crate::engine::effects::Lasts;
 use crate::engine::kir::Taken;
-use crate::engine::deeds::{Deed, Moved, Proof, Thing};
 use crate::engine::{
     EffectiveTriggerAbility, MoveOutcome, ObjectBefore, ObjectId, OccurrenceId, PlayerId,
-    Resolving, RulesTxn, StackId, StackKind, TriggerId, TriggerOccurrenceId,
-    Zone, copiable_identity, publish, stored_history, triggers,
+    Resolving, RulesTxn, StackId, StackKind, TriggerId, TriggerOccurrenceId, Zone,
+    copiable_identity, publish, stored_history, triggers,
 };
 use mtg_contracts::Quantity;
-use mtg_contracts::kir::{EventPlayerRole, NamedTurn, Node, Take};
+use mtg_contracts::kir::{NamedTurn, Node, Take};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn register_resolution_trigger(

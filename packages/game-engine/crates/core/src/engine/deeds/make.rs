@@ -5,28 +5,31 @@ use super::*;
 
 /// The acts some ability watches for.
 #[derive(Clone, Copy)]
-pub(in crate::engine) struct Watched(u64);
+pub(in crate::engine) struct Watched(u128);
+
+/// One act of a set of them.
+pub(in crate::engine) fn act_bit(act: EventAct) -> u128 {
+    1 << act as u32
+}
 
 impl Watched {
-    fn bit(act: EventAct) -> u64 {
-        1u64.checked_shl(act as u32).unwrap_or(0)
-    }
-
     /// What the abilities of `game` watch: those of its objects, printed or
     /// granted, those waiting (CR 603.7) and those of emblems (CR 114.4).
     pub(in crate::engine) fn by(game: &RulesTxn) -> Result<Self, String> {
         let acts = |ability: &TriggeredAbility| {
             (ability.condition.event_alternatives())
                 .filter_map(EventPattern::happening)
-                .fold(0, |acts, one| acts | Self::bit(one.act))
+                .fold(0, |acts, one| acts | act_bit(one.act))
         };
         let held = *game.state.rules.watched_acts_cache().get_or_init(|| {
             let cards = triggers::holder_cards(game);
-            let objects = cards.iter().filter_map(|card| game.state.rules.objects.get(card));
+            let objects = cards
+                .iter()
+                .filter_map(|card| game.state.rules.objects.get(card));
             objects.fold(0, |all, object| {
                 let own = game.object_triggered_abilities(object.id);
                 // An unreadable object is reported where it is read.
-                all | own.map_or(u64::MAX, |held| {
+                all | own.map_or(u128::MAX, |held| {
                     held.iter().fold(0, |all, held| all | acts(held.definition))
                 })
             })
@@ -44,7 +47,7 @@ impl Watched {
     }
 
     pub(in crate::engine) fn has(self, act: EventAct) -> bool {
-        self.0 & Self::bit(act) != 0
+        self.0 & act_bit(act) != 0
     }
 }
 
@@ -101,6 +104,23 @@ pub(in crate::engine) struct Deeds<'a> {
     attackers: BTreeSet<ObjectId>,
 }
 
+impl RulesTxn {
+    /// CR 603.10: the current battlefield appearance after damage. CR 113.7a,
+    /// 608.2h: if a resolving instruction's dealer has left or phased out
+    /// (CR 702.26b), the damage-time receipt carries its last one.
+    pub(in crate::engine) fn damage_dealer(
+        &self,
+        hit: &ActualDamage,
+        resolving: Option<&ObjectBefore>,
+    ) -> Result<ObjectBefore, String> {
+        match self.current(hit.source.object) {
+            Ok(object) if object.present_on_battlefield() => self.object_before(object.id),
+            Ok(object) if object.phased_out.is_none() => Ok(hit.source.clone()),
+            _ => Ok(resolving.unwrap_or(&hit.source).clone()),
+        }
+    }
+}
+
 impl<'a> Deeds<'a> {
     pub(in crate::engine) fn between(
         before: &'a RulesTxn,
@@ -118,7 +138,12 @@ impl<'a> Deeds<'a> {
     }
 
     fn watched(&self, act: EventAct) -> bool {
-        if act.looks_back() { self.then } else { self.now }.has(act)
+        if act.looks_back() {
+            self.then
+        } else {
+            self.now
+        }
+        .has(act)
     }
 
     /// CR 603.2b-c: what one occurrence did, in the order its abilities are
@@ -262,13 +287,11 @@ impl<'a> Deeds<'a> {
         out: &mut Vec<Bundle>,
     ) -> Result<(), String> {
         // CR 726.2: the initiative's own ability needs no watcher.
-        if mark.name != kir::MarkName::Initiative && !self.watched(EventAct::GainsMark) {
+        if mark.name != MarkName::Initiative && !self.watched(EventAct::GainsMark) {
             return Ok(());
         }
         let (what, who) = match holder {
-            AttachmentHost::Object(object) => {
-                (Some(self.after.object_before(object)?.into()), by)
-            }
+            AttachmentHost::Object(object) => (Some(self.after.object_before(object)?.into()), by),
             AttachmentHost::Player { player } => (None, player),
         };
         out.push(
@@ -331,8 +354,8 @@ impl<'a> Deeds<'a> {
         out: &mut Vec<Bundle>,
     ) -> Result<(), String> {
         let after = self.after;
-        let active = (self.before.state.rules.active)
-            .ok_or("attack declaration has no active player")?;
+        let active =
+            (self.before.state.rules.active).ok_or("attack declaration has no active player")?;
         let mut declared = Vec::with_capacity(occurrence.actual.attacks.len());
         // CR 508.1k, 508.1m, 506.5, 702.149a, 702.105a: only the actual
         // attackers count. Power and life read the completed declaration,
@@ -461,7 +484,7 @@ impl<'a> Deeds<'a> {
         if hit.amount <= Quantity::zero() {
             return Ok(());
         }
-        let source = self.dealer(hit, resolving_source.as_deref())?;
+        let source = self.after.damage_dealer(hit, resolving_source.as_deref())?;
         let (other, whom) = match hit.recipient {
             DamageRecipient::Player { player } => (None, Some(player)),
             // CR 603.10: the damaged permanent before state-based actions.
@@ -487,22 +510,6 @@ impl<'a> Deeds<'a> {
             group: member.group.clone(),
         });
         Ok(())
-    }
-
-    /// CR 603.10: the current battlefield appearance after damage. CR 113.7a,
-    /// 608.2h: if a resolving instruction's dealer has left or phased out
-    /// (CR 702.26b), the damage-time receipt carries its last one.
-    fn dealer(
-        &self,
-        hit: &ActualDamage,
-        resolving: Option<&ObjectBefore>,
-    ) -> Result<ObjectBefore, String> {
-        let kept = || resolving.unwrap_or(&hit.source).clone();
-        match self.after.current(hit.source.object) {
-            Ok(object) if object.present_on_battlefield() => self.after.object_before(object.id),
-            Ok(object) if object.phased_out.is_none() => Ok(hit.source.clone()),
-            _ => Ok(kept()),
-        }
     }
 
     fn player_acts(
@@ -551,14 +558,12 @@ impl<'a> Deeds<'a> {
             // CR 603.10, 608.2h: the current incarnation, or its last
             // battlefield appearance.
             let what = match completion.and_then(CompletedAction::object) {
-                Some(start) => Some(Thing::from(
-                    match self.after.current(start.object) {
-                        Ok(now) if now.present_on_battlefield() => {
-                            self.after.object_before(start.object)?
-                        }
-                        _ => start.clone(),
-                    },
-                )),
+                Some(start) => Some(Thing::from(match self.after.current(start.object) {
+                    Ok(now) if now.present_on_battlefield() => {
+                        self.after.object_before(start.object)?
+                    }
+                    _ => start.clone(),
+                })),
                 None => None,
             };
             let looked = (occurrence.actual.library.as_ref())
@@ -648,7 +653,10 @@ impl<'a> Deeds<'a> {
     fn moves(&self, member: &Actual, out: &mut Vec<Bundle>) -> Result<(), String> {
         let group = &member.group;
         let mut push = |deeds: Vec<Deed>| {
-            if deeds.iter().any(|deed| deed.act.is_some_and(|act| self.watched(act))) {
+            if deeds
+                .iter()
+                .any(|deed| deed.act.is_some_and(|act| self.watched(act)))
+            {
                 out.push(Bundle {
                     deeds,
                     group: group.clone(),
@@ -729,7 +737,11 @@ impl<'a> Deeds<'a> {
         Ok(())
     }
 
-    fn blocks(&mut self, occurrence: &OccurrenceResult, out: &mut Vec<Bundle>) -> Result<(), String> {
+    fn blocks(
+        &mut self,
+        occurrence: &OccurrenceResult,
+        out: &mut Vec<Bundle>,
+    ) -> Result<(), String> {
         let (before, after) = (self.before, self.after);
         for &(blocker, attacker) in &occurrence.actual.blocks {
             let attack = |game: &'a RulesTxn| {
@@ -901,9 +913,7 @@ impl<'a> Deeds<'a> {
         {
             let cards = (members.iter().filter_map(Actual::zone_change))
                 .filter(|moved| moved.from == (Zone::Library { owner: *player }))
-                .filter(|moved| {
-                    matches!(moved.destination, Zone::Graveyard { .. } | Zone::Exile)
-                })
+                .filter(|moved| matches!(moved.destination, Zone::Graveyard { .. } | Zone::Exile))
                 .map(|moved| thing(self.after, moved.successor, moved.destination))
                 .collect::<Result<Vec<_>, _>>()?;
             if !cards.is_empty() {
@@ -1063,9 +1073,7 @@ fn declarations(
     for row in declared {
         parts.entry(row.defender.key()).or_default().push(row);
     }
-    out.extend(
-        (parts.into_values()).map(|part| declaration(player, part, true, unblocked).into()),
-    );
+    out.extend((parts.into_values()).map(|part| declaration(player, part, true, unblocked).into()));
 }
 
 /// CR 615.13: what each prevention effect prevented of the damage this event

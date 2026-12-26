@@ -725,9 +725,9 @@ impl Walker<'_> {
     /// payment that is a created trigger's event is a sacrifice.
     fn departed(&self, candidate: &Referent) -> bool {
         matches!(&candidate.named, Ok(ResolvedRef::EventObject(event))
-            if event.role == resolution::PAID
-                || resolution::object_role(&event.role).is_some_and(|role| {
-                    self.paths.happened_to(&candidate.at, role, printed_events::departs)
-                }))
+        if event.role == resolution::PAID
+            || resolution::object_role(&event.role).is_some_and(|role| {
+                self.paths.happened_to(&candidate.at, role, printed_events::departs)
+            }))
     }
 }

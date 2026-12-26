@@ -3,11 +3,8 @@ use super::{
     CreatorProgram, Firing, Origin, ResolutionTrigger, ResolutionTriggerKey, creator_program,
     keyed_rows, taken,
 };
-use crate::engine::{
-    ObjectId, PlayerId, RulesTxn, StackId, TriggerId, TriggerOccurrenceId,
-    Zone,
-};
 use crate::engine::deeds::{Deed, Proof};
+use crate::engine::{ObjectId, PlayerId, RulesTxn, StackId, TriggerId, TriggerOccurrenceId, Zone};
 use mtg_contracts::kir::{NamedTurn, Node, WaitTimes};
 use std::collections::BTreeSet;
 
@@ -26,7 +23,8 @@ pub(super) fn validate_resolution_trigger_invocation(
     let fired = match (txn.resolution_trigger_node(row)?, &row.firing) {
         // The evidence is proved as any other trigger's is.
         (Node::Delayed { waits, .. }, None) => {
-            row.observes(waits, occurrence, Some(deed)) && (waits.times == WaitTimes::Each || row.used)
+            row.observes(waits, occurrence, Some(deed))
+                && (waits.times == WaitTimes::Each || row.used)
         }
         (_, Some(f)) => f.trigger == id && &f.occurrence == occurrence && &f.deed == deed,
         (_, None) => false,
@@ -154,7 +152,7 @@ fn validate_reflexive_did(
         return Err("reflexive trigger is missing performed evidence".into());
     };
     let movement = deed.change();
-    use mtg_contracts::kir::{Atom, EventObjectRole, EventPattern, Ref, SetExpr, Verb};
+    use mtg_contracts::kir::{Atom, EventAct, EventObjectRole, Ref, SetExpr, Verb};
     // CR 603.12: the producer is the step just before the
     // trigger, so its last batch is the one just before the
     // trigger's registration.
@@ -190,22 +188,24 @@ fn validate_reflexive_did(
                 .triggered
                 .get(index as usize)
                 .ok_or("missing reflexive event source")?;
+            let own = |act| {
+                origin.condition.event().is_some_and(|event| {
+                    event.any(|one| {
+                        one.act == act
+                            && one.thing().0.contains(&Atom::Is {
+                                object: Ref::Source,
+                            })
+                    })
+                })
+            };
             match origin.condition.event() {
-                Some(EventPattern::Dies { object })
-                    if object.0.contains(&Atom::Is {
-                        object: Ref::Source,
-                    }) =>
-                {
+                Some(_) if own(EventAct::Dies) => {
                     movement.previous.card == row.card_source()?.card
                         && row.card_source()?.incarnation.checked_add(1)
                             == Some(movement.previous.incarnation)
                         && matches!(movement.from, Zone::Graveyard { .. })
                 }
-                Some(EventPattern::Enters { object, .. })
-                    if object.0.contains(&Atom::Is {
-                        object: Ref::Source,
-                    }) =>
-                {
+                Some(_) if own(EventAct::Enters) => {
                     movement.previous == row.card_source()? && movement.from == Zone::Battlefield
                 }
                 // CR 603.8: a state trigger supplies no successor.

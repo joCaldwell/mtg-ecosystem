@@ -58,10 +58,7 @@ fn myriad(block: u32) -> TriggeredAbility {
             },
         ),
     ];
-    trigger_on(
-        kir::EventAct::Attacks.of_source(),
-        program,
-    )
+    trigger_on(kir::EventAct::Attacks.of_source(), program)
 }
 
 /// CR 702.134a: "Whenever this creature attacks, put a +1/+1 counter
@@ -100,10 +97,7 @@ fn mentor(block: u32) -> TriggeredAbility {
         )),
         block,
     ));
-    trigger_on(
-        kir::EventAct::Attacks.of_source(),
-        program,
-    )
+    trigger_on(kir::EventAct::Attacks.of_source(), program)
 }
 
 /// CR 702.39a: "Whenever this creature attacks, you may have target creature
@@ -229,13 +223,13 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 block,
             ));
             let yours = Pred(vec![
-                    Atom::Type {
-                        kind: CardKind::Creature,
-                    },
-                    Atom::ControlledBy {
-                        player: PlayerExpr::you(Context::Triggered),
-                    },
-                ]);
+                Atom::Type {
+                    kind: CardKind::Creature,
+                },
+                Atom::ControlledBy {
+                    player: PlayerExpr::you(Context::Triggered),
+                },
+            ]);
             let alone = kir::Detail::Attack(kir::AttackDetail {
                 alone: true,
                 ..Default::default()

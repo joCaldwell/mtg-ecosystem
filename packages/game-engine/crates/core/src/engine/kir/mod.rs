@@ -323,9 +323,7 @@ pub(super) fn entry_x(
         return Ok(None);
     }
     match (&deed.member, deed.change()) {
-        (Some(member), Some(change)) => {
-            (txn.state.rules.history.entry_x(member, change)).map(Some)
-        }
+        (Some(member), Some(change)) => (txn.state.rules.history.entry_x(member, change)).map(Some),
         // CR 111.1: a token's.
         _ => Ok(Some(Quantity::zero())),
     }
@@ -333,11 +331,7 @@ pub(super) fn entry_x(
 
 /// CR 400.7d, 702.51c: the creatures that convoked the spell whose permanent
 /// entered as `source`; none for any other entry.
-fn entry_convoked(
-    txn: &RulesTxn,
-    source: ObjectId,
-    deed: &Deed,
-) -> Result<Vec<ObjectId>, String> {
+fn entry_convoked(txn: &RulesTxn, source: ObjectId, deed: &Deed) -> Result<Vec<ObjectId>, String> {
     if !deed.enters() || deed.subject() != Some(source) {
         return Err("a convoked permanent's own entry is missing".into());
     }
@@ -377,9 +371,7 @@ pub(super) fn frame_history(
     if let Some(object) = query.named_cast() {
         cast = match (object, &entry.kind) {
             (Ref::Target { slot, member }, _) => entry.targets.stack(TargetUse { slot, member }),
-            (_, StackKind::Triggered { deed, .. }) => {
-                super::condition::entrant_cast(txn, deed)
-            }
+            (_, StackKind::Triggered { deed, .. }) => super::condition::entrant_cast(txn, deed),
             _ => return Err("a named cast is an announced spell's".into()),
         };
     }

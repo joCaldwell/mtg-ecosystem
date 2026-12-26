@@ -453,9 +453,10 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// targeting a permanent supplies that stack object.
     pub(super) fn targeting_event(&self) -> bool {
         self.env.context == Context::Triggered
-            && self.env.event.is_some_and(|event| {
-                event.all(|one| one.act == EventAct::BecomesTarget)
-            })
+            && self
+                .env
+                .event
+                .is_some_and(|event| event.all(|one| one.act == EventAct::BecomesTarget))
     }
 
     pub(super) fn cast_stack_event(&self) -> bool {

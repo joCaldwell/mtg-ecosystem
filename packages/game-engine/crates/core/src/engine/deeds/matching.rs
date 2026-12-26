@@ -5,8 +5,8 @@
 use super::*;
 use crate::query::{self, PlayerView, Tri, player_in};
 use mtg_contracts::kir::{
-    AbilitySort, Atom, AttackDefenderTest, AttackPlayerTest, Cmp, CounterPick, Detail,
-    EventCause, EventGroupBy, Happening, Much, Place, Pred, Ref,
+    AbilitySort, Atom, AttackDefenderTest, AttackPlayerTest, Cmp, CounterPick, DamageDealer,
+    Detail, EventCause, EventGroupBy, Happening, Much, Place, Pred, Ref, TargetKind,
 };
 use mtg_view::Candidate;
 use triggers::{Frozen, cast_as_holds, cast_facts, holds, names, spell_facts_hold};
@@ -97,8 +97,9 @@ impl Reader<'_> {
         };
         match &deed.proof {
             // CR 122.6: who puts them, one or several.
-            Proof::Counters { change, .. } => (change.placed_by.iter())
-                .any(|player| player_in(who, Some(*player), self.players)),
+            Proof::Counters { change, .. } => {
+                (change.placed_by.iter()).any(|player| player_in(who, Some(*player), self.players))
+            }
             _ => player_in(who, deed.who, self.players),
         }
     }
@@ -135,10 +136,10 @@ impl Reader<'_> {
                 Some(AttackPlayerTest::MostLife) => *most_life,
                 None => false,
             },
-            AttackDestination::Planeswalker { controller, .. } => (test
-                .planeswalker_controller
-                .as_ref())
-            .is_some_and(|who| player_in(who, Some(*controller), self.players)),
+            AttackDestination::Planeswalker { controller, .. } => {
+                (test.planeswalker_controller.as_ref())
+                    .is_some_and(|who| player_in(who, Some(*controller), self.players))
+            }
         }
     }
 
@@ -146,16 +147,15 @@ impl Reader<'_> {
     /// face-down entry from exile. A permanent cast from a graveyard enters
     /// from the stack. What leaves the game goes to no zone (CR 800.4a).
     fn zones(&self, one: &Happening, deed: &Deed) -> bool {
-        let is = |zone, at: Option<Zone>| {
-            history_query::zone_matches(zone, at, self.players.you)
-        };
+        let is = |zone, at: Option<Zone>| history_query::zone_matches(zone, at, self.players.you);
         let from = || match &deed.proof {
             Proof::Cast(cast) => Some(cast.cast_from),
             // CR 602.2b: as it was announced.
             Proof::Activation(_) => deed.other.as_ref().map(Thing::zone),
             _ => deed.change().map(|change| change.from),
         };
-        (one.from.is_none_or(|zone| from().is_some() && is(zone, from())))
+        (one.from
+            .is_none_or(|zone| from().is_some() && is(zone, from())))
             && (one.not_from).is_none_or(|zone| from().is_some() && !is(zone, from()))
             && one.to.is_none_or(|zone| {
                 deed.change()
@@ -198,15 +198,8 @@ impl Reader<'_> {
             }
             // CR 106.12a: a settled production includes the type the event
             // names, whatever its amount.
-            (Proof::Mana(production), detail) => {
-                let (produced, any_ability) = match detail {
-                    Some(Detail::Tap {
-                        produced,
-                        any_ability,
-                        ..
-                    }) => (*produced, *any_ability),
-                    _ => (None, false),
-                };
+            (Proof::Mana(production), _) => {
+                let (produced, any_ability) = one.production();
                 (any_ability || production.tapped())
                     && produced.is_none_or(|kind| {
                         kind.among(production.units.iter().map(|unit| unit.kind.color))
@@ -216,9 +209,9 @@ impl Reader<'_> {
                 let zone = deed.what.as_ref().map(Thing::zone);
                 one.damage_kind().admits(*kind == DamageKind::Combat)
                     && match one.dealer() {
-                        kir::DamageDealer::Permanent => zone == Some(Zone::Battlefield),
-                        kir::DamageDealer::Spell => zone == Some(Zone::Stack),
-                        kir::DamageDealer::Source => true,
+                        DamageDealer::Permanent => zone == Some(Zone::Battlefield),
+                        DamageDealer::Spell => zone == Some(Zone::Stack),
+                        DamageDealer::Source => true,
                     }
             }
             (Proof::Damaged(kind), _) => one.damage_kind().admits(*kind == DamageKind::Combat),
@@ -228,12 +221,11 @@ impl Reader<'_> {
             (Proof::Discard { cycled, .. }, _) => *cycled || !one.cycled(),
             (Proof::Activation(activation), Some(Detail::Ability { sort })) => match sort {
                 AbilitySort::Loyalty => activation.loyalty,
-                AbilitySort::Keyword(family) => (activation.keyword)
-                    .is_some_and(|keyword| keyword.counts_as(*family)),
+                AbilitySort::Keyword(family) => {
+                    (activation.keyword).is_some_and(|keyword| keyword.counts_as(*family))
+                }
             },
-            (Proof::Mark(mark), Some(Detail::Mark { name, is })) => {
-                mark.gained(*name, is.as_ref())
-            }
+            (Proof::Mark(mark), Some(Detail::Mark { name, is })) => mark.gained(*name, is.as_ref()),
             (Proof::Step { turn, .. }, Some(Detail::Step { step })) => {
                 triggers::step_begins(*step, turn)
             }
@@ -245,7 +237,12 @@ impl Reader<'_> {
                         .is_some_and(|id| (self.identity)(&Ref::Source, id) == Some(id))
             }
             // CR 702.122b: the paid ability; its source is the other thing.
-            (proof, Some(Detail::Tap { paid: Some(paid), .. })) => {
+            (
+                proof,
+                Some(Detail::Tap {
+                    paid: Some(paid), ..
+                }),
+            ) => {
                 matches!(proof, Proof::Payment(payment) if payment.keyword == *paid)
             }
             (_, detail) => detail.is_none(),
@@ -410,7 +407,7 @@ impl Reader<'_> {
     /// were paid, is none.
     fn targets(
         &self,
-        things: &[kir::TargetKind],
+        things: &[TargetKind],
         cast: &CastOccurrence,
         target: &Candidate<Rules>,
     ) -> bool {
@@ -447,7 +444,9 @@ impl Reader<'_> {
             return None;
         }
         if let Some(required) = &asked.including
-            && !attackers.iter().any(|row| self.holds(required, &row.attacker))
+            && !attackers
+                .iter()
+                .any(|row| self.holds(required, &row.attacker))
         {
             return None;
         }
@@ -478,8 +477,9 @@ impl Reader<'_> {
                 attackers,
                 unblocked: false,
                 ..
-            } if cause.act == EventAct::Attacks => (attackers.iter())
-                .any(|row| self.holds(cause.thing(), &row.attacker)),
+            } if cause.act == EventAct::Attacks => {
+                (attackers.iter()).any(|row| self.holds(cause.thing(), &row.attacker))
+            }
             _ => self.sees(cause, deed),
         }
     }

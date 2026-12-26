@@ -1157,7 +1157,11 @@ pub fn event_object_role_display(
         (_, Some(A::Spared)) => ("Not destroyed", Some("kept {} from being destroyed")),
         (_, _) => ("Triggered by", None),
     };
-    (serde_tag_string(&role), label.into(), saw.map(str::to_owned))
+    (
+        serde_tag_string(&role),
+        label.into(),
+        saw.map(str::to_owned),
+    )
 }
 
 /// Stable role key and display label for a player in `role` of an event that

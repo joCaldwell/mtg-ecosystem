@@ -277,8 +277,7 @@ impl Walker<'_> {
         // its class. It has no standalone object pronoun in the trigger.
         let spell = matches!(named, Named::TriggerRole { role, .. }
             if self.paths.happened_to(at, *role, printed_events::of_spell));
-        if spell && self.paths.object(at).is_none()
-        {
+        if spell && self.paths.object(at).is_none() {
             // CR 601.2h: only a spell has mana spent to cast it.
             let cast_with_mana = anaphor.it && self.mana_spent_on(anaphor.path);
             return cast_with_mana

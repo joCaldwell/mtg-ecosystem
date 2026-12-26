@@ -600,11 +600,12 @@ fn evolve(block: u32) -> TriggeredAbility {
     });
     trigger_on_if(
         (kir::EventAct::Enters.of(Pred(vec![
-                creature(),
-                Atom::ControlledBy {
-                    player: PlayerExpr::you(Context::Triggered),
-                },
-            ]))).into(),
+            creature(),
+            Atom::ControlledBy {
+                player: PlayerExpr::you(Context::Triggered),
+            },
+        ])))
+        .into(),
         intervening,
         program,
     )
@@ -720,13 +721,13 @@ pub(super) fn entry_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 block,
             ));
             let other = Pred(vec![
-                    Atom::Type {
-                        kind: CardKind::Creature,
-                    },
-                    Atom::IsNot {
-                        object: Ref::Source,
-                    },
-                ]);
+                Atom::Type {
+                    kind: CardKind::Creature,
+                },
+                Atom::IsNot {
+                    object: Ref::Source,
+                },
+            ]);
             kir::EventAct::Enters.of(other).into()
         }
         // CR 702.123a-b: each instance has its own decision and fallback.

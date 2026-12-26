@@ -25,10 +25,9 @@ fn target_bound(value: &Amount, reads: BoundReads<'_>) -> bool {
             ..
         } => reads.source,
         Amount::StatOf {
-            object:
-                Ref::EventObject {
-                    role: EventObjectRole::Subject,
-                },
+            object: Ref::EventObject {
+                role: EventObjectRole::Subject,
+            },
             stat: Stat::ManaValue,
         } if reads.cast_spell => true,
         // The other events that name a spell keep no X of it.
@@ -141,9 +140,9 @@ impl TargetSite<'_> {
     fn stats(&self) -> BoundReads<'_> {
         // CR 202.3e, 707.10: each cast or copy records the spell's mana
         // value; the other events that name a spell do not.
-        let cast_spell = self.event.is_some_and(|event| {
-            event.all(|one| one.act.of_spell())
-        });
+        let cast_spell = self
+            .event
+            .is_some_and(|event| event.all(|one| one.act.of_spell()));
         BoundReads {
             event: self.event,
             source: true,

@@ -272,8 +272,8 @@ pub(super) fn cast_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         "prowess" => {
             program.instructions.push(kernel(pump(this, 1, 1), block));
             let noncreature = Pred(vec![Atom::isnt(Atom::Type {
-                    kind: CardKind::Creature,
-                })]);
+                kind: CardKind::Creature,
+            })]);
             (kir::EventAct::Casts.of(noncreature))
                 .who(PlayerExpr::you(Context::Triggered))
                 .into()

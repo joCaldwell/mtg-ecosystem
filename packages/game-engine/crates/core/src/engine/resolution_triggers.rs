@@ -425,12 +425,7 @@ impl ResolutionTrigger {
 
     /// CR 603.7a-b: whether this waiting row sees `event` at all: one after
     /// its creation, while it waits, in the turn it names.
-    fn observes(
-        &self,
-        waits: &Waits,
-        event: &TriggerOccurrenceId,
-        deed: Option<&Deed>,
-    ) -> bool {
+    fn observes(&self, waits: &Waits, event: &TriggerOccurrenceId, deed: Option<&Deed>) -> bool {
         (match event {
             TriggerOccurrenceId::Batch(id) => id.batch >= self.first_batch,
             // Collected as they happen, when the row exists or doesn't.
@@ -1013,9 +1008,7 @@ impl RulesTxn {
         occurrence: &TriggerOccurrenceId,
         deed: &Deed,
     ) -> Result<(), String> {
-        validate_resolution_trigger_invocation(
-            self, key, source, controller, id, occurrence, deed,
-        )
+        validate_resolution_trigger_invocation(self, key, source, controller, id, occurrence, deed)
     }
 
     #[inline]

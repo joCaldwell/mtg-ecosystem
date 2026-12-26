@@ -163,9 +163,7 @@ impl EventRoles {
     ) -> (Option<kir::EventObjectRole>, Option<kir::EventObjectRole>) {
         use kir::EventObjectRole::{Other, Subject};
         match self.act {
-            Some(EventAct::DealsDamage | EventAct::DamagePrevented) => {
-                (Some(Subject), Some(Other))
-            }
+            Some(EventAct::DealsDamage | EventAct::DamagePrevented) => (Some(Subject), Some(Other)),
             Some(EventAct::IsDealtDamage) => (None, Some(Subject)),
             _ => (None, None),
         }

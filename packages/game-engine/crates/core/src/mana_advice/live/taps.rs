@@ -16,8 +16,8 @@ use crate::query::production::{
 };
 use crate::query::{self, GrantedRef, ObjectFacts, PlayerView, Tri};
 use mtg_contracts::kir::{
-    Atom, EventChange, EventPattern, Pred, ProducedType, Ref, ReplacedEvent, Replacement, Rule,
-    Scope, StaticEffect, ZoneExpr,
+    Atom, EventAct, EventChange, EventPattern, Pred, ProducedType, Ref, ReplacedEvent, Replacement,
+    Rule, Scope, StaticEffect, ZoneExpr,
 };
 use mtg_contracts::{
     CardKind, Catalog, Color, ManaAbility, ManaColors, ManaSplit, Quantity, QuantityModification,
@@ -86,11 +86,8 @@ pub(super) fn spent_wishes(
         }));
     };
     let own_cast = |ability: &TriggeredAbility| {
-        (ability.condition.event()).is_some_and(|event| {
-            (event.alternatives()).any(|event| {
-                matches!(event, EventPattern::Cast { spell, .. } if *spell == Pred::source())
-            })
-        })
+        (ability.condition.event())
+            .is_some_and(|event| (event.alternatives()).any(|event| event.casts_source()))
     };
     let others = |effect: &StaticEffect| {
         matches!(effect, StaticEffect::EntersWithCounters { affects, .. }
@@ -142,9 +139,13 @@ pub(super) fn spent_wishes(
         let sees = |ability: &TriggeredAbility| {
             (ability.condition.event()).is_some_and(|event| {
                 (event.alternatives()).any(|event| {
-                    matches!(event, EventPattern::Cast { caster, spell, .. }
-                        if query::player_in(caster, Some(view.viewer), PlayerView::shown(holder))
-                            && query::matches_pred(&facts, you, spell) != Tri::No)
+                    (event.happening()).is_some_and(|one| {
+                        let players = PlayerView::shown(holder);
+                        one.act == EventAct::Casts
+                            && (one.who.as_ref())
+                                .is_none_or(|who| query::player_in(who, Some(view.viewer), players))
+                            && query::matches_pred(&facts, you, one.thing()) != Tri::No
+                    })
                 })
             })
         };
@@ -832,13 +833,14 @@ impl TapTrigger<'_> {
         self.one_text
             && (self.ability.condition.intervening_if()).is_none_or(tapped)
             && matches!(&self.ability.condition, TriggerCondition::Event {
-                pattern: EventPattern::BecomesTapped { object, .. },
+                pattern: EventPattern::Happens(tap),
                 intervening_if: _,
                 match_if: None,
                 once_each_turn: false,
                 action_once_each_turn: false,
-                turn: None,
-            } if tap_stable(object, true))
+            } if tap.act == EventAct::TapsForMana
+                && tap.when.is_none()
+                && tap_stable(tap.thing(), true))
     }
 
     /// CR 106.12a: whether it triggers as the viewer taps `object` for mana
@@ -853,26 +855,14 @@ impl TapTrigger<'_> {
         let holder = self.holder;
         let players = PlayerView::shown(holder);
         let facts = query::in_view(view, object).after_tap();
-        let mut patterns: Vec<_> = self.ability.condition.event().into_iter().collect();
-        while let Some(pattern) = patterns.pop() {
+        let event = self.ability.condition.event();
+        for tap in event.into_iter().flat_map(EventPattern::happenings) {
             work.charge(1)?;
-            let (filter, activator, produced) = match pattern {
-                EventPattern::AnyOf { first, second } => {
-                    patterns.extend([&**first, &**second]);
-                    continue;
-                }
-                EventPattern::Grouped { pattern, .. } => {
-                    patterns.push(pattern);
-                    continue;
-                }
-                EventPattern::BecomesTapped {
-                    object,
-                    activator: Some(activator),
-                    produced,
-                    ..
-                } => (object, activator, produced),
-                _ => continue,
+            let Some(activator) = (tap.who.as_ref()).filter(|_| tap.act == EventAct::TapsForMana)
+            else {
+                continue;
             };
+            let (filter, (produced, _)) = (tap.thing(), tap.production());
             let named = match produced {
                 None => true,
                 Some(ProducedType::Is { color }) => types.contains(color),

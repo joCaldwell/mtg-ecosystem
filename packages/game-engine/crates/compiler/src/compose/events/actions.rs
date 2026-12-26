@@ -305,9 +305,8 @@ pub(super) fn mark_gained(
             })
         }
         T::BecomesStatus(change) if let Some(mark) = became(change.status) => {
-            subject(card, &change.what).and_then(|object| {
-                gained(&["what", "status"], gains.of(object), mark, None)
-            })
+            subject(card, &change.what)
+                .and_then(|object| gained(&["what", "status"], gains.of(object), mark, None))
         }
         // "When you unlock this door": this half, as the Room enters or later.
         T::UnlocksDoor(unlock) => match (card.door, crate::operands::event_player(&unlock.who)) {
@@ -731,9 +730,7 @@ pub(super) fn exerts(
 }
 
 /// The action "[player] scries" and the like name.
-pub(super) fn player_action(
-    trigger: &ast::Trigger,
-) -> Option<(EventAct, &ast::PlayerRef)> {
+pub(super) fn player_action(trigger: &ast::Trigger) -> Option<(EventAct, &ast::PlayerRef)> {
     use ast::{Trigger as T, TriggerVariant50Trigger as Looks, TriggerVariant59Trigger as Does};
     Some(match trigger {
         T::Variant50(t) => {

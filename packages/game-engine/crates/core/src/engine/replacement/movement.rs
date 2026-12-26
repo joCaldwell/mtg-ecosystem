@@ -3,8 +3,8 @@
 use super::*;
 use crate::engine::{battlefield_entry, events::MoveContext, tokens::TokenIdentity};
 use mtg_contracts::kir::{
-    Destination, EventChange, EventPattern, LibraryPlace, MoveCause, Pred, ReplacedEvent,
-    ReplacedKind, Replacement, Rule, Scope, ZoneExpr,
+    Destination, EventAct, EventChange, LibraryPlace, MoveCause, Pred, ReplacedEvent, Replacement,
+    Rule, Scope, ZoneExpr,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -689,8 +689,8 @@ fn printed_moves(
             // CR 607.2a, 702.35a: the card's linked ability, which triggers
             // only if this static moved it, offers to cast it.
             let linked = own.triggered.iter().any(|trigger| {
-                matches!(trigger.condition.event(),
-                    Some(EventPattern::LinkedStaticApplied { ability }) if *ability == index)
+                (trigger.condition.event())
+                    .is_some_and(|event| event.applied_static() == Some(index))
             });
             let extra = if linked {
                 MoveExtra::Play
@@ -700,7 +700,7 @@ fn printed_moves(
             add(StaticKey::printed(subject.id, index), replacement, extra)?;
         }
     }
-    for live in live_replacements(txn, &[ReplacedKind::Move])? {
+    for live in live_replacements(txn, &[EventAct::Moves])? {
         let own = matches!(&live.replacement.event, ReplacedEvent::Move { object, .. } if *object == Scope::Source);
         if !own && mover.meets_static(live.replacement, Some(live.maker), destination)? {
             let extra = MoveExtra::of(live.replacement);

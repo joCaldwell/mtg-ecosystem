@@ -174,9 +174,9 @@ pub(super) fn trigger_object_mentions(
                 let mut source = false;
                 event.visit_operands(|operand, node| {
                     source |= matches!(node, ast::AbilityNode::Object(object) if is_source(object))
-                        && branch.iter().any(|(at, role)| {
-                            *role == Role::Subject && at.ends_with(operand)
-                        });
+                        && branch
+                            .iter()
+                            .any(|(at, role)| *role == Role::Subject && at.ends_with(operand));
                 });
                 source
             });
@@ -213,9 +213,7 @@ pub(super) fn trigger_object_mentions(
         T::Cast(_) | T::Copy(_) => &[("what", Role::Subject)],
         T::TapsForMana(_) => &[("what", Role::Subject)],
         T::AddsManaFromAbility(_) => &[("abilitySource", Role::Subject)],
-        T::Recipient(t) if super::super::events::card_crews(t) => {
-            &[("recipient", Role::Other)]
-        }
+        T::Recipient(t) if super::super::events::card_crews(t) => &[("recipient", Role::Other)],
         T::Attacks(_) => &[("what", Role::Subject)],
         T::PlayerAttacks(attack) if attack.with.is_some() => &[("with", Role::Subject)],
         T::Activate(event)
@@ -241,10 +239,7 @@ pub(super) fn trigger_object_mentions(
             if is_source(&event.what) {
                 &[("blocking", Role::Other)]
             } else {
-                &[
-                    ("what", Role::Subject),
-                    ("blocking", Role::Other),
-                ]
+                &[("what", Role::Subject), ("blocking", Role::Other)]
             }
         }
         T::BecomesBlocked(event) if event.by.is_some() && event.by_grouping.is_none() => {

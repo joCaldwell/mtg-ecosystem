@@ -37,7 +37,7 @@ pub(in crate::engine) use matching::{
     holds, most, most_alike, names, spell_facts_hold, spent_on, step_begins, type_comparison_sets,
 };
 use mtg_contracts::kir::{
-    self, EventAct, EventAmountRole, EventObjectRole, EventPattern, Pred, Ref, Turned,
+    self, EventAct, EventAmountRole, EventObjectRole, EventPattern, Ref, Turned,
 };
 pub(in crate::engine) use observe::holder_cards;
 
@@ -456,7 +456,9 @@ impl StackKind {
         let Self::Triggered { deed, .. } = self else {
             return Err("cast mana value outside a trigger".into());
         };
-        let spell = deed.spell().ok_or("cast mana value outside a spell-cast trigger")?;
+        let spell = deed
+            .spell()
+            .ok_or("cast mana value outside a spell-cast trigger")?;
         Ok(spell.characteristics.stack_mana_value(deed.x.as_ref()))
     }
 

@@ -4,10 +4,10 @@
 use crate::kir::described::{Compared, Knows, Members, candidate_history, everyone};
 use crate::kir::history::Recall;
 use crate::kir::{
-    Amount, Answer, Ask, Atom, Cond, CounterKind, DistinctCharacteristic, EventAct, EventObjectRole,
-    EventPattern, Fact, FoundOn, Held, HistoryQuery, KirError, Math, OfPlayer, OfThing, OfThings,
-    Past, PhaseKind, PlayerExpr, Ref, SetExpr, SharedCharacteristic, Stat, ZoneExpr, asked,
-    described, numbered,
+    Amount, Answer, Ask, Atom, Cond, CounterKind, DistinctCharacteristic, EventAct,
+    EventObjectRole, EventPattern, Fact, FoundOn, Held, HistoryQuery, KirError, Math, OfPlayer,
+    OfThing, OfThings, Past, PhaseKind, PlayerExpr, Ref, SetExpr, SharedCharacteristic, Stat,
+    ZoneExpr, asked, described, numbered,
 };
 use crate::{Color, FunctioningZone};
 
@@ -99,9 +99,10 @@ impl<'a> Asker<'a> {
     pub fn check(&self, cond: &Cond) -> Result<(), KirError> {
         // CR 601.2c, 603.2: a targeting trigger is checked amid an
         // announcement, before the game has settled.
-        if self.event.is_some_and(|event| {
-            event.any(|one| one.act == EventAct::BecomesTarget)
-        }) {
+        if self
+            .event
+            .is_some_and(|event| event.any(|one| one.act == EventAct::BecomesTarget))
+        {
             return Err(unread("condition at a targeting trigger"));
         }
         asked(self, cond)

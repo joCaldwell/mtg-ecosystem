@@ -11,10 +11,7 @@ fn update_entry(entry: &mut StackInstance, fact: &ObjectBefore) {
     for target in &mut entry.target_triggers {
         target.refresh_source(fact);
     }
-    if let StackKind::Triggered {
-        deed, binding, ..
-    } = &mut entry.kind
-    {
+    if let StackKind::Triggered { deed, binding, .. } = &mut entry.kind {
         binding.refresh(deed, fact);
     }
     if let StackKind::Body { binding, .. } = &mut entry.kind {

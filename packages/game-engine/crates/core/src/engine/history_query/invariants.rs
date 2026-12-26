@@ -10,7 +10,7 @@ use crate::engine::{
     RulesTxn, StackId, StackInstance, TurnStep, Zone, day_night, optional_costs,
     resolution_triggers, spell_copy, tokens,
 };
-use mtg_contracts::kir::{HistoryCombatRole, EventAct, Ref};
+use mtg_contracts::kir::{EventAct, HistoryCombatRole, Ref};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn validate_history_appearance(
@@ -400,10 +400,7 @@ fn validate_keyword_action_fact<'a>(
                     | Ref::Target { .. }
                     | Ref::BoundVar { .. }
                     | Ref::EventObject {
-                        role: mtg_contracts::kir::EventObjectRole::Entered
-                            | mtg_contracts::kir::EventObjectRole::Attacked
-                            | mtg_contracts::kir::EventObjectRole::DealtDamage
-                            | mtg_contracts::kir::EventObjectRole::Subject
+                        role: mtg_contracts::kir::EventObjectRole::Subject
                     }
             )
             || object.zone != Zone::Battlefield

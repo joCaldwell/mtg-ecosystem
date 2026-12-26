@@ -426,12 +426,7 @@ fn enqueue_trigger(
     source_facts: Option<ObjectBefore>,
     granted_by: Option<ability_layers::GrantedBy>,
     match_condition: Option<ConditionEvidence>,
-    (occurrence, deed, binding, repeat): (
-        TriggerOccurrenceId,
-        Deed,
-        EventBinding,
-        u32,
-    ),
+    (occurrence, deed, binding, repeat): (TriggerOccurrenceId, Deed, EventBinding, u32),
 ) -> Result<TriggerId, String> {
     // CR 113.7a, 113.10a: exactly a granted trigger records what granted it.
     if !match (ability.granted(), &granted_by) {

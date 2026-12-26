@@ -61,8 +61,9 @@ impl<'a> TriggerStatics<'a> {
             let caused = match (cause, event) {
                 (None, _) => true,
                 (Some(_), None) => false,
-                (Some(cause), Some((shown, matched))) => (matched.iter())
-                    .any(|bundle| causes(shown, maker, cause, bundle)),
+                (Some(cause), Some((shown, matched))) => {
+                    (matched.iter()).any(|bundle| causes(shown, maker, cause, bundle))
+                }
             };
             if caused && self.txn.declaration_scope(affects, maker, object.id)? {
                 extra = extra

@@ -393,10 +393,16 @@ impl<'a> Binder<'a> {
             // CR 202.3e: its X counts even once the spell has left the stack.
             (
                 Ref::EventObject {
-                    role: EventObjectRole::CastSpell,
+                    role: EventObjectRole::Subject,
                 },
                 Stat::ManaValue,
-            ) if let Some(entry) = self.entry => entry.kind.cast_mana_value()?,
+            ) if let Some(entry) = self.entry
+                && entry
+                    .trigger_deed()
+                    .is_some_and(|deed| deed.spell().is_some()) =>
+            {
+                entry.kind.cast_mana_value()?
+            }
             (Ref::Target { slot, member }, _) if let Some(frame) = self.frame => {
                 let at = TargetUse::of(slot, member);
                 if !frame.legal(at) {

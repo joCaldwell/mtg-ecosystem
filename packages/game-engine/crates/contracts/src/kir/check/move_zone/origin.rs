@@ -2,8 +2,8 @@
 
 use super::super::{KirError, RefKind, Walk};
 use crate::kir::{
-    Context, EventAct, EventObjectRole, EventPattern, Happening, Next, Past, Place, PlayerExpr, Pred, Ref, SetExpr,
-    StackPlace, ZoneExpr,
+    Context, EventAct, EventObjectRole, EventPattern, Happening, Next, Past, Place, PlayerExpr,
+    Pred, Ref, SetExpr, StackPlace, ZoneExpr,
 };
 use crate::{FunctioningZone, TargetRoute};
 

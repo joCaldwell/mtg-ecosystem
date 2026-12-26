@@ -207,7 +207,7 @@ impl RulesState {
         &self.layers.get().intrinsic_trigger_cards
     }
     #[inline]
-    pub(in crate::engine) fn watched_acts_cache(&self) -> &std::sync::OnceLock<u64> {
+    pub(in crate::engine) fn watched_acts_cache(&self) -> &std::sync::OnceLock<u128> {
         &self.layers.get().watched_acts
     }
     #[inline]
@@ -314,7 +314,7 @@ pub(in crate::engine) struct StaticSummary {
     pub activation_costs: bool,
     pub opened: OpenedZones,
     /// The kinds of event a static replacement watches, one bit each.
-    pub replaced_events: u16,
+    pub replaced_events: u128,
     pub reads_pt: bool,
     pub combat_dependent_core_statics: bool,
     pub board_dependent_core_statics: bool,
@@ -343,7 +343,7 @@ struct LayerCacheData {
     /// Battlefield/graveyard/exile cards with intrinsic/gained triggered abilities.
     intrinsic_trigger_cards: std::sync::OnceLock<Arc<[CardId]>>,
     /// The acts those abilities watch for ([`deeds::Watched`]).
-    watched_acts: std::sync::OnceLock<u64>,
+    watched_acts: std::sync::OnceLock<u128>,
     /// The battlefield objects with a trigger `tap_damage` may list.
     tap_damage_sources: std::sync::OnceLock<Arc<[ObjectId]>>,
     min_token_id: std::sync::OnceLock<u32>,

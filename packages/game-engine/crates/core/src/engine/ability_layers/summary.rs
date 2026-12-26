@@ -2,7 +2,7 @@
 
 use crate::engine::{
     CardId, Definition, FunctioningZone, ResolvedChange, ResolvedEffect, ResolvedEffectKind,
-    RulesTxn, StaticEffect, Zone, state,
+    RulesTxn, StaticEffect, Zone, deeds, state,
 };
 use mtg_contracts::kir::{
     Change, ChangeOp, Deed, GrantedAbility, Lasting, Layer, Needs, Open, PermitHolder, Rule, Scope,
@@ -199,7 +199,7 @@ fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
                 _ => {}
             },
             Rule::Replacement { replacement } => {
-                s.replaced_events |= 1 << replacement.event.kind() as u16;
+                s.replaced_events |= deeds::act_bit(replacement.event.act());
             }
             _ => {}
         },

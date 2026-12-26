@@ -1,5 +1,5 @@
 //! Tap-damage prediction for mana-production triggers.
-use crate::engine::triggers::{Deed, holds};
+use crate::engine::triggers::holds;
 use crate::engine::{
     AttachmentHost, Binder, Color, FunctioningZone, Instruction, ManaEffect, Object, ObjectId,
     PlayerId, Quantity, RulesTxn, StackKind, mana_permanents,
@@ -215,9 +215,7 @@ pub(in crate::engine) fn tap_damage_due(
     let waiting = (rules.pending_triggers.iter())
         .map(|t| (t.source, t.source_key, t.ability, t.controller, &t.deed));
     let stacked = rules.stack.iter().filter_map(|entry| match &entry.kind {
-        StackKind::Triggered {
-            ability, deed, ..
-        } => Some((
+        StackKind::Triggered { ability, deed, .. } => Some((
             entry.source,
             entry.source_key,
             *ability,
@@ -243,9 +241,7 @@ pub(in crate::engine) fn tap_damage_due(
             continue;
         };
         let hurt = match who {
-            TapStruck::Activator => {
-                deed.player(kir::EventPlayerRole::Actor)
-            }
+            TapStruck::Activator => deed.player(kir::EventPlayerRole::Actor),
             TapStruck::You => Some(controller),
             // CR 608.2h: as it is now, or as it was tapped.
             TapStruck::Controller => {

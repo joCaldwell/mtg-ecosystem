@@ -70,8 +70,7 @@ fn waiting(event: &EventPattern, waits: &Waits) -> Result<(), KirError> {
     {
         let everyone = *active == PlayerExpr::EachPlayer;
         let admitted = everyone
-            || step != BeginningStep::EndOfCombat
-                && *active == PlayerExpr::you(Context::Triggered);
+            || step != BeginningStep::EndOfCombat && *active == PlayerExpr::you(Context::Triggered);
         // A named turn has one such step, whoever's turn it is.
         if !admitted
             || waits.times != WaitTimes::Next

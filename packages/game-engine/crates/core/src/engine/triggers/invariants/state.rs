@@ -55,8 +55,7 @@ pub(super) fn validate_trigger_entry(
             event,
             deed,
         )?;
-        if !txn.has_definition(*ability)? && !binding.handle_roles().is_empty()
-        {
+        if !txn.has_definition(*ability)? && !binding.handle_roles().is_empty() {
             return Err("resolution trigger has intrinsic event facts".into());
         }
     }
@@ -105,11 +104,7 @@ pub(super) fn validate_trigger_entry(
                     .map(|facts| facts.kept().players())
                     .unwrap_or_default(),
             },
-            (
-                deed,
-                &binding.handle_roles(),
-                entry.source_facts.as_ref(),
-            ),
+            (deed, &binding.handle_roles(), entry.source_facts.as_ref()),
         )?;
     }
     if !check_trigger_occurrence(txn, event, deed, entry.source, *ability)
@@ -263,8 +258,7 @@ fn validate_pending_trigger(
             &trigger.event,
             &trigger.deed,
         )?;
-        if !txn.has_definition(trigger.ability)? && !trigger.binding.handle_roles().is_empty()
-        {
+        if !txn.has_definition(trigger.ability)? && !trigger.binding.handle_roles().is_empty() {
             return Err("resolution trigger has intrinsic event facts".into());
         }
     }

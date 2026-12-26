@@ -49,10 +49,9 @@ pub fn asked(player: &PlayerExpr) -> Option<Whose> {
         PlayerExpr::OpponentsOf { player } if you(player) => Some(Whose::one("an opponent")),
         // CR 508.4, 702.39a: the defending player, or the one dealt damage.
         PlayerExpr::Is {
-            who:
-                Ref::EventPlayer {
-                    role: EventPlayerRole::Other,
-                },
+            who: Ref::EventPlayer {
+                role: EventPlayerRole::Other,
+            },
         } => Some(Whose::one("that player")),
         _ if player.marked() == Some(MarkName::Initiative) => {
             Some(Whose::one("the player who has the initiative"))

@@ -76,8 +76,9 @@ fn event_patterns_scope_control_zones_and_votes() {
         second: Box::new(b),
     };
     let entry = EventPattern::self_enters();
-    let atk: EventPattern =
-        k(r#"{"event":"happens","act":"attacks","what":[{"atom":"is","object":{"ref":"source"}}]}"#);
+    let atk: EventPattern = k(
+        r#"{"event":"happens","act":"attacks","what":[{"atom":"is","object":{"ref":"source"}}]}"#,
+    );
     let death: EventPattern = k(r#"{"event":"happens","act":"dies","what":$C}"#);
     let valid = pair(atk, pair(entry.clone(), death));
     check_event(&valid, false, Links::default()).unwrap();
@@ -386,8 +387,9 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","hold":{"what":$
             && unqualified(&b, T::HeadlessQualified).unwrap().1
     );
 
-    let own =
-        k(r#"{"event":"happens","act":"casts","who":$YT,"what":[{"atom":"is","object":{"ref":"source"}}]}"#);
+    let own = k(
+        r#"{"event":"happens","act":"casts","who":$YT,"what":[{"atom":"is","object":{"ref":"source"}}]}"#,
+    );
     let upkeep = EventPattern::your_upkeep();
     let site = |tag: &str| match tag {
         "act" => Asker::PERMANENT,

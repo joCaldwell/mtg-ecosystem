@@ -18,9 +18,8 @@ use mtg_contracts::{
     Keyword,
     kir::{
         Amount, Atom, AttackEntry, ChoiceBy, ChoiceDomain, CombatAct, CombatOther, CombatRule,
-        CombatSays, CostN, Destination, EntryFace, FaceDownEntry, FaceTurn, EventAct,
-        LibraryPlace, MarkName, Node, Past, Pay, PlayerExpr, Ref, SetExpr, TokenSpec, Verb,
-        ZoneExpr,
+        CombatSays, CostN, Destination, EntryFace, EventAct, FaceDownEntry, FaceTurn, LibraryPlace,
+        MarkName, Node, Past, Pay, PlayerExpr, Ref, SetExpr, TokenSpec, Verb, ZoneExpr,
     },
 };
 

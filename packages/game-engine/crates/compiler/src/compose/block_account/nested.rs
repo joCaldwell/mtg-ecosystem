@@ -330,10 +330,8 @@ impl Walker<'_> {
             {
                 body.mentions
                     .retain(|(_, at)| !at.starts_with(&format!("{paid}/")));
-                body.mentions.push((
-                    Named::Paid(paid_event()),
-                    format!("{paid}/steps/0/what"),
-                ));
+                body.mentions
+                    .push((Named::Paid(paid_event()), format!("{paid}/steps/0/what")));
             }
         }
         let before = body.out.len();

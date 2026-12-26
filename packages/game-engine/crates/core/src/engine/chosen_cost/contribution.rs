@@ -233,7 +233,7 @@ impl TotalPowerPayment {
                 || occurrence.batch >= txn.state.rules.next_batch_id
                 || *batch.get_or_insert(occurrence.batch) != occurrence.batch
                 || occurrence.path != [0, u32::try_from(i).map_err(|_| "payment length")?]
-                || before.object == source.object
+                || before.object == self.source.object
                 || !seen.insert(before.object.card)
                 || before.controller != payer
                 || before.zone != Zone::Battlefield
@@ -344,12 +344,12 @@ impl TapWitness {
         object: &ObjectBefore,
     ) -> bool {
         retained(txn, self.activation, object.controller).is_some_and(|payment| {
-                payment.source.object == source.object
-                    && payment.label == Some(self.keyword)
-                    && payment.members.iter().any(|paid| {
-                        paid.before.object == object.object
-                            && evidence(paid).is_some_and(|proof| proof.member == *member)
-                    })
-            })
+            payment.source.object == source.object
+                && payment.label == Some(self.keyword)
+                && payment.members.iter().any(|paid| {
+                    paid.before.object == object.object
+                        && evidence(paid).is_some_and(|proof| proof.member == *member)
+                })
+        })
     }
 }

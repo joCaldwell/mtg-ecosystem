@@ -204,9 +204,7 @@ impl Walker<'_> {
                             | ast::Trigger::AttacksAndIsntBlocked(_)
                             | ast::Trigger::BecomesBlocked(_),
                         ),
-                    ) if !self.grouped => {
-                        Candidate::Named(kernel_player_ref(Role::Other))
-                    }
+                    ) if !self.grouped => Candidate::Named(kernel_player_ref(Role::Other)),
                     ("triggered", Some(ast::Trigger::PlayerAttacks(attack)))
                         if attack.per == ast::TriggerPlayerAttacksPer::Attacker =>
                     {
@@ -237,9 +235,11 @@ impl Walker<'_> {
                             | ast::Trigger::AttacksAndIsntBlocked(_)
                     )
                 );
-                if attacked && self.players().any(|(named, at)| {
-                    event_mention(at) && named.who == Ok(Candidate::Named(player.clone()))
-                }) {
+                if attacked
+                    && self.players().any(|(named, at)| {
+                        event_mention(at) && named.who == Ok(Candidate::Named(player.clone()))
+                    })
+                {
                     self.refer(path.to_owned(), player);
                 } else {
                     self.evaluated(path.to_owned());

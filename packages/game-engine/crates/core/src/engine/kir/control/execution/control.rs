@@ -1,7 +1,7 @@
 //! Control-flow stepping, loops, optionals, inspections, and performability.
 
 use mtg_contracts::kir::{
-    Amount, Domain, InspectSource, InspectVisibility, EventAct, Node, PlayerExpr, Resolved,
+    Amount, Domain, EventAct, InspectSource, InspectVisibility, Node, PlayerExpr, Resolved,
     SetExpr, Verb, ZoneExpr,
 };
 
@@ -135,10 +135,7 @@ pub(super) fn step_perform_node(
                 chosen: None,
             },
         )
-    } else if matches!(
-        action,
-        EventAct::ManifestsDread | EventAct::WinsClash
-    ) {
+    } else if matches!(action, EventAct::ManifestsDread | EventAct::WinsClash) {
         // CR 608.2b: a target with no controller to act leaves
         // nothing to perform.
         return txn.return_kernel(task.resume);

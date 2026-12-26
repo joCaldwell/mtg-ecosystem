@@ -209,7 +209,7 @@ impl Walk<'_, '_, '_> {
             Cond::Satisfies {
                 object: object @ Ref::EventObject { role },
                 filter,
-            } if self.asked.trigger.is_some() && read.deed.keeps(*role) => {
+            } if (self.asked.trigger).is_some_and(|read| read.deed.keeps(*role)) => {
                 let held = self.asked.satisfies(self.txn, object, filter)?;
                 self.departure_value(&Bound::Flag, held.map(flag))?;
                 held
@@ -274,7 +274,7 @@ impl Walk<'_, '_, '_> {
 
     /// CR 508.1m: the creatures of the declaration that triggered the
     /// ability, each with its destination.
-    fn declaration(&self) -> Result<&[triggers::DeclaredAttacker], String> {
+    fn declaration(&self) -> Result<&[deeds::DeclaredAttacker], String> {
         let deed = match (self.asked.trigger, self.asked.entry) {
             (Some(read), _) => Some(read.deed),
             (None, entry) => entry.and_then(StackInstance::trigger_deed),
@@ -472,11 +472,7 @@ impl Walk<'_, '_, '_> {
 /// CR 400.7d: the source's entry witnessed this cast becoming a permanent;
 /// a copied spell has a stack predecessor but was never cast, and a copy
 /// event witnesses no cast (CR 707.10).
-pub(super) fn witnessed_cast(
-    txn: &RulesTxn,
-    source: ObjectId,
-    deed: &Deed,
-) -> Option<StackId> {
+pub(super) fn witnessed_cast(txn: &RulesTxn, source: ObjectId, deed: &Deed) -> Option<StackId> {
     match deed.cast() {
         Some(cast) => Some(cast.stack_id),
         None if deed.change()?.successor == source => entrant_cast(txn, deed),

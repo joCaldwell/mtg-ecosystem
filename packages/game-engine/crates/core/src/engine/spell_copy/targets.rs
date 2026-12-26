@@ -99,7 +99,7 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
         definition
     };
     let operand = txn.stack_operand(frame, *what)?;
-    let (copied, announcement) = if let Some(cast) = operand.event_cast {
+    let (copied, announcement) = if let Some((cast, spell)) = operand.event_cast {
         let mut announcement = cast
             .announcement
             .clone()
@@ -111,9 +111,9 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
         }
         (
             Copied::Spell {
-                original: cast.spell.object,
-                face_down: cast.spell.face_down.is_some(),
-                definition: changed(txn.fact_definition(&cast.spell)?),
+                original: spell.object,
+                face_down: spell.face_down.is_some(),
+                definition: changed(txn.fact_definition(spell)?),
             },
             announcement,
         )

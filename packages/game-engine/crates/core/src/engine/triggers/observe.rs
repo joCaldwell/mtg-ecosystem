@@ -42,7 +42,11 @@ pub(super) struct Shown<'a> {
 
 impl<'a> Shown<'a> {
     fn observers(&self) -> &'a RulesTxn {
-        if self.look_back { self.before } else { self.after }
+        if self.look_back {
+            self.before
+        } else {
+            self.after
+        }
     }
 }
 
@@ -58,7 +62,7 @@ impl PendingTrigger {
 
 impl RulesTxn {
     #[inline]
-    pub(super) fn observe(
+    pub(super) fn see(
         &mut self,
         published: Option<Published<'_>>,
         event: &TriggerOccurrenceId,
@@ -104,7 +108,7 @@ fn observe(
                 pass(shown, &mut staged, published.as_mut(), watching)?;
             }
         }
-        staged.as_mut().unwrap_or(txn).check_history_capacity()
+        Ok(staged.as_mut().unwrap_or(txn).check_history_capacity()?)
     })();
     match outcome {
         Ok(()) => {
@@ -240,14 +244,13 @@ fn observing<'a>(shown: Shown<'a>, holder: Holder<'a>) -> Result<Option<Observin
         }
         // CR 702.62a, 108.4a: a face-up exiled card observes through its
         // exile abilities under its owner.
-        Zone::Exile if object.exiled_face_down.is_none() => (observers.card_owner(object.id.card))
-            .ok_or("missing exiled card")?,
+        Zone::Exile if object.exiled_face_down.is_none() => {
+            (observers.card_owner(object.id.card)).ok_or("missing exiled card")?
+        }
         // CR 603.11, 607.2a: a hand card observes only the event naming it,
         // under its owner.
         Zone::Hand { owner } if names(EventAct::StaticApplied, object) => owner,
-        _ if object.present_on_battlefield() || names(EventAct::Casts, object) => {
-            object.controller
-        }
+        _ if object.present_on_battlefield() || names(EventAct::Casts, object) => object.controller,
         _ => return Ok(None),
     };
     let abilities = observers.object_triggered_abilities(object.id)?;
@@ -294,7 +297,10 @@ fn pass(
         .map(Holder::Emblem);
     // CR 603.2d: the statics on what triggers, read once per event.
     let mut statics = None;
-    for holder in objects.chain(emblems).chain(waiting.iter().map(Holder::Waiting)) {
+    for holder in objects
+        .chain(emblems)
+        .chain(waiting.iter().map(Holder::Waiting))
+    {
         let Some((object, you, abilities)) = observing(shown, holder)? else {
             continue;
         };
@@ -616,8 +622,8 @@ fn notice<'a>(
             (Some(_), _) | (None, None) => 1,
             (None, Some(object)) => 1 + statics.extra(object, ability, Some((shown, &bundles)))?,
         };
-        let copies = (units.checked_mul(times))
-            .ok_or("additional trigger count outside stack capacity")?;
+        let copies =
+            (units.checked_mul(times)).ok_or("additional trigger count outside stack capacity")?;
         if times > 1 {
             txn.preflight_trigger_emission(copies as usize)?;
         }
@@ -676,7 +682,8 @@ fn placed_by(
     };
     let damage = (occurrence.actual.damage.as_ref()).ok_or("missing shared damage placement")?;
     let mut amount = Quantity::zero();
-    for (placement, application) in (damage.placements.iter()).zip(occurrence.counter_applications())
+    for (placement, application) in
+        (damage.placements.iter()).zip(occurrence.counter_applications())
     {
         if application.holder == Some(holder)
             && application.counter.as_ref() == Some(&change.counter)

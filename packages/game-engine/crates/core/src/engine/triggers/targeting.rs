@@ -101,10 +101,7 @@ pub(in crate::engine) fn finish_targeting(txn: &mut RulesTxn, id: StackId) -> Re
     let entry = txn.top()?;
     let player = entry.controller;
     let action = kir::EventAct::CommitsCrime;
-    if !txn.is_live(player)
-        || !commits_crime(txn, entry)
-        || !Watched::by(txn)?.has(action)
-    {
+    if !txn.is_live(player) || !commits_crime(txn, entry) || !Watched::by(txn)?.has(action) {
         return Ok(());
     }
     let cause = BatchCause::Payment {
@@ -150,7 +147,8 @@ fn collect_target_drafts(
     };
     let unreserved = txn.remaining_stack_slots();
     let mut statics = None;
-    for subject in subjects {
+    let mut excess = None;
+    'found: for subject in subjects {
         let target = match subject {
             TargetEntity::Player { player } => Err(player),
             TargetEntity::Object { object } => {
@@ -205,10 +203,10 @@ fn collect_target_drafts(
                         None => statics.insert(super::observe::TriggerStatics::read(txn)?),
                     };
                     let times = 1 + statics.extra(object, effective, None)?;
-                    if drafts.len() + times as usize > unreserved {
-                        return txn
-                            .preflight_trigger_emission(drafts.len() + times as usize)
-                            .map(|()| drafts);
+                    let wanted = drafts.len() + times as usize;
+                    if wanted > unreserved {
+                        excess = Some(wanted);
+                        break 'found;
                     }
                     let draft = TargetTriggerDraft {
                         source: Box::new(txn.object_before(object.id)?),
@@ -231,7 +229,8 @@ fn collect_target_drafts(
             }
         }
     }
-    txn.preflight_trigger_emission(drafts.len())?;
+    drop(statics);
+    txn.preflight_trigger_emission(excess.unwrap_or(drafts.len()))?;
     Ok(drafts)
 }
 
@@ -436,7 +435,6 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
             draft.key,
             draft.ability,
             draft.controller.into(),
-            None,
             (deed, &roles, Some(&draft.source)),
         )?;
     }

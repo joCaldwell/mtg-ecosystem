@@ -452,11 +452,7 @@ fn validate_trigger_witness(
     key: Option<copiable_identity::ValuesKey>,
     ability: EffectiveTriggerAbility,
     players: PlayerView,
-    (deed, handle_roles, source_facts): (
-        &Deed,
-        &BTreeSet<EventObjectRole>,
-        Option<&ObjectBefore>,
-    ),
+    (deed, handle_roles, source_facts): (&Deed, &BTreeSet<EventObjectRole>, Option<&ObjectBefore>),
 ) -> Result<(), String> {
     let definition = txn.effective_trigger(key, ability)?;
     // CR 107.3m: a suspended entry trigger that may read the spell's X

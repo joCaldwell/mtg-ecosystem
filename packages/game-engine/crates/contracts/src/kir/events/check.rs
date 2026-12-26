@@ -3,8 +3,8 @@
 use crate::KeywordAbility;
 use crate::kir::{
     Atom, Compared, ControllerRole, FoundOn, HistoryQuery, KirError, Knows, Links, Past, Place,
-    SharedCharacteristic, StepRole, TargetKind, ValueKind, described,
-    described::candidate_history, excludes_source,
+    SharedCharacteristic, StepRole, TargetKind, ValueKind, described, described::candidate_history,
+    excludes_source,
 };
 
 use super::super::acts::{Asks, Carries};
@@ -98,7 +98,9 @@ impl Knows for ObjectReads<'_> {
     }
     fn shares(&self, what: SharedCharacteristic, set: &SetExpr) -> bool {
         match (what, set) {
-            (SharedCharacteristic::CreatureType, set) if self.asks.has(Asks::SPENT_ON) => type_comparison_set(set),
+            (SharedCharacteristic::CreatureType, set) if self.asks.has(Asks::SPENT_ON) => {
+                type_comparison_set(set)
+            }
             (
                 SharedCharacteristic::Name,
                 SetExpr::Past {
@@ -164,9 +166,13 @@ impl Knows for ObjectReads<'_> {
             Atom::FaceUp | Atom::FaceDown | Atom::BackFaceUp => !self.asks.has(Asks::PERMANENT),
             // The frozen facts don't keep every ability it had.
             Atom::Has { .. } => true,
-            Atom::Equipped | Atom::Enchanted | Atom::Modified => !(self.asks.has(Asks::PERMANENT) || self.asks.has(Asks::FIGHTING)),
+            Atom::Equipped | Atom::Enchanted | Atom::Modified => {
+                !(self.asks.has(Asks::PERMANENT) || self.asks.has(Asks::FIGHTING))
+            }
             // Restore asks again, when more may have happened to it.
-            Atom::History { cmp, .. } => !self.asks.has(Asks::CAST) && (part || *cmp != crate::kir::Cmp::AtLeast),
+            Atom::History { cmp, .. } => {
+                !self.asks.has(Asks::CAST) && (part || *cmp != crate::kir::Cmp::AtLeast)
+            }
             // The frozen facts name its host and say nothing of it.
             Atom::Attached { .. } => true,
             // The frozen facts don't say whom it blocked.
@@ -440,12 +446,7 @@ impl Happening {
     /// Refuses what this act doesn't have, by the field that says it.
     fn check(&self, source: EventSource<'_>, alone: bool) -> Result<(), KirError> {
         let row = self.act.row();
-        let refuse = |field: &str| {
-            Err(KirError::Unaudited(format!(
-                "trigger:{}:{field}",
-                row.key
-            )))
-        };
+        let refuse = |field: &str| Err(KirError::Unaudited(format!("trigger:{}:{field}", row.key)));
         if !row.watched {
             return refuse("not_built");
         }
@@ -575,10 +576,9 @@ impl Happening {
                 }),
             ) => count > 0 && self.other.thing.is_some(),
             (EventAct::Blocks | EventAct::BecomesBlocked, None) => self.other.thing.is_none(),
-            (
-                EventAct::CountersPut | EventAct::CountersRemoved,
-                Some(Much::Reaches { count }),
-            ) => count > 0 && self.who.is_none(),
+            (EventAct::CountersPut | EventAct::CountersRemoved, Some(Much::Reaches { count })) => {
+                count > 0 && self.who.is_none()
+            }
             (_, None) => true,
             _ => false,
         }
@@ -623,9 +623,7 @@ impl Happening {
                     paid,
                 },
             ) => match self.act {
-                EventAct::TapsForMana => {
-                    paid.is_none() && (produced.is_some() || *any_ability)
-                }
+                EventAct::TapsForMana => paid.is_none() && (produced.is_some() || *any_ability),
                 _ => {
                     produced.is_none()
                         && !any_ability
@@ -643,7 +641,8 @@ impl Happening {
                     && (which.named().is_some() || !removed && self.much.is_none())
             }
             (Carries::Mark, Detail::Mark { name, is }) => {
-                self.what.is_none() == name.of_player() && MarkIs::fits(is.as_ref(), *name)
+                self.what.is_none() == name.of_player()
+                    && MarkIs::fits(is.as_ref(), *name)
                     && (self.what.is_some() || self.who.is_some())
             }
             (Carries::Ability, Detail::Ability { sort }) => {
@@ -664,8 +663,7 @@ impl Happening {
         let answerless = self.act == EventAct::BecomesTarget;
         let named = |test: &dyn Fn(&PlayerExpr) -> bool| {
             self.players().any(test)
-                || (self.preds())
-                    .any(|pred| pred.has(&|atom| players_of(atom).is_some_and(test)))
+                || (self.preds()).any(|pred| pred.has(&|atom| players_of(atom).is_some_and(test)))
         };
         if named(&|player| {
             player.answer_link().is_some() && (answerless || !source.links.names(player))
@@ -707,9 +705,8 @@ impl Happening {
             if *defender == AttackDefenderTest::default() {
                 return refuse("empty attack defender test");
             }
-            let marked = |who: &PlayerExpr| {
-                (who.marked()).is_some_and(crate::marks::MarkName::of_player)
-            };
+            let marked =
+                |who: &PlayerExpr| (who.marked()).is_some_and(crate::marks::MarkName::of_player);
             if matches!(&defender.player, Some(AttackPlayerTest::Player { who }) if !event_players(who) && !marked(who))
                 || (defender.planeswalker_controller.as_ref())
                     .is_some_and(|who| !event_players(who))

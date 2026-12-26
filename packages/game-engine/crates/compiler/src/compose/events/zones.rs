@@ -6,7 +6,8 @@ use mtg_contracts::kir::{self, EventAct, Happening};
 use super::{group_if_needed, only, single, subject, tiers, unbound};
 use crate::ast;
 use crate::compose::{
-    Atom, Card, Context, KeywordAbility, EventPattern, Failure, PlayerExpr, Pred, rules, unsupported,
+    Atom, Card, Context, EventPattern, Failure, KeywordAbility, PlayerExpr, Pred, rules,
+    unsupported,
 };
 use crate::operands::one_filter as one;
 use ast::ZoneRefOwner as GraveyardOwner;

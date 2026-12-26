@@ -129,7 +129,10 @@ fn one_group(txn: &RulesTxn, deed: &Deed, members: &[Deed], by: EventGroupBy) ->
     let Some(first) = members.first() else {
         return false;
     };
-    let ids: Option<Vec<_>> = members.iter().map(|member| member.member.as_ref()).collect();
+    let ids: Option<Vec<_>> = members
+        .iter()
+        .map(|member| member.member.as_ref())
+        .collect();
     let Some(ids) = ids else {
         return false;
     };
@@ -339,21 +342,17 @@ fn proven(txn: &RulesTxn, deed: &Deed, act: EventAct) -> Result<bool, String> {
             })
         }
         // CR 509.1a, 509.1g-h.
-        (Proof::None, Act::BlocksCreature | Act::BecomesBlockedByCreature) => {
-            (facts.zip(other)).is_some_and(|(one, other)| {
-                one.object != other.object
-                    && one.controller != other.controller
-                    && fighting(other)
-            })
-        }
+        (Proof::None, Act::BlocksCreature | Act::BecomesBlockedByCreature) => (facts.zip(other))
+            .is_some_and(|(one, other)| {
+                one.object != other.object && one.controller != other.controller && fighting(other)
+            }),
         (Proof::None, Act::Sacrifices) => {
             facts.is_some_and(|facts| standing(facts) && Some(facts.controller) == who)
         }
         (Proof::None, Act::Mills) => {
             // CR 701.17a: the player's own card.
-            (deed.what.as_ref()).is_some_and(|card| {
-                rules.cards.get(&card.id().card).map(|row| row.owner) == who
-            })
+            (deed.what.as_ref())
+                .is_some_and(|card| rules.cards.get(&card.id().card).map(|row| row.owner) == who)
         }
         (
             Proof::None,
@@ -411,15 +410,13 @@ fn proven(txn: &RulesTxn, deed: &Deed, act: EventAct) -> Result<bool, String> {
                 && facts.is_some() != whom.is_some()
                 && facts.is_none_or(standing)
                 && match spell {
-                    Some(spell) => {
-                        *is_spell && seated(txn, spell)? && spell.zone == Zone::Stack
-                    }
+                    Some(spell) => *is_spell && seated(txn, spell)? && spell.zone == Zone::Stack,
                     None => true,
                 }
         }
         // CR 106.12a.
-        (Proof::Mana(production), Act::TapsForMana) => {
-            (facts.zip(deed.member.as_ref())).is_some_and(|(facts, member)| {
+        (Proof::Mana(production), Act::TapsForMana) => (facts.zip(deed.member.as_ref()))
+            .is_some_and(|(facts, member)| {
                 standing(facts)
                     && (facts.tapped || !production.tapped())
                     && facts.object == production.source
@@ -431,26 +428,22 @@ fn proven(txn: &RulesTxn, deed: &Deed, act: EventAct) -> Result<bool, String> {
                             && evidence.tap.as_ref().is_none_or(|tap| tap < member)
                     })
                     && !production.units.is_empty()
-            })
-        }
-        (Proof::Payment(paid), Act::BecomesTapped) => {
-            match (&deed.member, other, facts) {
-                (Some(member), Some(source), Some(tapped)) => {
-                    tapped.tapped && paid.valid(txn, member, source, tapped)
-                }
-                _ => false,
+            }),
+        (Proof::Payment(paid), Act::BecomesTapped) => match (&deed.member, other, facts) {
+            (Some(member), Some(source), Some(tapped)) => {
+                tapped.tapped && paid.valid(txn, member, source, tapped)
             }
-        }
+            _ => false,
+        },
         (Proof::Counters { change, ordinal }, Act::CountersPut | Act::CountersRemoved) => {
             facts.is_some_and(|holder| counted(txn, deed, act, change, *ordinal, holder))
         }
-        (Proof::Attack { defender, .. }, Act::Attacks | Act::AttacksUnblocked) => {
-            facts.is_some_and(|attacker| {
+        (Proof::Attack { defender, .. }, Act::Attacks | Act::AttacksUnblocked) => facts
+            .is_some_and(|attacker| {
                 who == Some(attacker.controller)
                     && whom == Some(defender.defending_player())
                     && attackable(txn, defender, attacker)
-            })
-        }
+            }),
         (
             Proof::Declaration {
                 attackers,

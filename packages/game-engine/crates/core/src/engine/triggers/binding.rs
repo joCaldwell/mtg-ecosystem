@@ -425,8 +425,7 @@ impl EventBinding {
         row: &EventObjectBinding,
         facts: &ObjectBefore,
     ) -> bool {
-        row.departs(facts)
-            && (!deed.looks_back() || role == EventObjectRole::ZoneChangeSuccessor)
+        row.departs(facts) && (!deed.looks_back() || role == EventObjectRole::ZoneChangeSuccessor)
     }
 
     pub(in crate::engine) fn refresh(&mut self, deed: &Deed, facts: &ObjectBefore) {

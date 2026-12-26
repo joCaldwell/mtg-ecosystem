@@ -272,7 +272,9 @@ impl crate::operands::Place for Step<'_, '_> {
                 if let Some(object) = crate::compose::turn_facts::command_casts_of(&said.of) =>
             {
                 match pilot_object(cx, object)? {
-                    Ref::EventObject { role } if cx.event.names_spell(role) => kir::HistoryQuery::event_command_casts().amount(),
+                    Ref::EventObject { role } if cx.event.names_spell(role) => {
+                        kir::HistoryQuery::event_command_casts().amount()
+                    }
                     _ => return Err(operand("amount", "times_cast:object")),
                 }
             }

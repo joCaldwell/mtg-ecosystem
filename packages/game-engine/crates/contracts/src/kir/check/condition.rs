@@ -151,8 +151,7 @@ impl Walk<'_, '_> {
                     && !(query.cast_number()
                         && self.env.context == Context::Triggered
                         && self.env.event.is_some_and(|event| {
-                            event.enters_itself()
-                                || event.is(EventAct::Casts)
+                            event.enters_itself() || event.is(EventAct::Casts)
                         }))
                     && !(query.paid_options().is_some()
                         && self.env.event.is_some_and(EventPattern::reads_own_payment)) =>

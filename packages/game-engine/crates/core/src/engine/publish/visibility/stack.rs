@@ -415,12 +415,9 @@ pub(in crate::engine::publish) fn event_reads<
     instance: &StackInstance,
 ) -> Vec<TriggerEventRead<H, O>> {
     match (instance.declaration.bound.as_deref(), &instance.kind) {
-        (
-            Some(publish::StackBound::Trigger(reads)),
-            StackKind::Triggered {
-                deed, binding, ..
-            },
-        ) => reads.project(txn, viewer, deed, binding),
+        (Some(publish::StackBound::Trigger(reads)), StackKind::Triggered { deed, binding, .. }) => {
+            reads.project(txn, viewer, deed, binding)
+        }
         _ => vec![],
     }
 }

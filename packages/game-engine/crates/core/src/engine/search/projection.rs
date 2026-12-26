@@ -821,9 +821,7 @@ fn project_sampled_world(
                 amount: amount.clone(),
             },
             HistoryFact::Drew {} => ProjectedHistoryFact::Drew {},
-            HistoryFact::Did { action, .. } => {
-                ProjectedHistoryFact::Did { action: *action }
-            }
+            HistoryFact::Did { action, .. } => ProjectedHistoryFact::Did { action: *action },
             HistoryFact::Discarded { cycled, card } => ProjectedHistoryFact::Discarded {
                 cycled: *cycled,
                 card: card

@@ -1,16 +1,14 @@
 //! Trigger event predicate evaluation and frozen-fact matching helpers.
 use super::Deed;
 use crate::engine::{
-    BeginningStep, Binder, Characteristics, Color, CounterChange, KeywordAbility,
-    ManaProductionFacts, ObjectBefore, ObjectId, PlayerId, Quantity, RulesTxn, StackId, TurnState,
-    TurnStep, Zone, chosen_cost,
+    BeginningStep, Binder, Characteristics, Color, KeywordAbility, ObjectBefore, ObjectId,
+    PlayerId, Quantity, RulesTxn, StackId, TurnState, TurnStep, Zone,
 };
 use crate::engine::{condition, history_query};
-use crate::query::{self, Attacked, ObjectFacts, PlayerView, Tri, player_in};
+use crate::query::{self, Attacked, ObjectFacts, PlayerView, Tri};
 use mtg_contracts::KeywordList;
-use mtg_contracts::kir::{self, Atom, EventObjectRole, EventPattern, Place, Pred, Ref, TargetKind};
+use mtg_contracts::kir::{self, Atom, Pred, Ref};
 use mtg_contracts::marks::{MarkIs, MarkName};
-use mtg_view::Candidate;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 
@@ -160,7 +158,12 @@ fn card_types(c: &Characteristics) -> impl Iterator<Item = mtg_contracts::CardKi
 /// the cast spell. Set comparisons read the witness; every other
 /// atom reads the spell's frozen facts on the stack (CR 601.2i), its mana
 /// value counting each X (CR 202.3e).
-pub(in crate::engine) fn spent_on(txn: &RulesTxn, spell: &Pred, cast: &Deed, you: PlayerId) -> bool {
+pub(in crate::engine) fn spent_on(
+    txn: &RulesTxn,
+    spell: &Pred,
+    cast: &Deed,
+    you: PlayerId,
+) -> bool {
     let (Some(facts), Some(occurrence)) = (cast.facts(), cast.cast()) else {
         return false;
     };

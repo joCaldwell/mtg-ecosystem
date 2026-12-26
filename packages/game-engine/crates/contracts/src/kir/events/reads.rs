@@ -172,8 +172,7 @@ impl Happening {
                 .map(|fact| ObjectFact { pred: None, ..fact }),
             other: None,
             successor: false,
-            players: Players::default()
-                .with(EventPlayerRole::Other, by == EventGroupBy::Recipient),
+            players: Players::default().with(EventPlayerRole::Other, by == EventGroupBy::Recipient),
             // CR 603.2c: "that many" cards or permanents; a source's total,
             // or all the damage dealt to one player.
             amount: by != EventGroupBy::Event || !uncounted,
@@ -359,9 +358,7 @@ impl EventPattern {
     /// CR 120.3: whether the other player is one dealt damage.
     pub fn names_damaged(&self) -> bool {
         self.supplies_player(EventPlayerRole::Other)
-            && self.all(|one| {
-                matches!(one.act, EventAct::DealsDamage | EventAct::DamagePrevented)
-            })
+            && self.all(|one| matches!(one.act, EventAct::DealsDamage | EventAct::DamagePrevented))
     }
 
     /// Of these, the players a condition can read as the event is matched.
@@ -369,8 +366,9 @@ impl EventPattern {
         use EventPlayerRole as Role;
         self.supplies_player(role)
             && match role {
-                Role::ControllerOfEventObject => self
-                    .all(|one| matches!(one.act, EventAct::Enters | EventAct::IsCreated)),
+                Role::ControllerOfEventObject => {
+                    self.all(|one| matches!(one.act, EventAct::Enters | EventAct::IsCreated))
+                }
                 // A planeswalker's damage names no player.
                 Role::Other => {
                     self.names_defender()

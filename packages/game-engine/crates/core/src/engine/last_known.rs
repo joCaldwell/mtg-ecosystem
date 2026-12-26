@@ -4,11 +4,11 @@
 use super::{
     RulesTxn,
     combat::{Attacker, DamageRecipient},
+    deeds::{AttackDestination, DeclaredAttacker, Deed},
     events::ObjectBefore,
     frame::Frame,
     state::{AttachmentHost, ObjectId, PaidPermanent, RulesTables},
     triggers,
-    deeds::{AttackDestination, DeclaredAttacker, Deed},
 };
 use crate::query::Attacked;
 use std::collections::BTreeSet;
@@ -34,11 +34,9 @@ fn live_deeds(rules: &RulesTables) -> impl Iterator<Item = &Deed> {
 /// ability, or by a trigger that might copy the spell.
 pub(super) fn declarations(rules: &RulesTables) -> impl Iterator<Item = &super::cast::Declaration> {
     let entries = rules.stack.iter().chain(rules.detached.values());
-    entries
-        .map(|entry| &entry.declaration)
-        .chain(live_deeds(rules).filter_map(|deed| {
-            Some(&deed.cast()?.announcement.as_ref()?.declaration)
-        }))
+    entries.map(|entry| &entry.declaration).chain(
+        live_deeds(rules).filter_map(|deed| Some(&deed.cast()?.announcement.as_ref()?.declaration)),
+    )
 }
 
 fn payments(rules: &RulesTables) -> impl Iterator<Item = ObjectId> {

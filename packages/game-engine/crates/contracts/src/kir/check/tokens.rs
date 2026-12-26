@@ -367,7 +367,8 @@ impl Walk<'_, '_> {
                     && self.env.event.is_some_and(|event| {
                         // CR 400.7d: or the card it became where it went.
                         event.supplies_battlefield_object(*role)
-                            || (event.departs(*role) || *role == EventObjectRole::ZoneChangeSuccessor)
+                            || (event.departs(*role)
+                                || *role == EventObjectRole::ZoneChangeSuccessor)
                                 && event.supplies_object(*role)
                     }) =>
             {

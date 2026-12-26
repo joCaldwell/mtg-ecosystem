@@ -64,8 +64,7 @@ pub(crate) fn immediate_trigger_mana_output(
             player,
             PlayerExpr::Is {
                 who: Ref::EventPlayer {
-                    role: EventPlayerRole::Actor
-                        | EventPlayerRole::ControllerOfEventObject
+                    role: EventPlayerRole::Actor | EventPlayerRole::ControllerOfEventObject
                 }
             }
         );

@@ -90,9 +90,10 @@ impl VerbDesc for MoveZone {
             Verb::Move { what, to } => walk.admits(what, to),
             Verb::ReturnFromLinkedExile
                 if walk.env.context == Context::Triggered
-                    && walk.env.event.is_some_and(|event| {
-                        *event == EventAct::Leaves.of_source()
-                    }) =>
+                    && walk
+                        .env
+                        .event
+                        .is_some_and(|event| *event == EventAct::Leaves.of_source()) =>
             {
                 Ok(Tiers::EXECUTES)
             }

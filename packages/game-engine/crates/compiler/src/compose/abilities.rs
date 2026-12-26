@@ -161,8 +161,7 @@ pub(super) fn trigger(
         .transpose()?;
     let mut ability = trigger_event(card, event, effects, condition, block, vars)?;
     let TriggerCondition::Event {
-        pattern, match_if,
-        ..
+        pattern, match_if, ..
     } = &mut ability.condition
     else {
         return Err(invalid(
