@@ -1,3 +1,4 @@
+import { allByName } from '../../presentation/seat-names.ts';
 import { useEffect, useState } from 'react';
 import { bindingKey, type DecisionBinding } from '../../decisions/controls.ts';
 import type { CheckDraft, CombatDraft, DraftCheckResponse } from '../../session/controller.ts';
@@ -14,7 +15,7 @@ export function useDraftCheck(check: CheckDraft | undefined, binding: DecisionBi
     if (!check || !binding || !draft || !decision || !key) return;
     const abort = new AbortController();
     const finish = (result: DraftCheckResponse | null, failed = false) => {
-      if (!abort.signal.aborted) setRead({ decision, key, draft, result, failed });
+      if (!abort.signal.aborted) setRead({ decision, key, draft, result: allByName(result), failed });
     };
     void check({ expected_revision: binding.revision, token: binding.token, draft }, abort.signal)
       .then(result => finish(result), () => finish(null, true));

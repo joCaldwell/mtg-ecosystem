@@ -15,6 +15,10 @@ type Grant = { gameId: string; attempt: number; deckId?: number; file?: File; op
 type Saved = { gameId: string; attempt: number; game?: GameView; at?: number; error?: string; denied?: boolean };
 /** Seat requests refused while the site calls the game live, one a status read, before the page says so. */
 const REFUSALS = 12;
+
+// While the server is preparing the game only status is retried. Refused
+// seat requests once active still count at the normal five-second cadence.
+const statusDelay = (game: GameView) => game.state === "provisioning" || game.starting ? 700 : 5_000;
 /** Waits a moment for a save before going on. A slow one lands by itself later. */
 export async function briefly(work: Promise<unknown> | undefined): Promise<void> {
   if (!work) return;
@@ -150,6 +154,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
         const handed = own?.played_by === "passive" || !own?.played_by && changes !== undefined && (own?.changes ?? 0) !== changes;
         changes = own?.changes ?? 0;
         if (grantAllowed && !own?.gone && (waiting || handed)) void takeSeat();
+        again = statusDelay(game);
         if (initialReplay !== undefined) again = 0;
         else if (game.state === "completed" || game.state === "interrupted") {
           const endAt = game.completed_at ?? game.updated_at;
@@ -208,7 +213,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
       grantAllowed = stashed.game.state === "active";
       setSaved({ gameId, attempt, game: stashed.game, at: Date.now() });
       if (stashed.game.state !== "completed" && stashed.game.state !== "interrupted") {
-        nextStatus = setTimeout(() => { void refreshStatus(); }, 5_000);
+        nextStatus = setTimeout(() => { void refreshStatus(); }, statusDelay(stashed.game));
       }
     } else {
       void refreshStatus();

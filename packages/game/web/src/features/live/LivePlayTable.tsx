@@ -550,7 +550,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const signals = useTableSignals({ company, viewer: view.viewer, moveSound, seatName });
 
   const adapter = useLiveAdapter({
-    own, model, view, asked, explanation, draft, binding, current, identity, handIds, setHandOrder,
+    own, model, view, asked, explanation, binding, current, identity, handIds, setHandOrder,
     pick, pairing, declaring, attacking, ordering, state, draftStep, take, takes, offered,
     move, browse, setBrowse, autopilot, payment, stage, form, piles, goHome, stackMenu: bar.stackMenuAdapter, printed, cardAt, rules, onRulesChange: company ? undefined : onRulesChange,
     phrases: signals.canSpeak ? { ready: signals.phraseReady, speak: signals.speak } : undefined,
@@ -568,7 +568,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const { shown, table, rollNotice, revealNotice } = useLiveTableView({
     visibleSeats: panorama?.seats, focus, own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
     request, asked, explanation, current, inFlight, pick, pairing, boardPick, picks: state.picks, exerted, move, payment,
-    company, bubbles: signals.bubbles, acting: bar.acting, passing: autopilot.passing, beat, ended, forecast: beat.playingView ? beat.playingView.combat_forecast : forecastRows, attacking: !!attacking, coin, coinSources, onCoinDone, reveal, onRevealDone,
+    company, bubbles: signals.bubbles, acting: bar.acting, passing: autopilot.passing, beat, ended, forecast: beat.playingView ? beat.playingView.combat_forecast : forecastRows, coin, coinSources, onCoinDone, reveal, onRevealDone,
   });
 
   const drawers = useLiveDrawers({

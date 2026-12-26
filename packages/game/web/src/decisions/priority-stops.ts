@@ -97,11 +97,6 @@ export interface AnswerRule {
 export type TriggerRule = PassRule | AnswerRule;
 export const answers = (rule: TriggerRule): rule is AnswerRule => 'accept' in rule;
 export const passes = (rule: TriggerRule): rule is PassRule => !('accept' in rule);
-/** What a standing answer does: "Always gain life", "Never draw". */
-export function answerLabel({ yes, no, accept }: Pick<AnswerRule, 'yes' | 'no' | 'accept'>): string {
-  const words = accept ? yes : no, never = /^Don't (.+)/.exec(words);
-  return never ? `Never ${never[1]}` : `Always ${words[0]!.toLowerCase()}${words.slice(1)}`;
-}
 
 type Question = NonNullable<PilotStatus['questions']>[number];
 /** The question the open decision asks, once another trigger has asked it before. Read from what the host noted
