@@ -11,7 +11,7 @@
  * keyword families whose instances would have to be matched per quality
  * (CR 702.14, 702.16); those lines keep failing.
  */
-import type { Ability } from "../ast.ts";
+import type { Ability, ObjectFilter, Sentence } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { Cursor } from "./cursor.ts";
 import { parseKeywordLine } from "./keywords.ts";
@@ -63,6 +63,39 @@ function substitute(tokens: Token[], from: Token[], to: Token[]): Token[] {
   return out;
 }
 
+/** Keywords with variants that a grant can pass on one by one (CR 702.11d). */
+const VARIED = new Set(["hexproof"]);
+
+/** The objects a sentence's test looks for the keyword among. */
+function testedObjects({ condition }: Sentence, name: string): ObjectFilter | null {
+  if (condition?.condition === "has-keyword" && condition.keyword === name && condition.what.ref === "filter")
+    return { ...condition.what.filter, withAbility: [name] };
+  if (condition?.condition === "control" && condition.who.player === "you" && condition.what.ref === "filter" &&
+    condition.what.filter.withAbility?.includes(name)) return { ...condition.what.filter, control: "you" };
+  return null;
+}
+
+/** Give each varied keyword's grant the objects it takes the variants of. */
+function passVariants(sentence: Sentence, name: string): boolean {
+  if (!VARIED.has(name)) return true;
+  const among = testedObjects(sentence, name);
+  return sentence.steps.every(step => {
+    if (step.effect !== "gain-abilities" || !among) return false;
+    for (const grant of step.abilities)
+      if (grant.gained === "keyword" && grant.keyword.keyword === name) grant.variantsAmong = structuredClone(among);
+    return true;
+  });
+}
+
+/** What a repeated sentence shares with the template was printed there. */
+function aliasShared(c: Cursor, template: unknown, repeated: unknown): void {
+  if (!template || !repeated || typeof template !== "object" || typeof repeated !== "object") return;
+  if (JSON.stringify(template) === JSON.stringify(repeated)) {
+    if (Array.isArray(repeated)) repeated.forEach((item, i) => aliasShared(c, (template as unknown[])[i], item));
+    else c.repeat(repeated, template);
+  } else for (const [key, value] of Object.entries(repeated)) aliasShared(c, (template as Record<string, unknown>)[key], value);
+}
+
 export function parseSameIsTrueFor(tokens: Token[], parseLine: (tokens: Token[]) => Ability | null): Ability | null {
   const period = tokens.findIndex(token => isPunct(token, "."));
   if (period < 0) return null;
@@ -94,7 +127,9 @@ export function parseSameIsTrueFor(tokens: Token[], parseLine: (tokens: Token[])
   const expected = JSON.stringify(first);
   const variants: Ability[] = [];
   for (const [index, item] of items.entries()) {
-    const variant = parseLine(substitute(template, from.tokens, item));
+    const read = substitute(template, from.tokens, item);
+    // A repeated sentence prints only its list item, marked below.
+    const variant = parseLine(first.kind === "triggered" ? read.map(token => ({ ...token })) : read);
     if (!variant || variant.kind !== first.kind) return null;
     // The substitution must change nothing but the keyword itself (keyword
     // nodes and `withAbility` filter entries are the keyword's name).
@@ -104,7 +139,17 @@ export function parseSameIsTrueFor(tokens: Token[], parseLine: (tokens: Token[])
   }
   if (first.kind === "static") return { ...first, effect: { static: "group", effects: [first.effect,
     ...variants.map(variant => variant.kind === "static" ? variant.effect : first.effect)] } };
-  if (first.kind === "triggered") return { ...first, effects: [...first.effects,
-    ...variants.flatMap(variant => variant.kind === "triggered" ? variant.effects : [])] };
-  return null;
+  if (first.effects.length !== 1) return null;
+  const c = new Cursor(tokens);
+  let at = period + 1;
+  for (const [index, variant] of variants.entries()) {
+    if (variant.kind !== "triggered" || !passVariants(variant.effects[0], names[index]!)) return null;
+    aliasShared(c, first.effects[0], variant.effects[0]);
+    // From "The same is true for", the comma or the "and" before it.
+    const end = index === items.length - 1 ? tokens.length : tokens.indexOf(items[index].at(-1)!) + 1;
+    c.mark(variant.effects[0], at, end);
+    at = end;
+    first.effects.push(variant.effects[0]);
+  }
+  return passVariants(first.effects[0], from.name) ? first : null;
 }

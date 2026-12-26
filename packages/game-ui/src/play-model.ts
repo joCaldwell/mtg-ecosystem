@@ -108,6 +108,42 @@ export interface PlayFace {
   readonly colors?: readonly PlayManaColor[] | null;
 }
 
+/** A direct, public relation. The far card can be buried in another
+ * player's pile, outside the cards mounted on the table. */
+export interface PlayLink {
+  readonly id: string;
+  readonly kind: 'Exiled' | 'Exiled by';
+  readonly face: Pick<PlayFace, 'name' | 'image' | 'fallbackImage'>;
+  readonly faceDown: boolean;
+  readonly player?: { readonly id: string; readonly name: string; readonly tone: number };
+  readonly place: string;
+  /** The ability's printed duration groups the rows and is spoken on the
+   * source. Only the other end needs the consequence in the preview. */
+  readonly duration?: string;
+  readonly consequence?: string;
+}
+
+/** Keep one heading and consequence for each pile and duration. */
+export function linkGroups(links: readonly PlayLink[]) {
+  const groups = new Map<string, PlayLink[]>();
+  for (const link of links) {
+    const key = JSON.stringify([link.kind, link.player?.id, link.place, link.duration, link.consequence]);
+    const group = groups.get(key);
+    if (group) group.push(link);
+    else groups.set(key, [link]);
+  }
+  return [...groups.values()];
+}
+
+/** The preview is visual only. Speak each group on its card or pile instead. */
+export function linkLabel(card: PlayCard) {
+  return card.links && linkGroups(card.links).map((group) => {
+    const { kind, player, place, consequence, duration } = group[0]!;
+    const names = group.map(({ face }) => face.name).join(', ');
+    return [`${kind} ${names}${duration ? ` ${duration}` : ''}`, player?.name, place, consequence?.replace(/\.$/, '')].filter(Boolean).join(', ');
+  }).join('. ');
+}
+
 export interface PlayCard {
   readonly id: string;
   readonly face: PlayFace;
@@ -127,6 +163,7 @@ export interface PlayCard {
   readonly liveStats?: string | null;
   /** Current state lines for the hover preview, such as "Attached to Forest". */
   readonly facts?: readonly string[];
+  readonly links?: readonly PlayLink[];
   /** The facts that are rules text, whose costs draw as symbols. */
   readonly rules?: readonly string[];
   /** The one of `facts` that only corrects the image: the face's own type line says it, so a text preview leaves it out. */

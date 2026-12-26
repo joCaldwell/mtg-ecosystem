@@ -122,6 +122,7 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::Equipped
         | Atom::Enchanted
         | Atom::BackFaceUp
+        | Atom::Has { .. }
         | Atom::Modified => false,
     })
 }

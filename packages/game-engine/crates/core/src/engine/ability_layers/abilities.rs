@@ -10,7 +10,9 @@ use crate::engine::{
     spell_gifts, triggers,
 };
 use crate::query::GrantedRef;
-use mtg_contracts::kir::{Change, Keeps, Layer, ProtectionFrom, Rule, SpellCasts, SpellRuleGift};
+use mtg_contracts::kir::{
+    AbilityTest, Change, Keeps, Layer, ProtectionFrom, Rule, SpellCasts, SpellRuleGift,
+};
 
 pub(super) fn granted_activated_abilities(
     txn: &RulesTxn,
@@ -584,4 +586,43 @@ pub(super) fn ability_rows<'a>(
 ) -> Result<(Vec<AbilityRow<'a>>, Vec<KeywordAbility>), String> {
     let (rows, forbidden) = all_rows(txn, object, sources)?;
     Ok((rows.into_iter().map(|(_, row)| row).collect(), forbidden))
+}
+
+/// CR 605.1, 602.1: whether `object` has an ability of this kind, printed on
+/// it, given by an effect, or a land's own (CR 305.6).
+pub(super) fn has_ability(
+    txn: &RulesTxn,
+    object: ObjectId,
+    ability: AbilityTest,
+) -> Result<bool, String> {
+    let definition = txn.copiable_definition(object)?;
+    let kept = !txn.printed_abilities_lost(object)?;
+    let mana = || -> Result<_, String> { txn.current_mana_abilities(object) };
+    let own = |fits: &dyn Fn(&ActivatedAbility) -> bool| -> Result<bool, String> {
+        if kept && definition.activated.iter().any(fits) {
+            return Ok(true);
+        }
+        for key in txn.gained_abilities(txn.current(object)?).iter() {
+            if matches!(key.resolve(txn)?, copiable_identity::Gained::Activated(ability) if kept && fits(ability))
+            {
+                return Ok(true);
+            }
+        }
+        Ok((txn.granted_activated_abilities(object)?.iter()).any(|(_, ability)| fits(ability)))
+    };
+    let taps_land = || Ok::<_, String>(!txn.intrinsic_mana_colors(object)?.is_empty());
+    Ok(match ability {
+        AbilityTest::Nonmana => own(&|_| true)?,
+        AbilityTest::TapCost => {
+            own(&|ability| ability.cost().terms.taps_source())?
+                || (mana()?.iter()).any(|(_, ability)| ability.taps_source())
+                || taps_land()?
+        }
+        AbilityTest::Mana => {
+            !mana()?.is_empty()
+                || taps_land()?
+                || (txn.object_triggered_abilities(object)?.iter())
+                    .any(|held| (held.definition.immediate_mana_output()).is_some())
+        }
+    })
 }

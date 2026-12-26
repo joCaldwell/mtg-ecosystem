@@ -145,13 +145,14 @@ fn interferes(
                     | Change::RemoveCardTypes { .. }
                     | Change::AllCreatureTypes
                     | Change::Controller { .. }
-                    | Change::Copy { .. } => reaches_source,
+                    | Change::Copy { .. }
+                    | Change::Name { .. } => reaches_source,
                     Change::PowerToughness { .. }
                     | Change::MultiplyPowerToughness { .. }
                     | Change::SwitchPowerToughness
                     | Change::SetPowerToughness { .. } => moves_power,
                     // CR 702.16: protection never changes what a tap can do.
-                    Change::Protection { .. } => false,
+                    Change::KeywordsAmong { .. } | Change::Protection { .. } => false,
                     Change::AddKeywords { .. }
                     | Change::RemoveKeywords { .. }
                     | Change::ForbidKeywords { .. } => {
@@ -363,6 +364,7 @@ pub(crate) fn own_change(effect: &StaticEffect, counters_move: bool) -> Option<O
             | Change::AbilitiesOf { .. } => return None,
             _ if settled => {}
             Change::AddKeywords { .. }
+            | Change::KeywordsAmong { .. }
             | Change::RemoveKeywords { .. }
             | Change::ForbidKeywords { .. } => found = found.max(OwnChange::Keywords),
             Change::RemoveCardTypes { kinds }
@@ -449,7 +451,8 @@ pub(crate) fn holds_mana_back(effect: &StaticEffect) -> bool {
                 // What goes back can also raise its owner's devotion or
                 // come under their statics.
                 | Change::Controller { .. }
-                | Change::Copy { .. } => true,
+                | Change::Copy { .. }
+| Change::Name { .. } => true,
                 Change::RemoveKeywords { keywords } | Change::ForbidKeywords { keywords } => {
                     keywords.contains(&KeywordAbility::Haste)
                 }
@@ -460,7 +463,7 @@ pub(crate) fn holds_mana_back(effect: &StaticEffect) -> bool {
                 | Change::GrantAbility { .. }
                 | Change::AbilitiesOf { .. }
                 | Change::AddKeywords { .. }
-                | Change::Protection { .. } => false,
+                | Change::KeywordsAmong { .. } | Change::Protection { .. } => false,
             })
         }
         StaticEffect::Rule { rule, .. } => match rule {
@@ -533,6 +536,7 @@ pub(crate) fn gives_mana_from_graveyard(definition: &Definition) -> bool {
         | Change::SetPowerToughness { .. }
         | Change::RemoveKeywords { .. }
         | Change::ForbidKeywords { .. }
+        | Change::KeywordsAmong { .. }
         | Change::Protection { .. } => false,
         _ => true,
     };
@@ -592,6 +596,7 @@ fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
         | Atom::Power { .. }
         | Atom::Toughness { .. }
         | Atom::Modified
+        | Atom::Has { .. }
         | Atom::Equipped
         | Atom::Enchanted => false,
         // A sacrifice changes history and the sets these read; the rest

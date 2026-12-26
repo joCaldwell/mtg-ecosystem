@@ -70,6 +70,12 @@ export function carryPrintedOrigin<T>(from: object, to: T): T {
   return to;
 }
 
+/** `to` is what the words of `from` mean where they stand. */
+export function carryPrintedPlace<T extends object>(from: object, to: T): T {
+  if (capturing) owners.get(from)?.carryPlace(from, to);
+  return to;
+}
+
 /** A duration is applied to a copy of the effects. Its quoted abilities
  * still come from the same productions and carry their own evidence. */
 export function carryClonedGrants<T extends object>(from: T, to: T): T {
@@ -209,6 +215,12 @@ export class PrintedCapture {
     if (target && this.entries.has(node)) this.write(node, { basis: "alias", target }, true);
   }
 
+  /** Origin a node no words of its own print as an alias of an equal one. */
+  repeat(node: object, of: object): void {
+    const target = this.canonical(of);
+    if (target) this.write(node, { basis: "alias", target });
+  }
+
   private canonical(node: object): object | undefined {
     const entry = this.entries.get(node);
     return entry && (entry.origin.basis === "alias" ? entry.origin.target : entry.identity);
@@ -221,6 +233,11 @@ export class PrintedCapture {
   carry(from: object, to: object): void {
     const entry = this.entries.get(from);
     if (entry) this.write(to, entry.origin, false, entry.fields, entry.identity);
+  }
+
+  carryPlace(from: object, to: object): void {
+    const tokens = this.proof(from);
+    if (tokens) this.write(to, { basis: "hull", tokens });
   }
 
   private write(node: object, origin: Origin, replace = false,

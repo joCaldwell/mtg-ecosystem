@@ -328,23 +328,19 @@ fn settle_partition(
     destination: LibraryPartitionDestination,
 ) -> Result<(), String> {
     let (_, block) = txn.node_at(task)?;
-    let actual = txn.commit(
-        ProposedEvent::PartitionLibraryTop {
-            player,
-            looked,
-            top,
-            selected,
-            destination,
-        },
-        txn.instruction_cause(txn.kernel_root()?, block)?,
-    )?;
-    txn.complete_evaluated(
-        task,
-        None,
-        [InstructionOutcome::Effect {
-            actual: Some(actual),
-        }],
-    )
+    let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+    let proposed = ProposedEvent::PartitionLibraryTop {
+        player,
+        looked,
+        top,
+        selected,
+        destination,
+    };
+    let batch = txn.commit_batch(cause, EventGroup::Occurrence { proposed })?;
+    let actual = batch.result(&[]).cloned();
+    let events = batch.occurrences.into_iter().map(|receipt| receipt.id);
+    record_done(txn, task, events.collect())?;
+    txn.complete_evaluated(task, None, [InstructionOutcome::Effect { actual }])
 }
 fn validate_partition(
     txn: &RulesTxn,

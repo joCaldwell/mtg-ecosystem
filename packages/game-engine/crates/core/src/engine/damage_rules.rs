@@ -485,6 +485,9 @@ pub(super) fn changed_amounts(
             Ok(Some((after, prevented)))
         }
         EventChange::Amount { change } => Ok(Some((change.apply(before), Quantity::zero()))),
+        // CR 614.6, 615.1: damage replaced by instructions is never dealt,
+        // and none of it is prevented.
+        EventChange::Nothing => Ok(Some((Quantity::zero(), Quantity::zero()))),
         _ => Err("damage has no such change".into()),
     }
 }

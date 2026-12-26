@@ -14,7 +14,7 @@ const PAYMENT_VERBS: Record<string, string> = {
   discard: "discard", discards: "discard", exile: "exile", exiles: "exile",
   reveal: "reveal", reveals: "reveal", return: "return", returns: "return",
   remove: "remove", removes: "remove", tap: "tap", taps: "tap",
-  untap: "untap", untaps: "untap", mill: "mill", mills: "mill",
+  untap: "untap", untaps: "untap", mill: "mill", mills: "mill", put: "put", puts: "put",
 };
 
 export function parseUnlessPayment(c: Cursor): Extract<Condition, { condition: "pays" }> | null {

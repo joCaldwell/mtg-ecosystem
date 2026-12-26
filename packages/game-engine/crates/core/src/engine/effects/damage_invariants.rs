@@ -474,7 +474,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                 }
                 (Quantity::zero(), a.before.clone())
             }
-            EffectKey::IntrinsicProtectionFromQuality { source } => {
+            EffectKey::IntrinsicProtectionFromQuality { source, .. } => {
                 let qualification = a
                     .qualification
                     .as_deref()

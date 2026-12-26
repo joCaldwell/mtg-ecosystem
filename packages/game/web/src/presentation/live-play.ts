@@ -1,7 +1,7 @@
 import { allByName, byName, lowLife, seatAim, seatDeck, seatName } from './seat-names.ts';
 import type { PrintedCard, SeatResume } from '@multiverse/game-server-sdk';
 import { attachedKind, attackedBadge, attackedShort, blockedBadge, blockingBadge, commanderDamageBadge, commanderShort, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exiledMark, faceDownAbilityMarks, handBadge, markBadges, PLAYER_MARKS, playerKeywordBadge, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
-import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
+import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayLink, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import { byOther, isRegeneration, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
 import { COLOR_WORDS, cardTypes, counters, faceOf, facesOf, grantLines, landTypeMark, limitedAbilities, LOST_ABILITIES, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
 import { manaPool, unasked } from '../mana/cost.ts';
@@ -240,14 +240,31 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, block
     const cards = object.merged?.length ? object.merged.map((part) => part.oracle_id) : object.token || object.copied_oracle_id ? [] : [object.oracle_id];
     return view.commanders.find((c) => cards.includes(c.oracle_id) && c.history.owner === object.owner);
   };
-  // CR 607.2a, 406.3: follow only links in this view. Even if the viewer
-  // can inspect a face-down card, its link shows the same back as the pile.
-  // Those that return when it leaves (CR 610.3) are no part of that link.
-  const exiles = new Map<string, { readonly linked: string[]; readonly held: string[] }>();
-  for (const object of view.objects) if (object.exiled_by && byHandle.has(object.exiled_by)) {
-    const names = exiles.get(object.exiled_by) ?? { linked: [], held: [] };
-    names[object.exiled_until_it_leaves ? 'held' : 'linked'].push(faceOf(object, printed, images).name);
-    exiles.set(object.exiled_by, names);
+  // CR 607.2a, 610.3: the view identifies both ends and says whether
+  // the card comes back. Keep only the public face, even in a private pile.
+  const links = new Map<string, PlayLink[]>();
+  const link = (from: VisibleObject, to: VisibleObject, relation: Pick<PlayLink, 'kind' | 'duration' | 'consequence'>) => {
+    const pile = to.zone.zone === 'exile', seat = pile ? to.owner : to.controller, mine = seat === view.viewer;
+    const { name: title, image, fallbackImage } = faceOf(to, printed, images);
+    const face = { name: title, ...(image ? { image } : {}), ...(fallbackImage ? { fallbackImage } : {}) };
+    const rows = links.get(from.handle) ?? [];
+    rows.push({
+      id: to.handle, face, faceDown: !!to.face_down, ...relation,
+      ...(!mine ? { player: { id: seatHandle(seat), name: name(seat), tone: tones.get(seat) ?? 0 } } : {}),
+      place: pile ? mine ? 'Your exile pile' : 'Exile' : mine ? 'Your battlefield' : 'Battlefield',
+    });
+    links.set(from.handle, rows);
+    return title;
+  };
+  for (const card of view.objects) {
+    const source = card.exiled_by && byHandle.get(card.exiled_by);
+    if (!source || source.zone.zone !== 'battlefield' || card.zone.zone !== 'exile') continue;
+    const until = card.exiled_until_it_leaves;
+    const title = link(source, card, { kind: 'Exiled', ...(until ? { duration: 'until this leaves the battlefield' } : {}) });
+    const subject = card.face_down ? 'the face-down card' : title;
+    link(card, source, { kind: 'Exiled by', ...(until ? {
+      consequence: `When this ${source.characteristics?.kind ?? 'permanent'} leaves the battlefield, ${subject} returns.`,
+    } : {}) });
   }
   const attacks = new Map(view.combat.map((attack) => [attack.attacker, attack]));
   // Each blocker by the attackers it blocks (CR 509.1).
@@ -292,8 +309,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, block
     const tax = commander && object.zone.zone !== 'stack' ? commanderTaxMark(commander.next_tax) : null;
     // A foretold, plotted or warped card may be cast from the turn after (CR 702.143a, 702.170d, 702.185b); every seat sees the mark.
     const set = object.exile_permission, aside = set && set.designation !== 'adventure' && set.after_turn != null ? exiledMark(set.designation, set.after_turn, view.turn.number > set.after_turn) : null;
-    const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
-    const { linked = [], held = [] } = exiles.get(object.handle) ?? {};
+    const related = links.get(object.handle);
     const by = (player: number) => byName(seatWords(view, player));
     const marks = markBadges(object.marks, by);
     const shown = facesOf(object, printed, images);
@@ -306,7 +322,8 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, block
     const lost = object.printed_abilities_lost, copyAbilities = lost ? [] : object.gained_abilities ?? [];
     // The engine's quotes of abilities granted, or gained with a copy, are rules text: their costs draw as symbols.
     const rules = [...object.granted_abilities?.length ? grantLines(object) ?? [] : [],
-      ...copyAbilities.flatMap(({ location, text }) => location.kind === 'exception' && text ? [text] : [])];
+      ...copyAbilities.flatMap(({ location, text }) => location.kind === 'exception' && text ? [text] : []),
+      ...lost ? [] : object.copy_exceptions?.added_abilities ?? []];
     // The current types, only where they differ from the face's type line
     // (less its supertypes, of which only a lost Legendary is said), with the
     // colours it has now. Art prints the copied card's own line, without what
@@ -333,14 +350,12 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, block
       owned ? `Owned by ${object.owner === view.viewer ? 'you' : name(object.owner)}` : null,
       faces?.active_face === 'back' && shown.face.name === faces.back_name ? `Active face: Back, ${faces.back_name}` : null,
       object.exile_permission?.designation === 'adventure' ? 'On an adventure' : null,
-      exiler ? `Exiled ${object.exiled_until_it_leaves ? 'until' : 'by'} ${faceOf(exiler, printed, images).name}${object.exiled_until_it_leaves ? ' leaves the battlefield' : ''}` : null,
-      linked.length ? `Exiled: ${linked.join(', ')}` : null,
-      held.length ? `Exiled until this leaves the battlefield: ${held.join(', ')}` : null,
-      // CR 707.9a: show the engine's quote. A retained printed activation has only its source.
+      // CR 707.9a: show the engine's quote. A retained printed ability has only its source.
       ...copyAbilities.map(({ oracle_id, face, location, text }) => {
         if (location.kind === 'exception') return text ?? 'Gained an ability';
         const source = printed.cards.get(oracle_id)?.faces[face === 'back' ? 1 : 0];
-        return source ? `Gained an activated ability from ${source.name}` : 'Gained an activated ability';
+        const kind = location.kind === 'triggered' ? 'a triggered' : 'an activated';
+        return `Gained ${kind} ability${source ? ` from ${source.name}` : ''}`;
       }),
       now,
       c?.all_creature_types ? 'All creature types' : null,
@@ -364,13 +379,14 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, block
     // arrives. Its type line is already in rest.characteristics, even in hand.
     const previewLand = object.zone.zone === 'hand' && c?.basic && c.kind === 'land';
     const stackKey = (object.zone.zone === 'battlefield' || previewLand) && !object.attached_to && object.attached_player == null && !attached.length && !covered.length && !object.face_down
-      ? JSON.stringify([rest, shown.face.image, attackers.get(object.handle) ?? null, !!regenerates, facts.filter((fact) => fact !== ENTERED && fact !== now && fact !== blocked?.label)]) : null;
+      ? JSON.stringify([rest, shown.face.image, related?.map((row) => [row.face.name, row.duration]), attackers.get(object.handle) ?? null, !!regenerates, facts.filter((fact) => fact !== ENTERED && fact !== now && fact !== blocked?.label)]) : null;
     // Whom it attacks or blocks stands it beside its like; each blocked attacker stands alone, as its blockers are its own.
     // Another seat's stays there until combat ends, its blockers gone or not. A targeted one stands alone, so its arrow ends on it.
     const stackPart = attack && together(object, attack) ? TOGETHER : attack || blocking.has(object.handle) ? JSON.stringify([attack ? attackLabel(attack) : null,
       blocked && (attack!.blockers.length || object.controller !== view.viewer ? object.handle : 'blocked'), blocking.get(object.handle) ?? null, attack && targeted.has(object.handle) ? object.handle : null]) : null;
     return {
       id: object.handle,
+      ...(related ? { links: related } : {}),
       ...(stackKey ? { stackKey, stackPart } : {}),
       ...shown,
       ...(object.zone.zone === 'battlefield' ? { tapped: object.tapped } : {}),

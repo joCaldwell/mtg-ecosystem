@@ -10,7 +10,7 @@ import { CARD_TYPES, COLORS, SUPERTYPES, canonicalSubtypeName } from "../vocab.t
 import { lex } from "../lexer.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseCostList, parseSymbolCosts } from "./costs.ts";
-import { parseChosenValueRef } from "./choices.ts";
+import { parseChosenColorRef, parseChosenValueRef } from "./choices.ts";
 import { parseCraft } from "./craft.ts";
 import { parseCompanion } from "./companion.ts";
 import { parseActivationCostModifications, parseKeywordCastCostModifications } from "./cost-modifiers.ts";
@@ -178,7 +178,7 @@ export function parseProtectionScopes(c: Cursor, fromConsumed = false, allowFres
     if (!fromConsumed && c.word("from") === null) return null;
     for (;;) {
       const scope = c.attempt((c): ProtectionScope | null => {
-        const chosen = parseChosenValueRef(c);
+        const chosen = parseChosenValueRef(c) ?? parseChosenColorRef(c, parseFilter);
         if (chosen) return { scope: "chosen-value", value: chosen };
         const fresh = allowFreshChoices && c.attempt((c): ProtectionScope | null => {
           if (c.word("the") === null) return null;

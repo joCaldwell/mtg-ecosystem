@@ -22,12 +22,17 @@ pub(super) fn lower(
         None => false,
         Some(_) => return Err(step("copy-stack-object", "retarget_chooser")),
     };
+    let exceptions =
+        crate::rules::statics::copy_changes(effect.copy_exceptions.iter().flatten(), &|code| {
+            step("copy-stack-object", &format!("except:{code}"))
+        })?;
     let count = cx.number(&effect.count)?;
     let node = kir::Node::Do(Verb::CopyStackObject {
         what,
         copier,
         count,
         may_retarget,
+        exceptions,
     });
     Ok(Instruction::Kernel {
         source_block: cx.source_block,

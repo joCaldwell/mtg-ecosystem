@@ -73,7 +73,7 @@ fn mirage_mirror_and_thespians_stage_copy_effects_and_exceptions() {
     let gained = vec![VisibleGainedAbility {
         oracle_id: stage_id.clone(),
         face: ViewCardFace::Front,
-        location: GainedAbilityLocation::Printed { index: 0 },
+        location: GainedAbilityLocation::Activated { index: 0 },
         text: None,
     }];
     exec(&mut g, "req; act 13; t 3; pay 4..=5; settle; restore");

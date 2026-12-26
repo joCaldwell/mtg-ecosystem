@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use triggers::SharedValues;
 
 /// What one term names here, apart from the thing tested.
-enum Known<'a> {
+enum Known {
     Controllers(Vec<PlayerId>),
     Owners(Vec<PlayerId>),
     /// The objects a term names, or with `other` excludes.
@@ -23,7 +23,7 @@ enum Known<'a> {
         /// The one it names as it last was, once that has left.
         last: Option<Box<ObjectBefore>>,
     },
-    Shares(SharedValues<'a>),
+    Shares(SharedValues),
     /// Nothing says what it names.
     Unknown,
 }
@@ -33,7 +33,7 @@ pub(in crate::engine) struct Meaning<'a> {
     players: PlayerView,
     source: Option<ObjectId>,
     is: Cow<'a, Pred>,
-    known: Vec<(Atom, Known<'a>)>,
+    known: Vec<(Atom, Known)>,
 }
 
 /// What a [`Meaning`] is asked of: an object as it is now, or as it was.
@@ -227,11 +227,11 @@ impl<'a> Binder<'a> {
         Ok(Resolved::Present(is))
     }
 
-    fn terms<'t>(
+    fn terms(
         &self,
-        txn: &'t RulesTxn,
+        txn: &RulesTxn,
         is: &Pred,
-        known: &mut Vec<(Atom, Known<'t>)>,
+        known: &mut Vec<(Atom, Known)>,
     ) -> Result<Resolved<()>, String> {
         for atom in &is.0 {
             let meaning = match atom {
@@ -325,12 +325,12 @@ impl<'a> Binder<'a> {
 
     /// CR 201.2a, 205.3m, 105.2c: the values the objects of `set` have; none
     /// where nothing is left to compare with (CR 608.2b).
-    pub(in crate::engine) fn shared<'t>(
+    pub(in crate::engine) fn shared(
         &self,
-        txn: &'t RulesTxn,
+        txn: &RulesTxn,
         what: SharedCharacteristic,
         set: &SetExpr,
-    ) -> Result<SharedValues<'t>, String> {
+    ) -> Result<SharedValues, String> {
         SharedValues::of(txn, what, &self.facts(txn, set)?)
     }
 

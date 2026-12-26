@@ -137,17 +137,6 @@ fn grants<'a>(
                     change,
                 }))
             }
-            StaticEffect::EnterAsCopy { exceptions, .. } => {
-                for (index, exception) in exceptions.iter().enumerate() {
-                    if matches!(exception, kir::CopyException::Ability { .. }) {
-                        let at = ClauseAt::Static {
-                            static_ability,
-                            change: index as u32,
-                        };
-                        found.push(Some((at, Gives::Exception(exception))));
-                    }
-                }
-            }
             StaticEffect::Rule {
                 rule: Rule::SpellAbility(_),
                 ..
@@ -200,7 +189,6 @@ type Site<'a> = (ClauseAt, Gives<'a>);
 #[derive(Clone, Copy, PartialEq)]
 enum Gives<'a> {
     Ability(&'a kir::GrantedAbility),
-    Exception(&'a kir::CopyException),
     Emblem(&'a kir::Verb),
 }
 
@@ -224,17 +212,19 @@ pub(super) fn token_quotes(site: &QuotedSite<'_>) -> Option<TokenQuotes> {
     let ast::TokenSpec::SpecifiedTokenSpec(spec) = &**token else {
         return None;
     };
-    let line = site.line;
     let texts = super::quoted_abilities(spec.abilities.as_deref()?)
-        .map(|ability| {
-            let path = quoted_path(ability, site).ok()?;
-            let start = (*line.node_starts.get(path)?)?;
-            let quote = quote_text(&line.text, start, *line.node_ends.get(path)?)?;
-            Some((ability.clone(), line.printed(quote)?))
-        })
+        .map(|ability| Some((ability.clone(), quote_line(ability, site)?)))
         .collect::<Option<_>>()?;
     let block = site.block;
     Some(TokenQuotes { block, texts })
+}
+
+/// The printed text of a quoted ability of the block, when it is located.
+pub(super) fn quote_line(ability: &ast::Ability, site: &QuotedSite<'_>) -> Option<String> {
+    let line = site.line;
+    let path = quoted_path(ability, site).ok()?;
+    let start = (*line.node_starts.get(path)?)?;
+    line.printed(quote_text(&line.text, start, *line.node_ends.get(path)?)?)
 }
 
 /// The labels of the token made of `parts`: a block per quote and per
@@ -250,11 +240,7 @@ pub(super) fn token_labels(
     let mut texts = vec![];
     for (part, [mana, activated, triggered, statics]) in parts {
         let text = match part {
-            TokenText::Keyword(keyword) => {
-                let phrase = printed_keywords::phrase(keyword)?;
-                let mut letters = phrase.chars();
-                (letters.next()?.to_uppercase().chain(letters)).collect()
-            }
+            TokenText::Keyword(keyword) => super::keyword_line(keyword)?,
             TokenText::Quote(ability) => {
                 let mut quotes = quotes?.texts.iter();
                 quotes.find(|(quote, _)| quote == *ability)?.1.clone()

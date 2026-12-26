@@ -41,6 +41,7 @@
 //!   `stopped <s>=<cards|->/<abilities|->[|…]` (a row for each rule that forbids casts and abilities) or `-`,
 //!   `bans <c>=<source>/<All|NonMana>[|…]` (the rules that switch off its abilities, as another seat sees them) or `-`,
 //!   `must <s>=<requirement>[|…]` (what the declaration asked of that seat requires of each creature),
+//!   `written <c>=<line> / <line>…|-` (the written abilities a copy or a face-down permanent is shown to have besides its printed ones),
 //!   `x_max=<N|->`, `offer_count=<N>`, `offer_modes=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
 //!   `choosing V=C,M,N[,k|s][,2y,3n][,0=<word>][,p]`, `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `sees <s>:<c>=<y|n>`, `shuffles <s>=<N>`
 

@@ -567,6 +567,17 @@ impl crate::query::TryObjectFacts for StaticObject<'_> {
             .is_modified(self.target, self.facts.controller)
             .map(Into::into)
     }
+    fn try_has(
+        &self,
+        ability: mtg_contracts::kir::AbilityTest,
+    ) -> Result<crate::query::Tri, String> {
+        match self.facts.before {
+            Some(_) => unsupplied(Ok(crate::query::Tri::Unknown)),
+            None => (self.txn)
+                .has_ability(self.target.id, ability)
+                .map(Into::into),
+        }
+    }
     fn try_bears(&self, attachment: &str) -> Result<crate::query::Tri, String> {
         match self.facts.before {
             Some(before) => Ok(before.bore(attachment).into()),

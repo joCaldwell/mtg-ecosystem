@@ -1,7 +1,7 @@
 //! CR 611.2a,c, 613.1b,e-f, 613.4b: resolved battlefield effects.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use kir::{Change, ChangeOp, CopyException, Until};
+use kir::{Change, ChangeOp, Until};
 
 /// CR 611.2c, 613.1: one resolving continuous effect of `changes` on the
 /// objects `what` captures, lasting `until`.
@@ -323,9 +323,7 @@ pub(super) fn lower_become(
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
     // CR 707.2, 611.2c: "becomes a copy of [permanent]", with no other
-    // change, for its printed duration. Its exceptions are the ability that
-    // made it (CR 707.9a) and the characteristics an entry copy changes
-    // (CR 707.9b); others reject.
+    // change but its exceptions (CR 707.9), for its printed duration.
     if let ast::BecomeSpec {
         copy_of: Some(original),
         copy_exceptions,
@@ -337,24 +335,9 @@ pub(super) fn lower_become(
         in_addition: None,
     } = spec
     {
-        let mut exceptions = Vec::new();
-        for change in copy_exceptions.iter().flatten() {
-            match change {
-                ast::CopyCharacteristicChange::Abilities(change)
-                    if matches!(
-                        change.abilities.as_slice(),
-                        [ast::GainedAbility::ThisAbility(_)]
-                    ) =>
-                {
-                    exceptions.push(CopyException::ThisAbility {});
-                }
-                change => {
-                    exceptions.extend(crate::rules::statics::copy_change(change, None, &|code| {
-                        step("become", &format!("copy_exception:{code}"))
-                    })?)
-                }
-            }
-        }
+        let exceptions = statics::copy_changes(copy_exceptions.iter().flatten(), &|code| {
+            step("become", &format!("copy_exception:{code}"))
+        })?;
         // CR 115.3, 601.2c: of two targets the one that changes is printed
         // first.
         if let (ast::ObjectRef::Target(_), ast::ObjectRef::Target(_)) = (what, original.as_ref()) {
@@ -784,6 +767,7 @@ pub(super) fn lose_abilities(
                         keyword,
                         protection_attachment_exception: None,
                         cost_definition: None,
+                        variants_among: None,
                     } = &**k
                     else {
                         return Err(step("lose-abilities", "qualified_keyword"));

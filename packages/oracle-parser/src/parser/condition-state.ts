@@ -362,6 +362,12 @@ export function parseManaSpent(c: Cursor, g: ConditionGrammar): Condition | null
     } else {
       const comparison = c.isWord("mana") ? { op: "gt" as const, value: zero } : parseComparison(c, g);
       if (!comparison) return null;
+      // CR 105.1, 601.2h: how many different colors the mana was.
+      if (c.words("colors", "of", "mana")) {
+        const negate = c.word("wasn't", "weren't") !== null;
+        const what = (negate || c.word("was", "were") !== null) && c.words("spent", "to", "cast") ? parseHistoricalObject(c, g) : null;
+        return what && negated({ condition: "compare", value: { amount: "mana-spent", what, quantity: "distinct-colors" }, comparison }, negate);
+      }
       const type = c.word("colored", "white", "blue", "black", "red", "green", "colorless", "snow");
       if (c.word("mana") === null) return null;
       const sameColor = !type && c.words("of", "the", "same", "color");

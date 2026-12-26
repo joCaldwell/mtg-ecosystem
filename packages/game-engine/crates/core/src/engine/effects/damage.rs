@@ -3,7 +3,7 @@
 //! - `events`: continuous-effect lifecycle, creation, and cleanup events.
 //! - `settle`: damage settlement, life loss/gain results, and damage-driven counter placements.
 use super::*;
-use mtg_contracts::kir::CounterKind;
+use mtg_contracts::kir::{CounterKind, PreventionAmount};
 
 mod events;
 mod settle;
@@ -208,9 +208,12 @@ fn intrinsic_protection_keys(
             color,
         })
         .collect();
-    if !held.qualities.is_empty() {
-        keys.push(EffectKey::IntrinsicProtectionFromQuality { source: object });
-    }
+    keys.extend((0..).zip(&held.qualities).map(|(quality, _)| {
+        EffectKey::IntrinsicProtectionFromQuality {
+            source: object,
+            quality,
+        }
+    }));
     let from = |player| EffectKey::IntrinsicProtectionFromPlayer {
         source: object,
         player,
@@ -285,7 +288,7 @@ fn damage_application(
             }));
             (Quantity::zero(), d.amount.clone())
         }
-        EffectKey::IntrinsicProtectionFromQuality { source } => {
+        EffectKey::IntrinsicProtectionFromQuality { source, quality } => {
             if d.recipient != (DamageRecipient::Permanent { object: *source })
                 || !txn
                     .current(*source)
@@ -293,13 +296,13 @@ fn damage_application(
             {
                 return Ok(None);
             }
-            // CR 702.16e,g: multiple matching qualities prevent the same damage.
             let damage_source = txn.damage_source_appearance(d)?;
             let Some(quality) =
                 attachments::current_abilities::<KeywordAbility>(txn, *source, None)?
                     .qualities
                     .into_iter()
-                    .find(|q| {
+                    .nth(*quality as usize)
+                    .filter(|q| {
                         q.matches_characteristics(&damage_source.characteristics) == Some(true)
                     })
             else {
@@ -502,7 +505,16 @@ fn damage_offer(
             }
         }
         if !pairs.is_empty() {
-            let pairs = contested(txn, tx, pairs)?;
+            let mut pairs = contested(txn, tx, pairs)?;
+            // One choice stands for every hit such an effect changes.
+            let mut offered = BTreeSet::new();
+            let mut whole = vec![];
+            for pair in pairs {
+                if !whole_event(txn, &pair.effect)? || offered.insert(pair.effect) {
+                    whole.push(pair);
+                }
+            }
+            pairs = whole;
             return Ok(Some((player, recipient.entity(), pairs)));
         }
     }
@@ -539,6 +551,96 @@ fn contested(
         return Ok(pairs);
     }
     Ok(open)
+}
+
+/// CR 616.1, 700.1: the hits `pair`'s effect changes once chosen: all the
+/// recipient would be dealt at once that it applies to, or the one it is
+/// offered for when it reads or is used up by single hits.
+pub(in crate::engine) fn chosen_hits(
+    txn: &RulesTxn,
+    tx: &DamageGroup,
+    pair: &DamageEffectCandidate,
+) -> Result<Vec<DamageApplication>, String> {
+    let recipient = (tx.entries.iter())
+        .find(|d| d.id == pair.damage)
+        .ok_or("missing damage occurrence")?
+        .recipient;
+    let whole = whole_event(txn, &pair.effect)?;
+    let mut hits = vec![];
+    for d in &tx.entries {
+        if d.id != pair.damage && !(whole && d.recipient == recipient) {
+            continue;
+        }
+        let hit = DamageEffectCandidate {
+            effect: pair.effect,
+            damage: d.id,
+        };
+        hits.extend(txn.damage_application(tx, &hit)?);
+    }
+    Ok(hits)
+}
+
+/// Whether the effect takes all the damage dealt at once to a recipient as
+/// one event and changes all of it alike.
+fn whole_event(txn: &RulesTxn, effect: &EffectKey) -> Result<bool, String> {
+    let replacement = match effect {
+        EffectKey::StaticAbility { ability } => {
+            txn.live_damage_rule(*ability)?.map(|(_, rule)| rule)
+        }
+        EffectKey::Resolved { id } => (txn.state.rules.effects.iter())
+            .find(|e| e.id == *id)
+            .and_then(|e| match &e.kind {
+                ResolvedEffectKind::Replacement { replacement, .. } => Some(&**replacement),
+                _ => None,
+            }),
+        _ => None,
+    };
+    let Some(replacement) = replacement else {
+        return whole_protection(txn, effect);
+    };
+    let one = matches!(&replacement.event, ReplacedEvent::Damage(event) if !event.each_source);
+    let all = matches!(
+        replacement.change,
+        EventChange::Nothing
+            | EventChange::Redirect { .. }
+            | EventChange::Prevent {
+                amount: PreventionAmount::All
+            }
+    );
+    Ok(one && all && !used_up(txn, effect))
+}
+
+/// CR 122.1c, 702.16e: a shield counter or one protection prevents it all.
+/// A player's protection from several qualities or players is several
+/// effects under one key (CR 702.16g-i), so it applies hit by hit.
+fn whole_protection(txn: &RulesTxn, effect: &EffectKey) -> Result<bool, String> {
+    use mtg_contracts::kir::ProtectionFrom;
+    if !matches!(
+        effect,
+        EffectKey::StaticAbility { .. } | EffectKey::Resolved { .. }
+    ) {
+        return Ok(true);
+    }
+    let wanted = |rule: &Rule| matches!(rule, Rule::PlayerKeywords { .. });
+    let rules = txn.rules_now(None, |s| s.player_keywords, wanted)?;
+    let Some(now) = rules.iter().find(|now| now.effect() == *effect) else {
+        return Ok(false);
+    };
+    Ok(match now.rule {
+        Rule::PlayerKeywords {
+            protection: Some(from),
+            ..
+        } => match from {
+            ProtectionFrom::Everything => true,
+            ProtectionFrom::Qualities(qualities) => qualities.len() == 1,
+            ProtectionFrom::Player(who) => {
+                let named = (txn.seating().all()).filter(|player| now.names(txn, who, *player));
+                named.count() == 1
+            }
+            _ => false,
+        },
+        _ => false,
+    })
 }
 
 /// CR 615.7-8: whether applying the effect to one hit can leave less of it

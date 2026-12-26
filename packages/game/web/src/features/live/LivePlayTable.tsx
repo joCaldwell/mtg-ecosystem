@@ -625,7 +625,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       speed={beats?.speed} onSpeedChange={beats?.onSpeedChange}
       menu={menu} menuAt={menuAt} readOnly={Boolean(replay)} />
     <div className={styles.field}>
-      <PlayTable model={table} adapter={adapter} settings={settings} label={replay ? "Replay table" : "Live table"} prompt={replay ?? ((ended && beat.resultReady || endNote) && back ?
+      <PlayTable model={table} choosing={current && ['targets', 'attackers', 'blockers'].includes(asked?.reason.reason ?? '')} adapter={adapter} settings={settings} label={replay ? "Replay table" : "Live table"} prompt={replay ?? ((ended && beat.resultReady || endNote) && back ?
         back.practice && back.replayBack ?
           <TableDecisionBar label="Practice result" layoutKey={`result:${ended ? over : endNote}`} name="Practice" prompt={<strong>{ended ? over : 'Game ended'}</strong>} note={!ended ? endNote : undefined}
             commits={<TableAction tone="go" onClick={back.replayBack}>Back to replay</TableAction>} />

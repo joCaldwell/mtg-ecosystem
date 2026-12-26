@@ -77,7 +77,7 @@ export function parseObjectRefList(c: Cursor, parseSelection = parseObjectSelect
       // A pronoun followed by a finite verb is the subject of the next
       // instruction ("tap that creature and it doesn't untap ..."), not
       // another object of this one.
-      return previous && (ref?.ref === "it" || ref?.ref === "them") && c.isWord(...PRONOUN_SUBJECT_VERBS) ? null : ref;
+      return previous && ref && beginsNextInstruction(c, ref) ? null : ref;
     });
     if (!list) return null;
     const refs = list.phrases;
@@ -121,12 +121,27 @@ function shareTrailingCardSource(c: Cursor, refs: ObjectRef[], lastStart: number
   }
 }
 
+/** `ref`, the last of several joined by "and", is the subject of the verb
+ * after it. The singular form of the verb rules out a joint subject: "damage
+ * to target creature and that creature loses flying". */
+export function beginsNextInstruction(c: Cursor, ref: ObjectRef): boolean {
+  if (ref.ref === "it" || ref.ref === "them") return c.isWord(...PRONOUN_SUBJECT_VERBS);
+  return (ref.ref === "that" && !ref.plural || ref.ref === "this" || ref.ref === "self") && c.isWord(...SINGULAR_VERBS);
+}
+
+const SINGULAR_VERBS = ["assigns", "becomes", "deals", "doesn't", "fights", "gains", "gets", "has", "loses", "phases"];
 const PRONOUN_SUBJECT_VERBS = ["doesn't", "don't", "can't", "deals", "deal", "gets", "get", "gains", "gain",
   "loses", "lose", "becomes", "become", "fights", "fight", "has", "have", "phases", "phase"];
 
 /** "Also" is additive only after an earlier sentence of the same text. */
 export function followsEarlierSentence(c: Cursor): boolean {
-  return c.tokens.slice(0, c.pos).some(token => token.kind === "punct" && token.value === ".");
+  return c.tokens.slice(0, c.pos).some(token => token.kind === "punct" && token.value === "." || token.kind === "word" && token.value === "if");
+}
+
+/** "~ also deals …", "also regenerate …": one more instruction, after an
+ * earlier sentence or when a test holds (CR 608.2c); the word adds nothing. */
+export function skipAlso(c: Cursor): void {
+  if (c.isWord("also") && followsEarlierSentence(c)) c.pos++;
 }
 
 function hasSelectionPool(filter: ObjectFilter): boolean {
@@ -141,7 +156,7 @@ export function parseActor(c: Cursor, ctx: EffectContext, imperative: string, co
     const explicit = (allowGroup ? parsePlayerGroupActor(c, parsePlayerRef) : null) ?? parsePluralTargetPlayers(c) ?? parsePlayerRef(c);
     // "Also" marks an instruction as one more after the earlier ones, which
     // every instruction in sequence already is (CR 608.2c); no operand.
-    if (c.isWord("also") && followsEarlierSentence(c)) c.pos++;
+    skipAlso(c);
     const verb = c.word(imperative, conjugated);
     if (!verb) return null;
     const retainsPluralActor = ctx.lastPlayer?.player === "they" || ctx.lastPlayer?.player === "group" || ctx.lastPlayer?.player === "those-players"

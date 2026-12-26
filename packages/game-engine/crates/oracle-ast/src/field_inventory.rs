@@ -1581,7 +1581,6 @@ impl Effect {
             ], read),
             Self::CopyStackObject(member) => first_unread(&[
                 member.copy_exceptions.is_some().then_some("copyExceptions"),
-                member.copy_grant.is_some().then_some("copyGrant"),
                 Some("count"),
                 member.decided_by.is_some().then_some("decidedBy"),
                 member.duration.is_some().then_some("duration"),
