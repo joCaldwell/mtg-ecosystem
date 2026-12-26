@@ -246,7 +246,7 @@ fn a_game_of_each_kind_of_format_stops_restarts_and_ends() {
         let players = observe(&worker.game, 0).unwrap().view.players;
         assert!(players.iter().all(|player| player.life == life.into()));
         worker.set_automation(crate::support::seats("bot,bot"));
-        while observe(&worker.game, 0).unwrap().view.turn.number < 2 {
+        while !observe(&worker.game, 0).is_ok_and(|obs| obs.view.turn.number >= 2) {
             worker.step(Instant::now(), Worker::advance).unwrap();
         }
         let head = worker.head.clone();
@@ -254,7 +254,7 @@ fn a_game_of_each_kind_of_format_stops_restarts_and_ends() {
         let mut worker = Worker::recover(&temp.pod(), projection, "a1", Instant::now()).unwrap();
         assert_eq!(worker.head, head);
         worker.set_automation(crate::support::seats("bot,bot"));
-        while observe(&worker.game, 0).unwrap().view.turn.number < 3 {
+        while !observe(&worker.game, 0).is_ok_and(|obs| obs.view.turn.number >= 3) {
             worker.step(Instant::now(), Worker::advance).unwrap();
         }
         let concede = request(&worker, 1, 1, CommandBody::Concede);

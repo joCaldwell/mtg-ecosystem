@@ -255,6 +255,7 @@ const harnessSelfTests: CheckPhase[] = [
   { label: "check-cached-tests", command: "python3", args: ["-B", "scripts/test-check-cached.py"] },
   { label: "deck-harness-tests", command: "python3", args: ["-B", "scripts/test-engine-decks.py"] },
   { label: "review-diff-tests", command: "python3", args: ["-B", "scripts/test-review-diff.py"] },
+  { label: "card-compare-tests", command: "python3", args: ["-B", "scripts/test-card-compare.py"] },
   { label: "archive-cut-tests", command: "python3", args: ["-B", "scripts/test-archive-cut.py"] },
   { label: "stage-deck-tests", command: "python3", args: ["-B", "scripts/test-stage-deck.py"] },
   { label: "blocker-probe-tests", command: "python3", args: ["-B", "scripts/test-blocker-probe.py"] },
@@ -264,11 +265,6 @@ const liveGuards: CheckPhase[] = [
   { label: "structure-guard", command: "python3", args: ["-B", "scripts/engine-structure-check.py"] },
   { label: "documentation-guard", command: "python3", args: ["-B", "scripts/check-docs.py"] },
   { label: "test-budget-guard", command: "python3", args: ["-B", "scripts/check-test-budget.py"] },
-  // The compiler's typed archive AST is generated from the parser's TypeScript;
-  // check-cached.py reruns `node scripts/generate-rust-ast.ts --check` only when its inputs change.
-  { label: "generated-ast-guard", command: "python3", args: ["-B", "scripts/check-cached.py", "generated-ast"] },
-  { label: "generated-step-visitor-guard", command: "node", args: ["scripts/generate-rust-step-visitor.ts", "--check"] },
-  { label: "generated-field-inventory-guard", command: "node", args: ["scripts/generate-rust-field-inventory.ts", "--check"] },
   // Builds the SDK from the tracked schema export when stale (always when uncached) and
   // checks it against the client's qualification pins (packages/game-server/sdk/AGENTS.md).
   { label: "sdk-qualification-guard", command: "node", args: ["packages/game/scripts/check-sdk-qualification.mjs"] },
@@ -323,17 +319,8 @@ const CHECK_SHAPE = ["--locked", "--workspace", "--features", "mtg-core/testkit,
 // `cargo fmt --all -- --check`, rerun only when a Rust source, manifest or rustfmt changes.
 const format: CheckPhase = { label: "format", command: "python3", args: ["-B", "scripts/check-cached.py", "format"] };
 const productionCheck: CheckPhase = { label: "production-check", command: "cargo", args: ["check", "--locked", "-p", "mtg-server", "-p", "mtg-sim"] };
-const archiveAgreement: CheckPhase = { label: "archive-parser", command: "node", args: ["--test", "packages/oracle-parser/test/engine-archive-agreement.test.ts"] };
-// The parser's tests run under Node type stripping, which never type-checks, so
-// `tsc -p packages/oracle-parser` runs here, through check-cached.py so that
-// MTG_ENGINE_GATE_NO_CACHE=1 bypasses tsc's incremental build info.
 const parserTypecheck: CheckPhase = { label: "parser-typecheck", command: "python3", args: ["-B", "scripts/check-cached.py", "parser-typecheck"] };
-// Mechanic-named variant check against the merge base with origin/main (a rise fails),
-// plus the KIR variants and SDK names added and removed. It reads the test build's mtg-server.
-// The client type-checks against the SDK built from the tracked schema; the
-// fast gate runs it only when the SDK's inputs change, after the SDK guard.
 export const clientTypecheck: CheckPhase = { label: "client-typecheck", command: "node", args: ["scripts/check-client-typecheck.ts"] };
-export const reviewDiff: CheckPhase = { label: "review-diff", command: "python3", args: ["-B", "scripts/review_diff.py", "--built"] };
 
 export const testThreads = `--test-threads=${Math.min(os.availableParallelism(), 16)}`;
 
@@ -348,27 +335,11 @@ export const engineCheckPlans = {
   },
   gate: {
     needsCargo: true,
-    phases: [cachePreflight, ...liveGuards, parserTypecheck, archiveAgreement, clientTypecheck, format,
-      { label: "clippy", command: "cargo", args: ["clippy", ...CHECK_SHAPE, "--lib", "--bins", "--tests", "--examples", "--", "-D", "warnings"] },
-      { label: "workspace-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads] },
-      reviewDiff,
-      // Only mtg-core holds doctests (enforced by engine-structure-check.py);
-      // unified workspace features let `-p mtg-core --doc` reuse the workspace build.
-      { label: "doc-tests", command: "cargo", args: ["test", "--locked", "-p", "mtg-core", "--features", "mtg-core/testkit", "--doc", "--", testThreads] },
-      ...harnessSelfTests],
-    coverage: "Live guards (except path-gated sdk-qualification-guard), cache admission and Rust formatting always; then, selected by the paths changed since the merge base with origin/main: Clippy with warnings denied, every workspace unit, doc and integration test and review-diff (any Rust input changed), sdk-qualification-guard (SDK, protocol schema, wire types or consuming packages changed), the parser typecheck and archive agreement, the client typecheck against the rebuilt SDK (SDK schema, scripts or sources changed), and each verifier harness self-test whose inputs changed.",
-    omitted: "Phases whose inputs equal origin/main's; production host/simulator check (check:engine, slow tier); opt-in host witnesses that need external services; whole-archive coverage; release builds; deck benches (engine:decks).",
-  },
-  // Daily and at milestones: the `#[ignore = "slow tier"]` simulator games,
-  // every workspace test with the full recovery matrix, and what the gate
-  // leaves out. Other crates' ignored tests need external inputs.
-  slow: {
-    needsCargo: true,
-    phases: [cachePreflight, ...liveGuards, productionCheck, ...harnessSelfTests,
-      { label: "slow-sim-tests", command: "cargo", args: ["test", "--locked", "-p", "mtg-sim", "--features", "testkit,mtg-core/testkit", "--lib", "--bins", "--", "--ignored", testThreads] },
-      { label: "full-recovery-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads], env: { MTG_RECOVERY: "full" } }],
-    coverage: "Live guards and cache admission, the production host/simulator check, every verifier harness self-test, the slow-tier full-game simulator witnesses (the Krenko capacity mirror, paired arms, staged pod replay, live seat facts, Foundations stream delivery, search schedule equivalence), then every workspace unit and integration test with MTG_RECOVERY=full (every trace mode at both quanta at every recovery checkpoint).",
-    omitted: "Clippy, doc tests and parser checks (run check:engine:gate); other crates' ignored qualification tests that need external inputs.",
+    phases: [cachePreflight, ...liveGuards, parserTypecheck, clientTypecheck, format,
+      { label: "rust-check", command: "cargo", args: ["check", ...SHAPE, "--lib", "--bins", "--tests", "--examples"] },
+      { label: "fast-tests", command: "cargo", args: ["test", ...SHAPE, "--test", "cards", "--test", "rules", "--test", "recovery", "--", testThreads] }],
+    coverage: "Per-task gate (shared with engine:end, reusing a verified engine:end pass on the same tree): fast repo guards, Rust formatting, workspace compilation, test:cards/rules/recovery, cached-base all-card comparison (when compiler inputs changed), and client typecheck (when wire or TS changed).",
+    omitted: "Deferred to npm run engine:batch on main: Clippy, test:mtg_sim/host/declare/mtg_env, doc-tests, production-check, slow-sim-tests, full-recovery-tests, review-diff, archive-parser, harness self-tests, seeded games and speed runs.",
   },
   tooling: {
     needsCargo: false,

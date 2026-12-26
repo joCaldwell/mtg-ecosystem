@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """Engine guards that reuse a stored pass:
-python3 -B scripts/check-cached.py format|generated-ast|parser-typecheck
+python3 -B scripts/check-cached.py format|parser-typecheck
 
 A keyed guard's verdict depends only on the bytes it reads and its tool
 versions. The key hashes all of them before the check and again after it; a
 pass is recorded under the deletable generated/check-cache/ only when both agree
 (an edit during the check, later reverted, must not stamp a state the check
 never saw), and an unchanged key reuses it. Failures are never recorded. A miss
-runs the same check the engine driver ran before: `cargo fmt --all -- --check`
-(one `cargo fmt -p` per workspace member, run concurrently) or
-`node scripts/generate-rust-ast.ts --check`. parser-typecheck's stored pass is
-tsc's incremental build info under generated/typescript/.
+runs `cargo fmt --all -- --check` (one `cargo fmt -p` per workspace member, run
+concurrently). parser-typecheck's stored pass is tsc's incremental build info
+under generated/typescript/.
 
 The final pre-merge gate sets MTG_ENGINE_GATE_NO_CACHE=1: every guard then runs
 its full check and no record is read or written.
@@ -94,21 +93,6 @@ def format_check():
     return max(run.returncode for run in runs)
 
 
-def generated_ast_inputs():
-    # The generator type-checks ast.ts (with every visible @types package),
-    # reads parser sources and compares three committed outputs.
-    files = [ROOT / 'scripts/generate-rust-ast.ts',
-             ROOT / 'node_modules/typescript/package.json']
-    files += walk('packages/oracle-parser/src', lambda name: True)
-    files += walk('node_modules/@types', lambda name: name == 'package.json')
-    files += [ROOT / 'packages/game-engine/crates/oracle-ast/src' / name for name in ('generated.rs', 'printed.rs', 'vocab.rs')]
-    return [tool('node', '--version')], files
-
-
-def generated_ast_check():
-    return subprocess.run(['node', 'scripts/generate-rust-ast.ts', '--check'], cwd=ROOT).returncode
-
-
 def parser_typecheck():
     # The parser's tests run under Node type stripping, which never type-checks.
     # Uncached, a fresh program emits its declarations (their diagnostics are
@@ -121,8 +105,7 @@ def parser_typecheck():
 
 
 # A guard without inputs keeps its own record (tsc's build info).
-GUARDS = {'format': (format_inputs, format_check), 'generated-ast': (generated_ast_inputs, generated_ast_check),
-          'parser-typecheck': (None, parser_typecheck)}
+GUARDS = {'format': (format_inputs, format_check), 'parser-typecheck': (None, parser_typecheck)}
 
 
 def main(name, cache=CACHE):

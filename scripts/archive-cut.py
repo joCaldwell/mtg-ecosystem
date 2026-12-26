@@ -110,6 +110,8 @@ def refresh(args):
             return {'status': 'current', 'archive': old_name, 'sha256': pins[old_name].sha256}
     except ValueError:
         pass
+    if getattr(args, 'check', False):
+        raise SystemExit(1)
     head_short = git('rev-parse', '--short=10', 'HEAD')
     name = archive_name(args.name or f'batch-{head_short}')
     gen_dir = ROOT / 'generated'
@@ -232,6 +234,7 @@ def main():
     built.add_argument('--paper-evidence', help='locked paper-printing evidence name to read with --oracle')
     refreshed = commands.add_parser('refresh', help='batch refresh: build, publish to input store, update inputs.lock.json')
     refreshed.add_argument('--name', help='cut name (defaults to batch-<short-sha>)')
+    refreshed.add_argument('--check', action='store_true', help='exit 0 if locked archive matches HEAD, 1 if stale')
     reported = commands.add_parser('report', help='rows that changed between two cuts')
     reported.add_argument('old', help='locked input name or archive path')
     reported.add_argument('new', help='locked input name or archive path')

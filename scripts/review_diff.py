@@ -511,13 +511,15 @@ def main():
                        help='the gate reused a verified Rust cache pass (compare tracked schema snapshots without reading target/engine)')
     fresh.add_argument('--identical', action='store_true',
                        help='release build, then fail on any compiler output, pod or wire difference from base')
+    parser.add_argument('--base', help='explicit base commit/ref instead of merge base with origin/main')
     args = parser.parse_args()
     started = time.monotonic()
     try:
-        base = merge_base()
+        base = git('rev-parse', '--verify', f'{args.base}^{{commit}}') if args.base else merge_base()
         base_counts, head_counts = count_both(base)
         failures = compare_mechanic_named(base_counts, head_counts)
-        lines = [f'review-diff: base {base} (merge base of HEAD and origin/main)']
+        base_label = f'base {base}' if args.base else f'base {base} (merge base of HEAD and origin/main)'
+        lines = [f'review-diff: {base_label}']
         lines += ['Mechanic-named variants: ' + (f'{len(failures)} FAILED' if failures else 'none above base')]
         lines += [f'  FAIL {failure}' for failure in failures]
         added, removed = kir_variant_changes(base_counts, head_counts)
