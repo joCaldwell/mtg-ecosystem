@@ -83,7 +83,7 @@ function Mat({ seat, rows, lower = false, out, fronted, opponents, panorama, onH
   // such as a planeswalker, comes first.
   const drop = useDrop({ zone: seat?.id ?? '' }, false, true, !!seat);
   const split = candidateSplit(adapter);
-  const fit = fitMat(rows.map(row => row.map(lane => fitLane(lane.cards, split, !!seat))), box.width, box.height, settings.rows, !!seat, settings.textCards, fronted);
+  const fit = fitMat(rows.map(row => row.map(lane => fitLane(lane.cards, split, !!seat))), box.width, box.height, settings.rows, !lower, settings.textCards, fronted);
   const accepts = seat && dragged && dragged !== seat.id;
   return <div ref={drop.ref} className={styles.mat} data-lower={lower || undefined} style={tone(seat)} data-over={!!accepts && over || undefined} {...drop.state}
     onDragOver={e => { if (accepts) { e.preventDefault(); setOver(true); } }}
