@@ -1,7 +1,7 @@
 // Zone transitions, move logging, spell resolution routing and kept-board import.
 import { z } from "zod";
 import { ServiceError } from "../errors.ts";
-import { enterLoyal, faceOf, known, NEW_TIMESTAMP, object, openingOf, owned, playedFace, takeApart, unfield, vanish, zoneOf } from "./board.ts";
+import { enterLoyal, faceOf, forgetExile, known, NEW_TIMESTAMP, object, openingOf, owned, playedFace, takeApart, unfield, vanish, zoneOf } from "./board.ts";
 import { boardSchema, type Frame, type PlaytestSession } from "./frame.ts";
 import {
   cardSchema, defaultRow, ids, MADE_TOKEN, MOVE_INTENTS, PUBLIC_ZONES, ROWS, SHARED_ZONES, ZONES,
@@ -60,10 +60,7 @@ export function move(
     }
     // Nobody said what exiled it, so no link is known to be whole. A player foretells their own (CR 702.143a).
     if (zone === "exile" && source !== "exile" && foretold === undefined)
-      for (const { links } of Object.values(frame.objects)) if (links) {
-        links.known = false;
-        links.rows = links.rows.filter((l) => l.kind !== "exiled");
-      }
+      for (const permanent of Object.values(frame.objects)) forgetExile(permanent);
     // A card shows a chosen side only on the battlefield and the stack: in any
     // other zone it is its front, or both halves (CR 709.4, 712.8a).
     if ((source === "battlefield" || source === "stack") && zone !== "battlefield" && zone !== "stack") obj.face = 0;

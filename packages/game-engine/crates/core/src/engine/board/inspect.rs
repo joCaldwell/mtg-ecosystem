@@ -776,17 +776,6 @@ pub(super) fn opening(prepared: &Prepared) -> Result<Vec<BoardRefusal>, String> 
         None => Err("a board refusal names no board card".to_owned()),
     };
     let mut out = Refusals::default();
-    for link in &loaded.links {
-        if link.kind == BoardLinkKind::Paired {
-            let source = txn.state.rules.objects[&link.source].id;
-            out.unless(
-                txn.partner(source)
-                    .is_some_and(|other| other.card == link.other),
-                &At::Card(handle(source)?),
-                Code::BadValue,
-            );
-        }
-    }
     // A phased-out permanent has the controller it had with every effect here.
     let mut before_phasing = txn.fork();
     for object in before_phasing.rules_mut().objects.values_mut() {

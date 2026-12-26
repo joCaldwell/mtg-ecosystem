@@ -66,7 +66,8 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
             }
             BoardLinkKind::Paired => {
                 let controller = txn.current(source)?.controller;
-                // Opening inspection refuses any pair that could not be installed.
+                // CR 702.95e. The board can omit a temporary animation.
+                // A partner that is no longer a creature loads unpaired.
                 txn.pair(source, other, controller)?;
             }
         }

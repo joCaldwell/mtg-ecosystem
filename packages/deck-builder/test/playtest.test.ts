@@ -137,11 +137,16 @@ test("a planeswalker enters with its printed loyalty once, as does a creature tu
   const { step: _, fired: _f, revealed: _r, opening: _o, stats: _s, ...frame } = structuredClone(f()), ring = frame.zones.hand.find((card) => frame.objects[card]!.oracle_id !== "id-teferi")!;
   frame.zones.hand = frame.zones.hand.filter((card) => card !== ring);
   frame.zones.battlefield.push(ring);
+  const encoded = frame.zones.hand.pop()!;
+  frame.zones.exile.push(encoded);
+  const rows = [{ kind: "encoded" as const, other: encoded }];
+  frame.objects[ring]!.links = { rows, shown: "", controller: 1, known: false };
   Object.assign(frame.objects[ring]!, { copied: "id-teferi", tapped: true, controller: 1, control: [1] });
   t.act({ type: "board", frame, made: [] });
   assert.deepEqual(f().zones.battlefield.map((one) => loyalty(one)), [3, 5, undefined], "a kept board brings its own counters");
   const kept = structuredClone(f().objects[ring]!), copy = (oracle_id: string | null, face = 0) => t.act({ type: "copied", id: ring, oracle_id, face }).session.frame.objects[ring]!;
   assert.deepEqual([copy(null).copied, copy("id-nissa", 1).counters], [undefined, { loyalty: 3 }]);
+  assert.deepEqual(f().objects[ring]!.links?.rows, rows, "copying another permanent keeps the encoding");
   t.act({ type: "token", copy_id: ring });
   assert.partialDeepStrictEqual(f().objects[f().zones.battlefield.at(-1)!], { oracle_id: "id-nissa", face: 1, token: true }, "a copy of a copy (CR 707.3)");
   const { oracle_id, token, tapped, counters } = t.act({ type: "copied", id: ring, oracle_id: null }).session.frame.objects[ring]!;

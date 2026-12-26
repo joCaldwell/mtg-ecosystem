@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { ServiceError } from "../errors.ts";
 import {
-  addCounter, byVisibility, enterLoyal, faceDownLabels, forget, isCovered, isWalker, known, livePlayer,
+  addCounter, byVisibility, enterLoyal, faceDownLabels, forget, forgetExile, isCovered, isWalker, known, livePlayer,
   NEW_TIMESTAMP, object, playedFace, publicName, stack, takeApart, turned, vanish, zoneOf,
 } from "./board.ts";
 import { makeObject, type PlaytestSession } from "./frame.ts";
@@ -379,7 +379,8 @@ export function performPermanent(session: PlaytestSession, action: PermanentActi
       if (!card && obj.copied === undefined) break;
       const walked = isWalker(playedFace(session, obj));
       // What it chose, exiled or unlocked belongs to what it was.
-      for (const mark of ["copied", "remembered", "links", "locked", "class_level"] as const) delete obj[mark];
+      forgetExile(obj);
+      for (const mark of ["copied", "remembered", "locked", "class_level"] as const) delete obj[mark];
       Object.assign(obj, { ...(card ? { copied: card.oracle_id } : {}), face: action.face ?? 0, power: null, toughness: null });
       if (!obj.face_down) {
         obj.row = defaultRow(playedFace(session, obj));

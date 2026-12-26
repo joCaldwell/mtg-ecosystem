@@ -6,6 +6,13 @@ import {
   type CardFace, type LogDraft, type TableObject, type Zone,
 } from "./object.ts";
 
+/** CR 607, 702.99c. Forgetting exile answers doesn't detach encoded cards. */
+export function forgetExile({ links }: TableObject) {
+  if (!links) return;
+  links.known = false;
+  links.rows = links.rows.filter((l) => l.kind !== "exiled");
+}
+
 /** The cards a seat owns in one zone, in zone order. The table keeps one list
  * per zone; each player's library, hand, graveyard, exile and command zone are
  * the cards in it they own (CR 400.3). */
