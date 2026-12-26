@@ -1752,14 +1752,10 @@
           "$ref": "#/$defs/BoardPermanentKind"
         },
         "links": {
-          "description": "CR 607.2a, 610.3: all links from this permanent. No exile rows: it\nexiled none. `None`: the sender does not know, or it exiles none.",
           "items": {
             "$ref": "#/$defs/BoardLink"
           },
-          "type": [
-            "array",
-            "null"
-          ]
+          "type": "array"
         },
         "marks": {
           "$ref": "#/$defs/Marks"
@@ -1777,6 +1773,10 @@
         },
         "nothing_chosen": {
           "description": "CR 607.5a: it was never asked, as a card turned face up isn't, so an\nability that reads the choice does nothing.",
+          "type": "boolean"
+        },
+        "nothing_exiled": {
+          "description": "CR 607.2a, 610.3: an explicit answer when it remembers no cards in\nexile. Pairing and encoding say nothing about this choice.",
           "type": "boolean"
         },
         "owner": {
@@ -2028,14 +2028,10 @@
           "$ref": "#/$defs/BoardPermanentKindOutbound"
         },
         "links": {
-          "description": "CR 607.2a, 610.3: all links from this permanent. No exile rows: it\nexiled none. `None`: the sender does not know, or it exiles none.",
           "items": {
             "$ref": "#/$defs/BoardLink"
           },
-          "type": [
-            "array",
-            "null"
-          ]
+          "type": "array"
         },
         "marks": {
           "$ref": "#/$defs/MarksOutbound"
@@ -2053,6 +2049,10 @@
         },
         "nothing_chosen": {
           "description": "CR 607.5a: it was never asked, as a card turned face up isn't, so an\nability that reads the choice does nothing.",
+          "type": "boolean"
+        },
+        "nothing_exiled": {
+          "description": "CR 607.2a, 610.3: an explicit answer when it remembers no cards in\nexile. Pairing and encoding say nothing about this choice.",
           "type": "boolean"
         },
         "owner": {

@@ -88,7 +88,7 @@ pub(super) fn activate_selected_intrinsic_mana(
         ability,
         quoted: None,
         cost_events: vec![own_tap],
-        replaced: false,
+        other_changes: false,
         kept: false,
         ledger: LedgerDelta::default(),
     };

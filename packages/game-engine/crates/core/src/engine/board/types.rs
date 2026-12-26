@@ -167,10 +167,12 @@ pub struct BoardPermanent {
     /// included, is still going on, for all of its cards.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_effect_running: bool,
-    /// CR 607.2a, 610.3: all links from this permanent. No exile rows: it
-    /// exiled none. `None`: the sender does not know, or it exiles none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub links: Option<Vec<BoardLink>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<BoardLink>,
+    /// CR 607.2a, 610.3: an explicit answer when it remembers no cards in
+    /// exile. Pairing and encoding say nothing about this choice.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nothing_exiled: bool,
     /// CR 731.2: the cards and tokens under this one, topmost first. This
     /// row is the top one, with everything the one permanent has.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

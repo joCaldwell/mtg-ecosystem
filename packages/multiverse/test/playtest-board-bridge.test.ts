@@ -72,7 +72,7 @@ test("a game's board goes back into the playtest: one just begun there and back 
   played.battlefield = played.battlefield.filter((p: { handle: string }) => !["odd", "hidden"].includes(p.handle));
   Object.assign(at("bot"), { controller: 0, merged: [{ handle: "odd", kind: at("aura").kind, owner: 0, back_face: false, face_down: null }] });
   for (const [handle, name] of [["e1", "Treasure Token"], ["e2", "Golem Token"], ["e3", "Golem Token"]]) played.battlefield.push({ ...structuredClone(at("gold")), handle, kind: { token: { ...token, name } } });
-  played.battlefield.push({ ...structuredClone(at("copy")), handle: "e4", links: null });
+  played.battlefield.push({ ...structuredClone(at("copy")), handle: "e4", links: [] });
   played.day_night = "day";
   you.hand = you.hand.filter((card: { handle: string }) => card.handle === "y");
   you.hand.unshift({ handle: "drawn", oracle_id: "land", counters: [], exiled: null, unexplained: [] });
@@ -185,11 +185,16 @@ test("the cards a permanent exiled are ticked from the engine's list, sent only 
   const row = (card: string, ask: string[] | null, choices = NO_CHOICES) => fixRow(view, choices, { at: { card }, code: { remembers_exiled_card: { ask } } });
   const labels = (ask: string[] | null) => row("ring", ask).fixes.map((x) => x.label), leave = "Leave it out of this game";
   const first = row("ring", ["x", "y", "z"]), choices = first.pick!.choose(["x", "z"]).choose!(NO_CHOICES);
-  const sent = (picked = choices) => boardStart(view.session, {}, picked).battlefield.map((x) => x.links?.map(l=>l.other) ?? null);
+  const sent = (picked = choices) => boardStart(view.session, {}, picked).battlefield.map((x) => x.links?.map(l => l.other) ?? (x.nothing_exiled ? [] : null));
   assert.deepEqual([first.pick!.cards.map((x) => x.name), labels([]), labels(null)], [["Test Creature (1)", "Test Creature (2)", "Test Walker"], ["Nothing", leave], [leave]]);
   assert.equal(fixRows(view, NO_CHOICES, ["remembers_x", { remembers_exiled_card: { ask: null } }].map((code) => ({ at: { card: "ring" }, code }) as never)).length, 1, "one row where leaving it out is all there is");
   assert.deepEqual([sent(), row("light", ["x", "y", "z"], choices).pick!.cards.map((x) => x.id), sent(settled(view, choices)[0]!.undo(choices))], [[["x", "z"], null], ["y"], [null, null]]);
   assert.deepEqual(sent(first.fixes[0]!.choose!(choices)), [[], null]);
+  f.objects.ring!.links = { rows: [{ kind: "paired", other: "light" }], known: false, controller: 0, shown: shownBy(f, "ring") };
+  const paired = (answer: typeof choices) => boardStart(view.session, {}, answer).battlefield[0]!;
+  assert.deepEqual([paired(NO_CHOICES).links, paired(NO_CHOICES).nothing_exiled, paired(first.fixes[0]!.choose!(choices)).nothing_exiled],
+    [[{ kind: "paired", other: "light" }], undefined, true]);
+  delete f.objects.ring!.links;
   f.zones.exile.push("down");
   assert.deepEqual(labels([]), [leave], "it may have exiled the face-down card, so it isn't said to have exiled nothing");
 

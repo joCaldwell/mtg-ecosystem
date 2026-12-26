@@ -287,7 +287,7 @@ fn piles_load_by_their_top_and_only_as_a_game_makes_them() {
     let (cards, mut board) = on_board(&[HERON, CHARLATAN, LION, DARK_IMPOSTOR, CLONE], places);
     cover(&mut board, 1);
     cover(&mut board, 0);
-    board.battlefield[1].links = exiled(&[]);
+    board.battlefield[1].nothing_exiled = true;
     player(&mut board, 2).mana = [Color::U, Color::G, Color::W]
         .map(|c| (c, 20.into()))
         .into();
@@ -498,6 +498,7 @@ fn exiled_cards_return_when_what_exiled_them_leaves() {
         (&[], "Banishing Light", ["E", "E"]),
     ] {
         board.battlefield[1].links = exiled(by_light);
+        board.battlefield[1].nothing_exiled = by_light.is_empty();
         let mut g = loaded_as_sent(&cards, &board);
         assert_eq!(held(&g), [!by_light.is_empty(); 4]);
         let script = format!(

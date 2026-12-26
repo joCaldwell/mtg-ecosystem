@@ -472,7 +472,7 @@ fn prepare(
         links: vec![],
     };
     for permanent in &loaded.board.battlefield {
-        for link in permanent.links.iter().flatten() {
+        for link in &permanent.links {
             let (other, until_leaves) = match link.kind {
                 BoardLinkKind::Exiled => (
                     loaded.card(&link.other)?,

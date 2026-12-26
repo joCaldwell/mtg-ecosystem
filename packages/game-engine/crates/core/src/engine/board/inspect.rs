@@ -583,7 +583,7 @@ fn exiled_facts(
     let faces = || shown.iter().flat_map(|card| &card.lasting);
     let mut memory = ExileMemory::default();
     faces().for_each(|face| memory.read(face));
-    let links = permanent.links.as_deref().unwrap_or_default();
+    let links = &permanent.links;
     for link in links.iter().filter(|l| l.kind == BoardLinkKind::Paired) {
         out.unless(
             link.other != permanent.handle
@@ -598,7 +598,6 @@ fn exiled_facts(
                 .map(|p| {
                     p.links
                         .iter()
-                        .flatten()
                         .filter(|l| {
                             l.kind == BoardLinkKind::Paired
                                 && (&p.handle == endpoint || &l.other == endpoint)
@@ -610,8 +609,13 @@ fn exiled_facts(
         }
     }
     let named_once = |card: &BoardHandle| {
-        let lists = board.battlefield.iter().filter_map(|p| p.links.as_ref());
-        lists.flatten().filter(|named| &named.other == card).count() == 1
+        board
+            .battlefield
+            .iter()
+            .flat_map(|p| &p.links)
+            .filter(|named| &named.other == card)
+            .count()
+            == 1
     };
     for link in links.iter().filter(|l| l.kind == BoardLinkKind::Encoded) {
         let proved=board.players().flat_map(|(_,p)|&p.exile).any(|card|{
@@ -621,25 +625,21 @@ fn exiled_facts(
         });
         out.unless(proved && named_once(&link.other), at, Code::BadValue);
     }
+    let mut named = links
+        .iter()
+        .filter(|l| l.kind == BoardLinkKind::Exiled)
+        .peekable();
+    let has_exile = named.peek().is_some();
     if !memory.any() {
-        return out.unless(
-            permanent.links.is_none()
-                || (!links.is_empty() && links.iter().all(|l| l.kind != BoardLinkKind::Exiled)),
-            at,
-            Code::BadValue,
-        );
+        return out.unless(!permanent.nothing_exiled && !has_exile, at, Code::BadValue);
     }
     let exiled = board.players().flat_map(|(_, player)| &player.exile);
     let could_name: Vec<_> = exiled
         .filter(|card| memory.names(card.exiled, lookup(&card.oracle_id).ok()))
         .map(|card| card.handle.clone())
         .collect();
-    let answered = (permanent.links.as_ref()).is_some_and(|cards| {
-        cards
-            .iter()
-            .filter(|l| l.kind == BoardLinkKind::Exiled)
-            .all(|l| could_name.contains(&l.other) && named_once(&l.other))
-    });
+    let answered = permanent.nothing_exiled != has_exile
+        && named.all(|l| could_name.contains(&l.other) && named_once(&l.other));
     let refused_anyway = faces()
         .flat_map(|face| face.remembered_facts())
         .any(|fact| {

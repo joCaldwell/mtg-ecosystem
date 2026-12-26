@@ -232,11 +232,11 @@ impl MatchStart {
 /// look at.
 pub fn bounded(board: &BoardStart) -> bool {
     let covered = || board.battlefield.iter().flat_map(|p| &p.merged);
-    let exiled = || board.battlefield.iter().filter_map(|p| p.links.as_ref());
-    let mut rows = board.battlefield.len() + covered().count() + exiled().flatten().count();
+    let links = || board.battlefield.iter().flat_map(|p| &p.links);
+    let mut rows = board.battlefield.len() + covered().count() + links().count();
     let mut handles: Vec<_> = board.battlefield.iter().map(|p| &p.handle).collect();
     handles.extend(covered().map(|part| &part.handle));
-    handles.extend(exiled().flatten().map(|l| &l.other));
+    handles.extend(links().map(|l| &l.other));
     handles.extend(
         board
             .battlefield

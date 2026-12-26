@@ -704,12 +704,14 @@ impl Export<'_> {
         };
         let mut links = (memory.kind())
             .map(|until_leaves| self.exile_results(*id, &memory, until_leaves))
-            .transpose()?;
+            .transpose()?
+            .unwrap_or_default();
+        let nothing_exiled = memory.kind().is_some() && links.is_empty();
         if let Some(partner) = self.txn.partner(*id)
             && id.card < partner.card
             && let Some(At::Card(other)) = self.row(partner)
         {
-            links.get_or_insert_with(Vec::new).push(BoardLink {
+            links.push(BoardLink {
                 kind: BoardLinkKind::Paired,
                 other,
             });
@@ -727,7 +729,7 @@ impl Export<'_> {
                     .is_some_and(|o| o.id == *id)
                 && let Some(At::Card(other)) = self.row(*card)
             {
-                links.get_or_insert_with(Vec::new).push(BoardLink {
+                links.push(BoardLink {
                     kind: BoardLinkKind::Encoded,
                     other,
                 });
@@ -762,6 +764,7 @@ impl Export<'_> {
             // One that is running is dropped by its own kind.
             no_effect_running: keeps_effect,
             links,
+            nothing_exiled,
             merged,
             unexplained: vec![],
         })
@@ -1131,8 +1134,11 @@ impl Export<'_> {
     /// The links no permanent's `links` gives.
     fn linked_exile(&mut self, battlefield: &[BoardPermanent]) -> Result<(), String> {
         let txn = self.txn;
-        let named = battlefield.iter().filter_map(|p| p.links.as_ref());
-        let named: BTreeSet<_> = named.flatten().map(|l| &l.other).collect();
+        let named: BTreeSet<_> = battlefield
+            .iter()
+            .flat_map(|p| &p.links)
+            .map(|l| &l.other)
+            .collect();
         for (source, exiled, _) in txn.exile_links() {
             if let Some(at) = self.row(exiled)
                 && !matches!(&at, At::Card(card) if named.contains(card))
