@@ -74,7 +74,7 @@ pub(super) fn cast(
     if let Some(sum) = other_casts_mana_value(said) {
         return Ok((sum, false));
     }
-    happened::only(said, &["who", "what", "from", "comparison"])?;
+    happened::only(said, &["who", "what", "from", "comparison", "detail"])?;
     let (player, one) = happened::player(said.who.as_deref(), member).ok_or("who")?;
     let what = happened::described(said.what.as_deref()).ok_or("subject")?;
     let window = happened::window(said)?;
@@ -95,9 +95,11 @@ pub(super) fn cast(
             from: Some(HistoryZone::Command),
             ..HistoryCast::default()
         }
-    } else if said.act == ast::HappenedAct::Warp {
+    } else if let Some(detail) = said.detail.as_deref() {
         // CR 702.185c: "a spell was warped" was cast for its warp cost.
-        if present_fields(what) != ["cls"] || from.is_some() {
+        let warped = matches!(detail, ast::HappenedDetail::Keyword(by)
+            if by.keyword == ast::HappenedDetailKeywordKeyword::Warp);
+        if !warped || present_fields(what) != ["cls"] || from.is_some() {
             return Err("shape");
         }
         HistoryCast {
@@ -153,7 +155,7 @@ fn in_command_zone(zone: &ast::ZoneRef) -> bool {
 pub(crate) fn command_casts_of(said: &ast::Happened) -> Option<&ast::ObjectRef> {
     happened::only(said, &["what", "from"]).ok()?;
     let game =
-        said.act == ast::HappenedAct::Cast && happened::window(said) == Ok(HistoryWindow::Game);
+        said.act == ast::HappenedAct::Casts && happened::window(said) == Ok(HistoryWindow::Game);
     let command = printed_origin(said)?.as_ref().is_some_and(in_command_zone);
     (game && command).then(|| happened::named(said.what.as_deref()))?
 }
@@ -242,7 +244,7 @@ pub(in super::super) fn names_this_spell(what: &ast::ObjectRef) -> bool {
 
 /// CR 400.7d: the thing a clause about the cast that made it names.
 pub(in super::super) fn own_cast(said: &ast::Happened) -> Option<&ast::ObjectRef> {
-    let own = said.act == ast::HappenedAct::Cast
+    let own = said.act == ast::HappenedAct::Casts
         && matches!(said.during.as_deref(), Some(ast::HappenedPeriod::OwnCast));
     own.then(|| happened::named(said.what.as_deref()))?
 }
@@ -272,13 +274,18 @@ pub(in super::super) fn was_cast(cast: &ast::Happened, of: Option<Ref>) -> Optio
     };
     let phase = match cast.when.as_deref() {
         None => None,
-        Some(when) if you(&when.whose) => Some(match when.phase {
-            PhaseName::Main => kir::HistoryPhase::Main,
-            PhaseName::PrecombatMain => kir::HistoryPhase::PrecombatMain,
-            PhaseName::PostcombatMain => kir::HistoryPhase::PostcombatMain,
-            PhaseName::Combat => kir::HistoryPhase::Combat,
-            _ => return None,
-        }),
+        Some(when)
+            if matches!(when.whose.as_deref(),
+                Some(ast::HappenedWhenWhose::PlayerRef(whose)) if you(whose)) =>
+        {
+            Some(match when.phase {
+                PhaseName::Main => kir::HistoryPhase::Main,
+                PhaseName::PrecombatMain => kir::HistoryPhase::PrecombatMain,
+                PhaseName::PostcombatMain => kir::HistoryPhase::PostcombatMain,
+                PhaseName::Combat => kir::HistoryPhase::Combat,
+                _ => return None,
+            })
+        }
         Some(_) => return None,
     };
     let from = |from: Option<HistoryZone>| {
@@ -317,13 +324,7 @@ pub(in super::super) fn trigger_reads_cast(
     refs: &[RefEntry],
     at: &str,
 ) -> bool {
-    use ast::Trigger::{Cast, Enters};
-    let own = || {
-        matches!(
-            reference(refs, "/trigger/what"),
-            Some(ResolvedRef::Source(_))
-        )
-    };
+    let own = || own_event(refs);
     match reference(refs, at) {
         Some(ResolvedRef::EventObject(object)) => {
             object.role == object_role_label(kir::EventObjectRole::Subject)
@@ -331,7 +332,12 @@ pub(in super::super) fn trigger_reads_cast(
                     printed_events::of_spell(event) || printed_events::enters(event) && own()
                 })
         }
-        Some(ResolvedRef::Source(_)) => matches!(trigger, Some(Enters(_) | Cast(_))) && own(),
+        Some(ResolvedRef::Source(_)) => {
+            printed_events::one(trigger).is_some_and(|event| {
+                use ast::HappenedAct as Act;
+                matches!(event.act, Act::Enters | Act::Casts)
+            }) && own()
+        }
         _ => false,
     }
 }
@@ -432,18 +438,24 @@ pub(crate) fn own_hand_cast(cast: &ast::Happened) -> bool {
             .is_some_and(|zone| condition::is_zone(&zone, ast::Zone::Hand, true))
 }
 
+/// Whether the event names the source as its subject.
+fn own_event(refs: &[RefEntry]) -> bool {
+    matches!(
+        reference(refs, printed_events::OBJECT),
+        Some(ResolvedRef::Source(_))
+    )
+}
+
 /// Whether the mention at `at` is the source as its own entry sees it.
 fn entered_own(refs: &[RefEntry], at: &str) -> bool {
-    matches!(
-        reference(refs, "/trigger/what"),
-        Some(ResolvedRef::Source(_))
-    ) && match reference(refs, at) {
-        Some(ResolvedRef::Source(_)) => true,
-        Some(ResolvedRef::EventObject(object)) => {
-            object.role == object_role_label(kir::EventObjectRole::Subject)
+    own_event(refs)
+        && match reference(refs, at) {
+            Some(ResolvedRef::Source(_)) => true,
+            Some(ResolvedRef::EventObject(object)) => {
+                object.role == object_role_label(kir::EventObjectRole::Subject)
+            }
+            _ => false,
         }
-        _ => false,
-    }
 }
 
 /// CR 702.33d, 702.174m: the cost the entering permanent's own cast paid;
@@ -456,10 +468,7 @@ pub(in super::super) fn entry_paid(
     let (what, query) = paid_cost_read(clause)?;
     let own = match what {
         Some(_) => entered_own(refs, &format!("{path}/what")),
-        None => matches!(
-            reference(refs, "/trigger/what"),
-            Some(ResolvedRef::Source(_))
-        ),
+        None => own_event(refs),
     };
     own.then_some(query)
 }

@@ -1,19 +1,9 @@
 //! Whom an attacking creature is said to attack (CR 508.1b).
 use super::*;
 
-/// CR 508.1b: a single planeswalker with only a controller qualifier.
-pub(crate) fn attacked_planeswalker(
-    what: &ast::ObjectRef,
-    you: &PlayerExpr,
-    player: Option<&PlayerExpr>,
-    error: impl Fn(&str) -> Failure,
-) -> Result<PlayerExpr, Failure> {
-    planeswalker_controller(one_filter(what), you, player, error)
-}
-
 /// "Or a planeswalker they control": `player` is whom the same words named
 /// before it.
-fn planeswalker_controller(
+pub(crate) fn planeswalker_controller(
     filter: Option<&ast::ObjectFilter>,
     you: &PlayerExpr,
     player: Option<&PlayerExpr>,

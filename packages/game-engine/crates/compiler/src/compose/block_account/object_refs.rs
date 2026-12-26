@@ -24,17 +24,14 @@ impl Walker<'_> {
         match reference {
             Reference::Source => {
                 names_source = true;
-                self.source_event |= path == "/trigger/what";
+                self.source_event |= printed_events::is_subject(path);
                 // CR 603.2, 603.6c: the event names the source; the
                 // source a trigger mentions otherwise is still the source.
                 // In a union the event's object may be another.
                 let named = match role {
-                    // A condition gates this one printed subject, which
-                    // remains the explicit source (CR 201.5, 603.4).
-                    Some(_) if path == "/trigger/event/what" => Named::Source,
                     Some(role) => Named::TriggerRole {
                         role,
-                        alias: path == "/trigger/what",
+                        alias: printed_events::is_subject(path),
                     },
                     None => Named::Source,
                 };
@@ -118,7 +115,7 @@ impl Walker<'_> {
                 let named = match role {
                     Some(role) => Named::TriggerRole {
                         role,
-                        alias: path == "/trigger/what",
+                        alias: printed_events::is_subject(path),
                     },
                     // A trigger's host subject with no event-object
                     // role is unproved for a later pronoun: "it" is the

@@ -1,5 +1,7 @@
 use super::super::events;
 use super::*;
+use crate::resolution::printed_events::{Branch, branches, only_events, shared};
+use mtg_contracts::kir::EventPlayerRole as Role;
 
 /// CR 603.2, 608.2c: the participants the printed event actually names.
 pub(super) fn trigger_player_mentions(
@@ -7,151 +9,120 @@ pub(super) fn trigger_player_mentions(
     trigger: &ast::Trigger,
     at: &str,
 ) -> Vec<(Participant, String)> {
-    use ast::{PlayerRef, Trigger, TriggerDealsDamageTo, TriggerVariant37Whose, TurnOwner};
-    use mtg_contracts::kir::EventPlayerRole as Role;
-    let named =
-        |who: &PlayerRef| crate::operands::event_player(who).is_some_and(|who| !who.is_you());
-    if let Trigger::EventGated(gated) = trigger {
-        return trigger_player_mentions(paths, &gated.event, &format!("{at}/event"));
-    }
-    // CR 603.2c: one alternative occurred, so a participant every branch
-    // names is one player ("whenever an opponent casts or copies …, they").
-    // Each branch's mention names it, and a participant only some branches
-    // name is no mention.
-    if let Trigger::AnyOf(any) = trigger {
-        if any.grouping.is_some() {
-            return Vec::new();
+    let named = match trigger {
+        ast::Trigger::Phase(phase) => (phase.whose.as_deref())
+            .is_some_and(names_active)
+            .then(|| (format!("{at}/whose"), Role::ActivePlayer))
+            .into_iter()
+            .collect(),
+        trigger if !only_events(trigger) => vec![],
+        // CR 603.2c: one alternative occurred, so a participant every
+        // branch names is one player ("whenever an opponent casts or
+        // copies …, they").
+        trigger => {
+            let branches: Vec<_> = (branches(trigger, at).iter())
+                .map(|event| event_players(paths, event))
+                .collect();
+            shared(&branches)
         }
-        let branches: Vec<_> = any
-            .events
-            .iter()
-            .enumerate()
-            .map(|(index, event)| {
-                trigger_player_mentions(paths, event, &format!("{at}/events/{index}"))
-            })
-            .collect();
-        let common = |named: &Result<Candidate, &'static str>| {
-            named.is_ok()
-                && branches
-                    .iter()
-                    .all(|branch| branch.iter().any(|(player, _)| player.who == *named))
-        };
-        return branches
-            .iter()
-            .flatten()
-            .filter(|(player, _)| common(&player.who))
-            .cloned()
-            .collect();
-    }
-    let participant = match trigger {
-        Trigger::TapsForMana(tap) if tap.who.as_deref().is_some_and(named) => {
-            Some(("who", Role::Actor))
-        }
-        Trigger::Cast(cast) if named(&cast.who) => Some(("who", Role::Actor)),
-        Trigger::Copy(copy) if named(&copy.who) => Some(("who", Role::Actor)),
-        // CR 116.2a: the player who played the land.
-        Trigger::Plays(plays) if named(&plays.who) => Some(("who", Role::Actor)),
-        Trigger::Draws(draws) if named(&draws.who) => Some(("who", Role::Actor)),
-        Trigger::Activate(activated) if named(&activated.who) => Some(("who", Role::Actor)),
-        Trigger::Discards(event) if named(&event.who) => Some(("who", Role::Actor)),
-        Trigger::Cycle(event) if named(&event.who) => Some(("who", Role::Actor)),
-        Trigger::Sacrifices(event) if named(&event.who) => Some(("who", Role::Actor)),
-        Trigger::CoinFlip(event) if named(&event.who) => Some(("who", Role::Actor)),
-        Trigger::GainsLife(event) if named(&event.who) => Some(("who", Role::Actor)),
-        Trigger::LosesLife(event) if named(&event.who) && event.grouping.is_none() => {
-            Some(("who", Role::Actor))
-        }
-        Trigger::PlayerDealtDamage(event) if named(&event.who) && event.grouping.is_none() => {
-            Some(("who", Role::Other))
-        }
-        event if events::acting_player(event).is_some_and(named) => Some(("who", Role::Actor)),
-        Trigger::Mills(event) if event.who.as_deref().is_some_and(named) => {
-            Some(("who", Role::Actor))
-        }
-        // CR 115.1: "an opponent controls" names the targeting player.
-        Trigger::BecomesTarget(targeted)
-            if targeted.of.control == Some(ast::ObjectFilterControl::Opponent) =>
-        {
-            Some(("of", Role::Actor))
-        }
-        Trigger::PlayerBecomesTarget(targeted)
-            if targeted.of.control == Some(ast::ObjectFilterControl::Opponent) =>
-        {
-            Some(("of", Role::Actor))
-        }
-        Trigger::PlayerAttacks(attack) if named(&attack.who) => Some(("who", Role::Actor)),
-        // CR 508.3b.
-        Trigger::IsAttacked(attack) if named(&attack.who) => Some(("who", Role::Other)),
-        // CR 508.1b, 508.5: the player attacked, or whose planeswalker is
-        // ("one of your opponents or a planeswalker they control").
-        Trigger::Attacks(attack)
-            if matches!(attack.whom.as_deref(), Some([ast::ConditionTargetsTarget::PlayerRef(who), ..])
-                if named(who) && events::attack_player(who).is_some()) =>
-        {
-            Some(("whom/0", Role::Other))
-        }
-        Trigger::DealsDamage(damage)
-            if events::damage_to_opponent(damage)
-                || matches!(damage.to.as_deref(), Some(TriggerDealsDamageTo::PlayerRef(who)) if matches!(**who, PlayerRef::EnchantedPlayer(_)))
-                || (damage.recipients.is_none()
-                    && damage.to.as_deref() == Some(&TriggerDealsDamageTo::Any)) =>
-        {
-            Some(("to", Role::Other))
-        }
-        Trigger::Variant37(phase)
-            if matches!(
-                &*phase.whose,
-                TriggerVariant37Whose::TurnOwner(TurnOwner::EachPlayer | TurnOwner::EachOpponent)
-            ) || matches!(&*phase.whose, TriggerVariant37Whose::PlayerRef(who)
-                if matches!(**who, PlayerRef::EnchantedPlayer(_) | PlayerRef::ChosenPlayer(_)) || events::host_of(who).is_some()) =>
-        {
-            Some(("whose", Role::ActivePlayer))
-        }
-        _ => None,
     };
-    // CR 508.3e: only a declaration per attacked player names one
-    // destination. Keep both mentions when the attacker is also named.
-    let attacked = match trigger {
-        Trigger::PlayerAttacks(attack)
-            if attack.per == ast::TriggerPlayerAttacksPer::Declaration
-                && attack.whom_grouping.is_none()
-                && attack.whom_permanents.is_none()
-                && attack.whom.as_deref().is_some_and(named) =>
-        {
-            Some(("whom", Role::Other))
-        }
-        _ => None,
-    };
-    // CR 603.2, 603.10a: the event description itself can name its
-    // object's controller as the event occurred.
-    let controller = (paths
-        .filter(&format!("{at}/what/filter"))
-        .is_some_and(|filter| {
-            filter.control == Some(ast::ObjectFilterControl::Opponent)
-                || matches!(
-                    filter.controlled_by.as_deref(),
-                    Some(PlayerRef::EnchantedPlayer(_))
-                )
-        }))
-    .then_some(())
-    .and_then(|()| match trigger {
-        // CR 508.1a: one player declared all of them.
-        Trigger::Attacks(_) | Trigger::AttacksAndIsntBlocked(_) if trigger.grouped() => {
-            Some(("what", Role::Actor))
-        }
-        _ => (!trigger.grouped()).then_some(("what", Role::ControllerOfEventObject)),
-    });
-    participant
-        .into_iter()
-        .chain(attacked)
-        .chain(controller)
-        .map(|(field, role)| {
+    (named.into_iter())
+        .map(|(at, role)| {
             let who = Ok(Candidate::Named(kernel_player_ref(role)));
             let player = Participant {
                 who,
                 reach: Reach::Text,
             };
-            (player, format!("{at}/{field}"))
+            (player, at)
         })
         .collect()
+}
+
+fn names_active(whose: &ast::HappenedWhenWhose) -> bool {
+    use ast::{HappenedWhenWhose as Whose, PlayerRef, TurnOwner};
+    match whose {
+        Whose::TurnOwner(whose) => {
+            matches!(whose, TurnOwner::EachPlayer | TurnOwner::EachOpponent)
+        }
+        Whose::PlayerRef(who) => {
+            matches!(
+                **who,
+                PlayerRef::EnchantedPlayer(_) | PlayerRef::ChosenPlayer(_)
+            ) || events::host_of(who).is_some()
+        }
+    }
+}
+
+/// The players one event names, each by its place in it.
+fn event_players(paths: &AbilityPaths<'_>, event: &Branch<'_>) -> Vec<(String, Role)> {
+    use ast::{HappenedAct as Act, HappenedThing as Thing, HappenedWho as Who, PlayerRef};
+    let Branch {
+        at,
+        of,
+        what,
+        other,
+        ..
+    } = event;
+    let named =
+        |who: &PlayerRef| crate::operands::event_player(who).is_some_and(|who| !who.is_you());
+    let grouped = of.together.is_some();
+    let mut players = vec![];
+    if let Some(Who::PlayerRef(who)) = of.who.as_deref()
+        && named(who)
+        && !(grouped && of.act == Act::LosesLife)
+    {
+        players.push((format!("{at}/who"), Role::Actor));
+    }
+    // CR 115.1: "an opponent controls" names the targeting player.
+    if of.act == Act::BecomesTarget
+        && (of.by.as_deref())
+            .is_some_and(|by| by.control == Some(ast::ObjectFilterControl::Opponent))
+    {
+        players.push((format!("{at}/by"), Role::Actor));
+    }
+    if let Some((path, Thing::Player(to))) = what
+        && of.act == Act::IsDealtDamage
+        && named(&to.who)
+        && !grouped
+    {
+        players.push((path.clone(), Role::Other));
+    }
+    if let (Some(printed), Some((path, Thing::Player(to)))) = (&of.other, other)
+        && named(&to.who)
+    {
+        let one = printed.together.is_none();
+        let alone = !matches!(*printed.thing, Thing::AnyOf(_));
+        let names = match of.act {
+            // CR 508.1b, 508.5: the player attacked, or whose planeswalker is
+            // ("one of your opponents or a planeswalker they control").
+            Act::Attacks => events::attack_player(&to.who).is_some(),
+            // CR 508.3b, e: only a declaration per attacked player names one
+            // destination.
+            Act::DeclaresAttack => one && alone,
+            Act::DealsDamage => one,
+            _ => false,
+        };
+        if names {
+            players.push((path.clone(), Role::Other));
+        }
+    }
+    // CR 603.2, 603.10a: the event description itself can name its object's
+    // controller as the event occurred.
+    if let Some((path, _)) = what
+        && paths.filter(&format!("{path}/filter")).is_some_and(|what| {
+            what.control == Some(ast::ObjectFilterControl::Opponent)
+                || matches!(
+                    what.controlled_by.as_deref(),
+                    Some(PlayerRef::EnchantedPlayer(_))
+                )
+        })
+    {
+        players.extend(match (of.act, grouped) {
+            // CR 508.1a: one player declared all of them.
+            (Act::Attacks | Act::AttacksUnblocked, true) => Some((path.clone(), Role::Actor)),
+            (_, true) => None,
+            _ => Some((path.clone(), Role::ControllerOfEventObject)),
+        });
+    }
+    players
 }

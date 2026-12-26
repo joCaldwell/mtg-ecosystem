@@ -1,45 +1,5 @@
 use super::*;
 
-/// A caster or drawer operand: `Some(qualified)` when the player prints
-/// only a relation, optionally with a selection id or an `of` operand
-/// (`qualified`); `None` for any other field.
-pub(crate) fn selector(who: &ast::PlayerRef) -> Option<bool> {
-    use ast::PlayerRef as P;
-    match who {
-        P::You(_)
-        | P::YourTeam(_)
-        | P::APlayer(_)
-        | P::EachPlayer(_)
-        | P::EachOpponent(_)
-        | P::AnOpponent(_)
-        | P::ThatPlayer(_)
-        | P::ThosePlayers(_)
-        | P::ThePlayer(_)
-        | P::TheMonarch(_)
-        | P::TheInitiativeHolder(_)
-        | P::ActivePlayer(_)
-        | P::They(_)
-        | P::EnchantedPlayer(_)
-        | P::ChosenPlayer(_)
-        | P::DefendingPlayer(_)
-        | P::AttackingPlayer(_) => Some(false),
-        P::TargetPlayer(target)
-            if target.count.is_none() && target.up_to.is_none() && target.random.is_none() =>
-        {
-            Some(target.selection_id.is_some())
-        }
-        P::TargetOpponent(target)
-            if target.count.is_none() && target.up_to.is_none() && target.random.is_none() =>
-        {
-            Some(target.selection_id.is_some())
-        }
-        P::EachOpponentOf(_) | P::ThatPlayerOrController(_) | P::Controller(_) | P::Owner(_) => {
-            Some(true)
-        }
-        _ => None,
-    }
-}
-
 /// Whom a printed player names (CR 102.2-102.3).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Who {

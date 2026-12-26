@@ -13,9 +13,9 @@ pub(super) fn did(
     use ast::HappenedAct as Act;
     let refuse = |why: &str| operand("describe", happened::refusal(said, why));
     match said.act {
-        Act::Attack | Act::Block | Act::BecomeBlocked => declared(said, at),
-        Act::DealDamage => crate::compose::candidate_damage(said).ok_or_else(|| refuse("shape")),
-        Act::Die | Act::Enter | Act::PutIntoZone => moved(said, graveyard),
+        Act::Attacks | Act::Blocks | Act::BecomesBlocked => declared(said, at),
+        Act::DealsDamage => crate::compose::candidate_damage(said).ok_or_else(|| refuse("shape")),
+        Act::Dies | Act::Enters | Act::Moves => moved(said, graveyard),
         _ => Err(refuse("unrecorded")),
     }
 }
@@ -37,14 +37,14 @@ fn moved(said: &ast::Happened, graveyard: Option<&ast::ZoneRef>) -> Result<Atom,
     }
     let never = happened::never(said).ok_or_else(|| refuse("comparison"))?;
     match (said.act, graveyard) {
-        (ast::HappenedAct::Enter, None) => {
+        (ast::HappenedAct::Enters, None) => {
             happened::only(said, &["what", "comparison"]).map_err(refuse)?;
             // "that didn't enter this turn": the same read finds no entry.
             Ok(Atom::entered_this_turn(!never))
         }
         // The candidate sits in its owner's graveyard (CR 404.1), so a
         // printed destination owner must be the set's own.
-        (ast::HappenedAct::Die | ast::HappenedAct::PutIntoZone, Some(set)) => {
+        (ast::HappenedAct::Dies | ast::HappenedAct::Moves, Some(set)) => {
             let (from, _) = crate::compose::burial(said)
                 .filter(|(_, owner)| owner.is_none() || *owner == set.owner.as_deref())
                 .ok_or_else(|| refuse("route"))?;
@@ -61,7 +61,7 @@ fn moved(said: &ast::Happened, graveyard: Option<&ast::ZoneRef>) -> Result<Atom,
                 )
             }))
         }
-        (ast::HappenedAct::Enter, Some(_)) => Err(refuse("route")),
+        (ast::HappenedAct::Enters, Some(_)) => Err(refuse("route")),
         _ => Err(refuse("departure")),
     }
 }
@@ -83,11 +83,11 @@ fn declared(said: &ast::Happened, at: &mut dyn Place) -> Result<Atom, Failure> {
     }
     let never = happened::never(said).ok_or_else(|| refuse("comparison"))?;
     let (role, counterpart) = match said.act {
-        Act::Block => (
+        Act::Blocks => (
             HistoryCombatRole::Blocker,
             happened::other(said, Role::Attacker),
         ),
-        Act::Attack => (HistoryCombatRole::Attacker, None),
+        Act::Attacks => (HistoryCombatRole::Attacker, None),
         // A "was blocked" with no blocker reads the block, not a declaration
         // of the candidate.
         _ => match happened::other(said, Role::Blocker) {

@@ -40,24 +40,19 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
     match *node {
         N::Ability(ability) if !admitted_ability(ability) => return Err(tag("kind")),
         N::Effect(_) => instruction_position(tree, path)?,
-        N::Trigger(ast::Trigger::Variant37(phase))
-            if !matches!(
-                phase.phase,
-                ast::PhaseName::Cleanup
-                    | ast::PhaseName::Combat
-                    | ast::PhaseName::DrawStep
-                    | ast::PhaseName::EndOfCombat
-                    | ast::PhaseName::EndStep
-                    | ast::PhaseName::Main
-                    | ast::PhaseName::PostcombatMain
-                    | ast::PhaseName::PrecombatMain
-                    | ast::PhaseName::SecondMain
-                    | ast::PhaseName::Upkeep
-            ) =>
+        N::Trigger(ast::Trigger::Phase(phase))
+            if super::super::events::beginning(phase.phase).is_none() =>
         {
             return Err(tag("phase"));
         }
-        N::Trigger(trigger) if !admitted_trigger(trigger) => return Err(tag("trigger")),
+        N::Trigger(ast::Trigger::Event(event))
+            if super::super::events::act(event.of.act).is_none() =>
+        {
+            return Err(Decline(format!(
+                "vocabulary:trigger={}",
+                event.of.act.as_str()
+            )));
+        }
         // CR 615.5: only a prevention's follow-up asks whether it prevented any.
         N::Condition(ast::Condition::DamagePrevented(_)) if path.contains("/prevention/after/") => {
         }
@@ -180,84 +175,6 @@ pub(super) fn pile_operand(paths: &AbilityPaths<'_>, path: &str) -> Option<Resol
         if matches!(paths.effect(&step), Some(ast::Effect::SeparatePiles(_))) {
             return Some(ResolvedRef::Past(part(step)));
         }
-    }
-}
-
-fn admitted_trigger(trigger: &ast::Trigger) -> bool {
-    if matches!(
-        trigger,
-        ast::Trigger::TapsForMana(_) | ast::Trigger::AddsManaFromAbility(_)
-    ) {
-        return true;
-    }
-    use ast::Trigger as T;
-    match trigger {
-        T::Variant51(t) => t.trigger == ast::TriggerVariant51Trigger::ChoosesRingBearer,
-        T::BecomesClassLevel(t) => {
-            matches!(&*t.what, ast::ObjectRef::This(this) if this.noun == "class")
-        }
-        T::BecomesStatus(t) => super::super::events::became(t.status).is_some(),
-        T::UnlocksDoor(t) => matches!(t.who.as_ref(), ast::PlayerRef::You(_)),
-        T::FullyUnlocks(t) => matches!(t.who.as_ref(), ast::PlayerRef::You(_)),
-        T::Recipient(t) => super::super::events::card_crews(t),
-        T::Variant34(t) => matches!(
-            t.trigger,
-            ast::TriggerVariant34Trigger::Explores | ast::TriggerVariant34Trigger::Connives
-        ),
-        T::Variant25(_) => true,
-        T::Exerts(t) => matches!(&*t.who, ast::PlayerRef::You(_)),
-        // CR 603.8: a state trigger reads only its condition.
-        T::State(_) => trigger.first_unread_field(&["condition"]).is_none(),
-        T::PutIntoZone(put) => {
-            super::super::events::leave_destination(put).is_some()
-                || super::super::events::put_into_exile(put).is_some()
-        }
-        T::Variant33(_) | T::Transforms(_) => true,
-        _ if super::super::events::acting_player(trigger).is_some() => true,
-        _ => matches!(
-            trigger,
-            T::AnyOf(_)
-                | T::Activate(_)
-                | T::EventGated(_)
-                | T::Attacks(_)
-                | T::AttacksAndIsntBlocked(_)
-                | T::BecomesBlocked(_)
-                | T::BecomesTarget(_)
-                | T::PlayerBecomesTarget(_)
-                | T::BecomesAttached(_)
-                | T::BecomesUnattached(_)
-                | T::Blocks(_)
-                | T::Cast(_)
-                | T::Copy(_)
-                | T::CounterChange(_)
-                | T::CreatesToken(_)
-                | T::Cycle(_)
-                | T::DealsDamage(_)
-                | T::DayNightChanges(_)
-                | T::Dies(_)
-                | T::Discards(_)
-                | T::CoinFlip(_)
-                | T::Mills(_)
-                | T::Draws(_)
-                | T::Enters(_)
-                | T::FirstEachTurn(_)
-                | T::DamageToPlayerPrevented(_)
-                | T::GainsLife(_)
-                | T::IsAttacked(_)
-                | T::IsDealtDamage(_)
-                | T::LosesLife(_)
-                | T::PlayerDealtDamage(_)
-                | T::Leaves(_)
-                | T::LeavesZone(_)
-                | T::PhaseInTurn(_)
-                | T::PlayerAttacks(_)
-                | T::YouAttack(_)
-                | T::Plays(_)
-                | T::PutIntoGraveyard(_)
-                | T::Exploits(_)
-                | T::Sacrifices(_)
-                | T::Variant37(_)
-        ),
     }
 }
 

@@ -99,12 +99,10 @@ pub(super) fn lower_static_block(
             granted_keyword(grant, affects, label, &site)
         };
         // CR 603.2d: the cause is a trigger event, lowered as one.
-        let cause = |trigger: &ast::Trigger| match events::pattern(&face.card, trigger)? {
-            (event, None) => Ok(event),
-            (_, Some(_)) => Err(unsupported(
-                "static",
-                "static:additional-triggers:gated-cause",
-            )),
+        let cause = |trigger: &ast::Trigger| {
+            events::pattern(&face.card, trigger, false)?
+                .alone()
+                .ok_or_else(|| unsupported("static", "static:additional-triggers:gated-cause"))
         };
         let abilities = lower_static(
             effect,
@@ -167,7 +165,6 @@ pub(super) fn lower_triggered_block(
     ability: &ast::AbilityTriggered,
     face: &FaceCtx<'_>,
     block: &BlockCtx<'_>,
-    trigger_modifiers: Option<Result<(bool, ast::TriggerModifiers), Failure>>,
     definition: &mut Definition,
     labels: &mut SourceLabels,
 ) -> Result<bool, Failure> {
@@ -192,8 +189,7 @@ pub(super) fn lower_triggered_block(
     // CR 603.2h: the AST admits only "Do this only once each
     // turn" (maximum 1, period turn).
     let action_once = action_limit.is_some();
-    let (once_each_turn, modifiers) =
-        trigger_modifiers.ok_or_else(|| invalid("compose.block", "trigger modifiers"))??;
+    let limit = trigger_limit(ability)?;
     ability_word(word, &face.result.lines[idx].text)?;
     printed::intervening_if(
         &face.result.lines[idx].text,
@@ -212,13 +208,11 @@ pub(super) fn lower_triggered_block(
         targets: &[],
     };
     let modal = modal::declared(effects);
-    let limited = once_each_turn || action_once || modifiers.occurrence.is_some();
+    let limited = limit.once || action_once;
     for zone in trigger_zones(&face.card, event, limited)? {
-        let event = (&**event, zone);
+        let event = (&**event, zone, limit.each);
         let lower = |sentences: &[ast::Sentence]| {
-            trigger(
-                &face.card, event, &modifiers, sentences, condition, idx, block.vars,
-            )
+            trigger(&face.card, event, sentences, condition, idx, block.vars)
         };
         let whole = |peeled: &control::Peeled<'_>| -> Result<TriggeredAbility, Failure> {
             let mut ability = lower(&peeled.sentences)?;
@@ -283,12 +277,7 @@ pub(super) fn lower_triggered_block(
             modal::certify_reflexive(effects, &face.result.lines[idx], &site)?;
             whole(&control::peel_triggered(ability)?)?
         };
-        finish_printed_trigger(
-            &mut ability,
-            (once_each_turn, action_once),
-            modifiers.grouped,
-            face.spell_kind,
-        )?;
+        finish_printed_trigger(&mut ability, limit, action_once, face.spell_kind)?;
         labels.triggered.push(label);
         definition.triggered.push(ability);
     }

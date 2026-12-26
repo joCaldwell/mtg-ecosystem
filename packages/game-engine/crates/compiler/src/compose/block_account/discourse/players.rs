@@ -7,7 +7,7 @@ use crate::compose::block_account::{
     Past, Proof, RefEntry, ResolvedRef, Walker, admission, antecedents::prior_sentence, bound_var,
     entry_path, event_mention, kernel_player_ref, no,
 };
-use crate::resolution::{self, PlayerRelation};
+use crate::resolution::{self, PlayerRelation, printed_events};
 use mtg_contracts::kir::EventPlayerRole;
 
 impl Walker<'_> {
@@ -46,12 +46,17 @@ impl Walker<'_> {
                 .is_some_and(admission::opponent_choice),
             Candidate::Named(ResolvedRef::EventPlayer(player)) => {
                 resolution::player_role(&player.role) == Some(EventPlayerRole::Other)
-                    && matches!(self.trigger, Some(ast::Trigger::DealsDamage(damage))
-                    if damage.combat == Some(true)
-                        && matches!(
-                            damage.what.as_ref(),
-                            ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
-                        ))
+                    && printed_events::one(self.trigger).is_some_and(|event| {
+                        event.act == ast::HappenedAct::DealsDamage
+                            && event.damage == Some(ast::HappenedDamage::Combat)
+                            && matches!(
+                                event
+                                    .what
+                                    .as_deref()
+                                    .and_then(super::super::super::events::object),
+                                Some(ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_))
+                            )
+                    })
             }
             _ => false,
         }

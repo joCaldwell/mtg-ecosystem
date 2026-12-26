@@ -82,20 +82,31 @@ pub(crate) fn non_mana_trigger(
     trigger: &ast::Trigger,
     condition: &ast::Condition,
 ) -> Option<ast::Trigger> {
-    let ast::Trigger::Activate(activated) = trigger else {
+    non_mana_activation(trigger, condition).then_some(())?;
+    let mut trigger = trigger.clone();
+    let ast::Trigger::Event(event) = &mut trigger else {
         return None;
     };
-    non_mana_activation(trigger, condition).then(|| {
-        let mut activated = activated.clone();
-        activated.what.mana_ability = Some(false);
-        ast::Trigger::Activate(activated)
-    })
+    let ast::HappenedThing::Object(what) = event.of.what.as_deref_mut()? else {
+        return None;
+    };
+    let ast::HappenedThingObjectWhat::ObjectRef(what) = &mut *what.what else {
+        return None;
+    };
+    let ast::ObjectRef::Filter(what) = &mut **what else {
+        return None;
+    };
+    what.filter.mana_ability = Some(false);
+    Some(trigger)
 }
 
 /// Whether `condition` is exactly "if it isn't a mana ability" on an
 /// "activates an ability" trigger that prints no mana-ability field.
 fn non_mana_activation(trigger: &ast::Trigger, condition: &ast::Condition) -> bool {
-    let ast::Trigger::Activate(activated) = trigger else {
+    let Some(activated) = printed_events::one(Some(trigger))
+        .filter(|event| event.act == ast::HappenedAct::Activates)
+        .and_then(|event| crate::compose::events::filter(event.what.as_deref()?))
+    else {
         return false;
     };
     let ast::Condition::Not(not) = condition else {
@@ -104,7 +115,7 @@ fn non_mana_activation(trigger: &ast::Trigger, condition: &ast::Condition) -> bo
     let ast::Condition::IsFilter(is) = not.of.as_ref() else {
         return false;
     };
-    activated.what.mana_ability.is_none()
+    activated.mana_ability.is_none()
         && matches!(is.what.as_ref(), ast::ObjectRef::It(_))
         && is.time.is_none()
         && is.filter.cls == Some(ast::ObjectFilterCls::Ability)
@@ -1012,7 +1023,6 @@ impl<'a> Members<'a> {
             || (key == "other"
                 && match self.nodes.node(parent) {
                     Some(ast::AbilityNode::Filter(filter)) => filter.other.is_some(),
-                    Some(ast::AbilityNode::CastFilter(filter)) => filter.other.is_some(),
                     Some(ast::AbilityNode::PlayerFilter(filter)) => filter.other.is_some(),
                     _ => false,
                 })

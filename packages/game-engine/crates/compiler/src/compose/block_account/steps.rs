@@ -5,7 +5,7 @@
 //! ([`cost`]); the account keeps no list of its own. What the lowered verb
 //! leaves is [`kir::Verb::row`](mtg_contracts::kir::Verb::row)'s, and
 //! [`crate::compose`] refuses a mention the two disagree on.
-use super::{AbilityPaths, ast};
+use super::{AbilityPaths, ast, printed_events};
 use ast::ObjectRelationEventResultEvent as Event;
 use ast::{Cost, Effect, ObjectRef, Trigger};
 
@@ -652,37 +652,23 @@ fn is_source(what: &ObjectRef) -> bool {
 /// CR 603.6e, 603.10a: the trigger is the enchanted permanent dying or
 /// leaving the battlefield, which an Aura's own trigger looks back on.
 pub(super) fn host_departure(trigger: &Trigger) -> bool {
-    let what = match trigger {
-        Trigger::Dies(trigger) => &trigger.what,
-        Trigger::Leaves(trigger) => &trigger.what,
-        _ => return false,
-    };
-    matches!(
-        &**what,
-        ast::ObjectRef::Variant29(host) if host.r#ref == ast::ObjectRefVariant29Ref::Enchanted
-    )
+    use ast::HappenedAct as Act;
+    let event = printed_events::one(Some(trigger));
+    event.is_some_and(|event| {
+        matches!(event.act, Act::Dies | Act::Leaves)
+            && matches!(
+                event.what.as_deref().and_then(super::super::events::object),
+                Some(ast::ObjectRef::Variant29(host))
+                    if host.r#ref == ast::ObjectRefVariant29Ref::Enchanted
+            )
+    })
 }
 
+/// CR 113.6k: put there from anywhere, the source is the card in the
+/// graveyard; it departs only from the battlefield.
 pub(super) fn departure(trigger: &Trigger) -> bool {
-    let what = match trigger {
-        Trigger::AnyOf(trigger) => return trigger.events.iter().any(departure),
-        Trigger::Dies(trigger) => &trigger.what,
-        Trigger::Leaves(trigger) => &trigger.what,
-        Trigger::LeavesZone(trigger) => &trigger.what,
-        // CR 113.6k: put there from anywhere, the source is the card in the
-        // graveyard.
-        Trigger::PutIntoGraveyard(trigger)
-            if matches!(
-                *trigger.from,
-                ast::TriggerPutIntoGraveyardFrom::Zone(ast::Zone::Battlefield)
-            ) =>
-        {
-            &trigger.what
-        }
-        Trigger::PutIntoZone(trigger) => &trigger.what,
-        _ => return false,
-    };
-    is_source(what)
+    (printed_events::branches(trigger, "").iter())
+        .any(|event| printed_events::left(event.of) && event.of_source())
 }
 
 /// The root trigger describes the event. Only instructions, costs (when

@@ -225,7 +225,7 @@ pub(super) fn announced(
 fn uncounted(clause: &ast::Condition) -> ast::Condition {
     let mut clause = clause.clone();
     if let ast::Condition::Happened(said) = &mut clause
-        && said.of.act == ast::HappenedAct::Cast
+        && said.of.act == ast::HappenedAct::Casts
         && let Some(ast::HappenedThing::Filter(what)) = said.of.what.as_deref_mut()
     {
         what.filter.other = None;

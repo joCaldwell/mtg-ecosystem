@@ -165,22 +165,29 @@ fn recorded(
     let reads = |parts: &[&str]| only(said, parts).map_err(refuse);
     match said.act {
         // CR 119.2-4, 120.3: life history measures settled changes, in points.
-        Act::GainLife | Act::LoseLife => {
+        Act::GainsLife | Act::LosesLife => {
             reads(&["who", "measure", "comparison"])?;
             let (player, one) = by()?;
-            let gain = said.act == Act::GainLife;
+            let gain = said.act == Act::GainsLife;
             Ok(Some((HistoryQuery::life(when()?, player, gain), one)))
         }
         // CR 121.1, 701.7, 701.9, 305.2, 701.22, 701.25: the ledger counts
         // these one by one, and keeps nothing of what they were done to.
-        Act::Draw => reads(&["who", "comparison"]).and_then(|()| counted(HistoryEvent::Draw {})),
-        Act::PlayLand => {
-            reads(&["who", "comparison"]).and_then(|()| counted(HistoryEvent::PlayLand {}))
+        Act::Draws => reads(&["who", "comparison"]).and_then(|()| counted(HistoryEvent::Draw {})),
+        Act::Plays => {
+            reads(&["who", "what", "comparison"])?;
+            if !described(what).is_some_and(|what| {
+                present_fields(what) == ["types"]
+                    && matches!(what.types.as_deref(), Some([kind]) if kind == "land")
+            }) {
+                return Err(refuse("subject"));
+            }
+            counted(HistoryEvent::PlayLand {})
         }
-        Act::Discard | Act::CreateToken => {
+        Act::Discards | Act::IsCreated => {
             reads(&["who", "what", "comparison"])?;
             let (class, event) = match said.act {
-                Act::Discard => (
+                Act::Discards => (
                     ast::ObjectFilterCls::Card,
                     HistoryEvent::Discard {
                         cycled: false,
@@ -194,7 +201,7 @@ fn recorded(
             }
             counted(event)
         }
-        Act::Activate => {
+        Act::Activates => {
             reads(&["who", "what", "comparison"])?;
             if !described(what).is_some_and(activates_from_graveyard) {
                 return Err(refuse("subject"));
@@ -204,7 +211,7 @@ fn recorded(
             })
         }
         // CR 701.21a, 608.2h: the sacrificed permanent as it last existed.
-        Act::Sacrifice => {
+        Act::Sacrifices => {
             reads(&["who", "what", "comparison"])?;
             if by()?.0 != HistoryPlayer::Controller {
                 return Err(refuse("who"));
@@ -215,8 +222,8 @@ fn recorded(
         }
         // CR 122.1, 122.6, 608.2i: any counter on a permanent that matched as
         // it was just after the placement.
-        Act::PutCounters => {
-            reads(&["who", "other", "counter", "comparison"])?;
+        Act::CountersPut => {
+            reads(&["who", "what", "counter", "comparison"])?;
             let counter = match said.counter.as_deref() {
                 Some(ast::HappenedCounter::Any) => None,
                 Some(ast::HappenedCounter::CounterSpec(spec)) => {
@@ -224,25 +231,24 @@ fn recorded(
                 }
                 None => return Err(refuse("counter")),
             };
-            let holder = happened::other(said, ast::HappenedOtherRole::Holder);
-            let holder = match (described(holder), named(holder)) {
+            let holder = match (described(what), named(what)) {
                 (Some(holder), _) => Printed::event().describe(holder, Thing::Permanent)?,
                 (_, Some(it)) if crate::references::names_source(it) => Pred::source(),
                 _ => return Err(refuse("holder")),
             };
             once(HistoryEvent::CountersChanged { holder, counter })
         }
-        Act::Cast | Act::Warp => {
+        Act::Casts => {
             if named(what).is_some() {
                 return Ok(None);
             }
             casts::cast(said, member).map_err(refuse).map(Some)
         }
-        Act::Attack | Act::Block | Act::BecomeBlocked => {
+        Act::Attacks | Act::Blocks | Act::BecomesBlocked => {
             history::declared(said, member).map_err(refuse)
         }
-        Act::DealDamage => history::damage(said, member).map_err(refuse),
-        Act::Die | Act::Enter | Act::LeaveBattlefield | Act::LeaveZone | Act::PutIntoZone => {
+        Act::DealsDamage => history::damage(said, member).map_err(refuse),
+        Act::Dies | Act::Enters | Act::Leaves | Act::Moves => {
             if named(what).is_some() {
                 return Ok(None);
             }
@@ -279,7 +285,7 @@ pub(super) fn lower(
             let C::Happened(clause) = clause.of.as_ref() else {
                 return Ok(None);
             };
-            if clause.of.act != ast::HappenedAct::Cast {
+            if clause.of.act != ast::HappenedAct::Casts {
                 return Ok(None);
             }
             Ok(said(&clause.of, reject)?

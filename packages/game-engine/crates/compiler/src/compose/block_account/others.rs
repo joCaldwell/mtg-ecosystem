@@ -148,13 +148,11 @@ impl Walker<'_> {
             return None;
         }
         let hosted = |at: &str| matches!(self.paths.object(at), Some(ast::ObjectRef::Variant29(_)));
-        let subjects = match self.paths.trigger("/trigger")? {
-            ast::Trigger::AnyOf(any) => (0..any.events.len())
-                .map(|at| format!("/trigger/events/{at}/what"))
-                .collect(),
-            _ => vec!["/trigger/what".to_owned()],
-        };
-        if !subjects.iter().all(|at| hosted(at)) {
+        let trigger = self.paths.trigger("/trigger")?;
+        let events = printed_events::branches(trigger, "/trigger");
+        if events.is_empty()
+            || !(events.iter()).all(|event| event.what.as_ref().is_some_and(|(at, _)| hosted(at)))
+        {
             return None;
         }
         let mut roles: Vec<_> = (self.event_objects.iter())

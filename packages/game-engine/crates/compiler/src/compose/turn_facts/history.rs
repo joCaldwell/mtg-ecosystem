@@ -30,7 +30,7 @@ pub(super) fn declared(
             _ => None,
         });
     }
-    if said.act != Act::Attack {
+    if said.act != Act::Attacks {
         return Err("subject");
     }
     let Ok(window) = happened::window(said) else {
@@ -103,8 +103,8 @@ pub(super) fn declared(
 /// declaration.
 fn declared_role(act: Act) -> Option<HistoryCombatRole> {
     match act {
-        Act::Attack => Some(HistoryCombatRole::Attacker),
-        Act::Block => Some(HistoryCombatRole::Blocker),
+        Act::Attacks => Some(HistoryCombatRole::Attacker),
+        Act::Blocks => Some(HistoryCombatRole::Blocker),
         _ => None,
     }
 }
@@ -390,7 +390,7 @@ pub(crate) fn you_attacked(window: HistoryWindow, by: HistoryPlayer) -> kir::Con
 
 /// Whether the clause says who attacked you, and nothing more.
 pub(crate) fn says_you_attacked(said: &ast::Happened, read: &[&str]) -> bool {
-    said.act == Act::Attack
+    said.act == Act::Attacks
         && happened::only(said, read).is_ok()
         && matches!(happened::other(said, Role::Defender), Some(HappenedThing::Player(attacked))
             if matches!(attacked.who.as_ref(), ast::PlayerRef::You(_)))

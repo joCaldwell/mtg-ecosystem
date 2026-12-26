@@ -315,7 +315,8 @@ impl Walker<'_> {
                 named,
                 Named::TriggerRole { .. } | Named::Produced { .. } | Named::Selection
             ) || (matches!(named, Named::Player(_)) && at.starts_with("/trigger"))
-                || (matches!(named, Named::Source) && (at == "/trigger/what" || retained(at)))
+                || (matches!(named, Named::Source)
+                    && (printed_events::is_subject(at) || retained(at)))
                 || (matches!(named, Named::Target(_)) && retained(at))
         });
         // CR 603.12, 608.2h: after "you may sacrifice [an object]",

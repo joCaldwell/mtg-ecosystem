@@ -14,12 +14,13 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 pub use steps::{
     AbilityNode, Offer, PrintedBlock, PrintedCarrier, PrintedClause, PrintedSymbol, ScalarPlace,
-    SelfReference, StepList, StepModifiers, TreeEvent, TriggerModifiers,
+    SelfReference, StepList, StepModifiers, TreeEvent,
 };
 
 // Generated layout is the generator's; rustfmt leaves it alone.
 #[rustfmt::skip]
 mod field_inventory;
+pub use field_inventory::HappenedFields;
 #[rustfmt::skip]
 mod generated;
 #[rustfmt::skip]

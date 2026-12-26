@@ -155,18 +155,15 @@ fn split_exert(
             shift,
         )?,
     ];
-    let trigger = ast::Trigger::Exerts(Box::new(ast::TriggerExerts {
-        grouping: None,
-        group_size: None,
-        controller: None,
-        occurrence: None,
-        not_occurrence: None,
-        during: None,
-        in_phase: None,
-        caused_by: None,
-        who: Box::new(ast::PlayerRef::You(Box::new(ast::PlayerRefYou {}))),
-        what: what.clone(),
-    }));
+    let trigger = serde_json::from_value(serde_json::json!({
+        "trigger": "event",
+        "of": {
+            "act": "exerts",
+            "who": ast::PlayerRef::You(Box::new(ast::PlayerRefYou {})),
+            "what": {"match": "object", "what": what},
+        },
+    }))
+    .map_err(|_| invalid("lines", "exert:trigger"))?;
     let paid = ast::AbilityTriggered {
         ability_word: None,
         trigger: Box::new(trigger),

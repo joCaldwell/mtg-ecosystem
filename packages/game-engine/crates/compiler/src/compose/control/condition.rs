@@ -423,7 +423,8 @@ impl Site<'_> {
         }
         if self.context == Context::Triggered
             && let ast::Ability::Triggered(ability) = self.typed
-            && matches!(&*ability.trigger, ast::Trigger::Enters(_))
+            && (crate::resolution::printed_events::one(Some(&ability.trigger)))
+                .is_some_and(|event| event.act == ast::HappenedAct::Enters)
             && let refs = self.resolution.block_refs(self.index)?
             && let Some(query) = crate::compose::turn_facts::entry_paid(refs, path, condition)
         {
@@ -604,7 +605,7 @@ impl Site<'_> {
                 }
             }
             C::Happened(said)
-                if said.of.act == ast::HappenedAct::PutIntoZone
+                if said.of.act == ast::HappenedAct::Moves
                     && said.of.scope.is_some()
                     && let Some(siblings) = siblings =>
             {

@@ -1,111 +1,10 @@
 //! Triggered abilities and their event subjects (CR 603).
 use super::*;
-use crate::operands::{Printed, Thing};
 
 /// A trigger outside the reviewed forms, or one field of it no lowerer
 /// reads: `trigger:<name>:<field>`.
 pub(crate) fn trigger_field(name: &str, field: &str) -> Failure {
     unsupported("abilities.trigger", format!("trigger:{name}:{field}"))
-}
-
-/// One trigger field read through the narrower operand form its lowerer
-/// takes; a shape that form does not hold rejects at that field.
-/// The frozen spell predicate and player relation a cast trigger prints
-/// (CR 601.2i).
-pub(crate) fn cast_operands(cast: &ast::TriggerCast) -> Result<Pred, Failure> {
-    let field = |field| trigger_field("cast", field);
-    selector(&cast.who).ok_or_else(|| field("who"))?;
-    match cast.what.as_ref() {
-        ast::TriggerCastWhat::ObjectFilter(what) => {
-            Printed::event().describe(&cast_object(what), Thing::Spell)
-        }
-        // CR 113.6k, 601.2i: this source's own cast, from the stack.
-        ast::TriggerCastWhat::ObjectRef(object)
-            if matches!(object.as_ref(), ast::ObjectRef::This(_))
-                && matches!(cast.who.as_ref(), ast::PlayerRef::You(_))
-                && crate::references::names_source(object) =>
-        {
-            Ok(Pred::source())
-        }
-        ast::TriggerCastWhat::ObjectRef(object) => match object.as_ref() {
-            // CR 903.3, 702.124e: either one, with two.
-            ast::ObjectRef::Commander(yours)
-                if matches!(*yours.owner, ast::PlayerRef::You(_))
-                    && matches!(&*yours.count, ast::Amount::Fixed(n) if n.value == 1) =>
-            {
-                Ok(Pred(vec![kir::Atom::CommanderOf {
-                    player: kir::PlayerExpr::you(kir::Context::Triggered),
-                }]))
-            }
-            _ => Err(field("what")),
-        },
-    }
-}
-
-/// CR 601.2i: the event of a reviewed `cast` trigger.
-pub(crate) fn cast_trigger(
-    cast: &ast::TriggerCast,
-    context: Context,
-) -> Result<EventPattern, Failure> {
-    let spell = cast_operands(cast)?;
-    let caster = event_caster(&cast.who, context)?;
-    // CR 601.2a: "your" zones are the ability controller's, whoever casts.
-    let zone = |zone: &Option<Box<ast::ZoneRef>>, field| {
-        zone.as_deref()
-            .map(|zone| cast_origin(zone).ok_or_else(|| trigger_field("cast", field)))
-            .transpose()
-    };
-    let (from, not_from) = (zone(&cast.from, "from")?, zone(&cast.not_from, "notFrom")?);
-    if from.is_some() && not_from.is_some() {
-        return Err(trigger_field("cast", "notFrom"));
-    }
-    let event = kir::EventAct::Casts.of(spell).who(caster);
-    Ok(event.from(from).not_from(not_from).into())
-}
-
-/// CR 116.2a, 305.4: the event of a reviewed `plays` trigger. The played
-/// land is matched as the permanent it became, so its printed filter is an
-/// entering-object filter. Glossary "Play" 2: playing "a card" is playing
-/// it as a land or casting it, so that class is either event; a copy of a
-/// card that is cast is a spell and not a card (CR 108.2, 707.12).
-pub(crate) fn plays_trigger(plays: &ast::TriggerPlays) -> Result<EventPattern, Failure> {
-    let field = |field| trigger_field("plays", field);
-    let ast::TriggerCastWhat::ObjectFilter(what) = plays.what.as_ref() else {
-        return Err(field("what"));
-    };
-    let what = cast_object(what);
-    let card = match what.cls {
-        None => false,
-        Some(ast::ObjectFilterCls::Card) if present_fields(&what) == ["cls"] => true,
-        Some(_) => return Err(field("what")),
-    };
-    // CR 305.4: "your" zones are the ability controller's.
-    let zone = |zone: &Option<Box<ast::ZoneRef>>, name| {
-        zone.as_deref()
-            .map(|zone| cast_origin(zone).ok_or_else(|| field(name)))
-            .transpose()
-    };
-    let (from, not_from) = (
-        zone(&plays.from, "from")?,
-        zone(&plays.not_from, "notFrom")?,
-    );
-    if from.is_some() && not_from.is_some() {
-        return Err(field("notFrom"));
-    }
-    let player = event_caster(&plays.who, Context::Triggered)?;
-    let event = |act: kir::EventAct, what| {
-        let event = act.of(what).who(player.clone());
-        EventPattern::from(event.from(from).not_from(not_from))
-    };
-    let land = |what| event(kir::EventAct::PlaysLand, what);
-    if !card {
-        return Ok(land(Printed::event().describe(&what, Thing::Card(None))?));
-    }
-    let spell = move_subject(&what, false).ok_or_else(|| field("what"))?;
-    Ok(EventPattern::AnyOf {
-        first: Box::new(land(Pred::default())),
-        second: Box::new(event(kir::EventAct::Casts, spell)),
-    })
 }
 
 /// CR 601.2a: the zone a spell is cast from, as printed. "Your" zones
@@ -125,24 +24,6 @@ pub(crate) fn cast_origin(zone: &ast::ZoneRef) -> Option<kir::HistoryZone> {
         (ast::Zone::Command, None) => kir::HistoryZone::Command,
         _ => return None,
     })
-}
-
-/// CR 707.10: the event of a reviewed `copy` trigger: a player puts a copy
-/// of a spell matching the cast filter onto the stack.
-pub(crate) fn copy_trigger(copy: &ast::TriggerCopy) -> Result<EventPattern, Failure> {
-    let copier = event_caster(&copy.who, Context::Triggered)?;
-    let spell = Printed::event().describe(&copy.what, Thing::Spell)?;
-    Ok(kir::EventAct::Copies.of(spell).who(copier).into())
-}
-
-/// CR 601.2, 707.10, 305.1: "you", "a player" or "an opponent" who casts
-/// or copies the spell, or plays the land.
-fn event_caster(who: &ast::PlayerRef, context: Context) -> Result<PlayerExpr, Failure> {
-    if selector(who) == Some(true) {
-        return Err(unsupported("trigger.who", "unsupported caster qualifier"));
-    }
-    (crate::operands::players(who, &mut Printed::of(context))?.any())
-        .ok_or_else(|| unsupported("trigger.who", "unsupported caster relation"))
 }
 
 /// CR 201.5, 700.7, 603.2: the trigger's event roles, and whether its event

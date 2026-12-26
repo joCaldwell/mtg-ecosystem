@@ -275,7 +275,7 @@ pub(super) fn compose_face(
 #[allow(clippy::too_many_arguments)]
 fn lower_block(
     block: usize,
-    mut ability: ast::Ability,
+    ability: ast::Ability,
     refs: &[crate::resolution::RefEntry],
     vars: &VarIds,
     face: &FaceCtx<'_>,
@@ -290,11 +290,6 @@ fn lower_block(
     face.resolution
         .spans(block, line, &face.typed_blocks[block])?;
     let segments = face.resolution.segments(block)?;
-    // Before the account table borrows the block.
-    let trigger_modifiers = match &mut ability {
-        ast::Ability::Triggered(ability) => Some(trigger_limit(ability)),
-        _ => None,
-    };
     // CR 608.2c: the account answers what each of this block's
     // reference nodes names while it lowers. The table borrows the
     // block's final tree, so none of its nodes moves or frees while
@@ -377,14 +372,9 @@ fn lower_block(
             static_trigger::lower_chapter_block(ability, face, &ctx, definition, labels)?;
             false
         }
-        ast::Ability::Triggered(ability) => static_trigger::lower_triggered_block(
-            ability,
-            face,
-            &ctx,
-            trigger_modifiers,
-            definition,
-            labels,
-        )?,
+        ast::Ability::Triggered(ability) => {
+            static_trigger::lower_triggered_block(ability, face, &ctx, definition, labels)?
+        }
         // CR 614.12c: the choice block of an anchor-word split.
         ast::Ability::AnchorWords(_) => {
             static_trigger::lower_anchor_words_block(

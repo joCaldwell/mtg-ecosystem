@@ -265,6 +265,11 @@ export function generate(): string {
       if (typeof literalOf(m) === "string" || typeof literalOf(m) === "number") lines.push(`    ${v},`);
       else if (m.isUnion()) lines.push(`    ${v}(${rust(m, `${name}${v}`, true)}),`);
       else if (kindOf(m) === "object") {
+        // A named type its dispatch took nothing from is that type itself.
+        if (declaredName(m) && !omitted[i].size && !atLeastOne.has(i)) {
+          lines.push(`    ${v}(${rust(m, `${name}${v}`)}),`);
+          continue;
+        }
         // Not registered by type: this struct omits the tags its dispatch proved.
         const memberName = unique(`${name}${v}`);
         defs.push(struct(m, memberName, omitted[i], new Set(atLeastOne.get(i))));

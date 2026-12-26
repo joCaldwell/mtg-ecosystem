@@ -18,7 +18,7 @@
 //!   prevention (CR 615.10). In a static block a kindless condition is printed "if", "as
 //!   long as" or "during" (CR 611.3a), so those phrases count together.
 //! * "while" in the certified trigger event: the event's own condition
-//!   (CR 603.2), `trigger/gate/condition`. Elsewhere "while" is no clause.
+//!   (CR 603.2), `trigger/of/whileTrue`. Elsewhere "while" is no clause.
 //! * "unless": a condition of kind `unless`; "if" and "unless" never stand
 //!   in for each other.
 //! * "up to" (CR 601.2c, 700.2): an `upTo` operand or a chosen count whose
@@ -446,6 +446,14 @@ impl Carriers {
         // CR 602.5, 605.1a: "can't be activated unless they're mana
         // abilities" is the prohibited abilities' `manaAbility: false`.
         ability.visit_operands(|path, node| {
+            // CR 603.2: "attacks or blocks while ..." prints for each of its
+            // events the "while" the text says once.
+            if let ast::AbilityNode::Trigger(ast::Trigger::AnyOf(_)) = node {
+                clauses.retain(|(at, _)| {
+                    !(at.strip_prefix(&format!("{path}/events/")))
+                        .is_some_and(|at| !at.starts_with("0/") && at.ends_with("/of/whileTrue"))
+                });
+            }
             // CR 608.2c: "Otherwise" after two choices' sentences prints no
             // condition, so its sentence states one with no kind.
             if let ast::AbilityNode::Sentence(sentence) = node
@@ -503,12 +511,6 @@ impl Carriers {
                     "abilities"
                 };
                 clauses.push((format!("{path}/{clause}"), PrintedClause::Condition));
-            }
-            // CR 702.171b: "attacks while saddled" prints what it is.
-            if let ast::AbilityNode::Trigger(ast::Trigger::EventGated(gated)) = node
-                && let ast::TriggerEventGate::SubjectStatus(_) = &*gated.gate
-            {
-                clauses.push((format!("{path}/gate"), PrintedClause::Condition));
             }
             // CR 508.1a: "if [it] attacked during [a player's] last turn" says
             // when by a second "during", which a static counts with its "if".

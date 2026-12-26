@@ -277,13 +277,6 @@ fn face_account(
     let typed_blocks = &typed;
     for (block, (typed, line)) in typed.iter().zip(&face.lines).enumerate() {
         super::probe::at_block(block);
-        // CR 603.2c, 508.1m: this filter qualifies the declaration. It
-        // introduces no individual attacker into the body's discourse.
-        if let ast::Ability::Triggered(ability) = typed
-            && matches!(ability.trigger.as_ref(), ast::Trigger::Attacks(attack) if attack.grouping.is_some())
-        {
-            super::events::typed_fields(&ability.trigger)?;
-        }
         // CR 106.6: a mana ability's spending rider in one of the exact
         // forms the mana-rider lowerer reads whole ("that spell can't be
         // countered") is read without its references; its steps stay in

@@ -84,7 +84,7 @@ impl Walker<'_> {
             }
             // CR 603.4, 608.2c: a condition's objects are what it checks,
             // not objects its instructions act on.
-            if at.contains("/condition/") || at.starts_with("/trigger/condition") {
+            if at.contains("/condition/") || at.contains("/of/whileTrue/") {
                 return Ok(false);
             }
             // CR 701.21a: the player an instruction names chooses what it
@@ -276,15 +276,19 @@ impl Walker<'_> {
         if anaphor.it && self.personal(anaphor.path) && !self.is_the_card(named, at) {
             return false;
         }
-        // A cast's bare spell filter is available to a noun restating
-        // its class. It has no standalone object pronoun in the trigger.
+        // A cast's bare spell filter, or a played land's, is available to a
+        // noun restating its class. It has no standalone object pronoun in the trigger.
         let spell = matches!(named, Named::TriggerRole { role, .. }
             if self.paths.happened_to(at, *role, printed_events::of_spell));
-        if spell && self.paths.object(at).is_none() {
+        let played = matches!(named, Named::UnprovedTriggerObject)
+            && (self.paths.happening_at(at))
+                .is_some_and(|event| event.act == ast::HappenedAct::Plays);
+        if (spell || played)
+            && let Some(described) = self.paths.described(at)
+        {
             // CR 601.2h: only a spell has mana spent to cast it.
             let cast_with_mana = anaphor.it && self.mana_spent_on(anaphor.path);
-            return cast_with_mana
-                || anaphor.cls.is_some() && anaphor.cls == self.paths.filter_class(at);
+            return cast_with_mana || anaphor.cls.is_some() && anaphor.cls == described.cls;
         }
         // CR 201.5: nor is an event's object that the trigger prints as
         // "this <type>" or by the source's name.
@@ -421,15 +425,13 @@ impl Walker<'_> {
         // a block.
         if matches!(named, Named::UnprovedTriggerObject)
             && anaphor.one
-            && match trigger {
-                Some(ast::Trigger::Blocks(block)) => {
-                    block.blocking_grouping.is_some() && at.ends_with("/blocking")
-                }
-                Some(ast::Trigger::BecomesBlocked(block)) => {
-                    block.by_grouping.is_some() && at.ends_with("/by")
-                }
-                _ => false,
-            }
+            && at.contains("/of/other/")
+            && (self.paths.happening_at(at))
+                .and_then(|event| event.other.as_deref())
+                .is_some_and(|other| {
+                    use ast::HappenedOtherRole as Role;
+                    matches!(other.role, Role::Attacker | Role::Blocker) && other.together.is_some()
+                })
         {
             return false;
         }
@@ -481,16 +483,17 @@ impl Walker<'_> {
             return false;
         }
         if matches!(named, Named::TriggerRole { .. })
-            && matches!(
-                trigger,
-                Some(
-                    ast::Trigger::Enters(_)
-                        | ast::Trigger::Attacks(_)
-                        | ast::Trigger::PlayerAttacks(_)
-                        | ast::Trigger::Blocks(_)
-                        | ast::Trigger::BecomesBlocked(_)
+            && printed_events::one(trigger).is_some_and(|event| {
+                use ast::HappenedAct as Act;
+                matches!(
+                    event.act,
+                    Act::Enters
+                        | Act::Attacks
+                        | Act::DeclaresAttack
+                        | Act::Blocks
+                        | Act::BecomesBlocked
                 )
-            )
+            })
         {
             return false;
         }
@@ -503,17 +506,17 @@ impl Walker<'_> {
         if anaphor.one || anaphor.types.is_empty() {
             return !anaphor.one;
         }
-        let combat = at
-            .strip_suffix("/what")
-            .and_then(|path| self.paths.trigger(path))
-            .is_some_and(|trigger| {
-                matches!(trigger, ast::Trigger::DealsDamage(event) if event.combat == Some(true))
-                    || matches!(
-                        trigger,
-                        ast::Trigger::Attacks(_) | ast::Trigger::AttacksAndIsntBlocked(_)
-                    )
-            })
-            || at == "/trigger/with";
+        let combat = !at.contains("/of/other/")
+            && self.paths.happening_at(at).is_some_and(|event| {
+                use ast::HappenedAct as Act;
+                match event.act {
+                    Act::DealsDamage => event.damage == Some(ast::HappenedDamage::Combat),
+                    act => matches!(
+                        act,
+                        Act::Attacks | Act::AttacksUnblocked | Act::DeclaresAttack
+                    ),
+                }
+            });
         anaphor.types == ["creature"]
             && (combat
                 || self
@@ -719,7 +722,10 @@ impl Walker<'_> {
         // CR 201.5: an ability names its own source "this" or by
         // name; a demonstrative ("that creature") means it only when
         // nothing else is named.
-        let tier = if earlier && anaphor.it {
+        // CR 603.4: "if this creature has defender, it loses defender": the
+        // clause just said names what the first instruction acts on.
+        let asked = at == "/condition/what" && sentence(path) == "/effects/0";
+        let tier = if (earlier || asked) && anaphor.it {
             Tier::Acted
         } else {
             Tier::Fallback

@@ -16,7 +16,6 @@ pub enum AbilityNode<'a> {
     Effect(&'a Effect),
     Object(&'a ObjectRef),
     Filter(&'a ObjectFilter),
-    CastFilter(&'a TriggerCastWhatObjectFilter),
     CastRestrictionObject(&'a StaticEffectCastRestrictionWhat),
     PregameChoiceObject(&'a StaticEffectCommanderPregameChoiceWhat),
     PaymentRestrictionObject(&'a StaticEffectPaymentRestrictionWhat),
@@ -323,13 +322,6 @@ impl ObjectFilter {
 
 impl Trigger {
     /// Visit an event's operands at trigger-relative paths.
-    pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
-        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, tree: false, node: &mut node, printed: None, scalars: None });
-    }
-}
-
-impl TriggerCastWhatObjectFilter {
-    /// Visit a trigger's filter as [`ObjectFilter::visit_operands`] does.
     pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
         self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, tree: false, node: &mut node, printed: None, scalars: None });
     }
@@ -1056,10 +1048,10 @@ spelling! { CardPlayInstructionManaPayment: Self::AnyColor => Some("any-color"),
 spelling! { CardPlayInstructionUseLimitTurnDuring: Self::Your => Some("your"), Self::Any => Some("any") }
 spelling! { CardPlayInstructionUsingKeyword: Self::Warp => Some("warp"), Self::Blitz => Some("blitz"), Self::Mutate => Some("mutate"), Self::Bestow => Some("bestow"), Self::Suspend => Some("suspend") }
 spelling! { CastTimingPoint: Self::Combat => Some("combat"), Self::AttackersDeclared => Some("attackers-declared"), Self::BlockersDeclared => Some("blockers-declared"), Self::CombatDamageStep => Some("combat-damage-step"), Self::UpkeepStep => Some("upkeep-step") }
-spelling! { CastWindowDuring: Self::Combat => Some("combat"), Self::Upkeep => Some("upkeep"), Self::DeclareAttackers => Some("declare-attackers"), Self::DeclareBlockers => Some("declare-blockers"), Self::EndStep => Some("end-step") }
+spelling! { CastWindowDuring: Self::Upkeep => Some("upkeep"), Self::Combat => Some("combat"), Self::DeclareAttackers => Some("declare-attackers"), Self::DeclareBlockers => Some("declare-blockers"), Self::EndStep => Some("end-step") }
 spelling! { CastWindowTurn: Self::Your => Some("your"), Self::Opponent => Some("opponent") }
 spelling! { CharacteristicOperandMatchingSetQuantifier: Self::Any => Some("any"), Self::Every => Some("every") }
-spelling! { ChosenValueCategory: Self::Player => Some("player"), Self::Color => Some("color"), Self::CardType => Some("card-type"), Self::CardName => Some("card-name"), Self::Parity => Some("parity") }
+spelling! { ChosenValueCategory: Self::Color => Some("color"), Self::Player => Some("player"), Self::CardType => Some("card-type"), Self::CardName => Some("card-name"), Self::Parity => Some("parity") }
 spelling! { CoinFlipOutcomeResult: Self::Win => Some("win"), Self::Lose => Some("lose"), Self::Heads => Some("heads"), Self::Tails => Some("tails") }
 spelling! { Color: Self::White => Some("white"), Self::Blue => Some("blue"), Self::Black => Some("black"), Self::Red => Some("red"), Self::Green => Some("green") }
 spelling! { CombatPretenseKeywordOf: Self::AffectedCreature => Some("affected-creature"), Self::BlockedCreature => Some("blocked-creature") }
@@ -1069,7 +1061,7 @@ spelling! { CombatRuleAttackRequirementFrequency: Self::EachCombat => Some("each
 spelling! { CombatRuleBlockerFilterMode: Self::Exclude => Some("exclude"), Self::Only => Some("only") }
 spelling! { CombatRuleDamageAssignmentValueValue: Self::Toughness => Some("toughness"), Self::ManaValue => Some("mana-value") }
 spelling! { CombatRuleDeclarationCostAction: Self::Attack => Some("attack"), Self::Block => Some("block"), Self::AttackOrBlock => Some("attack-or-block") }
-spelling! { CombatRuleDeclarationCostScope: Self::Declaration => Some("declaration"), Self::EachAffectedCreature => Some("each-affected-creature") }
+spelling! { CombatRuleDeclarationCostScope: Self::EachAffectedCreature => Some("each-affected-creature"), Self::Declaration => Some("declaration") }
 spelling! { CombatRuleDeclaredWithAction: Self::Attack => Some("attack"), Self::Block => Some("block") }
 spelling! { ComparedDiffersCharacteristic: Self::Controller => Some("controller"), Self::Power => Some("power"), Self::ManaValue => Some("mana-value"), Self::Name => Some("name") }
 spelling! { ComparedExtremumExtremum: Self::Maximum => Some("maximum"), Self::Minimum => Some("minimum") }
@@ -1077,8 +1069,8 @@ spelling! { ComparedRanksAttribute: Self::Power => Some("power"), Self::Toughnes
 spelling! { ComparedRanksOp: Self::Gt => Some("gt"), Self::Lt => Some("lt"), Self::Ge => Some("ge"), Self::Le => Some("le") }
 spelling! { ComparedSharesCharacteristic: Self::Controller => Some("controller"), Self::Color => Some("color"), Self::CardType => Some("card-type"), Self::PermanentType => Some("permanent-type"), Self::CreatureType => Some("creature-type"), Self::Name => Some("name"), Self::LandType => Some("land-type") }
 spelling! { ComparisonOp: Self::Gt => Some("gt"), Self::Lt => Some("lt"), Self::Ge => Some("ge"), Self::Le => Some("le"), Self::Eq => Some("eq") }
-spelling! { ConditionConditionsCondition: Self::AllOf => Some("all-of"), Self::AnyOf => Some("any-of") }
-spelling! { ConditionCurrentPhasePhase: Self::Main => Some("main"), Self::Combat => Some("combat") }
+spelling! { ConditionConditionsCondition: Self::AnyOf => Some("any-of"), Self::AllOf => Some("all-of") }
+spelling! { ConditionCurrentPhasePhase: Self::Combat => Some("combat"), Self::Main => Some("main") }
 spelling! { ConditionDayNightState: Self::Day => Some("day"), Self::Night => Some("night"), Self::Neither => Some("neither") }
 spelling! { ConditionDeclaredAttackersRead: Self::Declared => Some("declared"), Self::Current => Some("current") }
 spelling! { ConditionDiceResultQuantifier: Self::Single => Some("single"), Self::Any => Some("any") }
@@ -1094,7 +1086,6 @@ spelling! { CostModificationScopeActivateKeyword: Self::Boast => Some("boast"), 
 spelling! { CostModificationScopeVariant2Cost: Self::Flashback => Some("flashback"), Self::Buyback => Some("buyback"), Self::Dash => Some("dash"), Self::Blitz => Some("blitz"), Self::Morph => Some("morph"), Self::Unlock => Some("unlock") }
 spelling! { CostRemoveCountersCount: Self::All => Some("all"), _ => None }
 spelling! { CostReturnOwner: Self::Your => Some("your"), Self::Owner => Some("owner") }
-spelling! { CounterChangeMatchOneOrMoreRecipients: Self::Each => Some("each"), Self::OneOrMore => Some("one-or-more") }
 spelling! { DamagePreventionBindingsItemWhen: Self::EffectCreated => Some("effect-created"), Self::EventApplication => Some("event-application") }
 spelling! { DamagePreventionEventScopeSources: Self::Each => Some("each"), Self::Simultaneous => Some("simultaneous") }
 spelling! { DamagePreventionShieldDamageBudgetAllocation: Self::Divided => Some("divided"), Self::PerRecipient => Some("per-recipient") }
@@ -1102,7 +1093,7 @@ spelling! { DamageTargetAttackedKindsItem: Self::Player => Some("player"), Self:
 spelling! { DiceRangeVariant2Range: Self::AtLeast => Some("at-least"), Self::AtMost => Some("at-most") }
 spelling! { DiceResultTestRangeBasis: Self::Natural => Some("natural"), Self::Final => Some("final") }
 spelling! { EffectAddManaKeptUntilDuration: Self::EndOfCombat => Some("end-of-combat"), Self::EndOfTurn => Some("end-of-turn") }
-spelling! { EffectAddPhasesSequenceItemVariant0Phase: Self::Main => Some("main"), Self::Combat => Some("combat"), Self::Beginning => Some("beginning") }
+spelling! { EffectAddPhasesSequenceItemVariant0Phase: Self::Combat => Some("combat"), Self::Main => Some("main"), Self::Beginning => Some("beginning") }
 spelling! { EffectBecomeStatusStatus: Self::Saddled => Some("saddled"), Self::Plotted => Some("plotted"), Self::Foretold => Some("foretold"), Self::Harnessed => Some("harnessed") }
 spelling! { EffectChangeTargetsScope: Self::Each => Some("each"), Self::All => Some("all"), Self::Any => Some("any"), Self::One => Some("one") }
 spelling! { EffectChooseNewTargetsTiming: Self::Resolution => Some("resolution"), Self::CopyCreation => Some("copy-creation") }
@@ -1122,6 +1113,7 @@ spelling! { EffectReturnToHandTo: Self::Your => Some("your"), Self::Owner => Som
 spelling! { EffectRollDiceAdjustmentsItemOperation: Self::Add => Some("add"), Self::Subtract => Some("subtract") }
 spelling! { EffectScanLibraryOperation: Self::Reveal => Some("reveal"), Self::Exile => Some("exile") }
 spelling! { EffectSelfReplacementTargetPolicy: Self::RetainOriginal => Some("retain-original"), Self::AlternativeByKicker => Some("alternative-by-kicker"), Self::AlternativeByCost => Some("alternative-by-cost") }
+spelling! { EffectSetDayNightTo: Self::Day => Some("day"), Self::Night => Some("night") }
 spelling! { EffectTargetingAsThoughLacking: Self::Hexproof => Some("hexproof"), Self::Shroud => Some("shroud") }
 spelling! { EffectTurnFaceFace: Self::Up => Some("up"), Self::Down => Some("down") }
 spelling! { EffectTypeOptionsItemType: Self::CardType => Some("card-type"), Self::Subtype => Some("subtype") }
@@ -1136,20 +1128,29 @@ spelling! { EffectVariant32Effect: Self::Prepare => Some("prepare"), Self::Unpre
 spelling! { EffectVariant37Effect: Self::PhaseIn => Some("phase-in"), Self::PhaseOut => Some("phase-out") }
 spelling! { EffectVariant4Effect: Self::EndTurn => Some("end-turn"), Self::EndCombat => Some("end-combat") }
 spelling! { EffectVariant52Action: Self::Proliferate => Some("proliferate"), Self::Populate => Some("populate"), Self::Investigate => Some("investigate") }
-spelling! { EffectVariant53Effect: Self::Forage => Some("forage"), Self::RingTempts => Some("ring-tempts"), Self::BecomeMonarch => Some("become-monarch"), Self::TakeInitiative => Some("take-initiative"), Self::Learn => Some("learn"), Self::OpenAttraction => Some("open-attraction"), Self::Planeswalk => Some("planeswalk") }
+spelling! { EffectVariant53Effect: Self::Forage => Some("forage"), Self::BecomeMonarch => Some("become-monarch"), Self::TakeInitiative => Some("take-initiative"), Self::RingTempts => Some("ring-tempts"), Self::Learn => Some("learn"), Self::OpenAttraction => Some("open-attraction"), Self::Planeswalk => Some("planeswalk") }
 spelling! { EffectVariant75Effect: Self::Adapt => Some("adapt"), Self::Monstrosity => Some("monstrosity"), Self::Bolster => Some("bolster"), Self::Support => Some("support") }
 spelling! { ExchangeValueVariant1Value: Self::Power => Some("power"), Self::Toughness => Some("toughness") }
 spelling! { GainedAbilityAbilitiesOfKindsItem: Self::Activated => Some("activated"), Self::Loyalty => Some("loyalty"), Self::Triggered => Some("triggered") }
 spelling! { GameProhibitionCausedActionActionsItem: Self::Sacrifice => Some("sacrifice"), Self::Exile => Some("exile") }
-spelling! { HappenedAct: Self::Cast => Some("cast"), Self::Activate => Some("activate"), Self::Attack => Some("attack"), Self::Block => Some("block"), Self::Enter => Some("enter"), Self::Sacrifice => Some("sacrifice"), Self::Discard => Some("discard"), Self::PutCounters => Some("put-counters"), Self::BecomeBlocked => Some("become-blocked"), Self::DealDamage => Some("deal-damage"), Self::Die => Some("die"), Self::LeaveBattlefield => Some("leave-battlefield"), Self::LeaveZone => Some("leave-zone"), Self::PutIntoZone => Some("put-into-zone"), Self::Warp => Some("warp"), Self::GainLife => Some("gain-life"), Self::LoseLife => Some("lose-life"), Self::PayOrLoseEnergy => Some("pay-or-lose-energy"), Self::CreateToken => Some("create-token"), Self::Cycle => Some("cycle"), Self::Draw => Some("draw"), Self::PlayLand => Some("play-land"), Self::CommitCrime => Some("commit-crime"), Self::Scry => Some("scry"), Self::Surveil => Some("surveil"), Self::Search => Some("search"), Self::Occur => Some("occur") }
+spelling! { HappenedAct: Self::DamagePrevented => Some("damage-prevented"), Self::Dies => Some("dies"), Self::Attacks => Some("attacks"), Self::DeclaresAttack => Some("declares-attack"), Self::AttacksUnblocked => Some("attacks-unblocked"), Self::Blocks => Some("blocks"), Self::BecomesBlocked => Some("becomes-blocked"), Self::DealsDamage => Some("deals-damage"), Self::IsDealtDamage => Some("is-dealt-damage"), Self::GainsLife => Some("gains-life"), Self::LosesLife => Some("loses-life"), Self::PaysLife => Some("pays-life"), Self::Enters => Some("enters"), Self::Leaves => Some("leaves"), Self::LeavesWithoutDying => Some("leaves-without-dying"), Self::Moves => Some("moves"), Self::IsCreated => Some("is-created"), Self::Draws => Some("draws"), Self::Discards => Some("discards"), Self::Mills => Some("mills"), Self::Sacrifices => Some("sacrifices"), Self::Casts => Some("casts"), Self::Copies => Some("copies"), Self::Plays => Some("plays"), Self::Activates => Some("activates"), Self::BecomesTarget => Some("becomes-target"), Self::IsCountered => Some("is-countered"), Self::Expends => Some("expends"), Self::CommitsCrime => Some("commits-crime"), Self::BecomesTapped => Some("becomes-tapped"), Self::BecomesUntapped => Some("becomes-untapped"), Self::TapsForMana => Some("taps-for-mana"), Self::Exerts => Some("exerts"), Self::Cranks => Some("cranks"), Self::CountersPut => Some("counters-put"), Self::CountersRemoved => Some("counters-removed"), Self::GainsMark => Some("gains-mark"), Self::BecomesCrewed => Some("becomes-crewed"), Self::Attached => Some("attached"), Self::Unattached => Some("unattached"), Self::TurnedFaceUp => Some("turned-face-up"), Self::Transforms => Some("transforms"), Self::Mutates => Some("mutates"), Self::PhasesIn => Some("phases-in"), Self::PhasesOut => Some("phases-out"), Self::GainsControl => Some("gains-control"), Self::LosesControl => Some("loses-control"), Self::Explores => Some("explores"), Self::Connives => Some("connives"), Self::Fights => Some("fights"), Self::Evolves => Some("evolves"), Self::Trains => Some("trains"), Self::Enlists => Some("enlists"), Self::Mentors => Some("mentors"), Self::Exploits => Some("exploits"), Self::Scries => Some("scries"), Self::Surveils => Some("surveils"), Self::Searches => Some("searches"), Self::Shuffles => Some("shuffles"), Self::Proliferates => Some("proliferates"), Self::Investigates => Some("investigates"), Self::Forages => Some("forages"), Self::CollectsEvidence => Some("collects-evidence"), Self::Foretells => Some("foretells"), Self::Discovers => Some("discovers"), Self::ManifestsDread => Some("manifests-dread"), Self::Waterbends => Some("waterbends"), Self::OpensAttraction => Some("opens-attraction"), Self::VisitsAttraction => Some("visits-attraction"), Self::GivesGift => Some("gives-gift"), Self::SolvesCase => Some("solves-case"), Self::ChoosesRingBearer => Some("chooses-ring-bearer"), Self::Tempts => Some("tempts"), Self::CompletesDungeon => Some("completes-dungeon"), Self::PutsSticker => Some("puts-sticker"), Self::PaysUpkeep => Some("pays-upkeep"), Self::FinalChapter => Some("final-chapter"), Self::Clashes => Some("clashes"), Self::WinsClash => Some("wins-clash"), Self::FlipsCoin => Some("flips-coin"), Self::RollsDice => Some("rolls-dice"), Self::FinishesVote => Some("finishes-vote"), Self::LosesGame => Some("loses-game"), Self::DayNightChanges => Some("day-night-changes"), Self::StaticApplied => Some("static-applied") }
 spelling! { HappenedCounter: Self::Any => Some("any"), _ => None }
 spelling! { HappenedDamage: Self::Combat => Some("combat"), Self::Noncombat => Some("noncombat") }
+spelling! { HappenedDetailChapterEvent: Self::Triggers => Some("triggers"), Self::Resolves => Some("resolves") }
+spelling! { HappenedDetailEnteringAs: Self::Tapped => Some("tapped"), Self::Untapped => Some("untapped"), Self::Transformed => Some("transformed") }
+spelling! { HappenedDetailIntoInto: Self::SourceFace => Some("source-face"), _ => None }
+spelling! { HappenedDetailKeywordKeyword: Self::Cycling => Some("cycling"), Self::Crew => Some("crew"), Self::Saddle => Some("saddle"), Self::Warp => Some("warp") }
+spelling! { HappenedDetailManaProduced: Self::W => Some("W"), Self::U => Some("U"), Self::B => Some("B"), Self::R => Some("R"), Self::G => Some("G"), Self::C => Some("C"), _ => None }
+spelling! { HappenedDetailMarkMark: Self::Monarch => Some("monarch"), Self::Monstrous => Some("monstrous"), Self::Renowned => Some("renowned"), Self::Saddled => Some("saddled"), Self::Plotted => Some("plotted"), Self::Level => Some("level"), Self::Unlocked => Some("unlocked"), Self::FullyUnlocked => Some("fully-unlocked") }
+spelling! { HappenedDetailTurnedTo: Self::Won => Some("won"), Self::Day => Some("day"), Self::Night => Some("night"), Self::Lost => Some("lost") }
+spelling! { HappenedDetailUpkeepKeyword: Self::CumulativeUpkeep => Some("cumulative-upkeep"), Self::Echo => Some("echo") }
 spelling! { HappenedMeasure: Self::ManaValue => Some("mana-value"), Self::Amount => Some("amount"), Self::Attackers => Some("attackers"), Self::Defenders => Some("defenders") }
-spelling! { HappenedOtherRole: Self::Recipient => Some("recipient"), Self::Defender => Some("defender"), Self::Attacker => Some("attacker"), Self::Blocker => Some("blocker"), Self::Holder => Some("holder") }
+spelling! { HappenedOtherRole: Self::Controller => Some("controller"), Self::Recipient => Some("recipient"), Self::Defender => Some("defender"), Self::Attacker => Some("attacker"), Self::Blocker => Some("blocker"), Self::Host => Some("host"), Self::Sacrificed => Some("sacrificed") }
 spelling! { HappenedPeriod: Self::ThisTurn => Some("this-turn"), Self::LastTurn => Some("last-turn"), Self::ThisCombat => Some("this-combat"), Self::ThisStep => Some("this-step"), Self::ThisGame => Some("this-game"), Self::OwnLastTurn => Some("own-last-turn"), Self::ObjectLifetime => Some("object-lifetime"), Self::OwnEntry => Some("own-entry"), Self::OwnCast => Some("own-cast"), _ => None }
+spelling! { HappenedWhenWhose: Self::TurnOwner(member) => member.spelling(), _ => None }
 spelling! { HappenedWho: Self::Candidate => Some("candidate"), _ => None }
 spelling! { KeywordInstanceAmount: Self::X => Some("x"), _ => None }
-spelling! { KeywordInstanceEnchantPlayer: Self::Player => Some("player"), Self::Opponent => Some("opponent") }
+spelling! { KeywordInstanceEnchantPlayer: Self::Opponent => Some("opponent"), Self::Player => Some("player") }
 spelling! { KeywordInstanceGift: Self::Card => Some("card"), Self::TappedFish => Some("tapped-fish"), Self::Treasure => Some("treasure"), Self::Food => Some("food"), Self::Octopus => Some("octopus"), Self::ExtraTurn => Some("extra-turn") }
 spelling! { LandPlayAllowanceAdditional: Self::Unlimited => Some("unlimited"), _ => None }
 spelling! { LinkedChoiceKeyword: Self::Bargain => Some("bargain"), Self::Gift => Some("gift"), Self::CollectEvidence => Some("collect-evidence"), Self::Tribute => Some("tribute"), Self::Escape => Some("escape"), Self::Prowl => Some("prowl"), Self::Surge => Some("surge"), Self::Madness => Some("madness"), Self::Spectacle => Some("spectacle"), Self::Emerge => Some("emerge"), Self::Freerunning => Some("freerunning"), Self::Mayhem => Some("mayhem"), Self::Sneak => Some("sneak"), Self::Teamwork => Some("teamwork"), Self::Foretell => Some("foretell") }
@@ -1181,7 +1182,6 @@ spelling! { LitChosenRecipients: Self::ChosenRecipients => Some("chosen-recipien
 spelling! { LitChosenType: Self::ChosenType => Some("chosen-type") }
 spelling! { LitChosenValue: Self::ChosenValue => Some("chosen-value") }
 spelling! { LitColor: Self::Color => Some("color") }
-spelling! { LitCombat: Self::Combat => Some("combat") }
 spelling! { LitContextual: Self::Contextual => Some("contextual") }
 spelling! { LitCopyController: Self::CopyController => Some("copy-controller") }
 spelling! { LitCounters: Self::Counters => Some("counters") }
@@ -1194,13 +1194,13 @@ spelling! { LitDies: Self::Dies => Some("dies") }
 spelling! { LitDiscard: Self::Discard => Some("discard") }
 spelling! { LitDistinctObjects: Self::DistinctObjects => Some("distinct-objects") }
 spelling! { LitDistinctPairs: Self::DistinctPairs => Some("distinct-pairs") }
+spelling! { LitDrawStep: Self::DrawStep => Some("draw-step") }
 spelling! { LitEach: Self::Each => Some("each") }
 spelling! { LitEachAffectedObject: Self::EachAffectedObject => Some("each-affected-object") }
 spelling! { LitEachPermittedCard: Self::EachPermittedCard => Some("each-permitted-card") }
 spelling! { LitEachPlayerAllCasts: Self::EachPlayerAllCasts => Some("each-player-all-casts") }
 spelling! { LitEachRecipient: Self::EachRecipient => Some("each-recipient") }
 spelling! { LitEffectCreated: Self::EffectCreated => Some("effect-created") }
-spelling! { LitEnchantedPlayer: Self::EnchantedPlayer => Some("enchanted-player") }
 spelling! { LitEnclosingAbility: Self::EnclosingAbility => Some("enclosing-ability") }
 spelling! { LitEnclosingTable: Self::EnclosingTable => Some("enclosing-table") }
 spelling! { LitEnteringController: Self::EnteringController => Some("entering-controller") }
@@ -1236,7 +1236,6 @@ spelling! { LitNonland: Self::Nonland => Some("nonland") }
 spelling! { LitNumeric: Self::Numeric => Some("numeric") }
 spelling! { LitOmit: Self::Omit => Some("omit") }
 spelling! { LitOneExistingCounterKind: Self::OneExistingCounterKind => Some("one-existing-counter-kind") }
-spelling! { LitOneOrMore: Self::OneOrMore => Some("one-or-more") }
 spelling! { LitOnePerLegalTarget: Self::OnePerLegalTarget => Some("one-per-legal-target") }
 spelling! { LitOneResult: Self::OneResult => Some("one-result") }
 spelling! { LitOpenEndedEffectsOfThisResolution: Self::OpenEndedEffectsOfThisResolution => Some("open-ended-effects-of-this-resolution") }
@@ -1251,7 +1250,6 @@ spelling! { LitParity: Self::Parity => Some("parity") }
 spelling! { LitPayCost: Self::PayCost => Some("pay-cost") }
 spelling! { LitPerMemberOccurrence: Self::PerMemberOccurrence => Some("per-member-occurrence") }
 spelling! { LitPermanentTypes: Self::PermanentTypes => Some("permanent-types") }
-spelling! { LitPhase: Self::Phase => Some("phase") }
 spelling! { LitPile: Self::Pile => Some("pile") }
 spelling! { LitPlayer: Self::Player => Some("player") }
 spelling! { LitPlayerOrPermanent: Self::PlayerOrPermanent => Some("player-or-permanent") }
@@ -1267,7 +1265,6 @@ spelling! { LitRecipient: Self::Recipient => Some("recipient") }
 spelling! { LitRevealingPlayer: Self::RevealingPlayer => Some("revealing-player") }
 spelling! { LitRoundDown: Self::RoundDown => Some("round-down") }
 spelling! { LitSacrifice: Self::Sacrifice => Some("sacrifice") }
-spelling! { LitSaddled: Self::Saddled => Some("saddled") }
 spelling! { LitScopeUnresolved: Self::ScopeUnresolved => Some("scope-unresolved") }
 spelling! { LitSearchingPlayer: Self::SearchingPlayer => Some("searching-player") }
 spelling! { LitSelfObject: Self::SelfObject => Some("self") }
@@ -1324,12 +1321,12 @@ spelling! { ObjectRefReplacementEventObjectRole: Self::Source => Some("source"),
 spelling! { ObjectRefTriggerEventObjectEvent: Self::Cast => Some("cast"), Self::Activate => Some("activate"), Self::Enter => Some("enter") }
 spelling! { ObjectRefVariant29Ref: Self::Equipped => Some("equipped"), Self::Enchanted => Some("enchanted") }
 spelling! { ObjectRefZoneCardsZone: Self::Hand => Some("hand"), Self::Graveyard => Some("graveyard"), Self::Library => Some("library") }
-spelling! { ObjectRelationEventResultEvent: Self::Cast => Some("cast"), Self::Reveal => Some("reveal"), Self::Sacrifice => Some("sacrifice"), Self::Discard => Some("discard"), Self::Exile => Some("exile"), Self::Mill => Some("mill"), Self::Return => Some("return"), Self::Die => Some("die"), Self::Draw => Some("draw"), Self::Destroy => Some("destroy"), Self::Tap => Some("tap"), Self::Counter => Some("counter"), Self::Choose => Some("choose"), Self::Create => Some("create"), Self::Goad => Some("goad") }
+spelling! { ObjectRelationEventResultEvent: Self::Cast => Some("cast"), Self::Reveal => Some("reveal"), Self::Sacrifice => Some("sacrifice"), Self::Discard => Some("discard"), Self::Exile => Some("exile"), Self::Mill => Some("mill"), Self::Return => Some("return"), Self::Destroy => Some("destroy"), Self::Tap => Some("tap"), Self::Counter => Some("counter"), Self::Draw => Some("draw"), Self::Die => Some("die"), Self::Choose => Some("choose"), Self::Create => Some("create"), Self::Goad => Some("goad") }
 spelling! { ObjectRelationEventResultScope: Self::Contextual => Some("contextual"), Self::ThisWay => Some("this-way") }
 spelling! { ObjectRelationTappedForCostAction: Self::Crew => Some("crew"), Self::Saddle => Some("saddle"), Self::Convoke => Some("convoke") }
 spelling! { ObjectRelationZoneChangeFrom: Self::Anywhere => Some("anywhere"), _ => None }
 spelling! { PaymentRestrictionPart: Self::X => Some("x"), Self::Total => Some("total") }
-spelling! { PhaseName: Self::Turn => Some("turn"), Self::Main => Some("main"), Self::Combat => Some("combat"), Self::Upkeep => Some("upkeep"), Self::DrawStep => Some("draw-step"), Self::UntapStep => Some("untap-step"), Self::DeclareAttackers => Some("declare-attackers"), Self::DeclareBlockers => Some("declare-blockers"), Self::CombatDamage => Some("combat-damage"), Self::EndOfCombat => Some("end-of-combat"), Self::EndStep => Some("end-step"), Self::Cleanup => Some("cleanup"), Self::PrecombatMain => Some("precombat-main"), Self::SecondMain => Some("second-main"), Self::PostcombatMain => Some("postcombat-main") }
+spelling! { PhaseName: Self::Upkeep => Some("upkeep"), Self::DrawStep => Some("draw-step"), Self::UntapStep => Some("untap-step"), Self::Combat => Some("combat"), Self::DeclareAttackers => Some("declare-attackers"), Self::DeclareBlockers => Some("declare-blockers"), Self::CombatDamage => Some("combat-damage"), Self::EndOfCombat => Some("end-of-combat"), Self::EndStep => Some("end-step"), Self::Cleanup => Some("cleanup"), Self::Main => Some("main"), Self::PrecombatMain => Some("precombat-main"), Self::SecondMain => Some("second-main"), Self::PostcombatMain => Some("postcombat-main"), Self::Turn => Some("turn") }
 spelling! { PlayerDesignation: Self::Monarch => Some("monarch"), Self::Initiative => Some("initiative"), Self::CitySBlessing => Some("city's-blessing"), Self::EnduringStory => Some("enduring-story") }
 spelling! { PlayerFilterFriendOrFoe: Self::Friend => Some("friend"), Self::Foe => Some("foe") }
 spelling! { PlayerRefInDirectionSeat: Self::NextPlayer => Some("next-player"), Self::NearestOpponent => Some("nearest-opponent") }
@@ -1350,12 +1347,12 @@ spelling! { ReplacementEventDamageKind: Self::All => Some("all"), Self::Combat =
 spelling! { ReplacementEventVariant4Event: Self::GainLife => Some("gain-life"), Self::LoseLife => Some("lose-life") }
 spelling! { ReplacementEventVariant9Event: Self::Mill => Some("mill"), Self::Scry => Some("scry") }
 spelling! { ReplacementInstructionReplaceModifyQuantityChangeAmountOperation: Self::Set => Some("set"), Self::Add => Some("add"), Self::Subtract => Some("subtract") }
-spelling! { ResolvingCharacteristicModifierColorsColorsFreshChoiceQuantity: Self::OneOrMore => Some("one-or-more"), Self::One => Some("one") }
+spelling! { ResolvingCharacteristicModifierColorsColorsFreshChoiceQuantity: Self::One => Some("one"), Self::OneOrMore => Some("one-or-more") }
 spelling! { RoleName: Self::Cursed => Some("Cursed"), Self::Monster => Some("Monster"), Self::Royal => Some("Royal"), Self::Sorcerer => Some("Sorcerer"), Self::Virtuous => Some("Virtuous"), Self::Wicked => Some("Wicked"), Self::YoungHero => Some("Young Hero") }
-spelling! { SearchZonesSelection: Self::All => Some("all"), Self::OneOrMore => Some("one-or-more"), Self::One => Some("one") }
+spelling! { SearchZonesSelection: Self::All => Some("all"), Self::One => Some("one"), Self::OneOrMore => Some("one-or-more") }
 spelling! { SentenceConditionKind: Self::If => Some("if"), Self::Unless => Some("unless") }
 spelling! { SentenceOtherwiseOn: Self::ConditionFalse => Some("condition-false"), Self::ConditionTrue => Some("condition-true"), Self::ActionNotPerformed => Some("action-not-performed") }
-spelling! { SkippableTimeStepStep: Self::Untap => Some("untap"), Self::Draw => Some("draw"), Self::Upkeep => Some("upkeep") }
+spelling! { SkippableTimeStepStep: Self::Upkeep => Some("upkeep"), Self::Untap => Some("untap"), Self::Draw => Some("draw") }
 spelling! { StaticEffectCrewContributionActionsItem: Self::Crew => Some("crew"), Self::Saddle => Some("saddle"), Self::Station => Some("station") }
 spelling! { StaticEffectDamageAsThoughKeyword: Self::Wither => Some("wither"), Self::Infect => Some("infect") }
 spelling! { StaticEffectManaSpendingAs: Self::AnyColor => Some("any-color"), Self::AnyType => Some("any-type"), _ => None }
@@ -1364,26 +1361,7 @@ spelling! { StaticEffectTargetChoiceRequirementWhenItem: Self::CastingSpell => S
 spelling! { StickerKind: Self::Ability => Some("ability"), Self::PowerToughness => Some("power-toughness"), Self::Any => Some("any"), Self::Name => Some("name"), Self::Art => Some("art") }
 spelling! { SubtypeFamily: Self::Land => Some("land"), Self::Spell => Some("spell"), Self::Creature => Some("creature"), Self::Artifact => Some("artifact"), Self::Enchantment => Some("enchantment"), Self::Planeswalker => Some("planeswalker"), Self::Battle => Some("battle"), Self::Dungeon => Some("dungeon") }
 spelling! { TextReplacementCategory: Self::CreatureType => Some("creature-type"), Self::BasicLandType => Some("basic-land-type"), Self::ColorWord => Some("color-word") }
-spelling! { TriggerAnyOfInPhasePhase: Self::Main => Some("main"), Self::Combat => Some("combat"), Self::Upkeep => Some("upkeep"), Self::DrawStep => Some("draw-step"), Self::UntapStep => Some("untap-step"), Self::DeclareAttackers => Some("declare-attackers"), Self::DeclareBlockers => Some("declare-blockers"), Self::CombatDamage => Some("combat-damage"), Self::EndOfCombat => Some("end-of-combat"), Self::EndStep => Some("end-step"), Self::Cleanup => Some("cleanup"), Self::PrecombatMain => Some("precombat-main"), Self::SecondMain => Some("second-main"), Self::PostcombatMain => Some("postcombat-main") }
-spelling! { TriggerBecomesStatusStatus: Self::Saddled => Some("saddled"), Self::Monstrous => Some("monstrous"), Self::Renowned => Some("renowned"), Self::Crewed => Some("crewed"), Self::Plotted => Some("plotted") }
-spelling! { TriggerCoinFlipResult: Self::Win => Some("win"), Self::Lose => Some("lose") }
-spelling! { TriggerCounterChangeDirection: Self::Put => Some("put"), Self::Remove => Some("remove") }
-spelling! { TriggerDayNightChangesTo: Self::Day => Some("day"), Self::Night => Some("night") }
-spelling! { TriggerDealsDamageTo: Self::Any => Some("any"), _ => None }
-spelling! { TriggerFinalChapterAbilityEvent: Self::Triggers => Some("triggers"), Self::Resolves => Some("resolves") }
 spelling! { TriggerLimitPeriod: Self::Turn => Some("turn"), Self::AbilityInstance => Some("ability-instance") }
-spelling! { TriggerPaysUpkeepCostKeyword: Self::CumulativeUpkeep => Some("cumulative-upkeep"), Self::Echo => Some("echo") }
-spelling! { TriggerPlayerAttacksPer: Self::Attacker => Some("attacker"), Self::Declaration => Some("declaration") }
-spelling! { TriggerPutIntoGraveyardFrom: Self::Anywhere => Some("anywhere"), Self::Zone(member) => member.spelling(), _ => None }
-spelling! { TriggerRecipientTrigger: Self::Crews => Some("crews"), Self::Saddles => Some("saddles"), Self::Enlists => Some("enlists"), Self::Mentors => Some("mentors") }
-spelling! { TriggerTapsForManaProducing: Self::W => Some("W"), Self::U => Some("U"), Self::B => Some("B"), Self::R => Some("R"), Self::G => Some("G"), Self::C => Some("C") }
-spelling! { TriggerVariant25Trigger: Self::BecomesTapped => Some("becomes-tapped"), Self::BecomesUntapped => Some("becomes-untapped") }
-spelling! { TriggerVariant33Trigger: Self::TurnedFaceUp => Some("turned-face-up"), Self::Mutates => Some("mutates") }
-spelling! { TriggerVariant34Trigger: Self::Explores => Some("explores"), Self::Connives => Some("connives"), Self::Fights => Some("fights"), Self::Evolves => Some("evolves"), Self::Trains => Some("trains"), Self::PhasesIn => Some("phases-in"), Self::PhasesOut => Some("phases-out") }
-spelling! { TriggerVariant37Whose: Self::TurnOwner(member) => member.spelling(), _ => None }
-spelling! { TriggerVariant50Trigger: Self::Scries => Some("scries"), Self::Surveils => Some("surveils") }
-spelling! { TriggerVariant51Trigger: Self::Foretells => Some("foretells"), Self::Discovers => Some("discovers"), Self::ManifestsDread => Some("manifests-dread"), Self::Waterbends => Some("waterbends"), Self::OpensAttraction => Some("opens-attraction"), Self::VisitsAttraction => Some("visits-attraction"), Self::GivesGift => Some("gives-gift"), Self::SolvesCase => Some("solves-case"), Self::ChoosesRingBearer => Some("chooses-ring-bearer") }
-spelling! { TriggerVariant59Trigger: Self::Proliferates => Some("proliferates"), Self::Investigates => Some("investigates"), Self::CompletesDungeon => Some("completes-dungeon"), Self::SearchesLibrary => Some("searches-library"), Self::ShufflesLibrary => Some("shuffles-library"), Self::LosesGame => Some("loses-game"), Self::BecomesMonarch => Some("becomes-monarch"), Self::RingTempts => Some("ring-tempts"), Self::CollectsEvidence => Some("collects-evidence"), Self::Forages => Some("forages") }
 spelling! { TurnOwner: Self::Your => Some("your"), Self::EachPlayer => Some("each-player"), Self::EachOpponent => Some("each-opponent"), Self::ThatPlayer => Some("that-player"), Self::ActivePlayer => Some("active-player"), Self::Opponent => Some("opponent"), Self::EventPlayer => Some("event-player") }
 spelling! { TypeChangeCardTypesOperation: Self::Set => Some("set"), Self::Add => Some("add"), Self::Remove => Some("remove") }
 spelling! { TypeChangeChosenSubtypeOperation: Self::Set => Some("set"), Self::Add => Some("add") }
@@ -1454,7 +1432,6 @@ rewrite! { PropertyConstraint, |this, path, f| { at(path, "comparison", |path| t
 rewrite! { ObjectFilterHeldAbility, |this, path, f| { at(path, "ability", |path| this.ability.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectFilterCounterConstraintsItem, |this, path, f| { at(path, "comparison", |path| this.comparison.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectRelationEventResult, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { ObjectRelationZoneChangeFromZoneRef, |this, path, f| { at(path, "owner", |path| this.owner.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectRelationZoneChange, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "to", |path| this.to.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectRelationLinkedExile, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "source", |path| this.source.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectRelationLinkedEntry, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "source", |path| this.source.rewrite(path, f))?; Ok(()) } }
@@ -1497,10 +1474,8 @@ rewrite! { HappenedThingObject, |this, path, f| { at(path, "what", |path| this.w
 rewrite! { HappenedThingFilter, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; Ok(()) } }
 rewrite! { HappenedThingDefiniteDescription, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; Ok(()) } }
 rewrite! { HappenedThingAnyOf, |this, path, f| { at(path, "things", |path| this.things.rewrite(path, f))?; Ok(()) } }
-rewrite! { HappenedOther, |this, path, f| { at(path, "thing", |path| this.thing.rewrite(path, f))?; Ok(()) } }
+rewrite! { HappenedOther, |this, path, f| { at(path, "thing", |path| this.thing.rewrite(path, f))?; at(path, "comparison", |path| this.comparison.rewrite(path, f))?; Ok(()) } }
 rewrite! { HappenedWhen, |this, path, f| { at(path, "whose", |path| this.whose.rewrite(path, f))?; Ok(()) } }
-rewrite! { HappenedOrdinal, |this, path, f| { at(path, "among", |path| this.among.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerAnyOf, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "events", |path| this.events.rewrite(path, f))?; Ok(()) } }
 rewrite! { ConditionIsDefendingPlayer, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { ConditionCurrentPhase, |this, path, f| { at(path, "whose", |path| this.whose.rewrite(path, f))?; Ok(()) } }
 rewrite! { ConditionDamagePrevented, |this, path, f| { at(path, "source", |path| this.source.rewrite(path, f))?; Ok(()) } }
@@ -1551,92 +1526,11 @@ rewrite! { ConditionDeclaredAttackers, |this, path, f| { at(path, "defenders", |
 rewrite! { ConditionRestatedActionUnableAction, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { ConditionRestatedActionUnable, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "action", |path| this.action.rewrite(path, f))?; Ok(()) } }
 rewrite! { ConditionBeingDeclaredAttacker, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerEventGateCondition, |this, path, f| { at(path, "condition", |path| this.condition.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerEventGated, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "event", |path| this.event.rewrite(path, f))?; at(path, "gate", |path| this.gate.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerState, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "condition", |path| this.condition.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerEnters, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "notFrom", |path| this.not_from.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerPutsOntoBattlefield, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerLosesControl, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerGainsControl, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerLeaves, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerLeavesZone, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerDies, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerPutIntoGraveyardFromZoneRef, |this, path, f| { at(path, "owner", |path| this.owner.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerPutIntoGraveyard, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "to", |path| this.to.rewrite(path, f))?; at(path, "notFrom", |path| this.not_from.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerPutIntoZone, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "fromAnyOf", |path| this.from_any_of.rewrite(path, f))?; at(path, "to", |path| this.to.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerCastWhatObjectFilter, |this, path, f| { at(path, "compared", |path| this.compared.rewrite(path, f))?; at(path, "allOf", |path| this.all_of.rewrite(path, f))?; at(path, "happened", |path| this.happened.rewrite(path, f))?; at(path, "anyOf", |path| this.any_of.rewrite(path, f))?; at(path, "noneOf", |path| this.none_of.rewrite(path, f))?; at(path, "abilitySource", |path| this.ability_source.rewrite(path, f))?; at(path, "attachedTo", |path| this.attached_to.rewrite(path, f))?; at(path, "hasAttached", |path| this.has_attached.rewrite(path, f))?; at(path, "blocking", |path| this.blocking.rewrite(path, f))?; at(path, "blockedBy", |path| this.blocked_by.rewrite(path, f))?; at(path, "attacking", |path| this.attacking.rewrite(path, f))?; at(path, "otherThan", |path| this.other_than.rewrite(path, f))?; at(path, "controlledBy", |path| this.controlled_by.rewrite(path, f))?; at(path, "controllerMatches", |path| this.controller_matches.rewrite(path, f))?; at(path, "cast", |path| this.cast.rewrite(path, f))?; at(path, "valueOfChoice", |path| this.value_of_choice.rewrite(path, f))?; at(path, "ownedBy", |path| this.owned_by.rewrite(path, f))?; at(path, "zone", |path| this.zone.rewrite(path, f))?; at(path, "draftedNotInDeck", |path| this.drafted_not_in_deck.rewrite(path, f))?; at(path, "outsideZone", |path| this.outside_zone.rewrite(path, f))?; at(path, "properties", |path| this.properties.rewrite(path, f))?; at(path, "targets", |path| this.targets.rewrite(path, f))?; at(path, "targetsOnly", |path| this.targets_only.rewrite(path, f))?; at(path, "heldAbility", |path| this.held_ability.rewrite(path, f))?; at(path, "counterConstraints", |path| this.counter_constraints.rewrite(path, f))?; at(path, "relation", |path| this.relation.rewrite(path, f))?; at(path, "fromAmong", |path| this.from_among.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerCast, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "notFrom", |path| this.not_from.rewrite(path, f))?; at(path, "usingManaFrom", |path| this.using_mana_from.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerPlays, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "notFrom", |path| this.not_from.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerAttacksAlongside, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; at(path, "count", |path| this.count.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerAttacks, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "whom", |path| this.whom.rewrite(path, f))?; at(path, "alongside", |path| this.alongside.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerAttacksAndIsntBlocked, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "whom", |path| this.whom.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerYouAttack, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerIsAttacked, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerPlayerAttacks, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "with", |path| this.with.rewrite(path, f))?; at(path, "count", |path| this.count.rewrite(path, f))?; at(path, "whom", |path| this.whom.rewrite(path, f))?; at(path, "whomPermanents", |path| this.whom_permanents.rewrite(path, f))?; at(path, "totalPower", |path| this.total_power.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerBlocks, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "blocking", |path| this.blocking.rewrite(path, f))?; at(path, "blockingSize", |path| this.blocking_size.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerBecomesBlocked, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "by", |path| this.by.rewrite(path, f))?; at(path, "bySize", |path| this.by_size.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerBecomesTarget, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerPlayerBecomesTarget, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerBecomesAttached, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "to", |path| this.to.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerBecomesUnattached, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerVariant25, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerBecomesStatus, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerBecomesClassLevel, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerActivate, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { CounterChangeSingleRecipientObject, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { CounterChangeSingleRecipientPlayer, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { CounterChangeRecipientAnyOf, |this, path, f| { at(path, "recipients", |path| this.recipients.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerCounterChange, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "on", |path| this.on.rewrite(path, f))?; at(path, "by", |path| this.by.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerRollDice, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerCycle, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerCopy, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerVariant33, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerVariant34, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerRecipient, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "recipient", |path| this.recipient.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerTransformsIntoFilter, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerTransforms, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "into", |path| this.into.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerVariant37, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "whose", |path| this.whose.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerFirstEachTurn, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerDayNightChanges, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; Ok(()) } }
-rewrite! { TurnRefNext, |this, path, f| { at(path, "whose", |path| this.whose.rewrite(path, f))?; Ok(()) } }
-rewrite! { TurnRefFirst, |this, path, f| { at(path, "whose", |path| this.whose.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerPhaseInTurn, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "turn", |path| this.turn.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerPhaseInstance, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerDealsDamage, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "to", |path| this.to.rewrite(path, f))?; at(path, "amount", |path| this.amount.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerIsDealtDamage, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "amount", |path| this.amount.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerPlayerDealtDamage, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "amount", |path| this.amount.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerGainsLife, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerLosesLife, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerDraws, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerDiscards, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerSacrifices, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerVariant50, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerVariant51, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerTurnsFaceUp, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerRevealsLinked, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerPutsSticker, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "on", |path| this.on.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerPaysLife, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerFinalChapterAbility, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerPaysUpkeepCost, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerPlayersFinishVoting, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerVariant59, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerTaps, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerCounters, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "by", |path| this.by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerClashes, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerCoinFlip, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerCreatesToken, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerMills, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerExerts, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerExploits, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "exploited", |path| this.exploited.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerCommitsCrime, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerExpends, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerUnlocksDoor, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerFullyUnlocks, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerCranks, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerTapsForMana, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerAddsManaFromAbility, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "abilitySource", |path| this.ability_source.rewrite(path, f))?; at(path, "quantity", |path| this.quantity.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerDamageToPlayerPrevented, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { Happened, |this, path, f| { at(path, "during", |path| this.during.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "other", |path| this.other.rewrite(path, f))?; at(path, "under", |path| this.under.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "notFrom", |path| this.not_from.rewrite(path, f))?; at(path, "to", |path| this.to.rewrite(path, f))?; at(path, "zone", |path| this.zone.rewrite(path, f))?; at(path, "when", |path| this.when.rewrite(path, f))?; at(path, "comparison", |path| this.comparison.rewrite(path, f))?; at(path, "groupConstraints", |path| this.group_constraints.rewrite(path, f))?; at(path, "ordinal", |path| this.ordinal.rewrite(path, f))?; at(path, "excluding", |path| this.excluding.rewrite(path, f))?; at(path, "event", |path| this.event.rewrite(path, f))?; Ok(()) } }
+rewrite! { HappenedOrdinal, |this, path, f| { at(path, "among", |path| this.among.rewrite(path, f))?; Ok(()) } }
+rewrite! { HappenedDetailAlongside, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; at(path, "count", |path| this.count.rewrite(path, f))?; Ok(()) } }
+rewrite! { HappenedDetailInto, |this, path, f| { at(path, "into", |path| this.into.rewrite(path, f))?; Ok(()) } }
+rewrite! { HappenedDetailManaFrom, |this, path, f| { at(path, "source", |path| this.source.rewrite(path, f))?; Ok(()) } }
+rewrite! { Happened, |this, path, f| { at(path, "during", |path| this.during.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "other", |path| this.other.rewrite(path, f))?; at(path, "by", |path| this.by.rewrite(path, f))?; at(path, "under", |path| this.under.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "notFrom", |path| this.not_from.rewrite(path, f))?; at(path, "fromAnyOf", |path| this.from_any_of.rewrite(path, f))?; at(path, "to", |path| this.to.rewrite(path, f))?; at(path, "zone", |path| this.zone.rewrite(path, f))?; at(path, "when", |path| this.when.rewrite(path, f))?; at(path, "whileTrue", |path| this.while_true.rewrite(path, f))?; at(path, "comparison", |path| this.comparison.rewrite(path, f))?; at(path, "groupConstraints", |path| this.group_constraints.rewrite(path, f))?; at(path, "ordinal", |path| this.ordinal.rewrite(path, f))?; at(path, "detail", |path| this.detail.rewrite(path, f))?; at(path, "excluding", |path| this.excluding.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerFilterBeingAttacked, |this, path, f| { at(path, "by", |path| this.by.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerFilterCounterConstraintsItem, |this, path, f| { at(path, "comparison", |path| this.comparison.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerFilterControls, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; at(path, "comparison", |path| this.comparison.rewrite(path, f))?; Ok(()) } }
@@ -1794,6 +1688,12 @@ rewrite! { EffectSetDayNight, |this, path, f| { at(path, "decidedBy", |path| thi
 rewrite! { EffectAttach, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "to", |path| this.to.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectUnattach, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectVariant37, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
+rewrite! { TriggerEvent, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
+rewrite! { TriggerAnyOf, |this, path, f| { at(path, "events", |path| this.events.rewrite(path, f))?; Ok(()) } }
+rewrite! { TriggerState, |this, path, f| { at(path, "condition", |path| this.condition.rewrite(path, f))?; Ok(()) } }
+rewrite! { TurnRefNext, |this, path, f| { at(path, "whose", |path| this.whose.rewrite(path, f))?; Ok(()) } }
+rewrite! { TurnRefFirst, |this, path, f| { at(path, "whose", |path| this.whose.rewrite(path, f))?; Ok(()) } }
+rewrite! { TriggerPhase, |this, path, f| { at(path, "whose", |path| this.whose.rewrite(path, f))?; at(path, "turn", |path| this.turn.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectCreateDelayedTrigger, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "trigger", |path| this.trigger.rewrite(path, f))?; at(path, "effects", |path| this.effects.rewrite(path, f))?; at(path, "condition", |path| this.condition.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectCreateReflexiveTriggerEventPrecedingAction, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectCreateReflexiveTriggerEventRepeatedPayment, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
@@ -1823,7 +1723,7 @@ rewrite! { ReplacementEventPutCounters, |this, path, f| { at(path, "on", |path| 
 rewrite! { ReplacementInstructionOptional, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { ReplacementInstructionReplaceModifyQuantityChangeAmount, |this, path, f| { at(path, "amount", |path| this.amount.rewrite(path, f))?; Ok(()) } }
 rewrite! { ReplacementInstructionReplaceModifyQuantity, |this, path, f| { at(path, "change", |path| this.change.rewrite(path, f))?; Ok(()) } }
-rewrite! { TokenSpecSpecifiedTokenSpec, |this, path, f| { at(path, "power", |path| this.power.rewrite(path, f))?; at(path, "toughness", |path| this.toughness.rewrite(path, f))?; at(path, "keywords", |path| this.keywords.rewrite(path, f))?; at(path, "abilities", |path| this.abilities.rewrite(path, f))?; at(path, "attackingDefender", |path| this.attacking_defender.rewrite(path, f))?; at(path, "blocking", |path| this.blocking.rewrite(path, f))?; Ok(()) } }
+rewrite! { SpecifiedTokenSpec, |this, path, f| { at(path, "power", |path| this.power.rewrite(path, f))?; at(path, "toughness", |path| this.toughness.rewrite(path, f))?; at(path, "keywords", |path| this.keywords.rewrite(path, f))?; at(path, "abilities", |path| this.abilities.rewrite(path, f))?; at(path, "attackingDefender", |path| this.attacking_defender.rewrite(path, f))?; at(path, "blocking", |path| this.blocking.rewrite(path, f))?; Ok(()) } }
 rewrite! { TokenSpecPredefined, |this, path, f| { at(path, "attackingDefender", |path| this.attacking_defender.rewrite(path, f))?; at(path, "blocking", |path| this.blocking.rewrite(path, f))?; Ok(()) } }
 rewrite! { TypeChangeSubtypesItemTypesChoice, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { TypeChangeSubtypesItem, |this, path, f| { at(path, "types", |path| this.types.rewrite(path, f))?; Ok(()) } }
@@ -1865,8 +1765,7 @@ rewrite! { ReplacementInstructionReplaceEntryModifiers, |this, path, f| { at(pat
 rewrite! { ReplacementInstructionReplaceEffects, |this, path, f| { at(path, "effects", |path| this.effects.rewrite(path, f))?; Ok(()) } }
 rewrite! { ReplacementInstruction, |this, path, f| { at(path, "event", |path| this.event.rewrite(path, f))?; at(path, "condition", |path| this.condition.rewrite(path, f))?; at(path, "optional", |path| this.optional.rewrite(path, f))?; at(path, "replace", |path| this.replace.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectCreateReplacement, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "replacement", |path| this.replacement.rewrite(path, f))?; Ok(()) } }
-rewrite! { EffectSelfReplacementOriginalInstructionSequence, |this, path, f| { at(path, "sequence", |path| this.sequence.rewrite(path, f))?; Ok(()) } }
-rewrite! { EffectSelfReplacementInsteadInstructionSequence, |this, path, f| { at(path, "sequence", |path| this.sequence.rewrite(path, f))?; Ok(()) } }
+rewrite! { InstructionSequence, |this, path, f| { at(path, "sequence", |path| this.sequence.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectSelfReplacementReplacementChoice, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectSelfReplacement, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "original", |path| this.original.rewrite(path, f))?; at(path, "condition", |path| this.condition.rewrite(path, f))?; at(path, "instead", |path| this.instead.rewrite(path, f))?; at(path, "replacementChoice", |path| this.replacement_choice.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectOptionalGroup, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "steps", |path| this.steps.rewrite(path, f))?; Ok(()) } }
@@ -1876,7 +1775,6 @@ rewrite! { EffectVillainousChoice, |this, path, f| { at(path, "decidedBy", |path
 rewrite! { EffectSimultaneous, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "steps", |path| this.steps.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectPayCostTimesUpTo, |this, path, f| { at(path, "upTo", |path| this.up_to.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectPayCost, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "costs", |path| this.costs.rewrite(path, f))?; at(path, "times", |path| this.times.rewrite(path, f))?; at(path, "variableConstraints", |path| this.variable_constraints.rewrite(path, f))?; Ok(()) } }
-rewrite! { CardPlayInstructionFromZoneRef, |this, path, f| { at(path, "owner", |path| this.owner.rewrite(path, f))?; Ok(()) } }
 rewrite! { CardPlayInstructionFromAnyOf, |this, path, f| { at(path, "anyOf", |path| this.any_of.rewrite(path, f))?; Ok(()) } }
 rewrite! { CardPlayInstructionAlternativeCostPay, |this, path, f| { at(path, "costs", |path| this.costs.rewrite(path, f))?; Ok(()) } }
 rewrite! { CardPlayInstructionUseLimitPermission, |this, path, f| { at(path, "maximum", |path| this.maximum.rewrite(path, f))?; Ok(()) } }
@@ -2007,7 +1905,7 @@ rewrite! { EffectExchangeZones, |this, path, f| { at(path, "decidedBy", |path| t
 rewrite! { EffectReveal, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectScanLibraryUntil, |this, path, f| { at(path, "count", |path| this.count.rewrite(path, f))?; at(path, "matching", |path| this.matching.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectScanLibrary, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "library", |path| this.library.rewrite(path, f))?; at(path, "until", |path| this.until.rewrite(path, f))?; Ok(()) } }
-rewrite! { EffectLookAtWhatLookTop, |this, path, f| { at(path, "top", |path| this.top.rewrite(path, f))?; at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
+rewrite! { LookTop, |this, path, f| { at(path, "top", |path| this.top.rewrite(path, f))?; at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectLookAt, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectLookTopMayRevealForMana, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectFightPairing, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
@@ -2029,7 +1927,7 @@ rewrite! { EffectRegenerate, |this, path, f| { at(path, "decidedBy", |path| this
 rewrite! { DamagePreventionShieldDamageBudget, |this, path, f| { at(path, "amount", |path| this.amount.rewrite(path, f))?; Ok(()) } }
 rewrite! { PreventionQuantityAmount, |this, path, f| { at(path, "amount", |path| this.amount.rewrite(path, f))?; Ok(()) } }
 rewrite! { DamagePreventionShieldEvents, |this, path, f| { at(path, "prevent", |path| this.prevent.rewrite(path, f))?; Ok(()) } }
-rewrite! { DamagePreventionByDamageSourceChoice, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "filter", |path| this.filter.rewrite(path, f))?; Ok(()) } }
+rewrite! { DamageSourceChoice, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "filter", |path| this.filter.rewrite(path, f))?; Ok(()) } }
 rewrite! { DamagePreventionOptional, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { DamagePreventionBindingsItem, |this, path, f| { at(path, "value", |path| this.value.rewrite(path, f))?; Ok(()) } }
 rewrite! { DamagePrevention, |this, path, f| { at(path, "shield", |path| this.shield.rewrite(path, f))?; at(path, "by", |path| this.by.rewrite(path, f))?; at(path, "to", |path| this.to.rewrite(path, f))?; at(path, "involving", |path| this.involving.rewrite(path, f))?; at(path, "incomingAmount", |path| this.incoming_amount.rewrite(path, f))?; at(path, "condition", |path| this.condition.rewrite(path, f))?; at(path, "optional", |path| this.optional.rewrite(path, f))?; at(path, "bindings", |path| this.bindings.rewrite(path, f))?; at(path, "after", |path| this.after.rewrite(path, f))?; Ok(()) } }
@@ -2068,7 +1966,6 @@ rewrite! { EffectPlayerRule, |this, path, f| { at(path, "decidedBy", |path| this
 rewrite! { EffectControlPlayerDuring, |this, path, f| { at(path, "whose", |path| this.whose.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectControlPlayer, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "controlled", |path| this.controlled.rewrite(path, f))?; at(path, "during", |path| this.during.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectLegendRuleExemption, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { CostModificationScopeCastFromZoneRef, |this, path, f| { at(path, "owner", |path| this.owner.rewrite(path, f))?; Ok(()) } }
 rewrite! { CostModificationScopeCastFromAnyOf, |this, path, f| { at(path, "anyOf", |path| this.any_of.rewrite(path, f))?; Ok(()) } }
 rewrite! { CostModificationScopeCast, |this, path, f| { at(path, "spells", |path| this.spells.rewrite(path, f))?; at(path, "caster", |path| this.caster.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "notFrom", |path| this.not_from.rewrite(path, f))?; Ok(()) } }
 rewrite! { CostModificationScopeActivate, |this, path, f| { at(path, "source", |path| this.source.rewrite(path, f))?; at(path, "activator", |path| this.activator.rewrite(path, f))?; at(path, "abilities", |path| this.abilities.rewrite(path, f))?; Ok(()) } }
@@ -2272,21 +2169,14 @@ rewrite! { HappenedPeriod, |this, path, f| match this { HappenedPeriod::LastTurn
 rewrite! { HappenedWho, |this, path, f| match this { HappenedWho::PlayerRef(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { HappenedThingObjectWhat, |this, path, f| match this { HappenedThingObjectWhat::ObjectRef(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { HappenedThing, |this, path, f| match this { HappenedThing::Player(member) => member.rewrite(path, f), HappenedThing::Object(member) => member.rewrite(path, f), HappenedThing::Filter(member) => member.rewrite(path, f), HappenedThing::DefiniteDescription(member) => member.rewrite(path, f), HappenedThing::AnyOf(member) => member.rewrite(path, f), _ => Ok(()), } }
+rewrite! { HappenedWhenWhose, |this, path, f| match this { HappenedWhenWhose::PlayerRef(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { ConditionTargetsTarget, |this, path, f| match this { ConditionTargetsTarget::ObjectRef(member) => member.rewrite(path, f), ConditionTargetsTarget::PlayerRef(member) => member.rewrite(path, f), } }
 rewrite! { PlayerQuantity, |this, path, f| match this { PlayerQuantity::ControlledCount(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { ConditionPlayerComparisonThan, |this, path, f| match this { ConditionPlayerComparisonThan::PlayerRef(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { ConditionGraveyardPositionAbove, |this, path, f| match this { ConditionGraveyardPositionAbove::Directly(member) => member.rewrite(path, f), ConditionGraveyardPositionAbove::Count(member) => member.rewrite(path, f), } }
 rewrite! { Condition, |this, path, f| match this { Condition::IsDefendingPlayer(member) => member.rewrite(path, f), Condition::CurrentPhase(member) => member.rewrite(path, f), Condition::DamagePrevented(member) => member.rewrite(path, f), Condition::DiceResult(member) => member.rewrite(path, f), Condition::Happened(member) => member.rewrite(path, f), Condition::ManaSpentToCast(member) => member.rewrite(path, f), Condition::HasKeyword(member) => member.rewrite(path, f), Condition::Paired(member) => member.rewrite(path, f), Condition::Targets(member) => member.rewrite(path, f), Condition::Compared(member) => member.rewrite(path, f), Condition::Compare(member) => member.rewrite(path, f), Condition::PlayerCounters(member) => member.rewrite(path, f), Condition::Conditions(member) => member.rewrite(path, f), Condition::Not(member) => member.rewrite(path, f), Condition::Kicked(member) => member.rewrite(path, f), Condition::KeywordChoice(member) => member.rewrite(path, f), Condition::AlternativeCostPaid(member) => member.rewrite(path, f), Condition::Variant18(member) => member.rewrite(path, f), Condition::Variant19(member) => member.rewrite(path, f), Condition::AbilityActivationCount(member) => member.rewrite(path, f), Condition::Control(member) => member.rewrite(path, f), Condition::PlayerComparison(member) => member.rewrite(path, f), Condition::ControlsSubset(member) => member.rewrite(path, f), Condition::ClashResult(member) => member.rewrite(path, f), Condition::ChoseOption(member) => member.rewrite(path, f), Condition::Beheld(member) => member.rewrite(path, f), Condition::MaxSpeed(member) => member.rewrite(path, f), Condition::RingTempted(member) => member.rewrite(path, f), Condition::RingBearerChoice(member) => member.rewrite(path, f), Condition::NotCast(member) => member.rewrite(path, f), Condition::PrecedingAction(member) => member.rewrite(path, f), Condition::Pays(member) => member.rewrite(path, f), Condition::HasDamageDealt(member) => member.rewrite(path, f), Condition::Status(member) => member.rewrite(path, f), Condition::IsFilter(member) => member.rewrite(path, f), Condition::Count(member) => member.rewrite(path, f), Condition::MostCommonColor(member) => member.rewrite(path, f), Condition::LifeTotal(member) => member.rewrite(path, f), Condition::Turn(member) => member.rewrite(path, f), Condition::Designation(member) => member.rewrite(path, f), Condition::CompletedDungeon(member) => member.rewrite(path, f), Condition::Remains(member) => member.rewrite(path, f), Condition::GraveyardPosition(member) => member.rewrite(path, f), Condition::DeclaredAttackers(member) => member.rewrite(path, f), Condition::RestatedActionUnable(member) => member.rewrite(path, f), Condition::BeingDeclaredAttacker(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { TriggerEventGate, |this, path, f| match this { TriggerEventGate::Condition(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { TriggerPutIntoGraveyardFrom, |this, path, f| match this { TriggerPutIntoGraveyardFrom::ZoneRef(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { TriggerCastWhat, |this, path, f| match this { TriggerCastWhat::ObjectRef(member) => member.rewrite(path, f), TriggerCastWhat::ObjectFilter(member) => member.rewrite(path, f), } }
-rewrite! { CounterChangeSingleRecipient, |this, path, f| match this { CounterChangeSingleRecipient::Object(member) => member.rewrite(path, f), CounterChangeSingleRecipient::Player(member) => member.rewrite(path, f), } }
-rewrite! { CounterChangeRecipient, |this, path, f| match this { CounterChangeRecipient::CounterChangeSingleRecipient(member) => member.rewrite(path, f), CounterChangeRecipient::AnyOf(member) => member.rewrite(path, f), } }
-rewrite! { TriggerTransformsInto, |this, path, f| match this { TriggerTransformsInto::Filter(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { TriggerVariant37Whose, |this, path, f| match this { TriggerVariant37Whose::PlayerRef(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { TurnRef, |this, path, f| match this { TurnRef::Next(member) => member.rewrite(path, f), TurnRef::First(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { TriggerDealsDamageTo, |this, path, f| match this { TriggerDealsDamageTo::ObjectRef(member) => member.rewrite(path, f), TriggerDealsDamageTo::PlayerRef(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { Trigger, |this, path, f| match this { Trigger::AnyOf(member) => member.rewrite(path, f), Trigger::EventGated(member) => member.rewrite(path, f), Trigger::State(member) => member.rewrite(path, f), Trigger::Enters(member) => member.rewrite(path, f), Trigger::PutsOntoBattlefield(member) => member.rewrite(path, f), Trigger::LosesControl(member) => member.rewrite(path, f), Trigger::GainsControl(member) => member.rewrite(path, f), Trigger::Leaves(member) => member.rewrite(path, f), Trigger::LeavesZone(member) => member.rewrite(path, f), Trigger::Dies(member) => member.rewrite(path, f), Trigger::PutIntoGraveyard(member) => member.rewrite(path, f), Trigger::PutIntoZone(member) => member.rewrite(path, f), Trigger::Cast(member) => member.rewrite(path, f), Trigger::Plays(member) => member.rewrite(path, f), Trigger::Attacks(member) => member.rewrite(path, f), Trigger::AttacksAndIsntBlocked(member) => member.rewrite(path, f), Trigger::YouAttack(member) => member.rewrite(path, f), Trigger::IsAttacked(member) => member.rewrite(path, f), Trigger::PlayerAttacks(member) => member.rewrite(path, f), Trigger::Blocks(member) => member.rewrite(path, f), Trigger::BecomesBlocked(member) => member.rewrite(path, f), Trigger::BecomesTarget(member) => member.rewrite(path, f), Trigger::PlayerBecomesTarget(member) => member.rewrite(path, f), Trigger::BecomesAttached(member) => member.rewrite(path, f), Trigger::BecomesUnattached(member) => member.rewrite(path, f), Trigger::Variant25(member) => member.rewrite(path, f), Trigger::BecomesStatus(member) => member.rewrite(path, f), Trigger::BecomesClassLevel(member) => member.rewrite(path, f), Trigger::Activate(member) => member.rewrite(path, f), Trigger::CounterChange(member) => member.rewrite(path, f), Trigger::RollDice(member) => member.rewrite(path, f), Trigger::Cycle(member) => member.rewrite(path, f), Trigger::Copy(member) => member.rewrite(path, f), Trigger::Variant33(member) => member.rewrite(path, f), Trigger::Variant34(member) => member.rewrite(path, f), Trigger::Recipient(member) => member.rewrite(path, f), Trigger::Transforms(member) => member.rewrite(path, f), Trigger::Variant37(member) => member.rewrite(path, f), Trigger::FirstEachTurn(member) => member.rewrite(path, f), Trigger::DayNightChanges(member) => member.rewrite(path, f), Trigger::PhaseInTurn(member) => member.rewrite(path, f), Trigger::PhaseInstance(member) => member.rewrite(path, f), Trigger::DealsDamage(member) => member.rewrite(path, f), Trigger::IsDealtDamage(member) => member.rewrite(path, f), Trigger::PlayerDealtDamage(member) => member.rewrite(path, f), Trigger::GainsLife(member) => member.rewrite(path, f), Trigger::LosesLife(member) => member.rewrite(path, f), Trigger::Draws(member) => member.rewrite(path, f), Trigger::Discards(member) => member.rewrite(path, f), Trigger::Sacrifices(member) => member.rewrite(path, f), Trigger::Variant50(member) => member.rewrite(path, f), Trigger::Variant51(member) => member.rewrite(path, f), Trigger::TurnsFaceUp(member) => member.rewrite(path, f), Trigger::RevealsLinked(member) => member.rewrite(path, f), Trigger::PutsSticker(member) => member.rewrite(path, f), Trigger::PaysLife(member) => member.rewrite(path, f), Trigger::FinalChapterAbility(member) => member.rewrite(path, f), Trigger::PaysUpkeepCost(member) => member.rewrite(path, f), Trigger::PlayersFinishVoting(member) => member.rewrite(path, f), Trigger::Variant59(member) => member.rewrite(path, f), Trigger::Taps(member) => member.rewrite(path, f), Trigger::Counters(member) => member.rewrite(path, f), Trigger::Clashes(member) => member.rewrite(path, f), Trigger::CoinFlip(member) => member.rewrite(path, f), Trigger::CreatesToken(member) => member.rewrite(path, f), Trigger::Mills(member) => member.rewrite(path, f), Trigger::Exerts(member) => member.rewrite(path, f), Trigger::Exploits(member) => member.rewrite(path, f), Trigger::CommitsCrime(member) => member.rewrite(path, f), Trigger::Expends(member) => member.rewrite(path, f), Trigger::UnlocksDoor(member) => member.rewrite(path, f), Trigger::FullyUnlocks(member) => member.rewrite(path, f), Trigger::Cranks(member) => member.rewrite(path, f), Trigger::TapsForMana(member) => member.rewrite(path, f), Trigger::AddsManaFromAbility(member) => member.rewrite(path, f), Trigger::DamageToPlayerPrevented(member) => member.rewrite(path, f), } }
+rewrite! { HappenedDetailIntoInto, |this, path, f| match this { HappenedDetailIntoInto::ObjectFilter(member) => member.rewrite(path, f), _ => Ok(()), } }
+rewrite! { HappenedDetail, |this, path, f| match this { HappenedDetail::Alongside(member) => member.rewrite(path, f), HappenedDetail::Into(member) => member.rewrite(path, f), HappenedDetail::ManaFrom(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { PlayerRef, |this, path, f| match this { PlayerRef::PlayerOfChoice(member) => member.rewrite(path, f), PlayerRef::Filtered(member) => member.rewrite(path, f), PlayerRef::EachOpponentOf(member) => member.rewrite(path, f), PlayerRef::TargetPlayer(member) => member.rewrite(path, f), PlayerRef::TargetOpponent(member) => member.rewrite(path, f), PlayerRef::AnyOneOf(member) => member.rewrite(path, f), PlayerRef::ThatPlayerOrController(member) => member.rewrite(path, f), PlayerRef::Definite(member) => member.rewrite(path, f), PlayerRef::Group(member) => member.rewrite(path, f), PlayerRef::Controller(member) => member.rewrite(path, f), PlayerRef::Owner(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { AmountVariant, |this, path, f| match this { AmountVariant::LifeChange(member) => member.rewrite(path, f), AmountVariant::CoinFlip(member) => member.rewrite(path, f), AmountVariant::ManaPaid(member) => member.rewrite(path, f), AmountVariant::Damage(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { AmountTargetCountOf, |this, path, f| match this { AmountTargetCountOf::ObjectRef(member) => member.rewrite(path, f), _ => Ok(()), } }
@@ -2304,6 +2194,8 @@ rewrite! { EffectSkipTimeOccurrences, |this, path, f| match this { EffectSkipTim
 rewrite! { EffectAddPhasesSequenceItem, |this, path, f| match this { EffectAddPhasesSequenceItem::Variant0(member) => member.rewrite(path, f), EffectAddPhasesSequenceItem::OnlyStep(member) => member.rewrite(path, f), } }
 rewrite! { ProtectionAttachmentException, |this, path, f| match this { ProtectionAttachmentException::SourceAura(member) => member.rewrite(path, f), ProtectionAttachmentException::AlreadyAttached(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { GainedAbility, |this, path, f| match this { GainedAbility::Keyword(member) => member.rewrite(path, f), GainedAbility::KeywordChoice(member) => member.rewrite(path, f), GainedAbility::AbilitiesOf(member) => member.rewrite(path, f), GainedAbility::Quoted(member) => member.rewrite(path, f), _ => Ok(()), } }
+rewrite! { TurnRef, |this, path, f| match this { TurnRef::Next(member) => member.rewrite(path, f), TurnRef::First(member) => member.rewrite(path, f), _ => Ok(()), } }
+rewrite! { Trigger, |this, path, f| match this { Trigger::Event(member) => member.rewrite(path, f), Trigger::AnyOf(member) => member.rewrite(path, f), Trigger::State(member) => member.rewrite(path, f), Trigger::Phase(member) => member.rewrite(path, f), } }
 rewrite! { EffectCreateReflexiveTriggerEvent, |this, path, f| match this { EffectCreateReflexiveTriggerEvent::PrecedingAction(member) => member.rewrite(path, f), EffectCreateReflexiveTriggerEvent::RepeatedPayment(member) => member.rewrite(path, f), EffectCreateReflexiveTriggerEvent::EventResult(member) => member.rewrite(path, f), EffectCreateReflexiveTriggerEvent::Connived(member) => member.rewrite(path, f), EffectCreateReflexiveTriggerEvent::Regenerated(member) => member.rewrite(path, f), EffectCreateReflexiveTriggerEvent::DamagePrevented(member) => member.rewrite(path, f), } }
 rewrite! { ReplacementEvent, |this, path, f| match this { ReplacementEvent::MoveZone(member) => member.rewrite(path, f), ReplacementEvent::Destroy(member) => member.rewrite(path, f), ReplacementEvent::Discard(member) => member.rewrite(path, f), ReplacementEvent::Damage(member) => member.rewrite(path, f), ReplacementEvent::Variant4(member) => member.rewrite(path, f), ReplacementEvent::CopySpell(member) => member.rewrite(path, f), ReplacementEvent::DamageLifeReduction(member) => member.rewrite(path, f), ReplacementEvent::LoseGame(member) => member.rewrite(path, f), ReplacementEvent::Draw(member) => member.rewrite(path, f), ReplacementEvent::Variant9(member) => member.rewrite(path, f), ReplacementEvent::Proliferate(member) => member.rewrite(path, f), ReplacementEvent::RollDice(member) => member.rewrite(path, f), ReplacementEvent::FlipCoin(member) => member.rewrite(path, f), ReplacementEvent::BeginTime(member) => member.rewrite(path, f), ReplacementEvent::TapForMana(member) => member.rewrite(path, f), ReplacementEvent::LoseUnspentMana(member) => member.rewrite(path, f), ReplacementEvent::CreateToken(member) => member.rewrite(path, f), ReplacementEvent::PutCounters(member) => member.rewrite(path, f), } }
 rewrite! { ReplacementInstructionReplaceModifyQuantityChange, |this, path, f| match this { ReplacementInstructionReplaceModifyQuantityChange::Amount(member) => member.rewrite(path, f), _ => Ok(()), } }
@@ -2420,7 +2312,7 @@ rewrite_lists! { GainedAbilityQuoted, |this, path, f| { at(path, "ability", |pat
 rewrite_lists! { EffectGetEmblem, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
 rewrite_lists! { EffectCreateDelayedTrigger, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
 rewrite_lists! { EffectCreateReflexiveTrigger, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
-rewrite_lists! { TokenSpecSpecifiedTokenSpec, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
+rewrite_lists! { SpecifiedTokenSpec, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
 rewrite_lists! { CopyCharacteristicChangeAbilities, |this, path, f| { at(path, "abilities", |path| this.abilities.rewrite_lists(path, f)); } }
 rewrite_lists! { TokenSpecCopyOf, |this, path, f| { at(path, "copyExceptions", |path| this.copy_exceptions.rewrite_lists(path, f)); } }
 rewrite_lists! { ReplacementInstructionReplaceAugmentTokens, |this, path, f| { at(path, "token", |path| this.token.rewrite_lists(path, f)); } }
@@ -2430,8 +2322,7 @@ rewrite_lists! { ReplacementInstructionReplaceSkip, |this, path, f| { if let Som
 rewrite_lists! { ReplacementInstructionReplaceEffects, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
 rewrite_lists! { ReplacementInstruction, |this, path, f| { at(path, "replace", |path| this.replace.rewrite_lists(path, f)); } }
 rewrite_lists! { EffectCreateReplacement, |this, path, f| { at(path, "replacement", |path| this.replacement.rewrite_lists(path, f)); } }
-rewrite_lists! { EffectSelfReplacementOriginalInstructionSequence, |this, path, f| { let list = &mut this.sequence; at(path, "sequence", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
-rewrite_lists! { EffectSelfReplacementInsteadInstructionSequence, |this, path, f| { let list = &mut this.sequence; at(path, "sequence", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
+rewrite_lists! { InstructionSequence, |this, path, f| { let list = &mut this.sequence; at(path, "sequence", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
 rewrite_lists! { EffectSelfReplacement, |this, path, f| { at(path, "original", |path| this.original.rewrite_lists(path, f)); at(path, "instead", |path| this.instead.rewrite_lists(path, f)); } }
 rewrite_lists! { EffectOptionalGroup, |this, path, f| { let list = &mut this.steps; at(path, "steps", |path| { list.rewrite_lists(path, f); f(path, StepList::Steps(list)) }); } }
 rewrite_lists! { EffectChoice, |this, path, f| { at(path, "options", |path| this.options.rewrite_lists(path, f)); } }
@@ -2980,9 +2871,10 @@ impl Visit for ObjectFilterHeldAbility {
     }
 }
 
-impl Visit for ObjectFilterCounterConstraintsItemCounterCounterSpec {
+impl Visit for CounterSpec {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if !walk.operands { return; }
+        if walk.tree { walk.node(path, AbilityNode::Counter(self)); }
         visit_counter_numbers(&self.r#type, path, walk);
     }
 }
@@ -3003,17 +2895,6 @@ impl Visit for ObjectRelationEventResult {
         at(path, "who", |path| self.who.visit(path, walk));
         if let Some(value) = self.event.spelling() { at(path, "event", |path| walk.scalar(path, value)); }
         if let Some(value) = self.scope.spelling() { at(path, "scope", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for ObjectRelationZoneChangeFromZoneRef {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.zone.spelling() { at(path, "zone", |path| walk.scalar(path, value)); }
-        if let Some(value) = self.position.spelling() { at(path, "position", |path| walk.scalar(path, value)); }
-        if walk.printed.is_some() { at(path, "depth", |path| self.depth.visit(path, walk)); }
-        if let Some(value) = self.owner.spelling() { at(path, "owner", |path| walk.scalar(path, value)); }
-        at(path, "owner", |path| self.owner.visit(path, walk));
     }
 }
 
@@ -3475,6 +3356,7 @@ impl Visit for HappenedOther {
         if walk.steps_only { return; }
         if let Some(value) = self.role.spelling() { at(path, "role", |path| walk.scalar(path, value)); }
         at(path, "thing", |path| self.thing.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
     }
 }
 
@@ -3482,63 +3364,8 @@ impl Visit for HappenedWhen {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         if let Some(value) = self.phase.spelling() { at(path, "phase", |path| walk.scalar(path, value)); }
-        at(path, "whose", |path| self.whose.visit(path, walk));
-    }
-}
-
-impl Visit for HappenedCounterCounterSpec {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if !walk.operands { return; }
-        if let Some(value) = self.r#type.spelling() { at(path, "type", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for HappenedOrdinal {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if walk.printed.is_some() { at(path, "nth", |path| self.nth.visit(path, walk)); }
-        at(path, "among", |path| self.among.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerAnyOfOccurrence {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if !walk.operands { return; }
-        if walk.printed.is_some() { at(path, "ordinal", |path| self.ordinal.visit(path, walk)); }
-        if let Some(value) = self.period.spelling() { at(path, "period", |path| walk.scalar(path, value)); }
-        if let Some(value) = self.per.spelling() { at(path, "per", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for TriggerAnyOfNotOccurrence {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if !walk.operands { return; }
-        if walk.printed.is_some() { at(path, "ordinal", |path| self.ordinal.visit(path, walk)); }
-        if let Some(value) = self.period.spelling() { at(path, "period", |path| walk.scalar(path, value)); }
-        if let Some(value) = self.per.spelling() { at(path, "per", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for TriggerAnyOfInPhase {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if !walk.operands { return; }
-        if let Some(value) = self.phase.spelling() { at(path, "phase", |path| walk.scalar(path, value)); }
         if let Some(value) = self.whose.spelling() { at(path, "whose", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for TriggerAnyOf {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "events", |path| self.events.visit(path, walk));
+        at(path, "whose", |path| self.whose.visit(path, walk));
     }
 }
 
@@ -4043,314 +3870,25 @@ impl Visit for ConditionBeingDeclaredAttacker {
     }
 }
 
-impl Visit for TriggerEventGateCondition {
+impl Visit for HappenedOrdinal {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
-        walk.clause(path, "condition", PrintedClause::Condition);
-        at(path, "condition", |path| self.condition.visit(path, walk));
+        if walk.printed.is_some() { at(path, "nth", |path| self.nth.visit(path, walk)); }
+        at(path, "among", |path| self.among.visit(path, walk));
+        if let Some(value) = self.per.spelling() { at(path, "per", |path| walk.scalar(path, value)); }
     }
 }
 
-impl Visit for TriggerEventGateSubjectStatus {
+impl Visit for HappenedNotOrdinal {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if !walk.operands { return; }
-        if let Some(value) = self.status.spelling() { at(path, "status", |path| walk.scalar(path, value)); }
+        if walk.printed.is_some() { at(path, "nth", |path| self.nth.visit(path, walk)); }
+        if let Some(value) = self.per.spelling() { at(path, "per", |path| walk.scalar(path, value)); }
+        if let Some(value) = self.each.spelling() { at(path, "each", |path| walk.scalar(path, value)); }
     }
 }
 
-impl Visit for TriggerEventGated {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "event", |path| self.event.visit(path, walk));
-        at(path, "gate", |path| self.gate.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerState {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        walk.clause(path, "condition", PrintedClause::Condition);
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "condition", |path| self.condition.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerEnters {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-        at(path, "from", |path| self.from.visit(path, walk));
-        at(path, "notFrom", |path| self.not_from.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerPutsOntoBattlefield {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerLosesControl {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerGainsControl {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-        at(path, "from", |path| self.from.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerLeaves {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerLeavesZone {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-        at(path, "from", |path| self.from.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerDies {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerPutIntoGraveyardFromZoneRef {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.zone.spelling() { at(path, "zone", |path| walk.scalar(path, value)); }
-        if let Some(value) = self.position.spelling() { at(path, "position", |path| walk.scalar(path, value)); }
-        if walk.printed.is_some() { at(path, "depth", |path| self.depth.visit(path, walk)); }
-        if let Some(value) = self.owner.spelling() { at(path, "owner", |path| walk.scalar(path, value)); }
-        at(path, "owner", |path| self.owner.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerPutIntoGraveyard {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-        if let Some(value) = self.from.spelling() { at(path, "from", |path| walk.scalar(path, value)); }
-        at(path, "from", |path| self.from.visit(path, walk));
-        at(path, "to", |path| self.to.visit(path, walk));
-        at(path, "notFrom", |path| self.not_from.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerPutIntoZone {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-        if let Some(value) = self.from.spelling() { at(path, "from", |path| walk.scalar(path, value)); }
-        at(path, "from", |path| self.from.visit(path, walk));
-        at(path, "fromAnyOf", |path| self.from_any_of.visit(path, walk));
-        at(path, "to", |path| self.to.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerCastWhatObjectFilter {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        walk.node(path, AbilityNode::CastFilter(self));
-        if let Some(symbols) = &self.mana_cost_contains { walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Mana(symbols))); }
-        at(path, "compared", |path| self.compared.visit(path, walk));
-        at(path, "allOf", |path| self.all_of.visit(path, walk));
-        at(path, "happened", |path| self.happened.visit(path, walk));
-        at(path, "anyOf", |path| self.any_of.visit(path, walk));
-        at(path, "noneOf", |path| self.none_of.visit(path, walk));
-        at(path, "types", |path| walk.scalar_items(path, self.types.iter().flatten()));
-        at(path, "nonTypes", |path| walk.scalar_items(path, self.non_types.iter().flatten()));
-        if let Some(value) = self.cls.spelling() { at(path, "cls", |path| walk.scalar(path, value)); }
-        if let Some(value) = self.ability_kind.spelling() { at(path, "abilityKind", |path| walk.scalar(path, value)); }
-        if let Some(value) = self.ability_keyword.spelling() { at(path, "abilityKeyword", |path| walk.scalar(path, value)); }
-        at(path, "abilitySource", |path| self.ability_source.visit(path, walk));
-        at(path, "attachedTo", |path| self.attached_to.visit(path, walk));
-        at(path, "hasAttached", |path| self.has_attached.visit(path, walk));
-        at(path, "blocking", |path| self.blocking.visit(path, walk));
-        at(path, "blockedBy", |path| self.blocked_by.visit(path, walk));
-        at(path, "attacking", |path| self.attacking.visit(path, walk));
-        if let Some(value) = self.sticker.spelling() { at(path, "sticker", |path| walk.scalar(path, value)); }
-        at(path, "subtypes", |path| walk.scalar_items(path, self.subtypes.iter().flatten()));
-        at(path, "nonSubtypes", |path| walk.scalar_items(path, self.non_subtypes.iter().flatten()));
-        at(path, "supertypes", |path| walk.scalar_items(path, self.supertypes.iter().flatten()));
-        at(path, "nonSupertypes", |path| walk.scalar_items(path, self.non_supertypes.iter().flatten()));
-        at(path, "colors", |path| walk.scalar_items(path, self.colors.iter().flatten()));
-        at(path, "nonColors", |path| walk.scalar_items(path, self.non_colors.iter().flatten()));
-        at(path, "status", |path| walk.scalar_items(path, self.status.iter().flatten()));
-        at(path, "nonStatus", |path| walk.scalar_items(path, self.non_status.iter().flatten()));
-        at(path, "otherThan", |path| self.other_than.visit(path, walk));
-        at(path, "manaCostContains", |path| walk.scalar_items(path, self.mana_cost_contains.iter().flatten()));
-        if let Some(value) = self.control.spelling() { at(path, "control", |path| walk.scalar(path, value)); }
-        at(path, "controlledBy", |path| self.controlled_by.visit(path, walk));
-        at(path, "controllerMatches", |path| self.controller_matches.visit(path, walk));
-        at(path, "cast", |path| self.cast.visit(path, walk));
-        if let Some(value) = self.cast_for_keyword_cost.spelling() { at(path, "castForKeywordCost", |path| walk.scalar(path, value)); }
-        at(path, "name", |path| self.name.visit(path, walk));
-        at(path, "notName", |path| self.not_name.visit(path, walk));
-        at(path, "chosenType", |path| self.chosen_type.visit(path, walk));
-        at(path, "notChosenType", |path| self.not_chosen_type.visit(path, walk));
-        at(path, "chosenColor", |path| self.chosen_color.visit(path, walk));
-        at(path, "valueOfChoice", |path| self.value_of_choice.visit(path, walk));
-        at(path, "chosenName", |path| self.chosen_name.visit(path, walk));
-        if let Some(value) = self.own.spelling() { at(path, "own", |path| walk.scalar(path, value)); }
-        at(path, "parity", |path| self.parity.visit(path, walk));
-        at(path, "ownedBy", |path| self.owned_by.visit(path, walk));
-        at(path, "zone", |path| self.zone.visit(path, walk));
-        at(path, "draftedNotInDeck", |path| self.drafted_not_in_deck.visit(path, walk));
-        at(path, "outsideZone", |path| self.outside_zone.visit(path, walk));
-        at(path, "properties", |path| self.properties.visit(path, walk));
-        at(path, "targets", |path| self.targets.visit(path, walk));
-        at(path, "targetsOnly", |path| self.targets_only.visit(path, walk));
-        at(path, "withAbility", |path| walk.scalar_items(path, self.with_ability.iter().flatten()));
-        at(path, "withoutAbility", |path| walk.scalar_items(path, self.without_ability.iter().flatten()));
-        at(path, "heldAbility", |path| self.held_ability.visit(path, walk));
-        at(path, "counterConstraints", |path| self.counter_constraints.visit(path, walk));
-        at(path, "relation", |path| self.relation.visit(path, walk));
-        at(path, "fromAmong", |path| self.from_among.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerCast {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-        at(path, "from", |path| self.from.visit(path, walk));
-        at(path, "notFrom", |path| self.not_from.visit(path, walk));
-        at(path, "usingManaFrom", |path| self.using_mana_from.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerPlays {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-        at(path, "from", |path| self.from.visit(path, walk));
-        at(path, "notFrom", |path| self.not_from.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerAttacksAlongside {
+impl Visit for HappenedDetailAlongside {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         at(path, "filter", |path| self.filter.visit(path, walk));
@@ -4358,313 +3896,58 @@ impl Visit for TriggerAttacksAlongside {
     }
 }
 
-impl Visit for TriggerAttacks {
+impl Visit for HappenedDetailEntering {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-        at(path, "whom", |path| self.whom.visit(path, walk));
-        at(path, "alongside", |path| self.alongside.visit(path, walk));
+        if !walk.operands { return; }
+        if let Some(value) = self.r#as.spelling() { at(path, "as", |path| walk.scalar(path, value)); }
     }
 }
 
-impl Visit for TriggerAttacksAndIsntBlocked {
+impl Visit for HappenedDetailMark {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-        at(path, "whom", |path| self.whom.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerYouAttack {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerIsAttacked {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerPlayerAttacks {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "with", |path| self.with.visit(path, walk));
-        at(path, "count", |path| self.count.visit(path, walk));
-        at(path, "whom", |path| self.whom.visit(path, walk));
-        if let Some(value) = self.per.spelling() { at(path, "per", |path| walk.scalar(path, value)); }
-        at(path, "whomPermanents", |path| self.whom_permanents.visit(path, walk));
-        if let Some(value) = self.whom_grouping.spelling() { at(path, "whomGrouping", |path| walk.scalar(path, value)); }
-        at(path, "totalPower", |path| self.total_power.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerBlocks {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-        at(path, "blocking", |path| self.blocking.visit(path, walk));
-        if let Some(value) = self.blocking_grouping.spelling() { at(path, "blockingGrouping", |path| walk.scalar(path, value)); }
-        at(path, "blockingSize", |path| self.blocking_size.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerBecomesBlocked {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-        at(path, "by", |path| self.by.visit(path, walk));
-        if let Some(value) = self.by_grouping.spelling() { at(path, "byGrouping", |path| walk.scalar(path, value)); }
-        at(path, "bySize", |path| self.by_size.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerBecomesTarget {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-        at(path, "of", |path| self.of.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerPlayerBecomesTarget {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "of", |path| self.of.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerBecomesAttached {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-        at(path, "to", |path| self.to.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerBecomesUnattached {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-        at(path, "from", |path| self.from.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerVariant25 {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        if let Some(value) = self.trigger.spelling() { at(path, "trigger", |path| walk.scalar(path, value)); }
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerBecomesStatus {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-        if let Some(value) = self.status.spelling() { at(path, "status", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for TriggerBecomesClassLevel {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
+        if !walk.operands { return; }
+        if let Some(value) = self.mark.spelling() { at(path, "mark", |path| walk.scalar(path, value)); }
         if walk.printed.is_some() { at(path, "level", |path| self.level.visit(path, walk)); }
     }
 }
 
-impl Visit for TriggerActivate {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for CounterChangeSingleRecipientObject {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for CounterChangeSingleRecipientPlayer {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        at(path, "who", |path| self.who.visit(path, walk));
-    }
-}
-
-impl Visit for CounterChangeRecipientAnyOf {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        at(path, "recipients", |path| self.recipients.visit(path, walk));
-    }
-}
-
-impl Visit for CounterChangeMatchEach {
+impl Visit for HappenedDetailManaProducedChoice {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if !walk.operands { return; }
-        if let Some(value) = self.recipients.spelling() { at(path, "recipients", |path| walk.scalar(path, value)); }
+        if let Some(value) = self.choice.spelling() { at(path, "choice", |path| walk.scalar(path, value)); }
+        if let Some(value) = self.category.spelling() { at(path, "category", |path| walk.scalar(path, value)); }
+        if let Some(value) = self.which.spelling() { at(path, "which", |path| walk.scalar(path, value)); }
     }
 }
 
-impl Visit for CounterChangeMatchOneOrMore {
+impl Visit for HappenedDetailMana {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if !walk.operands { return; }
-        if let Some(value) = self.recipients.spelling() { at(path, "recipients", |path| walk.scalar(path, value)); }
+        if let Some(symbol) = self.produced.as_deref().and_then(HappenedDetailManaProduced::spelling) { walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::OneMana(symbol))); }
+        if let Some(value) = self.produced.spelling() { at(path, "produced", |path| walk.scalar(path, value)); }
+        at(path, "produced", |path| self.produced.visit(path, walk));
     }
 }
 
-impl Visit for CounterChangeMatchCrossesUpward {
+impl Visit for HappenedDetailKeyword {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.printed.is_none() { return; }
-        if walk.printed.is_some() { at(path, "threshold", |path| self.threshold.visit(path, walk)); }
+        if !walk.operands { return; }
+        if let Some(value) = self.keyword.spelling() { at(path, "keyword", |path| walk.scalar(path, value)); }
     }
 }
 
-impl Visit for TriggerCounterChange {
+impl Visit for HappenedDetailInto {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        if let Some(value) = self.direction.spelling() { at(path, "direction", |path| walk.scalar(path, value)); }
-        if let Some(value) = self.counter.spelling() { at(path, "counter", |path| walk.scalar(path, value)); }
-        at(path, "counter", |path| self.counter.visit(path, walk));
-        at(path, "on", |path| self.on.visit(path, walk));
-        at(path, "by", |path| self.by.visit(path, walk));
-        at(path, "match", |path| self.r#match.visit(path, walk));
+        if let Some(value) = self.into.spelling() { at(path, "into", |path| walk.scalar(path, value)); }
+        at(path, "into", |path| self.into.visit(path, walk));
+    }
+}
+
+impl Visit for HappenedDetailTurned {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if !walk.operands { return; }
+        if let Some(value) = self.to.spelling() { at(path, "to", |path| walk.scalar(path, value)); }
     }
 }
 
@@ -4676,802 +3959,46 @@ impl Visit for NumericDie {
     }
 }
 
-impl Visit for TriggerRollDice {
+impl Visit for HappenedDetailDie {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
+        if !walk.operands { return; }
         at(path, "die", |path| self.die.visit(path, walk));
         at(path, "result", |path| self.result.visit(path, walk));
     }
 }
 
-impl Visit for TriggerCycle {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerCopy {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerVariant33 {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        if let Some(value) = self.trigger.spelling() { at(path, "trigger", |path| walk.scalar(path, value)); }
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerVariant34 {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        if let Some(value) = self.trigger.spelling() { at(path, "trigger", |path| walk.scalar(path, value)); }
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerRecipient {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        if let Some(value) = self.trigger.spelling() { at(path, "trigger", |path| walk.scalar(path, value)); }
-        at(path, "what", |path| self.what.visit(path, walk));
-        at(path, "recipient", |path| self.recipient.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerTransformsIntoFace {
+impl Visit for HappenedDetailUpkeep {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if !walk.operands { return; }
-        if let Some(value) = self.face.spelling() { at(path, "face", |path| walk.scalar(path, value)); }
+        if let Some(value) = self.keyword.spelling() { at(path, "keyword", |path| walk.scalar(path, value)); }
     }
 }
 
-impl Visit for TriggerTransformsIntoFilter {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        at(path, "filter", |path| self.filter.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerTransforms {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-        at(path, "into", |path| self.into.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerVariant37 {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        if let Some(value) = self.trigger.spelling() { at(path, "trigger", |path| walk.scalar(path, value)); }
-        if let Some(value) = self.phase.spelling() { at(path, "phase", |path| walk.scalar(path, value)); }
-        if let Some(value) = self.whose.spelling() { at(path, "whose", |path| walk.scalar(path, value)); }
-        at(path, "whose", |path| self.whose.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerFirstEachTurnWhose {
+impl Visit for HappenedDetailChapter {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if !walk.operands { return; }
-        if let Some(value) = self.player.spelling() { at(path, "player", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for TriggerFirstEachTurn {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        if let Some(value) = self.trigger.spelling() { at(path, "trigger", |path| walk.scalar(path, value)); }
-        if let Some(value) = self.phase.spelling() { at(path, "phase", |path| walk.scalar(path, value)); }
-        at(path, "whose", |path| self.whose.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerDayNightChanges {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        if let Some(value) = self.to.spelling() { at(path, "to", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for TurnRefNext {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        at(path, "whose", |path| self.whose.visit(path, walk));
-    }
-}
-
-impl Visit for TurnRefFirst {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        at(path, "whose", |path| self.whose.visit(path, walk));
-    }
-}
-
-impl Visit for TurnRefThat {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if !walk.operands { return; }
-        if let Some(value) = self.scope.spelling() { at(path, "scope", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for TriggerPhaseInTurn {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        if let Some(value) = self.phase.spelling() { at(path, "phase", |path| walk.scalar(path, value)); }
-        at(path, "turn", |path| self.turn.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerPhaseInstancePhase {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if !walk.operands { return; }
-        if let Some(value) = self.phase.spelling() { at(path, "phase", |path| walk.scalar(path, value)); }
-        if let Some(value) = self.kind.spelling() { at(path, "kind", |path| walk.scalar(path, value)); }
-        if let Some(value) = self.scope.spelling() { at(path, "scope", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for TriggerPhaseInstance {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "phase", |path| self.phase.visit(path, walk));
-        if let Some(value) = self.boundary.spelling() { at(path, "boundary", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for TriggerDealsDamage {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-        if let Some(value) = self.to.spelling() { at(path, "to", |path| walk.scalar(path, value)); }
-        at(path, "to", |path| self.to.visit(path, walk));
-        if let Some(value) = self.recipients.spelling() { at(path, "recipients", |path| walk.scalar(path, value)); }
-        at(path, "amount", |path| self.amount.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerIsDealtDamage {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-        at(path, "amount", |path| self.amount.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerPlayerDealtDamage {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "amount", |path| self.amount.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerGainsLife {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerLosesLife {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerDraws {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        if let Some(value) = self.except.spelling() { at(path, "except", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for TriggerDiscards {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerSacrifices {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerVariant50 {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        if let Some(value) = self.trigger.spelling() { at(path, "trigger", |path| walk.scalar(path, value)); }
-        at(path, "who", |path| self.who.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerVariant51 {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        if let Some(value) = self.trigger.spelling() { at(path, "trigger", |path| walk.scalar(path, value)); }
-        at(path, "who", |path| self.who.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerTurnsFaceUp {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerRevealsLinked {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerPutsSticker {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        if let Some(value) = self.sticker.spelling() { at(path, "sticker", |path| walk.scalar(path, value)); }
-        at(path, "on", |path| self.on.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerPaysLife {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerFinalChapterAbility {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "of", |path| self.of.visit(path, walk));
         if let Some(value) = self.event.spelling() { at(path, "event", |path| walk.scalar(path, value)); }
     }
 }
 
-impl Visit for TriggerPaysUpkeepCost {
+impl Visit for HappenedDetailSticker {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        if let Some(value) = self.keyword.spelling() { at(path, "keyword", |path| walk.scalar(path, value)); }
-        at(path, "what", |path| self.what.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
+        if !walk.operands { return; }
+        if let Some(value) = self.sticker.spelling() { at(path, "sticker", |path| walk.scalar(path, value)); }
     }
 }
 
-impl Visit for TriggerPlayersFinishVoting {
+impl Visit for HappenedDetailManaFrom {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerVariant59 {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        if let Some(value) = self.trigger.spelling() { at(path, "trigger", |path| walk.scalar(path, value)); }
-        at(path, "who", |path| self.who.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerTaps {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerCounters {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "by", |path| self.by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerClashes {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerCoinFlip {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        if let Some(value) = self.result.spelling() { at(path, "result", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for TriggerCreatesToken {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerMills {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerExerts {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerExploits {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-        at(path, "exploited", |path| self.exploited.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerCommitsCrime {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerExpends {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        if walk.printed.is_some() { at(path, "amount", |path| self.amount.visit(path, walk)); }
-    }
-}
-
-impl Visit for TriggerUnlocksDoor {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        if let Some(value) = self.door.spelling() { at(path, "door", |path| walk.scalar(path, value)); }
-    }
-}
-
-impl Visit for TriggerFullyUnlocks {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerCranks {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerTapsForMana {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(symbol) = self.producing { walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::OneMana(symbol.as_str()))); }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        if let Some(value) = self.producing.spelling() { at(path, "producing", |path| walk.scalar(path, value)); }
-        at(path, "producingChosenColor", |path| self.producing_chosen_color.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerAddsManaFromAbility {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "abilitySource", |path| self.ability_source.visit(path, walk));
-        at(path, "color", |path| self.color.visit(path, walk));
-        at(path, "quantity", |path| self.quantity.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerDamageToPlayerPrevented {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "source", |path| self.source.visit(path, walk));
     }
 }
 
 impl Visit for Happened {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        if walk.printed.is_some() && self.while_true.is_some() { walk.clause(path, "whileTrue", PrintedClause::Condition); }
         if let Some(value) = self.act.spelling() { at(path, "act", |path| walk.scalar(path, value)); }
         if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
         at(path, "during", |path| self.during.visit(path, walk));
@@ -5480,23 +4007,28 @@ impl Visit for Happened {
         at(path, "who", |path| self.who.visit(path, walk));
         at(path, "what", |path| self.what.visit(path, walk));
         at(path, "other", |path| self.other.visit(path, walk));
+        at(path, "by", |path| self.by.visit(path, walk));
         if let Some(value) = self.under.spelling() { at(path, "under", |path| walk.scalar(path, value)); }
         at(path, "under", |path| self.under.visit(path, walk));
         if let Some(value) = self.from.spelling() { at(path, "from", |path| walk.scalar(path, value)); }
         at(path, "from", |path| self.from.visit(path, walk));
         at(path, "notFrom", |path| self.not_from.visit(path, walk));
+        at(path, "fromAnyOf", |path| self.from_any_of.visit(path, walk));
         at(path, "to", |path| self.to.visit(path, walk));
         at(path, "zone", |path| self.zone.visit(path, walk));
         at(path, "when", |path| self.when.visit(path, walk));
+        at(path, "whileTrue", |path| self.while_true.visit(path, walk));
         if let Some(value) = self.damage.spelling() { at(path, "damage", |path| walk.scalar(path, value)); }
         if let Some(value) = self.counter.spelling() { at(path, "counter", |path| walk.scalar(path, value)); }
         at(path, "counter", |path| self.counter.visit(path, walk));
         if let Some(value) = self.measure.spelling() { at(path, "measure", |path| walk.scalar(path, value)); }
         at(path, "comparison", |path| self.comparison.visit(path, walk));
         at(path, "groupConstraints", |path| self.group_constraints.visit(path, walk));
+        if walk.printed.is_some() { at(path, "reaches", |path| self.reaches.visit(path, walk)); }
         at(path, "ordinal", |path| self.ordinal.visit(path, walk));
+        at(path, "notOrdinal", |path| self.not_ordinal.visit(path, walk));
+        at(path, "detail", |path| self.detail.visit(path, walk));
         at(path, "excluding", |path| self.excluding.visit(path, walk));
-        at(path, "event", |path| self.event.visit(path, walk));
     }
 }
 
@@ -5985,14 +4517,6 @@ impl Visit for AmountStartingLifeTotal {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         at(path, "of", |path| self.of.visit(path, walk));
-    }
-}
-
-impl Visit for CounterSpec {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if !walk.operands { return; }
-        if walk.tree { walk.node(path, AbilityNode::Counter(self)); }
-        visit_counter_numbers(&self.r#type, path, walk);
     }
 }
 
@@ -7375,6 +5899,59 @@ impl Visit for EffectVariant37 {
     }
 }
 
+impl Visit for TriggerEvent {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerAnyOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "events", |path| self.events.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerState {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        walk.clause(path, "condition", PrintedClause::Condition);
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for TurnRefNext {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "whose", |path| self.whose.visit(path, walk));
+    }
+}
+
+impl Visit for TurnRefFirst {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "whose", |path| self.whose.visit(path, walk));
+    }
+}
+
+impl Visit for TurnRefThat {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if !walk.operands { return; }
+        if let Some(value) = self.scope.spelling() { at(path, "scope", |path| walk.scalar(path, value)); }
+    }
+}
+
+impl Visit for TriggerPhase {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Some(value) = self.phase.spelling() { at(path, "phase", |path| walk.scalar(path, value)); }
+        if let Some(value) = self.whose.spelling() { at(path, "whose", |path| walk.scalar(path, value)); }
+        at(path, "whose", |path| self.whose.visit(path, walk));
+        at(path, "turn", |path| self.turn.visit(path, walk));
+    }
+}
+
 impl Visit for EffectCreateDelayedTrigger {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.printed.is_some() && self.optional.is_some() { walk.clause(path, "optional", PrintedClause::May); }
@@ -7643,7 +6220,7 @@ impl Visit for ReplacementInstructionReplaceModifyQuantity {
     }
 }
 
-impl Visit for TokenSpecSpecifiedTokenSpec {
+impl Visit for SpecifiedTokenSpec {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if self.abilities.is_some() { walk.member(path, "abilities", PrintedCarrier::Field); }
         if let Some(value) = self.name.spelling() { at(path, "name", |path| walk.scalar(path, value)); }
@@ -8079,13 +6656,7 @@ impl Visit for EffectCreateReplacement {
     }
 }
 
-impl Visit for EffectSelfReplacementOriginalInstructionSequence {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        at(path, "sequence", |path| self.sequence.visit(path, walk));
-    }
-}
-
-impl Visit for EffectSelfReplacementInsteadInstructionSequence {
+impl Visit for InstructionSequence {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         at(path, "sequence", |path| self.sequence.visit(path, walk));
     }
@@ -8215,17 +6786,6 @@ impl Visit for EffectPayCost {
         if let Some(value) = self.times.spelling() { at(path, "times", |path| walk.scalar(path, value)); }
         at(path, "times", |path| self.times.visit(path, walk));
         at(path, "variableConstraints", |path| self.variable_constraints.visit(path, walk));
-    }
-}
-
-impl Visit for CardPlayInstructionFromZoneRef {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.zone.spelling() { at(path, "zone", |path| walk.scalar(path, value)); }
-        if let Some(value) = self.position.spelling() { at(path, "position", |path| walk.scalar(path, value)); }
-        if walk.printed.is_some() { at(path, "depth", |path| self.depth.visit(path, walk)); }
-        if let Some(value) = self.owner.spelling() { at(path, "owner", |path| walk.scalar(path, value)); }
-        at(path, "owner", |path| self.owner.visit(path, walk));
     }
 }
 
@@ -9603,13 +8163,6 @@ impl Visit for EffectRemoveCounters {
     }
 }
 
-impl Visit for EffectDoubleCountersCounterCounterSpec {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if !walk.operands { return; }
-        visit_counter_numbers(&self.r#type, path, walk);
-    }
-}
-
 impl Visit for EffectDoubleCounters {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
@@ -10037,7 +8590,7 @@ impl Visit for EffectScanLibrary {
     }
 }
 
-impl Visit for EffectLookAtWhatLookTop {
+impl Visit for LookTop {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         at(path, "top", |path| self.top.visit(path, walk));
@@ -10424,7 +8977,7 @@ impl Visit for DamagePreventionShieldEvents {
     }
 }
 
-impl Visit for DamagePreventionByDamageSourceChoice {
+impl Visit for DamageSourceChoice {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         if let Some(value) = self.choice.spelling() { at(path, "choice", |path| walk.scalar(path, value)); }
@@ -10843,17 +9396,6 @@ impl Visit for EffectLegendRuleExemption {
         at(path, "forEachVote", |path| self.for_each_vote.visit(path, walk));
         at(path, "duration", |path| self.duration.visit(path, walk));
         at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for CostModificationScopeCastFromZoneRef {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.zone.spelling() { at(path, "zone", |path| walk.scalar(path, value)); }
-        if let Some(value) = self.position.spelling() { at(path, "position", |path| walk.scalar(path, value)); }
-        if walk.printed.is_some() { at(path, "depth", |path| self.depth.visit(path, walk)); }
-        if let Some(value) = self.owner.spelling() { at(path, "owner", |path| walk.scalar(path, value)); }
-        at(path, "owner", |path| self.owner.visit(path, walk));
     }
 }
 
@@ -13290,10 +11832,10 @@ impl Visit for HappenedThing {
     }
 }
 
-impl Visit for HappenedCounter {
+impl Visit for HappenedWhenWhose {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if !walk.operands { return; }
-        if let Self::CounterSpec(member) = self {
+        if walk.steps_only { return; }
+        if let Self::PlayerRef(member) = self {
             member.visit(path, walk);
         }
     }
@@ -13488,281 +12030,66 @@ impl Visit for Condition {
     }
 }
 
-impl Visit for TriggerEventGate {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        match self {
-            Self::Condition(_) => { at(path, "gate", |path| walk.scalar(path, "condition")); }
-            Self::SubjectStatus(_) => { at(path, "gate", |path| walk.scalar(path, "subject-status")); }
-        }
-        match self {
-            Self::Condition(member) => member.visit(path, walk),
-            Self::SubjectStatus(member) => member.visit(path, walk),
-        }
-    }
-}
-
-impl Visit for TriggerPutIntoGraveyardFrom {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Self::ZoneRef(member) = self {
-            member.visit(path, walk);
-        }
-    }
-}
-
-impl Visit for TriggerCastWhat {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        match self {
-            Self::ObjectRef(member) => member.visit(path, walk),
-            Self::ObjectFilter(member) => member.visit(path, walk),
-        }
-    }
-}
-
-impl Visit for CounterChangeSingleRecipient {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        match self {
-            Self::Object(_) => { at(path, "recipient", |path| walk.scalar(path, "object")); }
-            Self::Player(_) => { at(path, "recipient", |path| walk.scalar(path, "player")); }
-        }
-        match self {
-            Self::Object(member) => member.visit(path, walk),
-            Self::Player(member) => member.visit(path, walk),
-        }
-    }
-}
-
-impl Visit for CounterChangeRecipient {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Self::AnyOf(_) = self { at(path, "recipient", |path| walk.scalar(path, "any-of")); }
-        match self {
-            Self::CounterChangeSingleRecipient(member) => member.visit(path, walk),
-            Self::AnyOf(member) => member.visit(path, walk),
-        }
-    }
-}
-
-impl Visit for CounterChangeMatch {
+impl Visit for HappenedCounter {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if !walk.operands { return; }
-        match self {
-            Self::Each(_) => { at(path, "counters", |path| walk.scalar(path, "each")); }
-            Self::OneOrMore(_) => { at(path, "counters", |path| walk.scalar(path, "one-or-more")); }
-            Self::CrossesUpward(_) => { at(path, "transition", |path| walk.scalar(path, "crosses-upward")); }
-            Self::LastRemoved(_) => { at(path, "transition", |path| walk.scalar(path, "last-removed")); }
-        }
-        match self {
-            Self::Each(member) => member.visit(path, walk),
-            Self::OneOrMore(member) => member.visit(path, walk),
-            Self::CrossesUpward(member) => member.visit(path, walk),
-            _ => {}
-        }
-    }
-}
-
-impl Visit for TriggerTransformsInto {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        match self {
-            Self::Face(member) => member.visit(path, walk),
-            Self::Filter(member) => member.visit(path, walk),
-        }
-    }
-}
-
-impl Visit for TriggerVariant37Whose {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Self::PlayerRef(member) = self {
+        if let Self::CounterSpec(member) = self {
             member.visit(path, walk);
         }
     }
 }
 
-impl Visit for TurnRef {
+impl Visit for HappenedDetailManaProduced {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        match self {
-            Self::Current(_) => { at(path, "turn", |path| walk.scalar(path, "current")); }
-            Self::Next(_) => { at(path, "turn", |path| walk.scalar(path, "next")); }
-            Self::First(_) => { at(path, "turn", |path| walk.scalar(path, "first")); }
-            Self::That(_) => { at(path, "turn", |path| walk.scalar(path, "that")); }
-        }
-        match self {
-            Self::Next(member) => member.visit(path, walk),
-            Self::First(member) => member.visit(path, walk),
-            Self::That(member) => member.visit(path, walk),
-            _ => {}
+        if !walk.operands { return; }
+        if let Self::Choice(member) = self {
+            member.visit(path, walk);
         }
     }
 }
 
-impl Visit for TriggerDealsDamageTo {
+impl Visit for HappenedDetailIntoInto {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
-        match self {
-            Self::ObjectRef(member) => member.visit(path, walk),
-            Self::PlayerRef(member) => member.visit(path, walk),
-            _ => {}
+        if let Self::ObjectFilter(member) = self {
+            member.visit(path, walk);
         }
     }
 }
 
-impl Visit for Trigger {
+impl Visit for HappenedDetail {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
-        walk.node(path, AbilityNode::Trigger(self));
         match self {
-            Self::AnyOf(_) => { at(path, "trigger", |path| walk.scalar(path, "any-of")); }
-            Self::EventGated(_) => { at(path, "trigger", |path| walk.scalar(path, "event-gated")); }
-            Self::State(_) => { at(path, "trigger", |path| walk.scalar(path, "state")); }
-            Self::Enters(_) => { at(path, "trigger", |path| walk.scalar(path, "enters")); }
-            Self::PutsOntoBattlefield(_) => { at(path, "trigger", |path| walk.scalar(path, "puts-onto-battlefield")); }
-            Self::LosesControl(_) => { at(path, "trigger", |path| walk.scalar(path, "loses-control")); }
-            Self::GainsControl(_) => { at(path, "trigger", |path| walk.scalar(path, "gains-control")); }
-            Self::Leaves(_) => { at(path, "trigger", |path| walk.scalar(path, "leaves")); }
-            Self::LeavesZone(_) => { at(path, "trigger", |path| walk.scalar(path, "leaves-zone")); }
-            Self::Dies(_) => { at(path, "trigger", |path| walk.scalar(path, "dies")); }
-            Self::PutIntoGraveyard(_) => { at(path, "trigger", |path| walk.scalar(path, "put-into-graveyard")); }
-            Self::PutIntoZone(_) => { at(path, "trigger", |path| walk.scalar(path, "put-into-zone")); }
-            Self::Cast(_) => { at(path, "trigger", |path| walk.scalar(path, "cast")); }
-            Self::Plays(_) => { at(path, "trigger", |path| walk.scalar(path, "plays")); }
-            Self::Attacks(_) => { at(path, "trigger", |path| walk.scalar(path, "attacks")); }
-            Self::AttacksAndIsntBlocked(_) => { at(path, "trigger", |path| walk.scalar(path, "attacks-and-isnt-blocked")); }
-            Self::YouAttack(_) => { at(path, "trigger", |path| walk.scalar(path, "you-attack")); }
-            Self::IsAttacked(_) => { at(path, "trigger", |path| walk.scalar(path, "is-attacked")); }
-            Self::PlayerAttacks(_) => { at(path, "trigger", |path| walk.scalar(path, "player-attacks")); }
-            Self::Blocks(_) => { at(path, "trigger", |path| walk.scalar(path, "blocks")); }
-            Self::BecomesBlocked(_) => { at(path, "trigger", |path| walk.scalar(path, "becomes-blocked")); }
-            Self::BecomesTarget(_) => { at(path, "trigger", |path| walk.scalar(path, "becomes-target")); }
-            Self::PlayerBecomesTarget(_) => { at(path, "trigger", |path| walk.scalar(path, "player-becomes-target")); }
-            Self::BecomesAttached(_) => { at(path, "trigger", |path| walk.scalar(path, "becomes-attached")); }
-            Self::BecomesUnattached(_) => { at(path, "trigger", |path| walk.scalar(path, "becomes-unattached")); }
-            Self::BecomesStatus(_) => { at(path, "trigger", |path| walk.scalar(path, "becomes-status")); }
-            Self::BecomesClassLevel(_) => { at(path, "trigger", |path| walk.scalar(path, "becomes-class-level")); }
-            Self::Activate(_) => { at(path, "trigger", |path| walk.scalar(path, "activate")); }
-            Self::CounterChange(_) => { at(path, "trigger", |path| walk.scalar(path, "counter-change")); }
-            Self::RollDice(_) => { at(path, "trigger", |path| walk.scalar(path, "roll-dice")); }
-            Self::Cycle(_) => { at(path, "trigger", |path| walk.scalar(path, "cycle")); }
-            Self::Copy(_) => { at(path, "trigger", |path| walk.scalar(path, "copy")); }
-            Self::Transforms(_) => { at(path, "trigger", |path| walk.scalar(path, "transforms")); }
-            Self::DayNightChanges(_) => { at(path, "trigger", |path| walk.scalar(path, "day-night-changes")); }
-            Self::PhaseInTurn(_) => { at(path, "trigger", |path| walk.scalar(path, "phase-in-turn")); }
-            Self::PhaseInstance(_) => { at(path, "trigger", |path| walk.scalar(path, "phase-instance")); }
-            Self::DealsDamage(_) => { at(path, "trigger", |path| walk.scalar(path, "deals-damage")); }
-            Self::IsDealtDamage(_) => { at(path, "trigger", |path| walk.scalar(path, "is-dealt-damage")); }
-            Self::PlayerDealtDamage(_) => { at(path, "trigger", |path| walk.scalar(path, "player-dealt-damage")); }
-            Self::GainsLife(_) => { at(path, "trigger", |path| walk.scalar(path, "gains-life")); }
-            Self::LosesLife(_) => { at(path, "trigger", |path| walk.scalar(path, "loses-life")); }
-            Self::Draws(_) => { at(path, "trigger", |path| walk.scalar(path, "draws")); }
-            Self::Discards(_) => { at(path, "trigger", |path| walk.scalar(path, "discards")); }
-            Self::Sacrifices(_) => { at(path, "trigger", |path| walk.scalar(path, "sacrifices")); }
-            Self::TurnsFaceUp(_) => { at(path, "trigger", |path| walk.scalar(path, "turns-face-up")); }
-            Self::RevealsLinked(_) => { at(path, "trigger", |path| walk.scalar(path, "reveals-linked")); }
-            Self::PutsSticker(_) => { at(path, "trigger", |path| walk.scalar(path, "puts-sticker")); }
-            Self::PaysLife(_) => { at(path, "trigger", |path| walk.scalar(path, "pays-life")); }
-            Self::FinalChapterAbility(_) => { at(path, "trigger", |path| walk.scalar(path, "final-chapter-ability")); }
-            Self::PaysUpkeepCost(_) => { at(path, "trigger", |path| walk.scalar(path, "pays-upkeep-cost")); }
-            Self::PlayersFinishVoting(_) => { at(path, "trigger", |path| walk.scalar(path, "players-finish-voting")); }
-            Self::Taps(_) => { at(path, "trigger", |path| walk.scalar(path, "taps")); }
-            Self::Counters(_) => { at(path, "trigger", |path| walk.scalar(path, "counters")); }
-            Self::Clashes(_) => { at(path, "trigger", |path| walk.scalar(path, "clashes")); }
-            Self::CoinFlip(_) => { at(path, "trigger", |path| walk.scalar(path, "coin-flip")); }
-            Self::CreatesToken(_) => { at(path, "trigger", |path| walk.scalar(path, "creates-token")); }
-            Self::Mills(_) => { at(path, "trigger", |path| walk.scalar(path, "mills")); }
-            Self::Exerts(_) => { at(path, "trigger", |path| walk.scalar(path, "exerts")); }
-            Self::Exploits(_) => { at(path, "trigger", |path| walk.scalar(path, "exploits")); }
-            Self::CommitsCrime(_) => { at(path, "trigger", |path| walk.scalar(path, "commits-crime")); }
-            Self::Expends(_) => { at(path, "trigger", |path| walk.scalar(path, "expends")); }
-            Self::UnlocksDoor(_) => { at(path, "trigger", |path| walk.scalar(path, "unlocks-door")); }
-            Self::FullyUnlocks(_) => { at(path, "trigger", |path| walk.scalar(path, "fully-unlocks")); }
-            Self::Cranks(_) => { at(path, "trigger", |path| walk.scalar(path, "cranks")); }
-            Self::TapsForMana(_) => { at(path, "trigger", |path| walk.scalar(path, "taps-for-mana")); }
-            Self::AddsManaFromAbility(_) => { at(path, "trigger", |path| walk.scalar(path, "adds-mana-from-ability")); }
-            Self::DamageToPlayerPrevented(_) => { at(path, "trigger", |path| walk.scalar(path, "damage-to-player-prevented")); }
-            _ => {}
+            Self::Alone(_) => { at(path, "detail", |path| walk.scalar(path, "alone")); }
+            Self::Alongside(_) => { at(path, "detail", |path| walk.scalar(path, "alongside")); }
+            Self::Entering(_) => { at(path, "detail", |path| walk.scalar(path, "entering")); }
+            Self::Mark(_) => { at(path, "detail", |path| walk.scalar(path, "mark")); }
+            Self::Mana(_) => { at(path, "detail", |path| walk.scalar(path, "mana")); }
+            Self::Keyword(_) => { at(path, "detail", |path| walk.scalar(path, "keyword")); }
+            Self::Into(_) => { at(path, "detail", |path| walk.scalar(path, "into")); }
+            Self::Turned(_) => { at(path, "detail", |path| walk.scalar(path, "turned")); }
+            Self::Die(_) => { at(path, "detail", |path| walk.scalar(path, "die")); }
+            Self::Upkeep(_) => { at(path, "detail", |path| walk.scalar(path, "upkeep")); }
+            Self::Chapter(_) => { at(path, "detail", |path| walk.scalar(path, "chapter")); }
+            Self::Sticker(_) => { at(path, "detail", |path| walk.scalar(path, "sticker")); }
+            Self::ManaFrom(_) => { at(path, "detail", |path| walk.scalar(path, "mana-from")); }
+            Self::SingleSource(_) => { at(path, "detail", |path| walk.scalar(path, "single-source")); }
         }
         match self {
-            Self::AnyOf(member) => member.visit(path, walk),
-            Self::EventGated(member) => member.visit(path, walk),
-            Self::State(member) => member.visit(path, walk),
-            Self::Enters(member) => member.visit(path, walk),
-            Self::PutsOntoBattlefield(member) => member.visit(path, walk),
-            Self::LosesControl(member) => member.visit(path, walk),
-            Self::GainsControl(member) => member.visit(path, walk),
-            Self::Leaves(member) => member.visit(path, walk),
-            Self::LeavesZone(member) => member.visit(path, walk),
-            Self::Dies(member) => member.visit(path, walk),
-            Self::PutIntoGraveyard(member) => member.visit(path, walk),
-            Self::PutIntoZone(member) => member.visit(path, walk),
-            Self::Cast(member) => member.visit(path, walk),
-            Self::Plays(member) => member.visit(path, walk),
-            Self::Attacks(member) => member.visit(path, walk),
-            Self::AttacksAndIsntBlocked(member) => member.visit(path, walk),
-            Self::YouAttack(member) => member.visit(path, walk),
-            Self::IsAttacked(member) => member.visit(path, walk),
-            Self::PlayerAttacks(member) => member.visit(path, walk),
-            Self::Blocks(member) => member.visit(path, walk),
-            Self::BecomesBlocked(member) => member.visit(path, walk),
-            Self::BecomesTarget(member) => member.visit(path, walk),
-            Self::PlayerBecomesTarget(member) => member.visit(path, walk),
-            Self::BecomesAttached(member) => member.visit(path, walk),
-            Self::BecomesUnattached(member) => member.visit(path, walk),
-            Self::Variant25(member) => member.visit(path, walk),
-            Self::BecomesStatus(member) => member.visit(path, walk),
-            Self::BecomesClassLevel(member) => member.visit(path, walk),
-            Self::Activate(member) => member.visit(path, walk),
-            Self::CounterChange(member) => member.visit(path, walk),
-            Self::RollDice(member) => member.visit(path, walk),
-            Self::Cycle(member) => member.visit(path, walk),
-            Self::Copy(member) => member.visit(path, walk),
-            Self::Variant33(member) => member.visit(path, walk),
-            Self::Variant34(member) => member.visit(path, walk),
-            Self::Recipient(member) => member.visit(path, walk),
-            Self::Transforms(member) => member.visit(path, walk),
-            Self::Variant37(member) => member.visit(path, walk),
-            Self::FirstEachTurn(member) => member.visit(path, walk),
-            Self::DayNightChanges(member) => member.visit(path, walk),
-            Self::PhaseInTurn(member) => member.visit(path, walk),
-            Self::PhaseInstance(member) => member.visit(path, walk),
-            Self::DealsDamage(member) => member.visit(path, walk),
-            Self::IsDealtDamage(member) => member.visit(path, walk),
-            Self::PlayerDealtDamage(member) => member.visit(path, walk),
-            Self::GainsLife(member) => member.visit(path, walk),
-            Self::LosesLife(member) => member.visit(path, walk),
-            Self::Draws(member) => member.visit(path, walk),
-            Self::Discards(member) => member.visit(path, walk),
-            Self::Sacrifices(member) => member.visit(path, walk),
-            Self::Variant50(member) => member.visit(path, walk),
-            Self::Variant51(member) => member.visit(path, walk),
-            Self::TurnsFaceUp(member) => member.visit(path, walk),
-            Self::RevealsLinked(member) => member.visit(path, walk),
-            Self::PutsSticker(member) => member.visit(path, walk),
-            Self::PaysLife(member) => member.visit(path, walk),
-            Self::FinalChapterAbility(member) => member.visit(path, walk),
-            Self::PaysUpkeepCost(member) => member.visit(path, walk),
-            Self::PlayersFinishVoting(member) => member.visit(path, walk),
-            Self::Variant59(member) => member.visit(path, walk),
-            Self::Taps(member) => member.visit(path, walk),
-            Self::Counters(member) => member.visit(path, walk),
-            Self::Clashes(member) => member.visit(path, walk),
-            Self::CoinFlip(member) => member.visit(path, walk),
-            Self::CreatesToken(member) => member.visit(path, walk),
-            Self::Mills(member) => member.visit(path, walk),
-            Self::Exerts(member) => member.visit(path, walk),
-            Self::Exploits(member) => member.visit(path, walk),
-            Self::CommitsCrime(member) => member.visit(path, walk),
-            Self::Expends(member) => member.visit(path, walk),
-            Self::UnlocksDoor(member) => member.visit(path, walk),
-            Self::FullyUnlocks(member) => member.visit(path, walk),
-            Self::Cranks(member) => member.visit(path, walk),
-            Self::TapsForMana(member) => member.visit(path, walk),
-            Self::AddsManaFromAbility(member) => member.visit(path, walk),
-            Self::DamageToPlayerPrevented(member) => member.visit(path, walk),
+            Self::Alongside(member) => member.visit(path, walk),
+            Self::Entering(member) => member.visit(path, walk),
+            Self::Mark(member) => member.visit(path, walk),
+            Self::Mana(member) => member.visit(path, walk),
+            Self::Keyword(member) => member.visit(path, walk),
+            Self::Into(member) => member.visit(path, walk),
+            Self::Turned(member) => member.visit(path, walk),
+            Self::Die(member) => member.visit(path, walk),
+            Self::Upkeep(member) => member.visit(path, walk),
+            Self::Chapter(member) => member.visit(path, walk),
+            Self::Sticker(member) => member.visit(path, walk),
+            Self::ManaFrom(member) => member.visit(path, walk),
+            _ => {}
         }
     }
 }
@@ -14301,6 +12628,43 @@ impl Visit for GainedAbility {
             Self::AbilitiesOf(member) => member.visit(path, walk),
             Self::Quoted(member) => member.visit(path, walk),
             _ => {}
+        }
+    }
+}
+
+impl Visit for TurnRef {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Current(_) => { at(path, "turn", |path| walk.scalar(path, "current")); }
+            Self::Next(_) => { at(path, "turn", |path| walk.scalar(path, "next")); }
+            Self::First(_) => { at(path, "turn", |path| walk.scalar(path, "first")); }
+            Self::That(_) => { at(path, "turn", |path| walk.scalar(path, "that")); }
+        }
+        match self {
+            Self::Next(member) => member.visit(path, walk),
+            Self::First(member) => member.visit(path, walk),
+            Self::That(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for Trigger {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        walk.node(path, AbilityNode::Trigger(self));
+        match self {
+            Self::Event(_) => { at(path, "trigger", |path| walk.scalar(path, "event")); }
+            Self::AnyOf(_) => { at(path, "trigger", |path| walk.scalar(path, "any-of")); }
+            Self::State(_) => { at(path, "trigger", |path| walk.scalar(path, "state")); }
+            Self::Phase(_) => { at(path, "trigger", |path| walk.scalar(path, "phase")); }
+        }
+        match self {
+            Self::Event(member) => member.visit(path, walk),
+            Self::AnyOf(member) => member.visit(path, walk),
+            Self::State(member) => member.visit(path, walk),
+            Self::Phase(member) => member.visit(path, walk),
         }
     }
 }
@@ -15941,194 +14305,6 @@ impl Visit for Ability {
             Self::CaseSolved(member) => member.visit(path, walk),
             Self::AnchorWords(member) => member.visit(path, walk),
             Self::AdditionalCost(member) => member.visit(path, walk),
-        }
-    }
-}
-
-/// Root event modifiers consumed before dispatching the base trigger.
-#[derive(Default)]
-pub struct TriggerModifiers {
-    pub during: Option<TurnOwner>,
-    pub occurrence: Option<Box<TriggerAnyOfOccurrence>>,
-    pub grouped: bool,
-}
-
-impl Trigger {
-    /// Move the turn window and ordinal out of this trigger. Move grouping
-    /// only when the caller is proving it equivalent to a per-object event.
-    /// Child triggers retain their own modifiers.
-    pub fn take_modifiers(&mut self, fold_grouping: bool) -> TriggerModifiers {
-        fn take(
-            during: &mut Option<TurnOwner>,
-            occurrence: &mut Option<Box<TriggerAnyOfOccurrence>>,
-            grouping: &mut Option<LitOneOrMore>,
-            fold_grouping: bool,
-        ) -> TriggerModifiers {
-            TriggerModifiers {
-                during: during.take(),
-                occurrence: occurrence.take(),
-                grouped: fold_grouping && grouping.take().is_some(),
-            }
-        }
-        match self {
-            Self::AnyOf(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::EventGated(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::State(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Enters(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::PutsOntoBattlefield(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::LosesControl(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::GainsControl(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Leaves(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::LeavesZone(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Dies(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::PutIntoGraveyard(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::PutIntoZone(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Cast(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Plays(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Attacks(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::AttacksAndIsntBlocked(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::YouAttack(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::IsAttacked(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::PlayerAttacks(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Blocks(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::BecomesBlocked(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::BecomesTarget(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::PlayerBecomesTarget(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::BecomesAttached(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::BecomesUnattached(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Variant25(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::BecomesStatus(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::BecomesClassLevel(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Activate(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::CounterChange(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::RollDice(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Cycle(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Copy(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Variant33(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Variant34(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Recipient(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Transforms(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Variant37(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::FirstEachTurn(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::DayNightChanges(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::PhaseInTurn(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::PhaseInstance(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::DealsDamage(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::IsDealtDamage(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::PlayerDealtDamage(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::GainsLife(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::LosesLife(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Draws(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Discards(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Sacrifices(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Variant50(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Variant51(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::TurnsFaceUp(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::RevealsLinked(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::PutsSticker(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::PaysLife(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::FinalChapterAbility(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::PaysUpkeepCost(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::PlayersFinishVoting(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Variant59(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Taps(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Counters(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Clashes(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::CoinFlip(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::CreatesToken(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Mills(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Exerts(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Exploits(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::CommitsCrime(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Expends(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::UnlocksDoor(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::FullyUnlocks(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::Cranks(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::TapsForMana(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::AddsManaFromAbility(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::DamageToPlayerPrevented(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-        }
-    }
-
-    /// The trigger matches one or more objects at once (its printed grouping).
-    pub fn grouped(&self) -> bool {
-        match self {
-            Self::AnyOf(t) => t.grouping.is_some(),
-            Self::EventGated(t) => t.grouping.is_some(),
-            Self::State(t) => t.grouping.is_some(),
-            Self::Enters(t) => t.grouping.is_some(),
-            Self::PutsOntoBattlefield(t) => t.grouping.is_some(),
-            Self::LosesControl(t) => t.grouping.is_some(),
-            Self::GainsControl(t) => t.grouping.is_some(),
-            Self::Leaves(t) => t.grouping.is_some(),
-            Self::LeavesZone(t) => t.grouping.is_some(),
-            Self::Dies(t) => t.grouping.is_some(),
-            Self::PutIntoGraveyard(t) => t.grouping.is_some(),
-            Self::PutIntoZone(t) => t.grouping.is_some(),
-            Self::Cast(t) => t.grouping.is_some(),
-            Self::Plays(t) => t.grouping.is_some(),
-            Self::Attacks(t) => t.grouping.is_some(),
-            Self::AttacksAndIsntBlocked(t) => t.grouping.is_some(),
-            Self::YouAttack(t) => t.grouping.is_some(),
-            Self::IsAttacked(t) => t.grouping.is_some(),
-            Self::PlayerAttacks(t) => t.grouping.is_some(),
-            Self::Blocks(t) => t.grouping.is_some(),
-            Self::BecomesBlocked(t) => t.grouping.is_some(),
-            Self::BecomesTarget(t) => t.grouping.is_some(),
-            Self::PlayerBecomesTarget(t) => t.grouping.is_some(),
-            Self::BecomesAttached(t) => t.grouping.is_some(),
-            Self::BecomesUnattached(t) => t.grouping.is_some(),
-            Self::Variant25(t) => t.grouping.is_some(),
-            Self::BecomesStatus(t) => t.grouping.is_some(),
-            Self::BecomesClassLevel(t) => t.grouping.is_some(),
-            Self::Activate(t) => t.grouping.is_some(),
-            Self::CounterChange(t) => t.grouping.is_some(),
-            Self::RollDice(t) => t.grouping.is_some(),
-            Self::Cycle(t) => t.grouping.is_some(),
-            Self::Copy(t) => t.grouping.is_some(),
-            Self::Variant33(t) => t.grouping.is_some(),
-            Self::Variant34(t) => t.grouping.is_some(),
-            Self::Recipient(t) => t.grouping.is_some(),
-            Self::Transforms(t) => t.grouping.is_some(),
-            Self::Variant37(t) => t.grouping.is_some(),
-            Self::FirstEachTurn(t) => t.grouping.is_some(),
-            Self::DayNightChanges(t) => t.grouping.is_some(),
-            Self::PhaseInTurn(t) => t.grouping.is_some(),
-            Self::PhaseInstance(t) => t.grouping.is_some(),
-            Self::DealsDamage(t) => t.grouping.is_some(),
-            Self::IsDealtDamage(t) => t.grouping.is_some(),
-            Self::PlayerDealtDamage(t) => t.grouping.is_some(),
-            Self::GainsLife(t) => t.grouping.is_some(),
-            Self::LosesLife(t) => t.grouping.is_some(),
-            Self::Draws(t) => t.grouping.is_some(),
-            Self::Discards(t) => t.grouping.is_some(),
-            Self::Sacrifices(t) => t.grouping.is_some(),
-            Self::Variant50(t) => t.grouping.is_some(),
-            Self::Variant51(t) => t.grouping.is_some(),
-            Self::TurnsFaceUp(t) => t.grouping.is_some(),
-            Self::RevealsLinked(t) => t.grouping.is_some(),
-            Self::PutsSticker(t) => t.grouping.is_some(),
-            Self::PaysLife(t) => t.grouping.is_some(),
-            Self::FinalChapterAbility(t) => t.grouping.is_some(),
-            Self::PaysUpkeepCost(t) => t.grouping.is_some(),
-            Self::PlayersFinishVoting(t) => t.grouping.is_some(),
-            Self::Variant59(t) => t.grouping.is_some(),
-            Self::Taps(t) => t.grouping.is_some(),
-            Self::Counters(t) => t.grouping.is_some(),
-            Self::Clashes(t) => t.grouping.is_some(),
-            Self::CoinFlip(t) => t.grouping.is_some(),
-            Self::CreatesToken(t) => t.grouping.is_some(),
-            Self::Mills(t) => t.grouping.is_some(),
-            Self::Exerts(t) => t.grouping.is_some(),
-            Self::Exploits(t) => t.grouping.is_some(),
-            Self::CommitsCrime(t) => t.grouping.is_some(),
-            Self::Expends(t) => t.grouping.is_some(),
-            Self::UnlocksDoor(t) => t.grouping.is_some(),
-            Self::FullyUnlocks(t) => t.grouping.is_some(),
-            Self::Cranks(t) => t.grouping.is_some(),
-            Self::TapsForMana(t) => t.grouping.is_some(),
-            Self::AddsManaFromAbility(t) => t.grouping.is_some(),
-            Self::DamageToPlayerPrevented(t) => t.grouping.is_some(),
         }
     }
 }

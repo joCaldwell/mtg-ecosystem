@@ -1,6 +1,5 @@
 //! Which fields a description has, whatever they say.
 use super::*;
-use crate::references::{Copied, copied};
 
 /// "a [filter]": exactly one object, with no quantity qualifier.
 pub(crate) fn one_filter(what: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
@@ -187,96 +186,6 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
         .into_iter()
         .filter_map(|(field, present)| present.then_some(field))
         .collect()
-}
-
-/// A cast or sacrifice trigger's object filter, whose generated type
-/// repeats `ast::ObjectFilter` field for field (CR 601.2i, 701.21a). Both
-/// struct patterns are exhaustive, so a field either schema gains fails to
-/// compile here until it is moved.
-pub(crate) fn cast_object(what: &ast::TriggerCastWhatObjectFilter) -> Copied<ast::ObjectFilter> {
-    macro_rules! twin {
-        ($($field:ident),* $(,)?) => {{
-            let ast::TriggerCastWhatObjectFilter { $($field),* } = what.clone();
-            ast::ObjectFilter { $($field),* }
-        }};
-    }
-    let copy = twin!(
-        compared,
-        all_of,
-        any_of,
-        none_of,
-        types,
-        non_types,
-        cls,
-        ability_kind,
-        mana_ability,
-        tap_in_cost,
-        loyalty_ability,
-        tap_symbol_in_cost,
-        ability_keyword,
-        ability_source,
-        attached_to,
-        has_attached,
-        blocking,
-        blocked_by,
-        attacking,
-        permanent,
-        commander,
-        non_commander,
-        ring_bearer,
-        sticker,
-        subtypes,
-        non_subtypes,
-        supertypes,
-        non_supertypes,
-        colors,
-        non_colors,
-        colorless,
-        multicolored,
-        monocolored,
-        non_token,
-        status,
-        non_status,
-        happened,
-        other,
-        other_than,
-        kicked,
-        mana_cost_contains,
-        adventure,
-        control,
-        controlled_by,
-        controller_matches,
-        cast,
-        cast_for_keyword_cost,
-        name,
-        not_name,
-        chosen_type,
-        not_chosen_type,
-        chosen_color,
-        value_of_choice,
-        chosen_name,
-        own,
-        parity,
-        owned_by,
-        zone,
-        outside_game,
-        drafted_not_in_deck,
-        outside_zone,
-        properties,
-        targets,
-        targets_only,
-        single_target,
-        or_player,
-        or_opponent,
-        with_ability,
-        without_ability,
-        has_abilities,
-        held_ability,
-        counter_constraints,
-        relation,
-        from_among,
-    );
-    copied(what, copy)
 }
 
 /// "Walls and/or creatures with flying": a postmodifier after noun

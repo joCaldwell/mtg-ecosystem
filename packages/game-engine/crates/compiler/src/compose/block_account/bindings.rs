@@ -323,15 +323,6 @@ impl Walker<'_> {
                 self.refer(format!("{path}/source"), source());
             }
         }
-        // CR 508.1: "whenever you attack" is its controller declaring
-        // attackers.
-        if tree
-            .nodes(path)
-            .any(|node| matches!(node, AbilityNode::Trigger(ast::Trigger::YouAttack(_))))
-        {
-            let you = controller(you);
-            self.refer(format!("{path}/who"), you);
-        }
         let your_turn = tree.nodes(path).any(|node| {
             use ast::{Duration, EffectGrantPlayPermissionDuration as Permission};
             matches!(

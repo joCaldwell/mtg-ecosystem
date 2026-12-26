@@ -22,10 +22,10 @@ fn given_since(before: [usize; 4], printed: &PrintedAbilities) -> [usize; 4] {
 /// power or toughness is a constant; any other ("X/X ... where X is ...")
 /// lowers through `amount`, the step's shared amount lowering (CR 608.2h).
 pub(crate) fn lower_token_recipe(
-    token: &ast::TokenSpecSpecifiedTokenSpec,
+    token: &ast::SpecifiedTokenSpec,
     amount: &mut dyn FnMut(&ast::Amount) -> Result<kir::Amount, Failure>,
 ) -> Result<TokenRecipe, Failure> {
-    let ast::TokenSpecSpecifiedTokenSpec {
+    let ast::SpecifiedTokenSpec {
         name,
         power,
         toughness,

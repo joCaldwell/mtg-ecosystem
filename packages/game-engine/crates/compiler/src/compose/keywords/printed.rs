@@ -67,15 +67,6 @@ impl Evidence {
                     self.word(word);
                 }
             }
-            ast::TreeEvent::Node(N::CastFilter(filter)) => {
-                for word in strings(&filter.with_ability)
-                    .iter()
-                    .chain(strings(&filter.without_ability))
-                    .chain(&filter.ability_keyword)
-                {
-                    self.word(word);
-                }
-            }
             // CR 122.1b: a keyword counter mentions the ability it gives.
             ast::TreeEvent::Node(N::Counter(counter)) => self.word(&counter.r#type),
             _ => {}

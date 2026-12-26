@@ -24,21 +24,6 @@ interface StepVariant {
 // graph (for example, a token can grant a triggered ability). Visit the
 // fields that can reach a node, using the keys of the archive decoder.
 function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, StepVariant[]>): string {
-  const triggerModifiers = unions.get("Trigger")?.map(({ variant, type }) => {
-    const payload = type?.match(/^Box<(\w+)>$/)?.[1];
-    const fields = payload && structs.get(payload);
-    for (const [field, expected] of [
-      ["during", "Option<TurnOwner>"],
-      ["occurrence", "Option<Box<TriggerAnyOfOccurrence>>"],
-      ["grouping", "Option<LitOneOrMore>"],
-    ]) {
-      if (!fields || fields.find(member => member.field === field)?.type !== expected) {
-        throw new Error(`Trigger::${variant} is missing the common ${field} field`);
-      }
-    }
-    return `            Self::${variant}(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),`;
-  });
-  if (!triggerModifiers?.length) throw new Error("missing Trigger variants");
   const names = [...structs.keys(), ...unions.keys()];
   const dependencies = (type: string | undefined) => type?.match(/\b(?:[A-Z]\w*|i64)\b/g) ?? [];
   const isSteps = ({ key, type }: StepField) => key === "steps" && type === "Vec<Effect>";
@@ -51,7 +36,6 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     ["Effect", "Effect"],
     ["ObjectRef", "Object"],
     ["ObjectFilter", "Filter"],
-    ["TriggerCastWhatObjectFilter", "CastFilter"],
     ["StaticEffectCastRestrictionWhat", "CastRestrictionObject"],
     ["StaticEffectCommanderPregameChoiceWhat", "PregameChoiceObject"],
     ["StaticEffectPaymentRestrictionWhat", "PaymentRestrictionObject"],
@@ -102,11 +86,7 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     ["SignedAmountSign", [["N1", 1], ["Minus1", -1]]],
     ["AbilityLoyaltyCostSign", [["N0", 0], ["N1", 1], ["Minus1", -1]]],
   ]);
-  const counterSpecs = new Set([
-    "CounterSpec",
-    "ObjectFilterCounterConstraintsItemCounterCounterSpec",
-    "EffectDoubleCountersCounterCounterSpec",
-  ]);
+  const counterSpecs = new Set(["CounterSpec"]);
   // Literal discriminants are stripped from the payload by the decoder.
   // Emit their clause at the discriminant's archive path.
   // A play permission's "may" is carried once, by its `permission` field.
@@ -146,8 +126,8 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
       'walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::OneMana(self.symbol.as_str())));'
     );
     // CR 106.12a: "is tapped for {C}" prints its one symbol.
-    if (name === "TriggerTapsForMana") result.push(
-      'if let Some(symbol) = self.producing { walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::OneMana(symbol.as_str()))); }'
+    if (name === "HappenedDetailMana") result.push(
+      'if let Some(symbol) = self.produced.as_deref().and_then(HappenedDetailManaProduced::spelling) { walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::OneMana(symbol))); }'
     );
     if (name === "EffectSelfReplacement") result.push('walk.fact(path, PrintedCarrier::Replacement);');
     const conditionKind = fields.find(field => field.key === "conditionKind");
@@ -179,7 +159,7 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
       }
       if (key === "riders" || key === "token" || key === "regenerationForbidden" || key === "keptUntil" ||
           (key === "costDefinition" && name === "GainedAbilityKeyword") ||
-          (key === "abilities" && name.startsWith("TokenSpec"))) {
+          (key === "abilities" && name.includes("TokenSpec"))) {
         const write = `walk.member(path, ${JSON.stringify(key)}, PrintedCarrier::Field);`;
         result.push(present ? `if ${present} { ${write} }` : write);
       }
@@ -211,6 +191,8 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
       }
       if (key === "condition" && (type === "Box<Condition>" || type === "Option<Box<Condition>>") && tags?.[0] !== "duration")
         onlyIf([present, conditionKind && `self.${conditionKind.field}.is_none()`].filter(Boolean).join(" && "), "Condition");
+      // CR 603.2: "attacks while saddled".
+      if (key === "whileTrue") onlyIf(present, "Condition");
       // CR 611.3a: a prohibition's window prints its "during" condition.
       if (key === "when" && type === "Option<Box<ProhibitionWindow>>") onlyIf(present, "Condition");
       if (key === "declined" && type === "Box<StaticEffectEntryChoiceDeclined>")
@@ -526,7 +508,6 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
   });
   const offers = unions.get("Effect")!.map(({ variant }) =>
     `            Self::${variant}(m) => (&mut m.optional, &mut m.decided_by),`);
-  const triggerGrouped = unions.get("Trigger")!.map(({ variant }) => `            Self::${variant}(t) => t.grouping.is_some(),`);
 
   const headers = unions.get("Ability")!.map(({ variant, type }) => {
     const payload = type?.match(/^Box<(\w+)>$/)?.[1];
@@ -567,7 +548,6 @@ pub enum AbilityNode<'a> {
     Effect(&'a Effect),
     Object(&'a ObjectRef),
     Filter(&'a ObjectFilter),
-    CastFilter(&'a TriggerCastWhatObjectFilter),
     CastRestrictionObject(&'a StaticEffectCastRestrictionWhat),
     PregameChoiceObject(&'a StaticEffectCommanderPregameChoiceWhat),
     PaymentRestrictionObject(&'a StaticEffectPaymentRestrictionWhat),
@@ -740,13 +720,6 @@ impl ObjectFilter {
 
 impl Trigger {
     /// Visit an event's operands at trigger-relative paths.
-    pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
-        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, tree: false, node: &mut node, printed: None, scalars: None });
-    }
-}
-
-impl TriggerCastWhatObjectFilter {
-    /// Visit a trigger's filter as [\`ObjectFilter::visit_operands\`] does.
     pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
         self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, tree: false, node: &mut node, printed: None, scalars: None });
     }
@@ -1113,44 +1086,6 @@ fn visit_list<'a>(list: &'a [Effect], path: &mut String, walk: &mut Walk<'_, 'a>
 }
 
 ${impls.join("\n\n")}
-
-/// Root event modifiers consumed before dispatching the base trigger.
-#[derive(Default)]
-pub struct TriggerModifiers {
-    pub during: Option<TurnOwner>,
-    pub occurrence: Option<Box<TriggerAnyOfOccurrence>>,
-    pub grouped: bool,
-}
-
-impl Trigger {
-    /// Move the turn window and ordinal out of this trigger. Move grouping
-    /// only when the caller is proving it equivalent to a per-object event.
-    /// Child triggers retain their own modifiers.
-    pub fn take_modifiers(&mut self, fold_grouping: bool) -> TriggerModifiers {
-        fn take(
-            during: &mut Option<TurnOwner>,
-            occurrence: &mut Option<Box<TriggerAnyOfOccurrence>>,
-            grouping: &mut Option<LitOneOrMore>,
-            fold_grouping: bool,
-        ) -> TriggerModifiers {
-            TriggerModifiers {
-                during: during.take(),
-                occurrence: occurrence.take(),
-                grouped: fold_grouping && grouping.take().is_some(),
-            }
-        }
-        match self {
-${triggerModifiers.join("\n")}
-        }
-    }
-
-    /// The trigger matches one or more objects at once (its printed grouping).
-    pub fn grouped(&self) -> bool {
-        match self {
-${triggerGrouped.join("\n")}
-        }
-    }
-}
 `;
 }
 

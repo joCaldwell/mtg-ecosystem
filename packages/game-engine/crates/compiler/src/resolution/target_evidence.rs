@@ -104,6 +104,9 @@ impl<'a> Paths<'a> {
     pub(crate) fn object(&self, path: &str) -> Option<&'a ast::ObjectRef> {
         match self.0.get(path)? {
             ast::AbilityNode::Object(object) => Some(object),
+            ast::AbilityNode::HappenedObject(ast::HappenedThingObjectWhat::ObjectRef(object)) => {
+                Some(object)
+            }
             _ => None,
         }
     }
@@ -251,11 +254,12 @@ impl<'a> Paths<'a> {
         }
     }
 
-    pub(crate) fn filter_class(&self, path: &str) -> Option<ast::ObjectFilterCls> {
-        match self.0.get(path)? {
-            ast::AbilityNode::Filter(filter) => filter.cls,
-            ast::AbilityNode::CastFilter(filter) => filter.cls,
-            _ => None,
+    /// The description of the thing at `path`, where the text names none.
+    pub(crate) fn described(&self, path: &str) -> Option<&'a ast::ObjectFilter> {
+        match self.object(path) {
+            Some(ast::ObjectRef::Filter(one)) => Some(&one.filter),
+            Some(_) => None,
+            None => self.filter(path),
         }
     }
 

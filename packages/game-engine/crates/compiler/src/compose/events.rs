@@ -1,38 +1,8 @@
-//! The printed trigger dispatch: one typed [`pattern`] for a triggered
-//! ability's event and one [`intervening`] for its intervening "if" clause
-//! (CR 603.2, 603.4). Composition decodes the trigger once ([`decode`]),
-//! and lowers its effects once against the event these choose; the event
-//! never depends on the effects.
-//!
-//! Each trigger form is tried against three tiers of rows, in order, and
-//! the first that holds it wins:
-//!
-//! 1. **Attached and self rows**, for a trigger whose every printed field a
-//!    typed row reads ([`typed_fields`]): the creature an Equipment or Aura
-//!    is attached to attacks, dies or deals combat damage (CR 301.5, 303.4);
-//!    this permanent, by a noun naming its own card type, enters, becomes
-//!    tapped (CR 701.26a) or is turned face up (CR 702.37e, 708.8); a land
-//!    you control enters (CR 603.2).
-//! 2. **Typed operand rows**, for the same triggers: combat damage to any
-//!    recipient and noncombat damage to an opponent (CR 120.3); attacks and
-//!    attacks unblocked (CR 508.3a, 509.3c); casts (CR 601.2i), optionally
-//!    of a spell that targets this permanent or one filtered permanent (CR
-//!    115.1); copies of a spell (CR 707.10); draws (CR 121.2); the beginning of a step or main phase (CR
-//!    500.1, 505.1a); the entry of this permanent or another creature (CR
-//!    603.6a); the death of this creature, an opponent's creature or a
-//!    filtered creature you control (CR 700.4).
-//! 3. **Object and player rows**: the enters, dies, put-into-a-graveyard-
-//!    from-the-battlefield, attacks, leaves, blocks, becomes-blocked and
-//!    is-dealt-damage events of this permanent or one filtered object, and
-//!    their alternatives, one event matched by either object (CR 603.2c,
-//!    603.6c, 509.3a, 700.7); blocking pairs (CR
-//!    509.3b, 509.3d); becoming a target (CR 115.1); gaining life (CR
-//!    119.9); sacrificing (CR 701.21a); discarding and cycling (CR 701.9a,
-//!    702.29a, 702.29d).
-//!
-//! A tier-two rejection stands unless tier three holds the trigger; a
-//! trigger outside the typed forms rejects at its first unread field when
-//! tier three does not hold it. Tier-three rejections are final.
+//! The event of a printed trigger (CR 603.2): one [`pattern`] for what an
+//! ability watches, what else it asks as that happens ([`Watched`]), and one
+//! [`intervening`] for its "if" (CR 603.4). Every printed event is one
+//! [`ast::Happened`], lowered by [`happening`]; the event never depends on
+//! the effects.
 //!
 //! CR 603.6a: an entering object is matched on the resulting battlefield.
 //! CR 700.4, 603.10a: "dies" and "is put into a graveyard from the
@@ -40,502 +10,199 @@
 //! CR 508.3a: an attacking creature is matched as it is declared.
 //! CR 201.5: "this" and the card's name are the source; "other" excludes it.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-//!
-//! - `actions`: casts, phases, tap/mana/crew, status/transform, counters, targets, activates, sacrifices, keyword actions.
-//! - `combat`: attacks, attack declarations, blocks, and blocking pairs.
-//! - `damage_life`: deals damage, is dealt damage, damage prevented, and life gain.
-//! - `intervening`: gated trigger conditions ("while ...") and intervening "if" clauses.
-//! - `zones`: enters, dies, leaves, token creation, graveyard moves, discard, cycle, and mill.
 
-mod actions;
-mod combat;
-mod damage_life;
+mod happening;
 mod intervening;
-mod zones;
 
 use super::*;
 use crate::operands::{Printed, Thing};
-use ast::ZoneRefOwner as GraveyardOwner;
 use mtg_contracts::kir::{EventAct, Happening};
 
-pub(super) use actions::{became, beginning};
-pub(super) use combat::attack_player;
-pub(super) use damage_life::damage_to_opponent;
+pub(super) use happening::attack_player;
+pub(crate) use happening::{act, dies, filter, leaves_to, object, things};
 pub(super) use intervening::intervening;
-use intervening::{gate_reject, gated};
-pub(super) use zones::{leave_destination, put_into_exile};
 
-/// Whether `put` takes a permanent off the battlefield.
-pub(crate) fn leaves_to(put: &ast::TriggerPutIntoZone) -> bool {
-    leave_destination(put).is_some()
+/// An event a trigger watches, and what it asks as it happens.
+pub(super) struct Watched {
+    pub event: EventPattern,
+    /// CR 603.2: "while", read once.
+    pub gate: Option<kir::Cond>,
+    /// "Your second spell each turn".
+    pub ordinal: Option<kir::Cond>,
 }
 
-/// CR 603.2: the trigger forms the typed rows read, and the fields each
-/// reads. A trigger outside them, or printing a field its form does not
-/// read (a controller, occurrence, phase or cause qualifier), takes no
-/// typed row and rejects at that field unless an object or player row
-/// holds it, so no row ever drops a printed qualifier.
-///
-/// | Trigger | Fields read |
-/// | --- | --- |
-/// | `attacks` | `what`, `whom`, at most one of `alone`, `grouping`, `alongside` |
-/// | `attacks-and-isnt-blocked` | `what` |
-/// | `player-attacks` | `who`, `per`, `with`, `count`, `whom`, `whomPermanents`, `whomGrouping` |
-/// | `you-attack` | (none) |
-/// | `cast` | `who`, `what`, `from`, `notFrom` |
-/// | `copy` | `who`, `what` |
-/// | `plays` | `who`, `what`, `from`, `notFrom` |
-/// | `draws` | `who` |
-/// | `phase` (no `firstEachTurn`) | `phase`, `whose` |
-/// | `put-into-graveyard` | `what`, `from` (a zone name), `to` |
-/// | `enters`, `dies`, `becomes-tapped`, `turned-face-up` | `what` |
-/// | `any-of` | `events` (each read by its own form) |
-pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
-    use ast::Trigger as T;
-    let name = trigger.tag();
-    let reads = |read: &[&str]| match trigger.first_unread_field(read) {
-        Some(field) => Err(trigger_field(name, field)),
-        None => Ok(()),
-    };
-    let object = |what: &ast::ObjectRef| {
-        Subject::of(what)
-            .map(drop)
-            .ok_or_else(|| trigger_field(name, "what"))
-    };
-    match trigger {
-        T::Attacks(attack) if attack.grouping.is_some() => {
-            reads(&["what", "grouping", "groupSize", "whom"])?;
-            combat::grouped_attackers(&attack.what)?;
-        }
-        T::Attacks(attack) if attack.alongside.is_some() => {
-            reads(&["what", "alongside"])?;
-            if !crate::references::names_source(&attack.what) {
-                return Err(trigger_field(name, "what"));
-            }
-        }
-        T::Attacks(attack) => {
-            reads(&["what", "alone", "whom"])?;
-            object(&attack.what)?;
-        }
-        T::AttacksAndIsntBlocked(attack) => {
-            reads(&["what", "grouping", "whom"])?;
-            match attack.grouping {
-                Some(_) => drop(combat::grouped_attackers(&attack.what)?),
-                None => object(&attack.what)?,
-            }
-        }
-        T::IsAttacked(_) => reads(&["who"])?,
-        T::YouAttack(_) => reads(&[])?,
-        T::PlayerAttacks(_) => reads(&[
-            "who",
-            "per",
-            "with",
-            "count",
-            "whom",
-            "whomPermanents",
-            "whomGrouping",
-        ])?,
-        T::Copy(copy) => {
-            reads(&["who", "what"])?;
-            selector(&copy.who).ok_or_else(|| trigger_field(name, "who"))?;
-        }
-        T::Cast(cast) => {
-            reads(&["who", "what", "from", "notFrom"])?;
-            cast_operands(cast)?;
-        }
-        T::Plays(plays) => {
-            reads(&["who", "what", "from", "notFrom"])?;
-            selector(&plays.who).ok_or_else(|| trigger_field(name, "who"))?;
-        }
-        T::Draws(draw) => {
-            reads(&["who"])?;
-            crate::operands::event_player(&draw.who).ok_or_else(|| trigger_field(name, "who"))?;
-        }
-        T::Variant37(_) => reads(&["phase", "whose"])?,
-        T::PutIntoGraveyard(put) => {
-            reads(&["what", "from", "to"])?;
-            if matches!(*put.from, ast::TriggerPutIntoGraveyardFrom::ZoneRef(_)) {
-                return Err(trigger_field(name, "from"));
-            }
-            object(&put.what)?;
-        }
-        T::Enters(enters) => {
-            reads(&["what"])?;
-            object(&enters.what)?;
-        }
-        T::PutIntoZone(put) => {
-            reads(&["what", "from", "to"])?;
-            leave_destination(put).ok_or_else(|| trigger_field(name, "to"))?;
-            object(&put.what)?;
-        }
-        T::Dies(dies) => {
-            reads(&["what"])?;
-            object(&dies.what)?;
-        }
-        T::Variant34(action) => {
-            reads(&["what"])?;
-            object(&action.what)?;
-        }
-        T::Exerts(exert) => {
-            reads(&["who", "what"])?;
-            object(&exert.what)?;
-        }
-        T::Variant25(tapped) => {
-            reads(&["what"])?;
-            object(&tapped.what)?;
-        }
-        T::Variant33(change) => {
-            reads(&["what"])?;
-            object(&change.what)?;
-        }
-        T::Transforms(change) => {
-            reads(&["what", "into"])?;
-            object(&change.what)?;
-        }
-        T::AnyOf(_) => reads(&["events"])?,
-        _ => return Err(trigger_field(name, "unlowered")),
+impl Watched {
+    /// The event, if it asks nothing else.
+    pub fn alone(self) -> Option<EventPattern> {
+        (self.gate.is_none() && self.ordinal.is_none()).then_some(self.event)
     }
-    Ok(())
 }
 
-fn only(event: &ast::Trigger, read: &[&str]) -> bool {
-    event.first_unread_field(read).is_none()
-}
-
-fn unbound() -> Failure {
-    unsupported(
-        "abilities.trigger",
-        "unsupported complete event/source/other/alternative trigger binding",
-    )
-}
-
-/// The three tiers, in order.
-fn tiers(
-    trigger: &ast::Trigger,
-    attached: Option<EventPattern>,
-    typed: Result<EventPattern, Failure>,
-    general: impl FnOnce() -> Result<Option<EventPattern>, Failure>,
-) -> Result<EventPattern, Failure> {
-    if typed_fields(trigger).is_ok()
-        && let Some(event) = attached
-    {
-        return Ok(event);
-    }
-    let typed = typed_fields(trigger).and(typed);
-    if typed.is_ok() {
-        return typed;
-    }
-    general()?.map_or(typed, Ok)
-}
-
-/// CR 603.2c, 603.6c, 509.3a: one alternative of an any-of event, read
-/// as the object event the alternatives share.
-fn alternative(card: &Card<'_>, event: &ast::Trigger) -> Result<Option<Happening>, Failure> {
-    use ast::Trigger as T;
-    let mut status = None;
-    let mut owner = None;
-    let bare = EventAct::happens;
-    let (event, what) = match event {
-        T::Enters(enters)
-            if only(event, &["what", "from", "tapped", "untapped"])
-                && !(enters.tapped.is_some() && enters.untapped.is_some()) =>
-        {
-            // CR 110.5b, 603.6a: "enters tapped" and "enters untapped"
-            // read the entrant's status in the facts its entry is
-            // matched on, so a later tap or untap changes neither.
-            status = enters
-                .tapped
-                .map(|_| Atom::Tapped)
-                .or(enters.untapped.map(|_| Atom::Untapped));
-            let from = match enters.from.as_deref() {
-                None => None,
-                Some(zone) => {
-                    let Some(origin) = rules::cast_origin(zone).filter(|z| z.is_entry_origin())
-                    else {
-                        return Ok(None);
-                    };
-                    Some(origin)
-                }
-            };
-            (bare(EventAct::Enters).from(from), &enters.what)
-        }
-        T::Dies(died) if only(event, &["what"]) => (bare(EventAct::Dies), &died.what),
-        T::Attacks(attack) if only(event, &["what"]) => (bare(EventAct::Attacks), &attack.what),
-        // CR 702.134c observes a mentor ability resolving.
-        T::Recipient(recipient) if recipient.trigger == ast::TriggerRecipientTrigger::Mentors => {
-            return Err(unsupported("trigger", "trigger:mentors"));
-        }
-        T::Leaves(leaves) if leaves.without_dying.is_some() => {
-            if !only(event, &["what", "withoutDying"]) {
-                return Ok(None);
-            }
-            (bare(EventAct::LeavesWithoutDying), &leaves.what)
-        }
-        T::Leaves(leaves) if only(event, &["what"]) => (bare(EventAct::Leaves), &leaves.what),
-        T::Blocks(blocks) if only(event, &["what"]) => (bare(EventAct::Blocks), &blocks.what),
-        T::PutIntoZone(put) if only(event, &["what", "from", "to"]) => {
-            let Some(zone) = leave_destination(put) else {
-                return Ok(None);
-            };
-            (bare(EventAct::Leaves).to(zone), &put.what)
-        }
-        T::PutIntoGraveyard(put) if only(event, &["what", "from", "to"]) => {
-            let ast::ZoneRef {
-                zone: ast::Zone::Graveyard,
-                position: None,
-                depth: None,
-                owner: Some(whose),
-            } = &*put.to
-            else {
-                return Ok(None);
-            };
-            if !matches!(
-                *put.from,
-                ast::TriggerPutIntoGraveyardFrom::Zone(ast::Zone::Battlefield)
-            ) {
-                return Ok(None);
-            }
-            if !matches!(**whose, GraveyardOwner::Any) {
-                let Some(atom) = zones::graveyard_owner(whose) else {
-                    return Ok(None);
-                };
-                owner = Some(atom);
-            }
-            (bare(EventAct::Dies), &put.what)
-        }
-        _ => return Ok(None),
-    };
-    let mut object = subject(card, what)?;
-    object.0.extend(status);
-    object.0.extend(owner);
-    Ok(Some(event.what(object)))
-}
-
-fn single(card: &Card<'_>, event: &ast::Trigger) -> Result<Option<EventPattern>, Failure> {
-    Ok(alternative(card, event)?.map(EventPattern::from))
-}
-
-/// CR 603.2c: account for and lower each printed branch using the same
-/// event rules as a standalone trigger.
-fn any_of(
-    card: &Card<'_>,
-    trigger: &ast::Trigger,
-    any: &ast::TriggerAnyOf,
-) -> Result<EventPattern, Failure> {
-    use ast::Trigger as T;
-    tiers(trigger, None, Err(unbound()), || {
-        if !only(trigger, &["events"]) || any.events.len() < 2 {
-            return Ok(None);
-        }
-        // An entry status beside another event is not read yet.
-        for (index, event) in any.events.iter().enumerate() {
-            if let T::Enters(enters) = event
-                && (enters.tapped.is_some() || enters.untapped.is_some())
-            {
-                let field = if enters.tapped.is_some() {
-                    "tapped"
-                } else {
-                    "untapped"
-                };
-                let mut failure = trigger_field(event.tag(), field);
-                failure.path = format!("abilities.trigger.events[{index}].{}", failure.path);
-                return Err(failure);
-            }
-        }
-        // Same-kind object alternatives are one predicate, preserving a
-        // scalar subject and the exact role of that primitive event.
-        let object_alternatives = any
-            .events
-            .iter()
-            .map(|event| alternative(card, event))
-            .collect::<Result<Option<Vec<_>>, _>>()?;
-        if let Some(parts) = object_alternatives {
-            let one_of = |alternatives| Pred(vec![Atom::AnyOf { alternatives }]);
-            let merged = (parts.iter()).map(|part| part.clone().what(Pred::default()));
-            let mut merged = merged.collect::<Vec<_>>();
-            merged.dedup();
-            if let [event] = merged.as_slice() {
-                let each = parts.iter().map(|part| part.thing().clone()).collect();
-                return Ok(Some(event.clone().what(one_of(each)).into()));
-            }
-        }
-        // CR 603.2c: a gated branch beside an ungated sibling can't be
-        // one trigger with one condition of its occurrence, so the
-        // sibling would inherit the gate.
-        let mut branches = any.events.iter().enumerate().map(|(index, event)| {
-            match event {
-                T::EventGated(_) => Err(gate_reject("branch")),
-                _ => pattern(card, event).map(|(event, _)| event),
-            }
-            .map_err(|mut failure| {
-                failure.path = format!("abilities.trigger.events[{index}].{}", failure.path);
-                failure
-            })
-        });
-        let first = branches.next().expect("at least two alternatives")?;
-        branches
-            .try_fold(first, |first, second| Ok(event_alternative(first, second?)))
-            .map(Some)
-    })
-}
-
-/// The one event a printed trigger names (CR 603.2), by the tiers in the
-/// module documentation, and the condition of its occurrence when the event
-/// is printed with "while" ([`gated`]). `trigger` holds no explicit null
-/// ([`decode`]).
+/// The one event a printed trigger names. `each`: "one or more" is read of
+/// each, which a limit to one a turn makes the same ([`trigger_limit`]).
 pub(super) fn pattern(
     card: &Card<'_>,
     trigger: &ast::Trigger,
-) -> Result<(EventPattern, Option<kir::Cond>), Failure> {
-    use ast::Trigger as T;
-    // CR 603.2: "[event] while [condition]" is one event with its condition.
-    if let T::EventGated(event) = trigger {
-        let (event, gate) = gated(card, event)?;
-        return Ok((event, Some(gate)));
+    each: bool,
+) -> Result<Watched, Failure> {
+    let mut events = vec![];
+    let printed = printed(trigger);
+    for one in &printed {
+        match one {
+            ast::Trigger::Event(one) => {
+                let other = one.of.other.as_deref();
+                // Whom a creature attacks is one answer, not two events.
+                let others = match other {
+                    Some(other) if other.role != ast::HappenedOtherRole::Defender => {
+                        things(Some(&other.thing))
+                    }
+                    _ => vec![None],
+                };
+                for what in things(one.of.what.as_deref()) {
+                    for &other in &others {
+                        events.extend(happening::happening(card, &one.of, [what, other], each)?);
+                    }
+                }
+            }
+            ast::Trigger::Phase(phase) => events.push(phase_begins(card, phase)?),
+            // CR 603.8: a state trigger names no event.
+            ast::Trigger::State(_) | ast::Trigger::AnyOf(_) => {
+                return Err(trigger_field("state", "unlowered"));
+            }
+        }
     }
-    // CR 715.2b: a Saga's final chapter is not an event these rows read.
-    if let T::FinalChapterAbility(_) = trigger {
-        return Err(unsupported(
-            "compose.block",
-            "trigger:final-chapter-ability",
-        ));
+    let event = one_event(events)
+        .ok_or_else(|| unsupported("abilities.trigger", "trigger without an event"))?;
+    // CR 603.2c: what only one of two events asks can't be asked of the
+    // ability, which would ask it of both.
+    let first = said(printed[0]);
+    let asks = |of: Option<&ast::Happened>| {
+        of.map(|of| {
+            (
+                of.while_true.clone(),
+                of.ordinal.clone(),
+                of.not_ordinal.clone(),
+            )
+        })
+        .filter(|asks| *asks != (None, None, None))
+    };
+    if printed.iter().any(|one| asks(said(one)) != asks(first)) {
+        return Err(intervening::gate_reject("branch"));
     }
+    let gate = (first.and_then(|first| first.while_true.as_deref()))
+        .map(|clause| intervening::gate(&event, clause))
+        .transpose()?;
     // CR 701.54a: "you choose a creature as your Ring-bearer" is the Ring
     // tempting you, when that action actually chose a creature.
-    if let T::Variant51(t) = trigger
-        && t.trigger == ast::TriggerVariant51Trigger::ChoosesRingBearer
-        && trigger.first_unread_field(&["who"]).is_none()
-        && matches!(t.who.as_ref(), ast::PlayerRef::You(_))
-    {
-        return Ok((
-            (EventAct::Tempts.by(PlayerExpr::you(Context::Triggered))).into(),
-            Some(kir::Cond::Satisfies {
-                object: kir::Ref::EventObject {
-                    role: kir::EventObjectRole::Chosen,
-                },
-                filter: Pred(vec![kir::Atom::Type {
-                    kind: CardKind::Creature,
-                }]),
-            }),
+    let chose = first.is_some_and(|first| first.act == ast::HappenedAct::ChoosesRingBearer);
+    let gate = gate.or_else(|| {
+        chose.then(|| kir::Cond::Satisfies {
+            object: kir::Ref::EventObject {
+                role: kir::EventObjectRole::Chosen,
+            },
+            filter: Pred(vec![kir::Atom::Type {
+                kind: CardKind::Creature,
+            }]),
+        })
+    });
+    let ordinal = first
+        .map(|first| ordinal(&event, first))
+        .transpose()?
+        .flatten();
+    if gate.is_some() && ordinal.is_some() {
+        return Err(unsupported(
+            "compose.block",
+            "trigger:occurrence:event_gated",
         ));
     }
-    let name = trigger.tag();
-    let you = || PlayerExpr::you(Context::Triggered);
-    let none = || Ok(None);
-    match trigger {
-        T::Cast(cast) => actions::cast(trigger, cast),
-        T::Recipient(t) if card_crews(t) => actions::crews(card, trigger, t),
-        T::TapsForMana(tapped) => actions::taps_for_mana(card, trigger, tapped),
-        T::AddsManaFromAbility(added) => actions::adds_mana(trigger, added),
-        T::CounterChange(change) => actions::counter_change(card, trigger, change),
-        T::DealsDamage(damage) => damage_life::deals_damage(card, trigger, damage),
-        T::Attacks(attack) => combat::attacks(card, trigger, attack),
-        T::AttacksAndIsntBlocked(attack) => combat::attacks_unblocked(card, trigger, attack),
-        T::IsAttacked(attack) => tiers(trigger, None, combat::attacked(attack), none),
-        T::PlayerAttacks(attack) => tiers(
-            trigger,
-            None,
-            typed_fields(trigger).and_then(|()| combat::attack_declaration(attack)),
-            none,
-        ),
-        // CR 508.3d: "whenever you attack" is one declaration of one or
-        // more attackers by the ability's controller.
-        T::YouAttack(_) => tiers(
-            trigger,
-            None,
-            Ok(combat::declaration(
-                you(),
-                Pred::default(),
-                kir::Much::at_least(1),
-                None,
-                kir::AttackDetail::default(),
-            )),
-            none,
-        ),
-        T::Copy(copy) => tiers(trigger, None, copy_trigger(copy), none),
-        T::Plays(plays) => tiers(trigger, None, plays_trigger(plays), none),
-        T::Draws(draw) => {
-            let typed = crate::operands::event_player(&draw.who)
-                .map(|player| EventAct::Draws.by(player).into())
-                .ok_or_else(|| trigger_field(name, "who"));
-            tiers(trigger, None, typed, none)
-        }
-        T::Variant37(phase) => actions::phase_begins(card, trigger, phase),
-        T::PutIntoGraveyard(put) => zones::put_into_graveyard(card, trigger, put),
-        T::PutIntoZone(put) => zones::put_into_zone(card, trigger, put),
-        T::LeavesZone(leaves) => zones::leaves_zone(trigger, leaves),
-        T::Enters(enters) => zones::enters(card, trigger, enters),
-        T::CreatesToken(created) => zones::creates_token(card, trigger, created),
-        T::Dies(died) => zones::dies(card, trigger, died),
-        T::Variant25(change) => actions::tap_change(card, trigger, change),
-        T::Variant33(change) => actions::turned_face_up_or_mutates(card, trigger, change),
-        T::Transforms(change) => actions::transforms(card, trigger, change),
-        T::AnyOf(any) => any_of(card, trigger, any),
-        T::Leaves(leaves) => zones::leaves(card, trigger, leaves),
-        T::Blocks(blocks) => combat::blocks(card, trigger, blocks),
-        T::BecomesBlocked(blocked) => combat::becomes_blocked(card, trigger, blocked),
-        T::IsDealtDamage(damaged) => damage_life::is_dealt_damage(card, trigger, damaged),
-        T::BecomesTarget(targeted) => actions::becomes_target(card, trigger, targeted),
-        T::Activate(activated) => actions::activates(trigger, activated),
-        T::DamageToPlayerPrevented(prevented) => {
-            damage_life::damage_to_player_prevented(trigger, prevented)
-        }
-        T::PlayerDealtDamage(damaged) => damage_life::player_dealt_damage(trigger, damaged),
-        T::GainsLife(gains) => damage_life::life_changes(trigger, &gains.who, EventAct::GainsLife),
-        T::LosesLife(loses) => damage_life::life_changes(trigger, &loses.who, EventAct::LosesLife),
-        T::Sacrifices(sacrificed) => actions::sacrifices(card, trigger, sacrificed),
-        T::Discards(discard) => zones::discards(trigger, discard),
-        T::Cycle(cycle) => zones::cycles(trigger, cycle),
-        // CR 705.2: the player who called the flip is its sole winner or loser.
-        T::CoinFlip(flip) => actions::coin_flip(trigger, flip),
-        // CR 732.1a: "night becomes day".
-        T::DayNightChanges(change) => tiers(trigger, None, Err(unbound()), || {
-            if !only(trigger, &["to"]) {
-                return Ok(None);
-            }
-            let to = crate::operands::day_night(change.to).into();
-            let event = EventAct::DayNightChanges.happens();
-            Ok(Some(event.detail(kir::Detail::Turned { to }).into()))
-        }),
-        T::Mills(mill) => zones::mills(trigger, mill),
-        T::Variant34(done) => actions::keyword_action_object(card, trigger, done),
-        T::Exerts(exert) => actions::exerts(card, trigger, exert),
-        T::Exploits(exploit) => actions::exploits(card, trigger, exploit),
-        T::PlayerBecomesTarget(targeted) => actions::player_becomes_target(trigger, targeted),
-        T::BecomesAttached(event) => {
-            actions::attachment(card, trigger, (&event.what, &event.to), false)
-        }
-        T::BecomesUnattached(event) => {
-            actions::attachment(card, trigger, (&event.what, &event.from), true)
-        }
-        T::Expends(expends) => actions::expends(trigger, expends),
-        T::Recipient(_) => tiers(trigger, None, Err(unbound()), || single(card, trigger)),
-        _ if let Some(gained) = actions::mark_gained(card, trigger) => gained,
-        _ if let Some((action, who)) = actions::player_action(trigger) => {
-            actions::acts(trigger, action, who)
-        }
-        _ => tiers(trigger, None, Err(unbound()), none),
-    }
-    .map(|event| (event, None))
+    Ok(Watched {
+        event,
+        gate,
+        ordinal,
+    })
 }
 
-/// CR 702.122b, 702.171c: a creature tapped to crew or saddle.
-pub(super) fn card_crews(trigger: &ast::TriggerRecipient) -> bool {
-    use ast::TriggerRecipientTrigger as T;
-    matches!(trigger.trigger, T::Crews | T::Saddles)
+/// Each event `trigger` prints, a list's in order.
+fn printed(trigger: &ast::Trigger) -> Vec<&ast::Trigger> {
+    match trigger {
+        ast::Trigger::AnyOf(any) => any.events.iter().flat_map(printed).collect(),
+        one => vec![one],
+    }
 }
 
-/// The player an action's event names, if this is an event of one we read.
-pub(super) fn acting_player(trigger: &ast::Trigger) -> Option<&ast::PlayerRef> {
+fn said(trigger: &ast::Trigger) -> Option<&ast::Happened> {
     match trigger {
-        ast::Trigger::Expends(expends) => Some(&expends.who),
-        ast::Trigger::Variant59(change)
-            if change.trigger == ast::TriggerVariant59Trigger::BecomesMonarch =>
-        {
-            Some(&change.who)
-        }
-        _ => actions::player_action(trigger).map(|(_, who)| who),
+        ast::Trigger::Event(one) => Some(&one.of),
+        _ => None,
     }
+}
+
+/// CR 603.2c: events that differ only in what they happen to are one, of any
+/// of those things.
+fn one_event(mut events: Vec<Happening>) -> Option<EventPattern> {
+    events.dedup();
+    let alike = |one: &Happening| {
+        one.what.is_some()
+            && one.clone().what(Pred::default()) == events[0].clone().what(Pred::default())
+    };
+    if events.len() > 1 && events.iter().all(alike) {
+        let alternatives = events.iter().map(|one| one.thing().clone()).collect();
+        let what = Pred(vec![Atom::AnyOf { alternatives }]);
+        return Some(events.swap_remove(0).what(what).into());
+    }
+    events
+        .into_iter()
+        .map(EventPattern::from)
+        .reduce(event_alternative)
+}
+
+/// "Your Nth [filtered] spell or card each turn" and "other than your first",
+/// which is the second or any later one, counted among what the event itself
+/// says ([`kir::HistoryQuery::event_prefix`]).
+fn ordinal(pattern: &EventPattern, said: &ast::Happened) -> Result<Option<kir::Cond>, Failure> {
+    use kir::HistoryPlayer::{Any, Controller, EventPlayer, Opponents};
+    let reject =
+        |detail: &str| unsupported("compose.block", format!("trigger:occurrence:{detail}"));
+    let (nth, per_player, cmp) = match (&said.ordinal, &said.not_ordinal) {
+        (None, None) => return Ok(None),
+        (Some(nth), None) if nth.among.is_none() && (1..=4).contains(&nth.nth) => {
+            (nth.nth, nth.per.is_some(), kir::Cmp::Exactly)
+        }
+        (None, Some(first)) if first.each.is_none() && first.nth == 1 => {
+            (2, first.per.is_some(), kir::Cmp::AtLeast)
+        }
+        _ => return Err(reject("ordinal")),
+    };
+    let player = (pattern.happening())
+        .filter(|one| one.together.is_none())
+        .filter(|one| {
+            one.act.is_action()
+                || matches!(
+                    one.act,
+                    EventAct::Casts
+                        | EventAct::Draws
+                        | EventAct::GainsLife
+                        | EventAct::LosesLife
+                        | EventAct::Discards
+                )
+        })
+        .and_then(|one| one.who.as_ref());
+    // "The Nth spell of a turn" includes every caster. Per-player wording
+    // names the event player, even when a different seat observes.
+    let selections = match player {
+        Some(_) if per_player => vec![EventPlayer],
+        Some(PlayerExpr::EachPlayer) if pattern.is(EventAct::Casts) => vec![Any],
+        Some(p) if p.is_you() => vec![EventPlayer],
+        Some(_) => return Err(reject("player")),
+        // The event itself says whose are counted.
+        None => vec![Any, Controller, Opponents],
+    };
+    (selections.into_iter())
+        .find_map(|player| kir::HistoryQuery::event_prefix(pattern, player))
+        .map(|query| query.compare(cmp, nth.into()))
+        .filter(|ordinal| kir::HistoryQuery::is_ordinal(pattern, ordinal))
+        .ok_or_else(|| reject(pattern.reporting_key()))
+        .map(Some)
 }
 
 fn event_alternative(first: EventPattern, second: EventPattern) -> EventPattern {
@@ -561,8 +228,8 @@ pub(super) fn state(trigger: &ast::Trigger) -> Option<&ast::TriggerState> {
 pub(super) fn zones(card: &Card<'_>, trigger: &ast::Trigger) -> Vec<FunctioningZone> {
     let mut zones = vec![];
     // An event no row reads rejects where the ability lowers it.
-    if let Ok((pattern, _)) = pattern(card, trigger) {
-        for zone in pattern
+    if let Ok(Watched { event, .. }) = pattern(card, trigger, false) {
+        for zone in event
             .alternatives()
             .filter_map(EventPattern::functioning_zone)
         {
@@ -583,6 +250,71 @@ pub(super) fn in_zone(pattern: &EventPattern, zone: FunctioningZone) -> Option<E
         .reduce(event_alternative)
 }
 
+/// The step or phase a printed name begins.
+pub(super) fn beginning(phase: ast::PhaseName) -> Option<BeginningStep> {
+    Some(match phase {
+        ast::PhaseName::Upkeep => BeginningStep::Upkeep,
+        ast::PhaseName::DrawStep => BeginningStep::Draw,
+        ast::PhaseName::EndStep => BeginningStep::End,
+        ast::PhaseName::Cleanup => BeginningStep::Cleanup,
+        // CR 507.1, 511.1: the beginning and end of combat steps.
+        ast::PhaseName::Combat => BeginningStep::BeginningOfCombat,
+        ast::PhaseName::EndOfCombat => BeginningStep::EndOfCombat,
+        // CR 505.1a: the main phase before combat, and every main
+        // phase after it. CR 505.1b: the turn's second main phase.
+        ast::PhaseName::PrecombatMain => BeginningStep::PrecombatMain,
+        ast::PhaseName::PostcombatMain => BeginningStep::PostcombatMain,
+        ast::PhaseName::SecondMain => BeginningStep::SecondMain,
+        ast::PhaseName::Main => BeginningStep::Main,
+        _ => return None,
+    })
+}
+
+/// CR 500.1, 505.1a: the beginning of a step or main phase, in whose turn.
+fn phase_begins(card: &Card<'_>, phase: &ast::TriggerPhase) -> Result<Happening, Failure> {
+    use ast::{HappenedWhenWhose as Whose, PlayerRef, TurnOwner};
+    let ast::TriggerPhase {
+        phase: step,
+        whose: _,
+        turn: None,
+        that: None,
+        first_each_turn: None,
+    } = phase
+    else {
+        return Err(trigger_field("phase", "turn"));
+    };
+    let step = beginning(*step)
+        .ok_or_else(|| unsupported("abilities.trigger.phase", "unsupported beginning step"))?;
+    let whose = || trigger_field("phase", "whose");
+    let active = match phase.whose.as_deref() {
+        Some(Whose::PlayerRef(who))
+            if matches!(
+                **who,
+                PlayerRef::EnchantedPlayer(_) | PlayerRef::ChosenPlayer(_)
+            ) =>
+        {
+            crate::operands::event_player(who).ok_or_else(whose)?
+        }
+        // CR 303.4b: "the upkeep of enchanted creature's controller".
+        Some(Whose::PlayerRef(who)) if let Some(host) = host_of(who) => {
+            attached_host(card, host)?;
+            PlayerExpr::ControllerOf {
+                object: kir::Ref::AttachedTo,
+            }
+        }
+        Some(Whose::TurnOwner(TurnOwner::Your)) => PlayerExpr::you(Context::Triggered),
+        Some(Whose::TurnOwner(TurnOwner::EachPlayer)) => PlayerExpr::EachPlayer,
+        Some(Whose::TurnOwner(TurnOwner::EachOpponent)) => {
+            PlayerExpr::opponents(Context::Triggered)
+        }
+        _ => return Err(whose()),
+    };
+    match EventPattern::step(step, active) {
+        EventPattern::Happens(begins) => Ok(begins),
+        _ => Err(whose()),
+    }
+}
+
 /// The host whose controller `who` is.
 pub(super) fn host_of(who: &ast::PlayerRef) -> Option<&ast::ObjectRefVariant29> {
     match who {
@@ -592,15 +324,6 @@ pub(super) fn host_of(who: &ast::PlayerRef) -> Option<&ast::ObjectRefVariant29> 
         },
         _ => None,
     }
-}
-
-/// CR 603.2c: “one or more” observes one simultaneous publication.
-fn group_if_needed(event: impl Into<EventPattern>, grouped: bool) -> EventPattern {
-    let mut event = event.into();
-    if grouped {
-        event.each_happening(&mut |one| one.together = Some(kir::EventGroupBy::Event));
-    }
-    event
 }
 
 /// The object an event names: the source (by "this" noun or by name), the

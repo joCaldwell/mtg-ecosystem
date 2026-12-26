@@ -217,7 +217,7 @@ fn happened_to(site: &Site<'_>, path: &str, said: &ast::Happened) -> Result<Cond
     match said.act {
         // CR 601.2: "if you cast it", of the source or the thing that
         // entered.
-        Act::Cast => {
+        Act::Casts => {
             let what = turn_facts::own_cast(said).ok_or_else(|| refuse("subject"))?;
             let of = match board::named(site, &format!("{path}/what/what"), what, Read::Now)? {
                 Ref::Source => Some(None),
@@ -230,7 +230,7 @@ fn happened_to(site: &Site<'_>, path: &str, said: &ast::Happened) -> Result<Cond
                 .ok_or_else(|| refuse("shape"))
         }
         // CR 400.7: "if this land entered this turn", the source itself.
-        Act::Enter => {
+        Act::Enters => {
             turn_facts::happened::only(said, &["what"]).map_err(refuse)?;
             let own = turn_facts::happened::named(said.what.as_deref())
                 .is_some_and(crate::references::names_source);
@@ -240,7 +240,7 @@ fn happened_to(site: &Site<'_>, path: &str, said: &ast::Happened) -> Result<Cond
                 .ok_or_else(|| refuse("subject"))
         }
         // CR 500.7, 508.1b: "if that player attacked you during their last turn".
-        Act::Attack
+        Act::Attacks
             if matches!(
                 said.during.as_deref(),
                 Some(ast::HappenedPeriod::OwnLastTurn)
@@ -266,7 +266,7 @@ fn happened_to(site: &Site<'_>, path: &str, said: &ast::Happened) -> Result<Cond
             ))
         }
         // CR 508.1a, 608.2i: what one thing attacked or blocked.
-        Act::Attack | Act::Block => {
+        Act::Attacks | Act::Blocks => {
             let (at, what, did) =
                 turn_facts::named_declaration(said).ok_or_else(|| refuse("shape"))?;
             // What it did is the same of the thing there and of the one that left.
@@ -279,7 +279,7 @@ fn happened_to(site: &Site<'_>, path: &str, said: &ast::Happened) -> Result<Cond
             })
         }
         // CR 120.3, 608.2i: what one thing dealt or was dealt.
-        Act::DealDamage => {
+        Act::DealsDamage => {
             let (at, what, did) = turn_facts::named_damage(said).ok_or_else(|| refuse("shape"))?;
             Ok(Cond::Satisfies {
                 object: board::named(site, &format!("{path}/{at}"), what, Read::Was)?,

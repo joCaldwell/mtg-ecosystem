@@ -8,7 +8,6 @@ use ast::{AbilityNode, ObjectRef};
 pub(crate) fn other_polarity(paths: &AbilityPaths<'_>, parent: &str) -> Option<bool> {
     match paths.node(parent)? {
         AbilityNode::Filter(filter) => filter.other,
-        AbilityNode::CastFilter(filter) => filter.other,
         AbilityNode::PlayerFilter(filter) => filter.other.map(|_| true),
         AbilityNode::Object(ObjectRef::AnyTarget(target)) => target.other.map(|_| true),
         AbilityNode::VotePlayers(players) => players.other.map(|_| true),
@@ -56,7 +55,8 @@ pub(crate) fn attack_count(paths: &AbilityPaths<'_>, refs: &[RefEntry], path: &s
     let Some(step) = path.strip_suffix("/forEach") else {
         return false;
     };
-    if !matches!(paths.trigger("/trigger"), Some(ast::Trigger::Attacks(t)) if t.grouping.is_none())
+    if !(super::printed_events::one(paths.trigger("/trigger")))
+        .is_some_and(|event| event.act == ast::HappenedAct::Attacks && event.together.is_none())
         || !matches!(paths.effect(step), Some(ast::Effect::Pump(_)))
         || !matches!(
             paths.filter(path).and_then(|f| f.compared.as_deref()),

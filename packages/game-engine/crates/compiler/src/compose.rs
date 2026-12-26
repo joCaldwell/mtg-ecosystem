@@ -29,7 +29,7 @@ pub(crate) mod condition;
 mod conditional_mana;
 pub(crate) mod control;
 pub(crate) mod costs;
-mod events;
+pub(crate) mod events;
 mod face;
 mod fuse;
 mod gated;
@@ -59,7 +59,7 @@ use abilities::{
     activation, activation_header, finish_printed_trigger, spend_trigger_rider, trigger,
     trigger_limit, trigger_zones,
 };
-pub(crate) use events::leaves_to;
+
 use face::compose_face;
 use quoted::{
     QuotedSite, ResolvingQuotes, granted_keyword, quoted_abilities, quoted_ability, quoted_path,
@@ -421,7 +421,8 @@ fn compose_text(
         .flat_map(|(typed, _)| typed)
         .any(|ability| {
             matches!(ability, ast::Ability::Triggered(triggered)
-            if matches!(*triggered.trigger, ast::Trigger::FinalChapterAbility(_)))
+            if crate::resolution::printed_events::one(Some(&triggered.trigger))
+                .is_some_and(|event| event.act == ast::HappenedAct::FinalChapter))
         })
     {
         return Err(unsupported(

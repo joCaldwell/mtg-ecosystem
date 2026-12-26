@@ -72,7 +72,7 @@ pub(super) fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
         | (
             "to",
             "attacked" | "any" | "any-target" | "day" | "each" | "night" | "object" | "player"
-            | "your" | "their" | "divided",
+            | "your" | "their" | "divided" | "won" | "lost",
         )
         | ("turn", "current" | "next" | "that")
         | ("whose", "each-player") => Relation::Unrelated,

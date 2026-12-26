@@ -34,17 +34,17 @@ use compare::comparison;
 pub(crate) use compare::{
     bound, characteristic, fixed_comparison, held_keyword, lower_counter_comparison,
 };
-pub(crate) use defenders::{attacked_planeswalker, attacked_player};
+pub(crate) use defenders::{attacked_player, planeswalker_controller};
 use describe::{Taken, aims, everywhere, one_of, terms};
 pub(crate) use describe::{Thing, describe, printed_controller};
 use did::did;
 pub(crate) use extremum::names_extreme;
 use extremum::{greatest_term, least_or_greatest};
 use fields::only_field;
-pub(crate) use fields::{ambiguous_nouns, cast_object, one_filter, present_fields};
+pub(crate) use fields::{ambiguous_nouns, one_filter, present_fields};
 pub(crate) use place::{Place, Printed, counted, excluded_object};
 pub(crate) use players::{
-    Who, event_player, named_player_counter, player, player_filter_fields, players, selector,
+    Who, event_player, named_player_counter, player, player_filter_fields, players,
 };
 pub(crate) use scope::{
     ChoiceScope, ChosenObjects, EventRoles, Floor, Named, Scope, as_member, chosen_card_type,
@@ -54,7 +54,7 @@ pub(crate) use scope::{
     names_chosen, next_link, open_choice, open_kept, open_value, picked_rest, read_die_result,
     read_vote_count, reads_chosen, the_chosen_player,
 };
-pub(crate) use subjects::{Subject, attached_host, lower_attack_subject};
+pub(crate) use subjects::attached_host;
 pub(crate) use targets::{
     Occurrence, TargetRequirement, battlefield, bind_target, bind_target_group, distinct_slot,
     distinguish, share_graveyard, target_number, target_occurrence, target_together, target_zone,
@@ -134,10 +134,10 @@ pub(crate) fn spelled<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
 }
 
 /// CR 732.1: day or night as a printed effect or event names it.
-pub(crate) fn day_night(to: ast::TriggerDayNightChangesTo) -> kir::DayNight {
+pub(crate) fn day_night(to: ast::EffectSetDayNightTo) -> kir::DayNight {
     match to {
-        ast::TriggerDayNightChangesTo::Day => kir::DayNight::Day,
-        ast::TriggerDayNightChangesTo::Night => kir::DayNight::Night,
+        ast::EffectSetDayNightTo::Day => kir::DayNight::Day,
+        ast::EffectSetDayNightTo::Night => kir::DayNight::Night,
     }
 }
 

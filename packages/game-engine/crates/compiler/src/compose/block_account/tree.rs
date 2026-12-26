@@ -30,7 +30,13 @@ pub(super) fn kept_choices(abilities: &[ast::Ability]) -> Vec<Choice> {
         // CR 607.1: a departure trigger can refer to the player
         // affected by this permanent's arrival.
         if let ast::Ability::Triggered(triggered) = ability
-            && matches!(&*triggered.trigger, ast::Trigger::Enters(entry) if matches!(&*entry.what, ast::ObjectRef::This(_)))
+            && printed_events::one(Some(&triggered.trigger)).is_some_and(|event| {
+                event.act == ast::HappenedAct::Enters
+                    && matches!(
+                        event.what.as_deref().and_then(super::super::events::object),
+                        Some(ast::ObjectRef::This(_))
+                    )
+            })
         {
             ability.visit_operands(|path, node| {
                 if let ast::AbilityNode::Player(ast::PlayerRef::TargetPlayer(_)) = node
@@ -509,11 +515,6 @@ impl<'a> Tree<'a> {
         self.nodes.get(path).into_iter().flatten().copied()
     }
 
-    /// Whether the walk reaches `path`.
-    pub(super) fn filled(&self, path: &str) -> bool {
-        self.at.contains_key(path)
-    }
-
     /// The word an object prints as its own `name` field.
     pub(super) fn word(&self, object: usize, name: &str) -> Option<&'a str> {
         let object = &self.objects[object];
@@ -622,11 +623,11 @@ pub(super) fn in_scope(at: &str, path: &str) -> bool {
     within(mode) || !within(&mode[..options + "/options".len()])
 }
 
-/// CR 603.2: the innermost trigger alternative (`…/events/N`) holding
-/// `path`.
+/// CR 603.2: the innermost trigger alternative (`…/events/N`, or
+/// `…/things/N` of a list one event names) holding `path`.
 pub(super) fn alternative(path: &str) -> Option<&str> {
-    let start = path
-        .rfind("/events/")
+    let start = (path.rfind("/events/"))
+        .max(path.rfind("/things/"))
         .filter(|_| path.starts_with("/trigger/"))?
         + 8;
     let end = path[start..].find('/').map_or(path.len(), |at| start + at);
@@ -637,7 +638,7 @@ pub(super) fn alternative(path: &str) -> Option<&str> {
 /// and players a "while" gate names are what its condition checks, as an
 /// intervening "if"'s are (CR 603.4), not objects of the event.
 pub(super) fn event_mention(path: &str) -> bool {
-    path.starts_with("/trigger") && !path.starts_with("/trigger/gate/")
+    path.starts_with("/trigger") && !path.contains("/of/whileTrue/")
 }
 
 /// Whether `path` lies in an instruction after the step at `step`: a later

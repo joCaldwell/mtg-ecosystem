@@ -60,10 +60,8 @@ impl Walker<'_> {
             return Ok(());
         }
         if parent.ends_with("/forEach")
-            && matches!(
-                self.paths.trigger("/trigger"),
-                Some(ast::Trigger::Attacks(_))
-            )
+            && printed_events::one(self.paths.trigger("/trigger"))
+                .is_some_and(|event| event.act == ast::HappenedAct::Attacks)
         {
             if resolution::attack_count(self.paths, &self.out, parent) {
                 self.refer(path.to_owned(), event_object(EventObjectRole::Subject));
@@ -84,8 +82,17 @@ impl Walker<'_> {
         // source is attached to as the ability resolves.
         if self.kind == "triggered"
             && path.starts_with("/effects/")
-            && matches!(self.paths.trigger("/trigger"), Some(ast::Trigger::Attacks(attack))
-                if attack.grouping.is_none() && matches!(*attack.what, ast::ObjectRef::Variant29(_)))
+            && printed_events::one(self.paths.trigger("/trigger")).is_some_and(|event| {
+                event.act == ast::HappenedAct::Attacks
+                    && event.together.is_none()
+                    && matches!(
+                        event
+                            .what
+                            .as_deref()
+                            .and_then(super::super::super::events::object),
+                        Some(ast::ObjectRef::Variant29(_))
+                    )
+            })
             && parent
                 .strip_suffix("/filter")
                 .and_then(|object| self.paths.object(object))
@@ -101,11 +108,8 @@ impl Walker<'_> {
         if self.permanent
             && self.kind == "triggered"
             && event_mention(parent)
-            && let Some(at) = parent.strip_suffix("/what/filter")
-            && matches!(
-                self.paths.trigger(at),
-                Some(ast::Trigger::Cycle(_) | ast::Trigger::Discards(_))
-            )
+            && (self.paths.happening_at(parent))
+                .is_some_and(|event| event.act == ast::HappenedAct::Discards)
         {
             self.refer(path.to_owned(), source());
             return Ok(());

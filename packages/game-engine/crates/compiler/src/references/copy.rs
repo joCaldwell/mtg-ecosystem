@@ -37,12 +37,6 @@ impl Operands for ast::Amount {
     }
 }
 
-impl Operands for ast::TriggerCastWhatObjectFilter {
-    fn operands<'a>(&'a self, node: &mut dyn FnMut(&str, ast::AbilityNode<'a>)) {
-        self.visit_operands(node);
-    }
-}
-
 impl Operands for ast::ObjectFilter {
     fn operands<'a>(&'a self, node: &mut dyn FnMut(&str, ast::AbilityNode<'a>)) {
         self.visit_operands(node);

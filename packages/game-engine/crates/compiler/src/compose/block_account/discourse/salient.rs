@@ -456,7 +456,7 @@ impl Walker<'_> {
                 .is_none_or(|side| status.is_empty() || status.iter().any(|word| word == side))
         };
         // A union's text names only what every one of its events has.
-        let shared = |c: &Referent| c.named.is_ok() || !c.at.starts_with("/trigger/events/");
+        let shared = |c: &Referent| c.named.is_ok() || !printed_events::is_listed(&c.at);
         let number = |c: &Referent| {
             !anaphor.one
                 || !matches!(
@@ -569,15 +569,11 @@ impl Walker<'_> {
 
     /// The side of a block the event object at `at` is on.
     fn combat_side(&self, at: &str) -> Option<&'static str> {
-        let (event, field) = at.rsplit_once('/')?;
-        match (self.paths.trigger(event)?, field) {
-            (ast::Trigger::Blocks(_), "what") | (ast::Trigger::BecomesBlocked(_), "by") => {
-                Some("blocking")
-            }
-            (ast::Trigger::Blocks(_), "blocking")
-            | (ast::Trigger::BecomesBlocked(_) | ast::Trigger::Attacks(_), "what") => {
-                Some("attacking")
-            }
+        use ast::HappenedAct as Act;
+        let subject = !at.contains("/of/other/");
+        match (self.paths.happening_at(at)?.act, subject) {
+            (Act::Blocks, true) | (Act::BecomesBlocked, false) => Some("blocking"),
+            (Act::Blocks, false) | (Act::BecomesBlocked | Act::Attacks, true) => Some("attacking"),
             _ => None,
         }
     }

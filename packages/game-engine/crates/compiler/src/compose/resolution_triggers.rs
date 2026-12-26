@@ -23,10 +23,7 @@ fn reject(field: &str) -> Failure {
 
 /// Whether a created trigger waits for a step to begin, which has no object.
 pub(super) fn waits_for_step(trigger: &ast::Trigger) -> bool {
-    matches!(
-        trigger,
-        ast::Trigger::Variant37(_) | ast::Trigger::PhaseInTurn(_)
-    )
+    matches!(trigger, ast::Trigger::Phase(_))
 }
 
 /// CR 603.7c: `trigger` with each object it names again, one the creating
@@ -78,10 +75,10 @@ fn watched_objects(
         for (index, event) in events.iter_mut().enumerate() {
             watched_objects(event, &format!("{at}/events/{index}"), visit);
         }
-    } else if let Some(what) = trigger.get_mut("what")
+    } else if let Some(what) = trigger.pointer_mut("/of/what/what")
         && matches!(what["ref"].as_str(), Some("that" | "it" | "target"))
     {
-        visit(&format!("{at}/what"), what);
+        visit(&format!("{at}/of/what/what"), what);
     }
 }
 
@@ -93,11 +90,12 @@ pub(crate) fn watched_refs<'a>(
     let paths = watched_paths(trigger);
     let mut refs = vec![];
     step.visit_operands(|at, node| {
-        if let ast::AbilityNode::Object(object) = node
+        if let ast::AbilityNode::HappenedObject(ast::HappenedThingObjectWhat::ObjectRef(object)) =
+            node
             && let Some(at) = at.strip_prefix("/trigger")
             && paths.iter().any(|path| path == at)
         {
-            refs.push(object);
+            refs.push(&**object);
         }
     });
     refs
@@ -167,10 +165,9 @@ fn delayed_event(
             Some(&serde_json::json!({"types": ["creature"]})),
         )
     });
-    let (mut event, None) = events::pattern(&card, printed.as_ref().unwrap_or(&effect.trigger))?
-    else {
-        return Err(delayed_reject("while"));
-    };
+    let mut event = events::pattern(&card, printed.as_ref().unwrap_or(&effect.trigger), false)?
+        .alone()
+        .ok_or_else(|| delayed_reject("while"))?;
     if let Some(watched) = watched {
         let object = match watched {
             Watched::Source => kir::Ref::Source,
@@ -454,95 +451,63 @@ fn delayed_step(
     opening_hand: bool,
     previous: Option<&Instruction>,
 ) -> Result<(EventPattern, Waits), Failure> {
-    use ast::{PhaseName, Trigger, TriggerAnyOfInPhasePhase, TriggerVariant37Whose, TurnOwner};
+    use ast::{HappenedWhenWhose as Whose, PhaseName, TurnOwner, TurnRef};
     let reject = delayed_reject;
-    let step = |step, active, turn| {
-        let event = EventPattern::step(step, active);
-        let waits = Waits::next();
-        (event, Waits { turn, ..waits })
+    let ast::Trigger::Phase(phase) = effect.trigger.as_ref() else {
+        return Err(reject("trigger"));
     };
-    let trigger = effect.trigger.as_ref();
-    if matches!(trigger, Trigger::Leaves(_)) {
-        return Err(reject("departure_capture"));
-    }
     if effect.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Next {
         return Err(reject("occurrence"));
     }
     // CR 511.2, 603.7b: "at end of combat" names the first such step
     // to begin after registration, without a printed "next".
     if effect.next_only.is_none()
-        && !matches!(trigger, Trigger::Variant37(phase) if phase.phase == PhaseName::EndOfCombat)
+        && !(phase.phase == PhaseName::EndOfCombat && phase.turn.is_none())
     {
         return Err(reject("nextOnly"));
     }
-    match trigger {
-        Trigger::Variant37(phase) if trigger.first_unread_field(&["phase", "whose"]).is_none() => {
-            let begins = events::beginning(phase.phase).ok_or_else(|| reject("trigger"))?;
-            let active = match phase.whose.as_ref() {
-                TriggerVariant37Whose::TurnOwner(TurnOwner::EachPlayer) => PlayerExpr::EachPlayer,
-                TriggerVariant37Whose::TurnOwner(TurnOwner::Your) => {
-                    PlayerExpr::you(Context::Triggered)
-                }
-                _ => return Err(reject("trigger")),
-            };
-            // The admitted end-of-combat wording has no player filter.
-            if begins == BeginningStep::EndOfCombat && active != PlayerExpr::EachPlayer {
-                return Err(reject("trigger"));
+    if phase.that.is_some() || phase.first_each_turn.is_some() {
+        return Err(reject("trigger"));
+    }
+    let begins = events::beginning(phase.phase).ok_or_else(|| reject("trigger"))?;
+    let your = || PlayerExpr::you(Context::Triggered);
+    let whose = phase.whose.as_deref();
+    let (active, turn) = match phase.turn.as_deref() {
+        // The admitted end-of-combat wording has no player filter.
+        None => match whose {
+            Some(Whose::TurnOwner(TurnOwner::EachPlayer)) => (PlayerExpr::EachPlayer, None),
+            Some(Whose::TurnOwner(TurnOwner::Your)) if begins != BeginningStep::EndOfCombat => {
+                (your(), None)
             }
-            Ok(step(begins, active, None))
-        }
-        Trigger::PhaseInTurn(phase)
-            if trigger.first_unread_field(&["phase", "turn"]).is_none()
-                && phase.phase == TriggerAnyOfInPhasePhase::Upkeep
-                && matches!(phase.turn.as_ref(), ast::TurnRef::Next(next) if next.whose.is_none()) =>
-        {
-            Ok(step(
-                BeginningStep::Upkeep,
-                PlayerExpr::EachPlayer,
-                Some(NamedTurn::Next),
-            ))
+            _ => return Err(reject("trigger")),
+        },
+        Some(_) if whose.is_some() => return Err(reject("trigger")),
+        Some(TurnRef::Next(next)) if begins == BeginningStep::Upkeep && next.whose.is_none() => {
+            (PlayerExpr::EachPlayer, Some(NamedTurn::Next))
         }
         // "That turn" is the turn the step before it added.
-        Trigger::PhaseInTurn(phase)
-            if trigger.first_unread_field(&["phase", "turn"]).is_none()
-                && phase.phase == TriggerAnyOfInPhasePhase::EndStep
-                && matches!(phase.turn.as_ref(), ast::TurnRef::That(_)) =>
-        {
+        Some(TurnRef::That(_)) if begins == BeginningStep::End => {
             if !previous.is_some_and(Instruction::adds_own_turn) {
                 return Err(reject("turn:that"));
             }
-            Ok(step(
-                BeginningStep::End,
-                PlayerExpr::EachPlayer,
-                Some(NamedTurn::That),
-            ))
+            (PlayerExpr::EachPlayer, Some(NamedTurn::That))
         }
-        Trigger::PhaseInTurn(phase) if matches!(phase.turn.as_ref(), ast::TurnRef::First(_)) => {
-            let ast::TurnRef::First(first) = phase.turn.as_ref() else {
-                unreachable!("matched above");
-            };
-            if !opening_hand {
-                return Err(reject("turn:first"));
-            }
-            if trigger.first_unread_field(&["phase", "turn"]).is_some() {
-                return Err(reject("trigger"));
-            }
-            let begins = match phase.phase {
-                TriggerAnyOfInPhasePhase::Upkeep => BeginningStep::Upkeep,
-                TriggerAnyOfInPhasePhase::PrecombatMain => BeginningStep::PrecombatMain,
-                _ => return Err(reject("trigger")),
-            };
-            // "The first upkeep" is the game's; "your first" is the
-            // revealer's, the next such step of their turn.
-            let active = match first.whose.as_deref() {
-                None => PlayerExpr::EachPlayer,
-                Some(ast::PlayerRef::You(_)) => PlayerExpr::you(Context::Triggered),
+        Some(TurnRef::First(_)) if !opening_hand => return Err(reject("turn:first")),
+        // "The first upkeep" is the game's; "your first" is the revealer's,
+        // the next such step of their turn.
+        Some(TurnRef::First(first))
+            if matches!(begins, BeginningStep::Upkeep | BeginningStep::PrecombatMain) =>
+        {
+            match first.whose.as_deref() {
+                None => (PlayerExpr::EachPlayer, None),
+                Some(ast::PlayerRef::You(_)) => (your(), None),
                 Some(_) => return Err(reject("trigger")),
-            };
-            Ok(step(begins, active, None))
+            }
         }
-        _ => Err(reject("trigger")),
-    }
+        Some(_) => return Err(reject("trigger")),
+    };
+    let waits = Waits::next();
+    Ok((EventPattern::step(begins, active), Waits { turn, ..waits }))
 }
 
 /// The action a reflexive trigger's event names (CR 603.12).

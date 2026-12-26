@@ -92,10 +92,10 @@ impl Walker<'_> {
             }
             // CR 400.3: a permanent is returned to its owner's hand.
             P::APlayer(_)
-                if path == "/trigger/to/owner"
-                    && matches!(self.paths.trigger("/trigger"),
-                        Some(ast::Trigger::PutIntoZone(put))
-                            if super::super::events::leave_destination(put).is_some()) =>
+                if path == "/trigger/of/to/owner"
+                    && (self.paths.happening_at(path)).is_some_and(|event| {
+                        super::super::events::leaves_to(&event.fields()).is_some()
+                    }) =>
             {
                 self.evaluated(path.to_owned());
                 self.player_mention(
@@ -200,21 +200,14 @@ impl Walker<'_> {
             // CR 506.2, 508.5: this explicit role belongs to the
             // creature in the attack event, or a static's own source.
             P::DefendingPlayer(_) => {
+                use ast::HappenedAct as Act;
                 use mtg_contracts::kir::EventPlayerRole as Role;
-                let candidate = match (self.kind, self.trigger) {
+                let event = printed_events::one(self.trigger).map(|event| event.act);
+                let candidate = match (self.kind, event) {
                     (
                         "triggered",
-                        Some(
-                            ast::Trigger::Attacks(_)
-                            | ast::Trigger::AttacksAndIsntBlocked(_)
-                            | ast::Trigger::BecomesBlocked(_),
-                        ),
+                        Some(Act::Attacks | Act::AttacksUnblocked | Act::BecomesBlocked),
                     ) if !self.grouped => Candidate::Named(kernel_player_ref(Role::Other)),
-                    ("triggered", Some(ast::Trigger::PlayerAttacks(attack)))
-                        if attack.per == ast::TriggerPlayerAttacksPer::Attacker =>
-                    {
-                        Candidate::Named(kernel_player_ref(Role::Other))
-                    }
                     ("static", _) => Candidate::Related(PlayerRelation::Defending, source()),
                     _ => {
                         self.evaluated(path.to_owned());
@@ -232,14 +225,13 @@ impl Walker<'_> {
             }
             P::AttackingPlayer(_) if !in_trigger => {
                 let player = kernel_player_ref(mtg_contracts::kir::EventPlayerRole::Actor);
-                let attacked = matches!(
-                    self.trigger,
-                    Some(
-                        ast::Trigger::PlayerAttacks(_)
-                            | ast::Trigger::Attacks(_)
-                            | ast::Trigger::AttacksAndIsntBlocked(_)
+                let attacked = printed_events::one(self.trigger).is_some_and(|event| {
+                    use ast::HappenedAct as Act;
+                    matches!(
+                        event.act,
+                        Act::DeclaresAttack | Act::Attacks | Act::AttacksUnblocked
                     )
-                );
+                });
                 if attacked
                     && self.players().any(|(named, at)| {
                         event_mention(at) && named.who == Ok(Candidate::Named(player.clone()))

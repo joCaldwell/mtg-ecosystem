@@ -2,78 +2,32 @@
 
 use mtg_contracts::kir;
 
-use super::pattern;
 use crate::ast;
-use crate::compose::{
-    Card, Context, EventPattern, Failure, PlayerExpr, VarIds, condition, unsupported,
-};
+use crate::compose::{Context, EventPattern, Failure, PlayerExpr, VarIds, condition, unsupported};
 
 pub(super) fn gate_reject(detail: &str) -> Failure {
     unsupported("compose.block", format!("trigger:event_gated:{detail}"))
 }
 
-/// CR 603.2: "[event] while [condition]" is one trigger event: the
-/// ability triggers only if the condition holds as the event occurs, and the
-/// condition is never checked again (unlike an intervening "if", CR 603.4).
-/// It lowers to the event's pattern ([`pattern`]) and its `match_if`,
-/// through the intervening "if" lowering ([`intervening`]) and admitted by
-/// [`kir::check_trigger_gate`]: one reader, at the event. Each class it
-/// doesn't admit rejects by name:
+/// CR 603.2: "[event] while [condition]" is one trigger event: the ability
+/// triggers only if the condition holds as the event occurs, and never checks
+/// it again (unlike an intervening "if", CR 603.4). It is read as that "if"
+/// is ([`intervening`]) and admitted by [`kir::check_trigger_gate`]. Each
+/// class it doesn't admit rejects by name:
 ///
-/// - `modifier`: a qualifier on the gated event;
-/// - `nested`: a gate inside another gate;
-/// - `look_back`: a death, sacrifice or other leaves-the-battlefield event,
-///   alone or in a "one or more" group, whose gate would be read before the
-///   event (CR 603.10a);
+/// - `look_back`: a departure, whose gate would be read before the event (CR
+///   603.10a);
 /// - `cast`: the cast of a spell other than this one (CR 601.2i);
-/// - `designation`, `source_state` and `predicate`: a player designation
-///   such as the monarch (CR 726), the source's own status, counters or
-///   zone, or any other condition the reader can't read at this event.
-pub(super) fn gated(
-    card: &Card<'_>,
-    gated: &ast::TriggerEventGated,
-) -> Result<(EventPattern, kir::Cond), Failure> {
-    if gated.caused_by.is_some()
-        || gated.controller.is_some()
-        || gated.group_size.is_some()
-        || gated.grouping.is_some()
-        || gated.in_phase.is_some()
-        || gated.not_occurrence.is_some()
-        || gated.during.is_some()
-        || gated.occurrence.is_some()
-    {
-        return Err(gate_reject("modifier"));
-    }
-    // CR 702.171b: "while saddled" says it of what the event names.
-    let clause = match &*gated.gate {
-        ast::TriggerEventGate::Condition(gate) => Some(&*gate.condition),
-        ast::TriggerEventGate::SubjectStatus(_) => None,
-    };
-    let (pattern, inner) = pattern(card, &gated.event)?;
-    if inner.is_some() {
-        return Err(gate_reject("nested"));
-    }
+/// - `designation`, `source_state` and `predicate`: a player's designation
+///   such as the monarch (CR 726), the source's own status, counters or zone,
+///   or anything else the reader can't read at this event.
+pub(super) fn gate(pattern: &EventPattern, clause: &ast::Condition) -> Result<kir::Cond, Failure> {
     if pattern.looks_back() {
         return Err(gate_reject("look_back"));
     }
     if pattern.observes_cast() && !pattern.casts_source() {
         return Err(gate_reject("cast"));
     }
-    let Some(clause) = clause else {
-        let own = matches!(&*gated.event, ast::Trigger::Attacks(attack)
-            if crate::references::names_source(&attack.what));
-        let saddled = kir::Cond::Satisfies {
-            object: kir::Ref::Source,
-            filter: kir::Pred(vec![kir::Atom::Marked {
-                name: kir::MarkName::Saddled,
-                is: None,
-            }]),
-        };
-        return match own && kir::check_trigger_gate(&pattern, &saddled).is_ok() {
-            true => Ok((pattern, saddled)),
-            false => Err(gate_reject("subject_status:saddled")),
-        };
-    };
     let source = |what: &ast::ObjectRef| {
         matches!(
             what,
@@ -86,9 +40,25 @@ pub(super) fn gated(
         ast::Condition::Status(state) if source(&state.what) => "source_state",
         _ => "predicate",
     };
-    let cond = intervening(clause, &pattern, None).map_err(|_| gate_reject(class))?;
-    kir::check_trigger_gate(&pattern, &cond).map_err(|_| gate_reject(class))?;
-    Ok((pattern, cond))
+    let cond = match clause {
+        // CR 702.171b: "while saddled" says it of what the event names.
+        ast::Condition::Status(state)
+            if state.status == "saddled"
+                && source(&state.what)
+                && pattern.is_own(kir::EventAct::Attacks) =>
+        {
+            kir::Cond::Satisfies {
+                object: kir::Ref::Source,
+                filter: kir::Pred(vec![kir::Atom::Marked {
+                    name: kir::MarkName::Saddled,
+                    is: None,
+                }]),
+            }
+        }
+        clause => intervening(clause, pattern, None).map_err(|_| gate_reject(class))?,
+    };
+    kir::check_trigger_gate(pattern, &cond).map_err(|_| gate_reject(class))?;
+    Ok(cond)
 }
 
 /// CR 603.4: the intervening "if" clause of a trigger whose event is

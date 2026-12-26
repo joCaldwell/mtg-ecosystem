@@ -242,12 +242,10 @@ fn quoted_static(
         }
         given => Ok(given),
     };
-    let cause = |trigger: &ast::Trigger| match events::pattern(site.card, trigger)? {
-        (event, None) => Ok(event),
-        (_, Some(_)) => Err(unsupported(
-            "static",
-            "static:additional-triggers:gated-cause",
-        )),
+    let cause = |trigger: &ast::Trigger| {
+        events::pattern(site.card, trigger, false)?
+            .alone()
+            .ok_or_else(|| unsupported("static", "static:additional-triggers:gated-cause"))
     };
     lower_static(
         effect,
@@ -397,7 +395,7 @@ fn quoted_trigger(
     let ast::AbilityTriggered {
         ability_word,
         condition,
-        trigger: _,
+        trigger: event,
         effects,
         limit: _,
         variable_constraints,
@@ -409,14 +407,7 @@ fn quoted_trigger(
     if modal::declared(effects) {
         return Err(reject("modal"));
     }
-    let mut plain = triggered.clone();
-    let (once, modifiers) = trigger_limit(&mut plain)?;
-    // The references of the event are read from the copy without them.
-    let plain = crate::references::copied(ability, ast::Ability::Triggered(Box::new(plain)));
-    let ast::Ability::Triggered(plain) = &*plain else {
-        return Err(reject("event"));
-    };
-    let event = &*plain.trigger;
+    let limit = trigger_limit(triggered)?;
     let path = quoted_path(ability, site)?;
     let (text, _) = quoted_text(path, site)?;
     let text = super::ability_word(ability_word, text)?;
@@ -450,8 +441,7 @@ fn quoted_trigger(
     let lower = |sentences: &[ast::Sentence]| {
         trigger(
             site.card,
-            (event, None),
-            &modifiers,
+            (&**event, None, limit.each),
             sentences,
             condition,
             site.block,
@@ -500,7 +490,7 @@ fn quoted_trigger(
     );
     env.granted = true;
     control::admitted(&peeled, &lowered.program.instructions, 0, &env)?;
-    finish_printed_trigger(&mut lowered, (once, false), modifiers.grouped, false)?;
+    finish_printed_trigger(&mut lowered, limit, false, false)?;
     Ok(lowered)
 }
 

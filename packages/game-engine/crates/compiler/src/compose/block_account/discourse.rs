@@ -261,7 +261,9 @@ impl Walker<'_> {
         let local = self.delayed_body(path).and_then(|(at, delayed)| {
             let header = format!("{at}/trigger");
             let roles = trigger_object_mentions(&delayed.trigger, &header);
-            (!roles.is_empty() || self.tree.filled(&format!("{header}/what"))).then(|| {
+            let names = (printed_events::happened(&delayed.trigger).iter())
+                .any(|(_, event)| event.what.is_some());
+            (!roles.is_empty() || names).then(|| {
                 let named = roles
                     .into_iter()
                     .map(|(at, role)| (Named::TriggerRole { role, alias: false }, at))
@@ -276,9 +278,9 @@ impl Walker<'_> {
         };
         // CR 508.3d: a declaration names all of its attackers.
         let grouped = trigger.is_some_and(|trigger| {
-            trigger.grouped()
-                || matches!(trigger, ast::Trigger::PlayerAttacks(attack)
-                    if attack.per == ast::TriggerPlayerAttacksPer::Declaration)
+            printed_events::grouped(trigger)
+                || printed_events::one(Some(trigger))
+                    .is_some_and(|event| event.act == ast::HappenedAct::DeclaresAttack)
         });
         let mut agreement = Agreement::default();
         let mut candidates: Vec<Referent> = vec![];
@@ -331,7 +333,7 @@ impl Walker<'_> {
             && let Some((entry, at)) = self.stack_subject(anaphor, candidates.is_empty())
         {
             self.live(path, &entry)?;
-            super::super::meanings::note(|| self.meaning(anaphor, &entry, Some(at), vec![]));
+            super::super::meanings::note(|| self.meaning(anaphor, &entry, Some(&at), vec![]));
             return Ok((entry, Some(at.to_owned())));
         }
         let together = || match anaphor.one || local.is_some() {
@@ -362,7 +364,7 @@ impl Walker<'_> {
         // incarnation. A delayed ability has no enclosing event binding.
         if self.source_event
             && !self.left
-            && pick.at == "/trigger/what"
+            && printed_events::is_subject(&pick.at)
             && matches!(entry, ResolvedRef::EventObject(_))
             && self.delayed.iter().any(|scope| path.starts_with(scope))
         {
@@ -406,19 +408,24 @@ impl Walker<'_> {
     /// ("counter that spell or ability unless its controller pays {2}") or,
     /// with nothing else to name (`alone`), the spell the trigger saw cast
     /// ("if at least four mana was spent to cast it").
-    fn stack_subject(
-        &self,
-        anaphor: &Anaphor<'_>,
-        alone: bool,
-    ) -> Option<(ResolvedRef, &'static str)> {
+    fn stack_subject(&self, anaphor: &Anaphor<'_>, alone: bool) -> Option<(ResolvedRef, String)> {
         use ast::ObjectFilterCls::Spell;
-        let (targeting, at) = match self.trigger? {
-            ast::Trigger::Cast(_) if anaphor.it && alone => {
-                let entry = event_object(EventObjectRole::Subject);
-                return Some((entry, "/trigger/what"));
-            }
-            trigger => targeting(trigger)?,
-        };
+        let trigger = self.trigger?;
+        if anaphor.it
+            && alone
+            && (printed_events::one(Some(trigger)))
+                .is_some_and(|event| event.act == ast::HappenedAct::Casts)
+        {
+            let entry = event_object(EventObjectRole::Subject);
+            return Some((
+                entry,
+                printed_events::branches(trigger, "/trigger")
+                    .remove(0)
+                    .what?
+                    .0,
+            ));
+        }
+        let (targeting, at) = targeting(trigger)?;
         let noun = !anaphor.it
             && anaphor.one
             && anaphor.types.is_empty()
@@ -724,22 +731,14 @@ fn until_count(step: Option<&ast::Effect>) -> Option<bool> {
 
 /// What the spell or ability that did the targeting is, and where the text
 /// says it. Of alternatives, each names it and the first stands for all.
-fn targeting(trigger: &ast::Trigger) -> Option<(&ast::ObjectFilter, &'static str)> {
-    fn of(trigger: &ast::Trigger) -> Option<&ast::ObjectFilter> {
-        match trigger {
-            ast::Trigger::BecomesTarget(event) => Some(&*event.of),
-            ast::Trigger::PlayerBecomesTarget(event) => Some(&*event.of),
-            _ => None,
-        }
-    }
-    match trigger {
-        ast::Trigger::AnyOf(any) => {
-            let mut named = any.events.iter().map(|event| of(event));
-            let first = named.next()??;
-            named
-                .all(|other| other == Some(first))
-                .then_some((first, "/trigger/events/0/of"))
-        }
-        trigger => Some((of(trigger)?, "/trigger/of")),
-    }
+fn targeting(trigger: &ast::Trigger) -> Option<(&ast::ObjectFilter, String)> {
+    let mut named = (printed_events::happened(trigger).into_iter()).map(|(at, event)| {
+        (event.by.as_deref())
+            .filter(|_| event.act == ast::HappenedAct::BecomesTarget)
+            .map(|by| (by, format!("/trigger{at}/by")))
+    });
+    let first = named.next()??;
+    named
+        .all(|other| other.is_some_and(|(by, _)| by == first.0))
+        .then_some(first)
 }

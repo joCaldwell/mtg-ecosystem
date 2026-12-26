@@ -12,61 +12,11 @@ pub(crate) fn refusal(said: &Happened, why: &str) -> String {
     format!("history:{}:{why}", said.act.as_str())
 }
 
-/// The parts `said` prints, besides its act and period. The destructure is
-/// exhaustive, so a new part must be named here before any query reads it.
-fn parts(said: &Happened) -> Vec<&'static str> {
-    let Happened {
-        act: _,
-        during: _,
-        scope,
-        who,
-        what,
-        other,
-        under,
-        from,
-        not_from,
-        to,
-        zone,
-        when,
-        damage,
-        excess,
-        counter,
-        measure,
-        comparison,
-        group_constraints,
-        ordinal,
-        excluding,
-        event,
-    } = said;
-    [
-        ("scope", scope.is_some()),
-        ("who", who.is_some()),
-        ("what", what.is_some()),
-        ("other", other.is_some()),
-        ("under", under.is_some()),
-        ("from", from.is_some()),
-        ("not_from", not_from.is_some()),
-        ("to", to.is_some()),
-        ("zone", zone.is_some()),
-        ("when", when.is_some()),
-        ("damage", damage.is_some()),
-        ("excess", excess.is_some()),
-        ("counter", counter.is_some()),
-        ("measure", measure.is_some()),
-        ("comparison", comparison.is_some()),
-        ("group_constraints", group_constraints.is_some()),
-        ("ordinal", ordinal.is_some()),
-        ("excluding", excluding.is_some()),
-        ("event", event.is_some()),
-    ]
-    .into_iter()
-    .filter_map(|(name, printed)| printed.then_some(name))
-    .collect()
-}
-
 /// Refuses the first part of `said` its reader does not take.
 pub(crate) fn only(said: &Happened, read: &[&str]) -> Result<(), &'static str> {
-    match parts(said).into_iter().find(|part| !read.contains(part)) {
+    let fields = said.fields();
+    let mut unread = fields.left();
+    match unread.find(|part| *part != "during" && !read.contains(part)) {
         Some(unread) => Err(unread),
         None => Ok(()),
     }
@@ -142,13 +92,13 @@ fn this_way(said: &Happened, act: ast::HappenedAct, read: &[&str]) -> bool {
 
 /// CR 701.23a: who "searched their library this way", and which zone.
 pub(crate) fn searched(said: &Happened) -> Option<(&HappenedWho, &ast::ZoneRef)> {
-    this_way(said, ast::HappenedAct::Search, &["scope", "who", "zone"])
+    this_way(said, ast::HappenedAct::Searches, &["scope", "who", "zone"])
         .then(|| Some((said.who.as_deref()?, said.zone.as_deref()?)))?
 }
 
 /// "Dealt damage this way", of the described object.
 pub(crate) fn damaged_this_way(said: &Happened) -> bool {
-    this_way(said, ast::HappenedAct::DealDamage, &["scope", "other"])
+    this_way(said, ast::HappenedAct::DealsDamage, &["scope", "other"])
         && is_candidate(other(said, ast::HappenedOtherRole::Recipient))
 }
 
@@ -156,7 +106,7 @@ pub(crate) fn damaged_this_way(said: &Happened) -> bool {
 pub(crate) fn uncast_this_way(said: &Happened) -> bool {
     this_way(
         said,
-        ast::HappenedAct::Cast,
+        ast::HappenedAct::Casts,
         &["scope", "what", "comparison"],
     ) && is_candidate(said.what.as_deref())
         && never(said) == Some(true)

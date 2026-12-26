@@ -67,8 +67,8 @@ pub(crate) fn burial(said: &ast::Happened) -> Option<(HistoryZone, Option<&ast::
         return None;
     }
     match (said.act, said.from.as_deref(), said.to.as_deref()) {
-        (Act::Die, None, None) => Some((HistoryZone::Battlefield, None)),
-        (Act::PutIntoZone, Some(from), Some(to)) if to.zone == ast::Zone::Graveyard => {
+        (Act::Dies, None, None) => Some((HistoryZone::Battlefield, None)),
+        (Act::Moves, Some(from), Some(to)) if to.zone == ast::Zone::Graveyard => {
             let from = match from {
                 ZoneRef(_) => card_origin(&origin(from)?)?,
                 Anywhere => HistoryZone::Any,
@@ -140,11 +140,11 @@ fn graveyard_cards(
     };
     let card = || Printed::event().describe(what, Thing::Card(what.zone.as_deref()));
     Ok(match (said.act, said.from.as_deref(), said.to.as_deref()) {
-        (Act::LeaveZone, Some(from), None) => match origin(from).as_ref().and_then(graveyard) {
+        (Act::Moves, Some(from), None) => match origin(from).as_ref().and_then(graveyard) {
             Some(player) => Some((HistoryEvent::LeaveGraveyard { card: card()? }, player)),
             None => None,
         },
-        (Act::PutIntoZone, from, Some(to)) if let Some(player) = graveyard(to) => {
+        (Act::Moves, from, Some(to)) if let Some(player) = graveyard(to) => {
             let from = match from {
                 None | Some(Anywhere) => Some(HistoryZone::Any),
                 Some(from) => origin(from).as_ref().and_then(card_origin),
@@ -169,11 +169,9 @@ pub(crate) fn moves_this_turn(filter: &ast::ObjectFilter) -> Result<Option<kir::
     let Some([said]) = filter.happened.as_deref() else {
         return Ok(None);
     };
-    let arrival = said.act == Act::Enter;
-    let moves = matches!(
-        said.act,
-        Act::Die | Act::Enter | Act::LeaveBattlefield | Act::LeaveZone | Act::PutIntoZone
-    ) && happened::is_candidate(said.what.as_deref());
+    let arrival = said.act == Act::Enters;
+    let moves = matches!(said.act, Act::Dies | Act::Enters | Act::Leaves | Act::Moves)
+        && happened::is_candidate(said.what.as_deref());
     if !moves || filter.zone.is_some() || arrival && said.under.is_none() {
         return Ok(None);
     }
@@ -186,7 +184,7 @@ pub(crate) fn moves_this_turn(filter: &ast::ObjectFilter) -> Result<Option<kir::
     }
     // A move to a graveyard counts cards or permanents: only "from the
     // battlefield" says which.
-    let died = said.act == Act::PutIntoZone;
+    let died = said.act == Act::Moves && said.to.is_some();
     if died && burial(said) != Some((HistoryZone::Battlefield, None)) {
         return Err(refuse("route"));
     }
@@ -231,11 +229,11 @@ fn route(said: &ast::Happened) -> Option<(HistoryZone, HistoryZone)> {
         )?),
     };
     Some(match (said.act, from, to) {
-        (Act::Enter, from, None) => (from.unwrap_or(Any), Battlefield),
-        (Act::Die, None, None) => (Battlefield, Graveyard),
-        (Act::LeaveBattlefield, None, to) => (Battlefield, to.unwrap_or(Any)),
-        (Act::LeaveZone, Some(from), to) => (from, to.unwrap_or(Any)),
-        (Act::PutIntoZone, from, Some(to)) => (from.unwrap_or(Any), to),
+        (Act::Enters, from, None) => (from.unwrap_or(Any), Battlefield),
+        (Act::Dies, None, None) => (Battlefield, Graveyard),
+        (Act::Leaves, None, to) => (Battlefield, to.unwrap_or(Any)),
+        (Act::Moves, Some(from), to) => (from, to.unwrap_or(Any)),
+        (Act::Moves, from, Some(to)) => (from.unwrap_or(Any), to),
         _ => return None,
     })
 }

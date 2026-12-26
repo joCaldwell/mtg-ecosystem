@@ -143,172 +143,98 @@ fn one_decider(player: &ast::PlayerRef) -> bool {
     }
 }
 
-/// CR 603.2: the exact printed fields that name a role in each
-/// alternative. A reference can read only a role supplied by every branch.
+/// CR 603.2: where the text names a role of each thing that may happen. A
+/// reference can read only a role supplied by every one of them.
 pub(super) fn trigger_object_mentions(
     trigger: &ast::Trigger,
     at: &str,
 ) -> Vec<(String, EventObjectRole)> {
-    use EventObjectRole as Role;
-    use ast::Trigger as T;
-    if let T::EventGated(gated) = trigger {
-        return trigger_object_mentions(&gated.event, &format!("{at}/event"));
+    let events = printed_events::branches(trigger, at);
+    let branches: Vec<_> = events.iter().map(event_objects).collect();
+    if let [mentions] = &branches[..] {
+        return mentions.clone();
     }
-    if let T::AnyOf(any) = trigger {
-        if any.grouping.is_some() {
-            return Vec::new();
-        }
-        let branches: Vec<_> = any
-            .events
-            .iter()
-            .enumerate()
-            .map(|(index, event)| trigger_object_mentions(event, &format!("{at}/events/{index}")))
-            .collect();
-        // CR 603.2c: the object that "attacks or blocks" is one thing. The
-        // source, named in events of several kinds, stays the source.
-        let alike = printed_events::leaves(trigger)
-            || (any.events.windows(2))
-                .all(|two| std::mem::discriminant(&two[0]) == std::mem::discriminant(&two[1]));
-        let source = !alike
-            && any.events.iter().zip(&branches).any(|(event, branch)| {
-                let mut source = false;
-                event.visit_operands(|operand, node| {
-                    source |= matches!(node, ast::AbilityNode::Object(object) if is_source(object))
-                        && branch
-                            .iter()
-                            .any(|(at, role)| *role == Role::Subject && at.ends_with(operand));
-                });
-                source
-            });
-        let common = |role| {
-            !(source && role == Role::Subject)
-                && branches
-                    .iter()
-                    .all(|branch| branch.iter().any(|(_, candidate)| *candidate == role))
-        };
-        return branches
-            .iter()
-            .flatten()
-            .filter(|(_, role)| common(*role))
-            .cloned()
-            .collect();
+    // CR 603.2c: the object that "attacks or blocks" is one thing. The
+    // source, named in events of several kinds, stays the source.
+    let alike = printed_events::leaves(trigger)
+        || (events.windows(2)).all(|two| two[0].of.act == two[1].of.act);
+    let source = !alike && events.iter().any(printed_events::Branch::of_source);
+    // A phase or a state beside an event names nothing.
+    if !printed_events::only_events(trigger) {
+        return vec![];
     }
-    let fields: &[(&str, Role)] = match trigger {
-        T::Enters(_) => &[("what", Role::Subject)],
-        T::Dies(_) => &[("what", Role::Subject)],
-        T::PutIntoGraveyard(put)
-            if matches!(
-                *put.from,
-                ast::TriggerPutIntoGraveyardFrom::Zone(ast::Zone::Battlefield)
-            ) =>
-        {
-            &[("what", Role::Subject)]
-        }
-        T::Leaves(_) => &[("what", Role::Subject)],
-        T::PutIntoZone(put) if super::super::events::leave_destination(put).is_some() => {
-            &[("what", Role::Subject)]
-        }
-        T::Sacrifices(_) => &[("what", Role::Subject)],
-        T::Exploits(_) => &[("exploited", Role::Subject)],
-        T::Cast(_) | T::Copy(_) => &[("what", Role::Subject)],
-        T::TapsForMana(_) => &[("what", Role::Subject)],
-        T::AddsManaFromAbility(_) => &[("abilitySource", Role::Subject)],
-        T::Recipient(t) if super::super::events::card_crews(t) => &[("recipient", Role::Other)],
-        T::Attacks(_) => &[("what", Role::Subject)],
-        T::PlayerAttacks(attack) if attack.with.is_some() => &[("with", Role::Subject)],
-        T::Activate(event)
-            if !trigger.grouped()
-                && (event.what.ability_source.as_deref()).is_some_and(|of| !is_source(of)) =>
-        {
-            &[("what/abilitySource", Role::Other)]
-        }
-        T::IsDealtDamage(_) => &[("what", Role::Subject)],
-        // The source named as either stays the source.
-        T::BecomesAttached(event) => match (is_source(&event.what), is_source(&event.to)) {
-            (true, _) => &[("to", Role::Other)],
-            (_, true) => &[("what", Role::Subject)],
-            _ => &[("what", Role::Subject), ("to", Role::Other)],
-        },
-        T::BecomesUnattached(event) if !is_source(&event.from) => &[("from", Role::Other)],
-        T::Variant33(turn) if turn.trigger == ast::TriggerVariant33Trigger::TurnedFaceUp => {
-            &[("what", Role::Subject)]
-        }
-        // The source named as the subject stays the source.
-        T::Transforms(turn) if !is_source(&turn.what) => &[("what", Role::Subject)],
-        T::Blocks(event) if event.blocking.is_some() && event.blocking_grouping.is_none() => {
-            if is_source(&event.what) {
-                &[("blocking", Role::Other)]
-            } else {
-                &[("what", Role::Subject), ("blocking", Role::Other)]
-            }
-        }
-        T::BecomesBlocked(event) if event.by.is_some() && event.by_grouping.is_none() => {
-            if is_source(&event.what) {
-                &[("by", Role::Other)]
-            } else {
-                &[("what", Role::Subject), ("by", Role::Other)]
-            }
-        }
-        // The source named as the subject stays the source.
-        T::BecomesBlocked(event) if event.grouping.is_none() && !is_source(&event.what) => {
-            &[("what", Role::Subject)]
-        }
-        T::AttacksAndIsntBlocked(event) if event.grouping.is_none() && !is_source(&event.what) => {
-            &[("what", Role::Subject)]
-        }
-        T::DealsDamage(event)
-            if matches!(
-                event.to.as_deref(),
-                Some(ast::TriggerDealsDamageTo::ObjectRef(_))
-            ) && event.grouping.is_none()
-                && event.recipients.is_none() =>
-        {
-            &[("what", Role::Subject), ("to", Role::Other)]
-        }
-        T::DealsDamage(_) => &[("what", Role::Subject)],
-        // CR 603.2: the permanent the event happened to. A group has no one
-        // such object, and the source named as the subject stays the source.
-        T::Blocks(_) | T::BecomesTarget(_) | T::Variant25(_) | T::Variant34(_) | T::Exerts(_)
-            if !trigger.grouped() && event_what(trigger).is_some_and(|what| !is_source(what)) =>
-        {
-            &[("what", Role::Subject)]
-        }
-        T::CounterChange(_)
-            if !trigger.grouped() && event_what(trigger).is_some_and(|what| !is_source(what)) =>
-        {
-            &[("on/what", Role::Subject)]
-        }
-        // CR 400.7e: the card the event put into a public zone.
-        T::PutIntoGraveyard(put) if !is_source(&put.what) => &[("what", Role::ZoneChangeSuccessor)],
-        T::Discards(discard) if !discard.what.as_deref().is_some_and(is_source) => {
-            &[("what", Role::ZoneChangeSuccessor)]
-        }
-        _ => &[],
-    };
-    fields
-        .iter()
-        .map(|(field, role)| (format!("{at}/{field}"), *role))
-        .collect()
+    let mut named = printed_events::shared(&branches);
+    named.retain(|(_, role)| !source || *role != EventObjectRole::Subject);
+    named
 }
 
-/// The object an event that names only one happened to.
-fn event_what(trigger: &ast::Trigger) -> Option<&ast::ObjectRef> {
-    use ast::Trigger as T;
-    match trigger {
-        T::Blocks(event) => Some(&event.what),
-        T::BecomesTarget(event) => Some(&event.what),
-        T::Variant25(event) => Some(&event.what),
-        T::Variant34(event) => Some(&event.what),
-        T::Exerts(event) => Some(&event.what),
-        T::CounterChange(event) => match event.on.as_ref() {
-            ast::CounterChangeRecipient::CounterChangeSingleRecipient(one) => match one.as_ref() {
-                ast::CounterChangeSingleRecipient::Object(object) => Some(&object.what),
-                _ => None,
-            },
-            _ => None,
-        },
-        _ => None,
+/// The roles the text of one event names.
+fn event_objects(event: &printed_events::Branch<'_>) -> Vec<(String, EventObjectRole)> {
+    use EventObjectRole as Role;
+    use ast::{HappenedAct as Act, HappenedOtherRole as Other};
+    let of = event.of;
+    let mut mentions = vec![];
+    // The source named as the other thing stays the source.
+    if let (Some(printed), Some((at, thing))) = (&of.other, &event.other)
+        && !matches!(thing, ast::HappenedThing::Player(_))
+    {
+        let role = match printed.role {
+            Other::Sacrificed => Some(Role::Subject),
+            Other::Defender | Other::Controller => None,
+            Other::Recipient => {
+                (of.together.is_none() && printed.together.is_none()).then_some(Role::Other)
+            }
+            Other::Attacker | Other::Blocker | Other::Host => {
+                (printed.together.is_none() && !event.beside_source()).then_some(Role::Other)
+            }
+        };
+        mentions.extend(role.map(|role| (at.clone(), role)));
     }
+    let Some((at, thing)) = &event.what else {
+        return mentions;
+    };
+    if let Some(source) = (super::super::events::filter(thing))
+        .filter(|_| of.act == Act::Activates)
+        .and_then(|what| what.ability_source.as_deref())
+    {
+        if !is_source(source) {
+            mentions.push((format!("{at}/filter/abilitySource"), Role::Other));
+        }
+        return mentions;
+    }
+    let source = event.of_source();
+    let role = match of.act {
+        Act::Exploits | Act::Unattached => None,
+        // CR 400.7e: the card the event put into a public zone.
+        Act::Discards => (!source).then_some(Role::ZoneChangeSuccessor),
+        Act::Moves if printed_events::left(of) => Some(Role::Subject),
+        Act::Moves => (!source
+            && (of.to.as_deref()).is_some_and(|to| to.zone == ast::Zone::Graveyard))
+        .then_some(Role::ZoneChangeSuccessor),
+        Act::Enters
+        | Act::Dies
+        | Act::Leaves
+        | Act::LeavesWithoutDying
+        | Act::Sacrifices
+        | Act::Casts
+        | Act::Copies
+        | Act::TapsForMana
+        | Act::Attacks
+        | Act::DeclaresAttack
+        | Act::IsDealtDamage
+        | Act::DealsDamage
+        | Act::TurnedFaceUp => Some(Role::Subject),
+        // CR 603.2: the permanent the event happened to. A group has no one
+        // such object, and the source named as the subject stays the source.
+        act => (super::super::events::act(act).is_some_and(|act| act.row().names_what)
+            && of.together.is_none()
+            && !source)
+            .then_some(Role::Subject),
+    };
+    if !matches!(thing, ast::HappenedThing::Player(_)) {
+        mentions.extend(role.map(|role| (at.clone(), role)));
+    }
+    mentions
 }
 
 /// CR 201.5: the printed words name the ability's own source.
@@ -565,7 +491,7 @@ impl Walker<'_> {
         quantity: &ast::AmountVariant,
     ) -> Proof<Option<String>> {
         use ast::AmountVariantLifeChangeChange::{Gained, Lost};
-        use ast::{AmountVariant as Q, ReplacementEventVariant4Event as Life, Trigger};
+        use ast::{AmountVariant as Q, ReplacementEventVariant4Event as Life};
         let (scope, step): (_, &dyn Fn(&ast::Effect) -> bool) = match quantity {
             Q::Damage(damage) => (damage.scope, &|step| matches!(step, ast::Effect::Damage(_))),
             Q::LifeChange(change) => (change.scope, &|step| {
@@ -578,19 +504,21 @@ impl Walker<'_> {
             Some((at, delayed)) => (at, Some(&*delayed.trigger)),
             None => ("", self.trigger),
         };
-        let mine = |who: &ast::PlayerRef, change: &ast::AmountVariantLifeChange| {
-            matches!(who, ast::PlayerRef::You(_)) && change.who.as_deref() == Some(who)
+        let mine = |who: Option<&ast::HappenedWho>, change: &ast::AmountVariantLifeChange| {
+            matches!(who, Some(ast::HappenedWho::PlayerRef(who))
+                if matches!(**who, ast::PlayerRef::You(_)) && change.who.as_deref() == Some(who))
         };
-        let triggered = match (trigger, quantity) {
-            (Some(Trigger::GainsLife(gains)), Q::LifeChange(change)) => {
-                change.change == Gained && mine(&gains.who, change)
+        let event = printed_events::one(trigger);
+        let triggered = event.is_some_and(|event| match (event.act, quantity) {
+            (ast::HappenedAct::GainsLife, Q::LifeChange(change)) => {
+                change.change == Gained && mine(event.who.as_deref(), change)
             }
-            (Some(Trigger::LosesLife(loses)), Q::LifeChange(change)) => {
-                change.change == Lost && mine(&loses.who, change)
+            (ast::HappenedAct::LosesLife, Q::LifeChange(change)) => {
+                change.change == Lost && mine(event.who.as_deref(), change)
             }
-            (Some(Trigger::DealsDamage(_)), Q::Damage(_)) => true,
+            (ast::HappenedAct::DealsDamage, Q::Damage(_)) => true,
             _ => false,
-        } && scope == ast::ObjectRelationEventResultScope::Contextual;
+        }) && scope == ast::ObjectRelationEventResultScope::Contextual;
         // CR 603.7c: a delayed trigger's own instructions are what it reads.
         let block = match body {
             "" => mode_split(path).0,
@@ -799,7 +727,7 @@ impl Walker<'_> {
     pub(super) fn subject_role(mentions: &[(String, EventObjectRole)]) -> Option<EventObjectRole> {
         mentions
             .iter()
-            .find(|(path, _)| path == "/trigger/what")
+            .find(|(path, _)| printed_events::is_subject(path))
             .map(|(_, role)| *role)
     }
 
@@ -812,7 +740,7 @@ impl Walker<'_> {
         } else {
             (self.trigger, &self.event_objects)
         };
-        matches!(trigger, Some(ast::Trigger::Cast(_)))
+        printed_events::one(trigger).is_some_and(|event| event.act == ast::HappenedAct::Casts)
             && Self::subject_role(mentions) == Some(EventObjectRole::Subject)
     }
 

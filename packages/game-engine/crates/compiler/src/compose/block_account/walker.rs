@@ -207,10 +207,9 @@ pub(super) fn refs(
     // spell, its own or one whose printed mana cost contains {X}; CR 608.2h
     // freezes it if the spell has left the stack. CR 107.3j: an ability
     // granted to another object announces no X of its own.
-    let self_event = matches!(
-        steps::reference(paths, "/trigger/what"),
-        Some(steps::Reference::Source)
-    );
+    let event = printed_events::one(trigger);
+    let self_event = (trigger.map(|trigger| printed_events::branches(trigger, "/trigger")))
+        .is_some_and(|events| matches!(&events[..], [event] if event.of_source()));
     let result_x = crate::rules::tap_x(typed);
     let x_announced = match kind {
         "spell" | "additional-cost" => x_cost,
@@ -225,22 +224,20 @@ pub(super) fn refs(
                 if block.costs.iter().any(super::super::costs::prints_x))
         }
         "static" => permanent && x_cost && static_effect.is_some_and(enters_replacement),
-        "triggered" => match trigger {
-            Some(ast::Trigger::Enters(_)) => self_event && x_cost && permanent,
-            Some(ast::Trigger::Cycle(_)) => self_event && x_costs.cycled,
-            Some(ast::Trigger::Variant33(turned))
-                if turned.trigger == ast::TriggerVariant33Trigger::TurnedFaceUp =>
-            {
-                self_event && x_costs.turned_up
-            }
-            Some(ast::Trigger::Cast(cast)) => {
+        "triggered" => event.is_some_and(|event| match event.act {
+            ast::HappenedAct::Enters => self_event && x_cost && permanent,
+            ast::HappenedAct::TurnedFaceUp => self_event && x_costs.turned_up,
+            ast::HappenedAct::Casts => {
                 (self_event && x_cost)
                     || (printed
-                        && matches!(&*cast.what, ast::TriggerCastWhat::ObjectFilter(filter)
-                            if filter.mana_cost_contains.as_deref() == Some(&["X".to_owned()][..])))
+                        && (event.what.as_deref())
+                            .and_then(super::super::events::filter)
+                            .is_some_and(|what| {
+                                what.mana_cost_contains.as_deref() == Some(&["X".to_owned()][..])
+                            }))
             }
-            _ => false,
-        },
+            _ => printed_events::cycles(event) && self_event && x_costs.cycled,
+        }),
         _ => false,
     };
     let repeats = |at: &str| matches!(paths.effect(at), Some(ast::Effect::PayCost(pay)) if pay.times.is_some());
@@ -296,7 +293,7 @@ pub(super) fn refs(
         kind,
         trigger,
         printed_block: printed,
-        grouped: trigger.is_some_and(ast::Trigger::grouped),
+        grouped: trigger.is_some_and(printed_events::grouped),
         starts,
         text,
         printed_names,
@@ -1017,8 +1014,15 @@ impl<'a> Walker<'a> {
         }
         // CR 604.2, 608.2c: what a static ability's condition checks ("as
         // long as you control your commander") is not an object its effect
-        // acts on, so it is no antecedent for a later "other".
-        if reference.is_some() && !names_source && !path.starts_with("/effect/condition/") {
+        // acts on, so it is no antecedent for a later "other". Nor is a card or
+        // spell an event names: "other" is said of permanents (CR 109.2).
+        let card = in_trigger
+            && (self.paths.described(path)).is_some_and(|what| {
+                use ast::ObjectFilterCls::{Card, Spell};
+                matches!(what.cls, Some(Card | Spell))
+            });
+        if reference.is_some() && !names_source && !card && !path.starts_with("/effect/condition/")
+        {
             match alternative(path) {
                 Some(branch) => self.alternative_mentions.push(branch.to_owned()),
                 None => self.mentioned = true,

@@ -651,7 +651,7 @@ pub(crate) fn entry_gift(replacement: &ast::ReplacementInstruction) -> Option<(a
     }
 }
 
-fn on_battlefield(zone: &ast::ObjectRelationZoneChangeFromZoneRef) -> bool {
+fn on_battlefield(zone: &ast::ZoneRef) -> bool {
     zone.zone == ast::Zone::Battlefield
         && zone.position.is_none()
         && zone.depth.is_none()

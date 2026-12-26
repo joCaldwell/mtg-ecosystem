@@ -201,7 +201,7 @@ fn cast_origin(scope: &ast::CostModificationScopeCast) -> Result<Option<kir::Cas
     match (scope.from.as_deref(), scope.not_from.as_deref()) {
         (None, None) => Ok(None),
         (Some(ast::CostModificationScopeCastFrom::ZoneRef(from)), None) => {
-            let ast::CostModificationScopeCastFromZoneRef {
+            let ast::ZoneRef {
                 zone,
                 position,
                 depth,

@@ -109,142 +109,18 @@ pub(super) fn activation_header(
     })
 }
 
-/// CR 603.2: a triggered ability's event, intervening clause and effects.
-/// "[event] during your turn" or "during each opponent's turn" (CR 102.1,
-/// 102.3, 500.1) lowers the event without the window, then records whose turn
-/// the event must occur in. A beginning-of-step event of each player's turn
-/// narrows to opponents' turns instead, as "each opponent's [step]" does. "Your/
-/// their Nth [filtered] spell or card each turn" lowers the event without
-/// the ordinal, then attaches it to the event it counts
-/// ([`kir::HistoryQuery::event_prefix`]); any other rejects by name.
-pub(super) fn trigger(
-    card: &Card<'_>,
-    event: (&ast::Trigger, Option<FunctioningZone>),
-    modifiers: &ast::TriggerModifiers,
-    effects: &[ast::Sentence],
-    condition: Option<(&ast::Condition, &[crate::resolution::RefEntry])>,
-    block: usize,
-    vars: &VarIds,
-) -> Result<TriggeredAbility, Failure> {
-    // CR 603.8: a state trigger names no event to qualify.
-    if let Some(state) = events::state(event.0) {
-        return state_trigger(event.0, state, modifiers, effects, condition, block, vars);
-    }
-    let mut turn = match modifiers.during {
-        None => None,
-        Some(ast::TurnOwner::Your) => Some(PlayerExpr::you(Context::Triggered)),
-        Some(ast::TurnOwner::EachOpponent) => Some(PlayerExpr::opponents(Context::Triggered)),
-        Some(_) => return Err(unsupported("compose.block", "trigger:window:during")),
-    };
-    let reject =
-        |detail: &str| unsupported("compose.block", format!("trigger:occurrence:{detail}"));
-    // "Other than your first" is the second or any later one.
-    let (mut event, mut unqualified) = (event, None);
-    let mut printed = (modifiers.occurrence.as_deref())
-        .map(|nth| (nth.ordinal, nth.per.is_some(), kir::Cmp::Exactly));
-    if let (ast::Trigger::Cast(cast), None) = (event.0, printed)
-        && let Some(first) = &cast.not_occurrence
-    {
-        printed = Some((first.ordinal + 1, first.per.is_some(), kir::Cmp::AtLeast));
-        let mut cast = cast.clone();
-        cast.not_occurrence = None;
-        event.0 = &*unqualified.insert(ast::Trigger::Cast(cast));
-    }
-    let occurrence = printed
-        .map(|(nth, per_player, cmp)| {
-            let nth = u32::try_from(nth).ok().filter(|nth| match cmp {
-                kir::Cmp::AtLeast => *nth == 2,
-                _ => (1..=4).contains(nth),
-            });
-            Ok((nth.ok_or_else(|| reject("ordinal"))?, per_player, cmp))
-        })
-        .transpose()?;
-    let mut ability = trigger_event(card, event, effects, condition, block, vars)?;
-    let TriggerCondition::Event {
-        pattern, match_if, ..
-    } = &mut ability.condition
-    else {
-        return Err(invalid(
-            "abilities.trigger",
-            "event trigger lowered without its event",
-        ));
-    };
-    if modifiers.during == Some(ast::TurnOwner::EachOpponent)
-        && let EventPattern::Happens(step) = &mut *pattern
-        && step.act == EventAct::StepBegins
-    {
-        if step.who != Some(PlayerExpr::EachPlayer) {
-            return Err(unsupported("compose.block", "trigger:window:during:step"));
-        }
-        step.who = turn.take();
-    }
-    if let Some(whose) = turn {
-        pattern.each_happening(&mut |one| {
-            one.when = Some(Box::new(kir::Happening::turn_of(whose.clone())));
-        });
-    }
-    let Some((nth, per_player, cmp)) = occurrence else {
-        return Ok(ability);
-    };
-    if match_if.is_some() {
-        return Err(reject("event_gated"));
-    }
-    let cast = pattern.is(EventAct::Casts);
-    let player = (pattern.happening())
-        .filter(|one| one.together.is_none())
-        .filter(|one| {
-            one.act.is_action()
-                || matches!(
-                    one.act,
-                    EventAct::Casts
-                        | EventAct::Draws
-                        | EventAct::GainsLife
-                        | EventAct::LosesLife
-                        | EventAct::Discards
-                )
-        })
-        .and_then(|one| one.who.as_ref());
-    // "The Nth spell of a turn" includes every caster. Per-player
-    // wording names the event player, even when a different seat observes.
-    use kir::HistoryPlayer::{Any, Controller, EventPlayer, Opponents};
-    let selections = match player {
-        Some(_) if per_player => vec![EventPlayer],
-        Some(PlayerExpr::EachPlayer) if cast => vec![Any],
-        Some(p) if p.is_you() => vec![EventPlayer],
-        Some(_) => return Err(reject("player")),
-        // The event itself says whose are counted.
-        None => vec![Any, Controller, Opponents],
-    };
-    let ordinal = (selections.into_iter())
-        .find_map(|player| kir::HistoryQuery::event_prefix(pattern, player))
-        .map(|query| query.compare(cmp, i64::from(nth).into()))
-        .filter(|ordinal| kir::HistoryQuery::is_ordinal(pattern, ordinal))
-        .ok_or_else(|| reject(pattern.reporting_key()))?;
-    *match_if = Some(ordinal);
-    Ok(ability)
-}
-
 /// CR 603.8: a state trigger of a permanent ("When this has four or more
 /// page counters on it, ..."). Its condition is read as a static rule's is,
 /// over the current game with its controller as "you"; it has no event, so
-/// its effects read no event role. A turn window, ordinal, grouping,
-/// intervening "if" or any other printed field rejects by name.
+/// its effects read no event role, and no intervening "if".
 fn state_trigger(
-    trigger: &ast::Trigger,
     state: &ast::TriggerState,
-    modifiers: &ast::TriggerModifiers,
     effects: &[ast::Sentence],
     intervening: Option<(&ast::Condition, &[crate::resolution::RefEntry])>,
     block: usize,
     vars: &VarIds,
 ) -> Result<TriggeredAbility, Failure> {
     let reject = |what: &str| unsupported("compose.block", format!("trigger:state:{what}"));
-    if let Some(field) = trigger.first_unread_field(&["condition"]) {
-        return Err(reject(field));
-    }
-    if modifiers.during.is_some() || modifiers.occurrence.is_some() || modifiers.grouped {
-        return Err(reject("modifier"));
-    }
     if intervening.is_some() {
         return Err(reject("intervening_if"));
     }
@@ -281,18 +157,22 @@ pub(super) fn trigger_zones(
     Ok(zones.into_iter().map(Some).collect())
 }
 
-/// The base event ([`events::pattern`]), or its alternatives that function
-/// from the given zone, its intervening clause ([`events::intervening`]) and
-/// the ability's effects, lowered once against that event (CR 603.2, 603.4).
-/// A discard of this card triggers from the graveyard (CR 702.29c).
-fn trigger_event(
+/// CR 603.2, 603.4: a triggered ability: its event ([`events::pattern`]), or
+/// the alternatives of it that function from the given zone, its intervening
+/// clause ([`events::intervening`]) and its effects, lowered once against that
+/// event. A discard of this card triggers from the graveyard (CR 702.29c).
+pub(super) fn trigger(
     card: &Card<'_>,
-    (trigger, zone): (&ast::Trigger, Option<FunctioningZone>),
+    (trigger, zone, each): (&ast::Trigger, Option<FunctioningZone>, bool),
     effects: &[ast::Sentence],
     condition: Option<(&ast::Condition, &[crate::resolution::RefEntry])>,
     block: usize,
     vars: &VarIds,
 ) -> Result<TriggeredAbility, Failure> {
+    // CR 603.8: a state trigger names no event to qualify.
+    if let Some(state) = events::state(trigger) {
+        return state_trigger(state, effects, condition, block, vars);
+    }
     // CR 603.2: a printed "while" is part of the event, read as it occurs
     // ([`events::pattern`]). The rules core keeps one condition read at the
     // event, so a gate never stands beside an intervening "if".
@@ -304,7 +184,11 @@ fn trigger_event(
         Some(trigger) => (trigger, None),
         None => (trigger, condition),
     };
-    let (mut pattern, match_if) = events::pattern(card, trigger)?;
+    let events::Watched {
+        event: mut pattern,
+        gate,
+        ordinal,
+    } = events::pattern(card, trigger, each)?;
     if let Some(zone) = zone {
         pattern = events::in_zone(&pattern, zone)
             .ok_or_else(|| invalid("abilities.trigger", "no alternative in this zone"))?;
@@ -319,7 +203,7 @@ fn trigger_event(
     {
         return Err(trigger_field("cast", "source_mana"));
     }
-    if match_if.is_some() && condition.is_some() {
+    if gate.is_some() && condition.is_some() {
         return Err(unsupported(
             "compose.block",
             "trigger:event_gated:intervening_if",
@@ -362,7 +246,7 @@ fn trigger_event(
     let condition = TriggerCondition::Event {
         pattern,
         intervening_if: intervening.as_ref().ok().cloned().flatten(),
-        match_if,
+        match_if: gate.or(ordinal),
         once_each_turn: false,
         action_once_each_turn: false,
     };
@@ -392,13 +276,19 @@ fn trigger_event(
     Ok(ability)
 }
 
-/// "This ability triggers only once each turn" (CR 603.2): the one printed
-/// limit, at most one triggering per source incarnation each turn. Other
-/// counts or periods reject by name. CR 603.2c: the turn window, ordinal and
-/// grouping are taken off the event, to be read apart from it.
-pub(super) fn trigger_limit(
-    ability: &mut ast::AbilityTriggered,
-) -> Result<(bool, ast::TriggerModifiers), Failure> {
+/// What a trigger's printed limit asks (CR 603.2).
+#[derive(Clone, Copy)]
+pub(super) struct Limit {
+    /// At most one triggering per source incarnation each turn.
+    pub once: bool,
+    /// CR 603.2c: "one or more", read of each one: the first of a turn is the
+    /// same.
+    pub each: bool,
+}
+
+/// "This ability triggers only once each turn"; other counts or periods
+/// reject by name.
+pub(super) fn trigger_limit(ability: &ast::AbilityTriggered) -> Result<Limit, Failure> {
     let once = match ability.limit.as_deref() {
         None => false,
         Some(ast::TriggerLimit {
@@ -409,8 +299,18 @@ pub(super) fn trigger_limit(
     };
     // CR 508.1m: even under a turn limit the declaration is one event, with
     // no individual attacker binding.
-    let fold = once && !matches!(ability.trigger.as_ref(), ast::Trigger::Attacks(_));
-    Ok((once, ability.trigger.take_modifiers(fold)))
+    let grouped = |one: &ast::Happened| {
+        one.together.is_some()
+            && !matches!(
+                one.act,
+                ast::HappenedAct::Attacks | ast::HappenedAct::DeclaresAttack
+            )
+    };
+    let each = once
+        && crate::resolution::printed_events::happened(&ability.trigger)
+            .iter()
+            .any(|(_, one)| grouped(one));
+    Ok(Limit { once, each })
 }
 
 /// CR 113.6, 603.7a: refuse the default battlefield zone on a spell card.
@@ -420,8 +320,8 @@ pub(super) fn trigger_limit(
 /// can distinguish the occurrences and precludes that fold.
 pub(super) fn finish_printed_trigger(
     ability: &mut TriggeredAbility,
-    (once, action_once): (bool, bool),
-    grouped: bool,
+    Limit { once, each }: Limit,
+    action_once: bool,
     spell_kind: bool,
 ) -> Result<(), Failure> {
     if spell_kind && ability.functioning_zone == FunctioningZone::Battlefield {
@@ -442,7 +342,7 @@ pub(super) fn finish_printed_trigger(
     {
         return Err(unsupported("compose.effects", "graveyard ability shape"));
     }
-    if grouped
+    if each
         && (ability.condition.intervening_if().is_some()
             || ability.programs().any(kir::reads_event_subject))
     {

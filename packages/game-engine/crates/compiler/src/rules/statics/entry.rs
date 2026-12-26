@@ -274,7 +274,7 @@ fn day_if_neither(effects: &[ast::Sentence]) -> bool {
     matches!(&**condition, ast::Condition::DayNight(now)
         if now.state == ast::ConditionDayNightState::Neither)
         && matches!(steps.as_slice(), [effect @ ast::Effect::SetDayNight(set)]
-            if set.to == ast::TriggerDayNightChangesTo::Day
+            if set.to == ast::EffectSetDayNightTo::Day
                 && effect.first_unread_field(&["to"]).is_none())
 }
 
