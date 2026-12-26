@@ -325,6 +325,7 @@ fn effective_copy<'a>(txn: &'a RulesTxn, object: &'a Object) -> Option<&'a Copie
         .rules
         .copy_effects()
         .get(&object.id)
+        .map(|(_, values)| values)
         .or(object.copy.as_ref())
 }
 

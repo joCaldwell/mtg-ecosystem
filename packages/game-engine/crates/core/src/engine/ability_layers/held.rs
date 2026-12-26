@@ -134,6 +134,8 @@ pub(in crate::engine) struct GivenStatic {
 /// those that nothing about abilities decides, then all.
 #[derive(Default)]
 pub(in crate::engine) struct GivenStatics {
+    // Only identities, never references into the live transaction.
+    pub(super) loans: OnceLock<BTreeMap<ObjectId, Vec<GrantKey>>>,
     early: OnceLock<Arc<[GivenStatic]>>,
     all: OnceLock<Arc<[GivenStatic]>>,
 }

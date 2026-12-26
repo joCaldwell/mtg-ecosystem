@@ -153,4 +153,21 @@ fn mana_spent_conditions_triggers_entry_counters_and_copies() {
         "chk stack=2; chk reads 1=stack:1; restore; pass; cast 2; t s0; pay 3,4; pass 4; req; chk zone 1=G0; chk stack=1; chk reads 1=stack:!; restore; pass 4; t p2; settle",
     );
     check(&g, "life 1=40; life 2=37");
+
+    // CR 603.7e: the borrower produces the unit, the lender defines the trigger.
+    let mut g = setup(
+        &[
+            record!(witness_only "2fdeb920-2e48-4308-9517-743eec219c04"),
+            SCALED_NURTURER,
+            DRAGON_HATCHLING,
+            record!("edad60c6-80de-4033-af1b-a703ac332983"),
+        ],
+        "any; 0B Necrotic Ooze; 1G Scaled Nurturer; 0H Dragon Hatchling; 0B Mountain; 0B Goblin Bombardment; libs Forest*8",
+    );
+    exec(
+        &mut g,
+        "mana 0; req; act 4; t p1; pickc 0; settle; recover; mana 3; req; cast 2",
+    );
+    g.finish_with_ruled_mana();
+    exec(&mut g, "settle; recover; chk life 0=42");
 }

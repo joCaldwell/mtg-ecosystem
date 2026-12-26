@@ -28,7 +28,15 @@ impl RulesTxn {
         selected: &[ChosenOption],
         entry: Option<&StackInstance>,
     ) -> Result<bool, String> {
-        modal_has_selection(self, modal, player, source, source_object, selected, entry)
+        modal_has_selection(
+            self,
+            modal,
+            player,
+            source,
+            (source_object, entry.map_or(&[][..], |e| e.kind.lenders())),
+            selected,
+            entry,
+        )
     }
 
     /// The printed mode declaration of this stack occurrence's spell or
@@ -131,7 +139,7 @@ fn modal_allows_optional_cost(
         evidence.as_ref(),
         entry.controller,
         &source,
-        entry.source,
+        (entry.source, entry.kind.lenders()),
         Some(entry),
         true,
     )
@@ -140,12 +148,12 @@ fn modal_allows_optional_cost(
     .map(|choice| choice.is_some())
 }
 
-fn modal_has_selection(
+pub(super) fn modal_has_selection(
     txn: &RulesTxn,
     modal: &ModalSpell,
     player: PlayerId,
     source: &Characteristics,
-    source_object: Option<ObjectId>,
+    source_object: (Option<ObjectId>, &[ability_layers::GrantKey]),
     selected: &[ChosenOption],
     entry: Option<&StackInstance>,
 ) -> Result<bool, String> {
@@ -255,7 +263,7 @@ pub(super) fn limited_modals(
 pub(super) fn used_words(txn: &RulesTxn) -> Option<String> {
     let entry = txn.top().ok()?;
     let modal = txn.modal_declaration(entry).ok()??;
-    let used = used_modes(txn, modal, entry.source).ok()?;
+    let used = used_modes(txn, modal, entry.source, entry.kind.lenders()).ok()?;
     let lines: Vec<_> = (0..)
         .zip(&modal.labels)
         .filter(|(mode, _)| used & (1 << mode) != 0)
@@ -270,13 +278,19 @@ pub(super) fn used_words(txn: &RulesTxn) -> Option<String> {
 
 /// CR 607.2d: as bits, the modes of `modal` that `source` can't choose again.
 /// Those of an entry still on the stack count though `source` may be gone.
-fn used_modes(txn: &RulesTxn, modal: &ModalSpell, source: Option<ObjectId>) -> Result<u8, String> {
+fn used_modes(
+    txn: &RulesTxn,
+    modal: &ModalSpell,
+    source: Option<ObjectId>,
+    lenders: &[ability_layers::GrantKey],
+) -> Result<u8, String> {
     let (Some(rule), Some(source)) = (modal.unchosen, source) else {
         return Ok(0);
     };
-    let mut used = txn.kept_modes(source, rule);
+    let mut used = txn.kept_modes(source, rule, lenders);
     for entry in &txn.state.rules.stack {
         if entry.source == Some(source)
+            && entry.kind.lenders() == lenders
             && entry.copy_of.is_none()
             && let Some(chosen) = entry.declaration.modes
             && (txn.modal_declaration(entry)?).is_some_and(|other| other.unchosen == Some(rule))
@@ -295,12 +309,12 @@ fn legal_selections<'a>(
     evidence: Option<&ConditionEvidence>,
     player: PlayerId,
     source: &'a Characteristics,
-    source_object: Option<ObjectId>,
+    (source_object, lenders): (Option<ObjectId>, &[ability_layers::GrantKey]),
     entry: Option<&'a StackInstance>,
     payable: bool,
 ) -> impl Iterator<Item = Result<u8, String>> + 'a {
     let condition_holds = evidence.is_some_and(|e| e.passed);
-    let used = used_modes(txn, modal, source_object);
+    let used = used_modes(txn, modal, source_object, lenders);
     // A cast not yet on the stack names no source.
     let spell = entry.map_or(source_object.is_none(), |entry| entry.kind.is_spell());
     modal.selections.iter().filter_map(move |(&key, program)| {
@@ -509,7 +523,7 @@ fn mode_offer(
         evidence.as_ref(),
         entry.controller,
         &source,
-        entry.source,
+        (entry.source, entry.kind.lenders()),
         Some(entry),
         true,
     ) {
@@ -725,7 +739,7 @@ fn bind_mode_answer(txn: &mut RulesTxn, stack_id: StackId) -> Result<bool, Strin
     // CR 603.3c: a trigger is on the stack now. An activation can still be
     // taken back, and keeps its modes once it is paid for.
     if !activated && let (Some(rule), Some(source)) = (unchosen, source) {
-        txn.keep_modes(source, rule, mask);
+        txn.keep_modes(source, rule, mask, vec![]);
     }
     Ok(true)
 }
@@ -739,7 +753,8 @@ pub(super) fn keep_activated_modes(txn: &mut RulesTxn) -> Result<(), String> {
         entry.source,
         entry.declaration.modes,
     ) {
-        txn.keep_modes(source, rule, chosen);
+        let lenders = entry.kind.lenders().to_vec();
+        txn.keep_modes(source, rule, chosen, lenders);
     }
     Ok(())
 }

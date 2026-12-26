@@ -557,6 +557,7 @@ pub(super) fn modify(
 pub(super) fn on_entry(
     program: &mut SpellProgram,
     instruction: Instruction,
+    last_statement: bool,
 ) -> Result<(), Failure> {
     let gap = || step("modify-characteristics", "entry_result");
     let Instruction::Kernel {
@@ -593,7 +594,10 @@ pub(super) fn on_entry(
         node: moved,
         source_block: block,
     } = &mut program.instructions[index];
-    if last && let kir::Node::Keep { node, .. } = moved {
+    if last
+        && last_statement
+        && let kir::Node::Keep { node, .. } = moved
+    {
         *moved = std::mem::replace(&mut **node, kir::Node::Seq(Vec::new()));
     }
     if *block != source_block {

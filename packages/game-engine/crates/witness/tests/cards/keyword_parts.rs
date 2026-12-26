@@ -369,6 +369,16 @@ fn champion_backup_recover_and_earthbend() {
     const GROUND: &str = record!(witness_only "8609ed1a-f202-483e-9299-408ef6e84ad6");
     run_cases(&[
         (
+            "CR 603.7e: the controller of the delayed trigger cannot sacrifice a stolen attacker",
+            &[
+                record!(witness_only "f1354b1b-896c-4492-b0c0-3dd07c6d3917"),
+                record!("9d7624ea-ffff-470b-928b-bbac66ddbd1c"),
+            ],
+            "any; 0B Gisa, Glorious Resurrector; 1B Grizzly Bears; 0H Murder; 0B Swamp*3; 1H Act of Aggression; 1B Mountain*5; libs Forest*12",
+            "play 2 t=1 pay=3..=5; to_turn 1; to_main 0; to_turn 1; to_main 0; atk 1->1; settle; pass; cast 6; hyb R,R; t 1; pay 7..=11; settle; to Main2",
+            "zone 1=B; ctrl 1=1",
+        ),
+        (
             "CR 607.2q: only the instant delved for this spell can return",
             &[
                 record!(witness_only "a3f3a5b5-b931-4961-828c-501a33e5a0a0"),

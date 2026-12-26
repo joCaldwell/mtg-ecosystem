@@ -81,6 +81,8 @@ fn reconcile_controllers(txn: &mut RulesTxn) -> Result<(), String> {
             break;
         }
     }
+    // CR 406.3: grant lasting access only after layer 2 has settled.
+    txn.grant_linked_looks();
     if txn.state.rules.combat.is_empty() && txn.state.rules.blocking_creatures.is_empty() {
         return Ok(());
     }
@@ -180,7 +182,6 @@ fn reconcile_control_wave(txn: &mut RulesTxn) -> Result<bool, String> {
         (rules.pending_effects).retain(|effect| !ended.contains(&effect.id));
     }
     let controllers = txn.derived_controllers()?;
-    txn.grant_linked_looks(&controllers)?;
     let mut changed = vec![];
     let mut exiled = vec![];
     let phased = phased_out_controllers(txn);

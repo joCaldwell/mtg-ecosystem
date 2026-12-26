@@ -166,12 +166,9 @@ fn delayed_and_reflexive_resolution_triggers() {
         &mut g,
         "act 0; t 2; pay 4,6,7; settle; to Main2; to_pending; req",
     );
-    let ability = ActivatedAbilityIdentity::Gained { index: 0 };
-    let object = g.obj(0);
-    Driver::action(&mut g, Action::ActivateAbility { object, ability });
     exec(
         &mut g,
-        "t 3; pay 5,8,9; to_choice; recover; pickc 1; recover; t p1; settle; recover",
+        "act 0.g0; t 3; pay 5,8,9; to_choice; recover; pickc 1; recover; t p1; settle; recover",
     );
     check(
         &g,

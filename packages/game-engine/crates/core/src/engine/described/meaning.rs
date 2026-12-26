@@ -750,7 +750,7 @@ impl<'a> Binder<'a> {
         };
         let rows: Vec<&Object> = match (zone, self.source) {
             // CR 607.2a: also a card exiled face down.
-            (None, Some(source)) => (txn.linked_cards(source).into_iter())
+            (None, Some(source)) => (txn.linked_cards(source, self.entry).into_iter())
                 .filter_map(|id| txn.current(id).ok())
                 .collect(),
             (None, None) => vec![],
