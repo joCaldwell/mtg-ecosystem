@@ -30,6 +30,8 @@ export interface GameSessionProps {
   readonly over?: boolean;
   /** It is over, but its host still answers: the session reads on to the end. */
   readonly readable?: boolean;
+  /** Another tab held this game until it was over and gone: this one has no table to show. */
+  readonly onShutOut?: () => void;
   /** A finished game's result as the site has it, for a table that never got the last views. */
   readonly result?: SiteResult | null | undefined;
   /** The other people of a shared game. */
@@ -45,7 +47,7 @@ export interface GameSessionProps {
   /** The way out of the game, at the start of the table's bar. */
   readonly back?: LiveBack | undefined;
 }
-function OwnedGameSession({ retryAction, gameId, viewer, bootstrapFile, opening, headingLevel = 2, stopped, endNote, over = false, readable = false, result, company, requestFetch, cardImages, tokenPrintings, account, back, startHand }: GameSessionProps) {
+function OwnedGameSession({ retryAction, gameId, viewer, bootstrapFile, opening, headingLevel = 2, stopped, endNote, over = false, readable = false, onShutOut, result, company, requestFetch, cardImages, tokenPrintings, account, back, startHand }: GameSessionProps) {
   const [session] = useState(() => browserCommandSession(PROTOCOL_SCHEMA_SHA256, {
     endpoint: `/api/games/${gameId}/native`, viewer, ...(requestFetch ? { requestFetch } : {}), ...(opening ? { opening } : {}), ...(cardImages ? { cardImages } : {}),
   }));
@@ -53,6 +55,8 @@ function OwnedGameSession({ retryAction, gameId, viewer, bootstrapFile, opening,
   const images = useMemo(() => cardImages ? ownOriginImages(cardImages) : undefined, [cardImages]);
   useEffect(() => { void session.join(bootstrapFile); return () => session.stop(); }, [session, bootstrapFile]);
   useEffect(() => { if (over && !readable) session.gameOver(); }, [session, over, readable]);
+  const shutOut = over && !readable && snapshot.connection === 'blocked';
+  useEffect(() => { if (shutOut) onShutOut?.(); }, [shutOut]);
   useEffect(() => { if (snapshot.read?.outcome) keepFinal(gameId, account, snapshot); }, [gameId, account, snapshot.read, snapshot.cards]);
   return <LiveSessionTable emptyActions={retryAction} session={session} snapshot={snapshot} headingLevel={headingLevel} stopped={stopped} endNote={endNote} closed={over} result={result} company={company} startHand={startHand} {...(images ? { images } : {})} {...(tokenPrintings ? { tokenPrintings } : {})} {...(requestFetch ? { requestFetch } : {})} {...(account ? { account } : {})} back={back} />;
 }

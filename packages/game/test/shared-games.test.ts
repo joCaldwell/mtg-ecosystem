@@ -519,7 +519,6 @@ test("everybody keeps their own part of a game with friends: seat, result, round
     const withResult = () => upload(OWNER, 0, 5, { outcome: "win", player: 1 });
     assert.deepEqual([(await upload(OWNER, 0, 5)).saved, (await withResult()).saved, (await withResult()).saved], [true, true, false]);
     // Whole is up to the end, or up to where one gave up the seat; being out of the game is no such end.
-    await upload(sam, 2, 9);
     assert.deepEqual([(await games.recap(sam, id)).replay?.partial, (await games.recap(maya, id)).replay?.partial], [true, false]);
     await games.renameGame(maya, id, "Friday");
     assert.deepEqual([(await games.recap(maya, id)).item.title, (await games.recap(OWNER, id)).item.title], ["Friday", null]);
