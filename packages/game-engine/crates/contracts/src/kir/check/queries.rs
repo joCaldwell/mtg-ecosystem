@@ -296,7 +296,7 @@ impl Walk<'_, '_> {
                         | Ref::EventObject { .. }
                         | Ref::EventPlayer { .. }
                         | Ref::EventStackObject
-                        | Ref::EventAmount
+                        | Ref::EventAmount { .. }
                         | Ref::BoundVar { .. }
                 )
             })

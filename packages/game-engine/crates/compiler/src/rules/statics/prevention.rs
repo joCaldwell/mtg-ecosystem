@@ -95,6 +95,13 @@ pub(in crate::rules) fn prevention_rule(
                         amount: amount(&x.amount, When::EventApplication)?,
                     }
                 }
+                ast::PreventionQuantity::Amount(x)
+                    if separate && x.prevent == ast::PreventionQuantityAmountPrevent::AllBut =>
+                {
+                    Limit::AllBut {
+                        amount: amount(&x.amount, When::EventApplication)?,
+                    }
+                }
                 ast::PreventionQuantity::Half(x) if separate && p.bindings.is_none() => {
                     Limit::Half {
                         round_up: x.round == ast::EffectTurnFaceFace::Up,

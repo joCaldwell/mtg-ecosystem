@@ -32,6 +32,9 @@ pub enum SpellResolution {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SpellProgram {
+    /// CR 601.2i: tests answered once after the last cost is paid.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub as_cast: Vec<kir::Cond>,
     pub timing: SpellTiming,
     pub resolution: SpellResolution,
     pub functioning_zone: FunctioningZone,
@@ -49,6 +52,7 @@ impl SpellProgram {
             timing: SpellTiming::Instant,
             resolution: SpellResolution::Instructions,
             functioning_zone: FunctioningZone::Stack,
+            as_cast: vec![],
             division: None,
             targets: vec![],
             instructions: vec![Instruction::Kernel { node, source_block }],

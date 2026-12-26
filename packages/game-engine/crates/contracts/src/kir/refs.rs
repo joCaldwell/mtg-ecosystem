@@ -84,11 +84,14 @@ impl EventPlayerRole {
 }
 
 /// CR 603.2, 608.2c: the scalar quantity of the matched occurrence.
-/// Ref::EventAmount names this role without a field in the public KIR.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+/// CR 615.12: a prevention also knows the incoming amount.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum EventAmountRole {
     Occurrence,
+    Incoming,
 }
 
 /// What an earlier step of the same node produced.
@@ -269,8 +272,9 @@ pub enum Ref {
     },
     /// CR 603.2, 608.2h: the number the triggering event carried, such as
     /// the damage dealt or the life gained ("that much", "that many").
-    #[serde(deserialize_with = "no_operands")]
-    EventAmount,
+    EventAmount {
+        role: EventAmountRole,
+    },
     /// CR 115.1, 603.2, 702.21a: the spell or ability whose announcement
     /// made a permanent a target, named by its "becomes the target" event
     /// ("that spell or ability"). A stack object, never a card.

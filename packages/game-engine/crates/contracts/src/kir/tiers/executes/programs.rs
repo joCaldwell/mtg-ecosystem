@@ -199,15 +199,26 @@ pub(super) fn validate_program(
         return cell("program", "resolving_spell_departure_must_be_final");
     }
     validate_resolution_followups(p)?;
+    if !p.as_cast.is_empty() && context != Context::Spell {
+        return cell("program", "as_cast_outside_spell");
+    }
+    for condition in &p.as_cast {
+        kir::Asker::ANNOUNCED
+            .check(condition)
+            .map_err(|e| e.to_string())?;
+    }
+    let mut as_cast = BTreeSet::new();
     let mut used = BTreeSet::new();
     let mut names = kir::Names::default();
     for (index, Instruction::Kernel { node, source_block }) in p.instructions.iter().enumerate() {
         let last = index + 1 == p.instructions.len();
-        used.extend(
-            kir::check_next(node, &env, &mut names, last)
-                .map_err(|error| error.at_source_block(*source_block))?
-                .target_slots,
-        );
+        let checked = kir::check_next(node, &env, &mut names, last)
+            .map_err(|error| error.at_source_block(*source_block))?;
+        used.extend(checked.target_slots);
+        as_cast.extend(checked.as_cast.into_iter().map(usize::from));
+    }
+    if !as_cast.into_iter().eq(0..p.as_cast.len()) {
+        return cell("program", "cast_test_binding");
     }
     // CR 601.2c: a player only another target's description names is announced.
     used.extend((p.targets.iter()).filter_map(TargetSpec::related_player));

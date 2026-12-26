@@ -25,6 +25,7 @@ pub(in crate::kir) use asker::event_object;
 /// What a leaf of a condition asks, besides a number.
 #[derive(Clone, Copy, Debug)]
 pub enum Fact<'a> {
+    AsCast,
     /// CR 608.2h: whether a thing is what is described.
     Is {
         object: &'a Ref,
@@ -60,6 +61,7 @@ pub enum Fact<'a> {
 impl Fact<'_> {
     fn name(&self) -> &'static str {
         match self {
+            Self::AsCast => "as_cast",
             Self::Is { .. } => "satisfies",
             Self::Among { .. } => "player_membership",
             Self::Marked { .. } => "designation",
@@ -154,6 +156,7 @@ fn parts(site: &impl Knows, cond: &Cond, negated: bool) -> Result<(), KirError> 
             )?;
             return leaf(answer);
         }
+        Cond::AsCast { .. } => Fact::AsCast,
         Cond::DeclaredAttackers { defender, .. } => Fact::Attackers { defender },
         Cond::CurrentPhase { phase, .. } => Fact::Phase { phase: *phase },
         Cond::DayNight { .. } => Fact::DayNight,

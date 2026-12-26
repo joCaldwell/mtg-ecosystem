@@ -118,7 +118,7 @@ impl OperandClass {
             // triggering event, like an event object.
             Ref::EventObject { .. } => Self::EventObject,
             Ref::EventStackObject => Self::EventStackObject,
-            Ref::EventAmount => Self::EventAmount,
+            Ref::EventAmount { .. } => Self::EventAmount,
             Ref::BoundVar { .. } | Ref::Answer { .. } => Self::Bound,
             Ref::AnnouncedX => Self::AnnouncedX,
             Ref::DividedShare { .. } => Self::DividedShare,

@@ -133,7 +133,13 @@ pub(in super::super) fn intervening(
         }
         if !source(what) {
             return event_role(what)
-                .filter(|&role| pattern.supplies_battlefield_object(role))
+                .filter(|&role| {
+                    pattern.supplies_battlefield_object(role)
+                        || pattern.supplies_object(role)
+                            && (role == kir::EventObjectRole::ZoneChangeSuccessor
+                                || pattern.is(kir::EventAct::Discards)
+                                || pattern.names_spell(role))
+                })
                 .map(|role| kir::Ref::EventObject { role })
                 .ok_or_else(|| reject("is_filter"));
         }

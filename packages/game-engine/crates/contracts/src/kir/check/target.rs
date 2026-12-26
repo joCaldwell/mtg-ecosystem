@@ -132,8 +132,8 @@ impl Knows for TargetSite<'_> {
                     unaudited("target comparison event object")
                 }
             }
-            Ask::Held(Held::Number(Ref::EventAmount)) => match self.event {
-                Some(event) if event.supplies_amount(EventAmountRole::Occurrence) => Ok(()),
+            Ask::Held(Held::Number(Ref::EventAmount { role })) => match self.event {
+                Some(event) if event.supplies_amount(*role) => Ok(()),
                 _ => unaudited("target comparison event amount"),
             },
             Ask::Past { query } if query.window == HistoryWindow::CommittedCast => match self.event

@@ -96,6 +96,16 @@ pub(super) fn player(
         Some(HappenedWho::PlayerRef(who)) if matches!(**who, ast::PlayerRef::EachOpponent(_)) => {
             (HistoryPlayer::Opponents, false)
         }
+        Some(HappenedWho::PlayerRef(who))
+            if matches!(
+                **who,
+                ast::PlayerRef::ThatPlayer(_)
+                    | ast::PlayerRef::They(_)
+                    | ast::PlayerRef::ThePlayer(_)
+            ) =>
+        {
+            (member?, false)
+        }
         Some(HappenedWho::PlayerRef(who)) => (one_player(who)?, true),
     })
 }

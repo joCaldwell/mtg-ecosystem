@@ -210,6 +210,7 @@ impl Walk<'_, '_> {
                 | Atom::Color { .. }
                 | Atom::Marked { .. }
                 | Atom::Tapped
+                | Atom::DealtDamage
                 | Atom::Untapped
                 | Atom::FaceUp
                 | Atom::FaceDown

@@ -357,6 +357,7 @@ impl<'t> Reach<'t> {
             | Cond::CurrentPhase { .. }
             | Cond::DayNight { .. }
             | Cond::ChoseWord { .. }
+            | Cond::AsCast { .. }
             | Cond::DeclaredAttackers { .. } => true,
             // CR 400.7: a source that is still there entered when it did.
             cond if *cond == Cond::source_entered() => true,

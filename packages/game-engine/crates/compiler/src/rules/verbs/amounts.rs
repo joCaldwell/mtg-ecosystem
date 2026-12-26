@@ -266,21 +266,22 @@ impl crate::operands::Place for Step<'_, '_> {
                 _ => return Ok(None),
             },
             ast::Amount::ThatMuch(_) => card_result::counted(cx, amount)?,
-            // CR 615.12: the damage that would have been dealt is still read
-            // when it can't be prevented, which the event does not record.
-            ast::Amount::PreventionEventQuantity(q)
-                if q.quantity != ast::AmountPreventionEventQuantityQuantity::Prevented =>
-            {
-                return Err(operand("amount", "prevention:incoming"));
-            }
-            // CR 614.1a, 615.5: "that much" of the event the replacement is
-            // replacing, or the damage it prevented.
+            // CR 615.12: "that much" incoming damage can exceed what
+            // the prevention effect actually prevented.
             ast::Amount::ReplacementEventQuantity(_) | ast::Amount::PreventionEventQuantity(_) => {
-                if !cx.event.supplies_amount(kir::EventAmountRole::Occurrence) {
+                let role = match amount {
+                    ast::Amount::PreventionEventQuantity(q)
+                        if q.quantity == ast::AmountPreventionEventQuantityQuantity::Incoming =>
+                    {
+                        kir::EventAmountRole::Incoming
+                    }
+                    _ => kir::EventAmountRole::Occurrence,
+                };
+                if !cx.event.supplies_amount(role) {
                     return Err(operand("amount", "quantity_event_unavailable"));
                 }
                 Amount::Var {
-                    of: Ref::EventAmount,
+                    of: Ref::EventAmount { role },
                 }
             }
             ast::Amount::PerPlayerExtremum(extremum)
@@ -317,9 +318,7 @@ impl crate::operands::Place for Step<'_, '_> {
                 if !matches!(count.of.as_ref(), ast::PlayerRef::Filtered(filtered)
                     if card_result::player_result_read(filtered).is_some()) =>
             {
-                Amount::CountPlayers {
-                    players: crate::operands::player(&count.of, &mut cx.at(None))?,
-                }
+                crate::operands::player_count(&count.of, &mut cx.at(None))?
             }
             _ => return Ok(None),
         }))

@@ -321,7 +321,7 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                             counterpart: None,
                             candidate: false,
                         },
-                        aggregate: kir::HistoryAggregate::DistinctDefenders {},
+                        aggregate: kir::HistoryAggregate::DistinctDefenders { current: false },
                     }
                     .amount(),
                 ),

@@ -374,7 +374,7 @@ pub(super) fn frame_history(
         StackKind::Spell => (None, None, Some(entry.id)),
         StackKind::Triggered { deed, .. } => (
             deed.history_id(),
-            deed.event_player(),
+            deed.event_player(query.player),
             entry
                 .source
                 .filter(|_| query.window == mtg_contracts::kir::HistoryWindow::CommittedCast)
@@ -382,6 +382,11 @@ pub(super) fn frame_history(
         ),
         StackKind::Activated { .. } | StackKind::Body { .. } => (None, None, None),
     };
+    if query.excludes_invocation()
+        && let StackKind::Triggered { deed, .. } = &entry.kind
+    {
+        cast = super::condition::entrant_cast(txn, deed);
+    }
     // CR 608.2h, 707.10: the spell this one names; a copy was never cast.
     if let Some(object) = query.named_cast() {
         cast = match (object, &entry.kind) {

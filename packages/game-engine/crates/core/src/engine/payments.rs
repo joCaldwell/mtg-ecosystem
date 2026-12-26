@@ -902,9 +902,19 @@ fn finish_paid_cast(
     cast: &Casting,
     riders: SpentRiders,
 ) -> Result<(), String> {
+    // CR 601.2i: sacrifices made while paying may have changed the board.
+    let answers = txn
+        .program_for(stack)?
+        .as_cast
+        .iter()
+        .map(|test| {
+            txn.evaluate_condition(&modal::announcement_context(stack.controller, None), test)
+        })
+        .collect::<Result<_, _>>()?;
     let paid = (txn.rules_mut().stack.last_mut())
         .and_then(|entry| entry.cast.as_mut())
         .ok_or("missing stack")?;
+    paid.as_cast = answers;
     paid.mana_uncounterable = riders.uncounterable;
     paid.mana_entry_counters = riders.entry_counters;
     // CR 723.3c, 601.2i: an abandoned proposal never reaches this point.

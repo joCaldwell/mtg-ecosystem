@@ -226,7 +226,7 @@ impl Atom {
             },
             Self::Marked { .. }
             | Self::Tapped
-            | Self::Untapped
+            | Self::DealtDamage | Self::Untapped
             | Self::Attacking { .. }
             | Self::Blocking { .. } | Self::Blocked { .. }
             | Self::Unblocked

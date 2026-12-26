@@ -463,6 +463,9 @@ pub struct ObjectBefore {
     pub keywords: Vec<Keyword>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deathtouch_damage: bool,
+    /// CR 400.7: not cleared at cleanup, only on a new incarnation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dealt_damage: bool,
     /// CR 122.1, 608.2h: the counters as last known.
     #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
     pub plus_one_counters: Quantity,
@@ -597,6 +600,7 @@ impl ObjectBefore {
             entered_with,
             // Derived from the definition and layers, not stored on `Object`.
             keywords: _,
+            dealt_damage,
             deathtouch_damage,
             plus_one_counters,
             counters,
@@ -645,6 +649,7 @@ impl ObjectBefore {
             bestowed,
             reconfigured,
             marked_damage,
+            dealt_damage,
             deathtouch_damage,
             entered_with,
             attack_ready,

@@ -160,6 +160,24 @@ pub(super) fn read_history(
         return Ok(Quantity::from(i64::from(moved)));
     }
     let rules = &txn.state.rules;
+    // CR 506.4, 508.4: neither a departed attacker nor an attack on
+    // a planeswalker counts. A creature that entered attacking does.
+    if query.aggregate == (HistoryAggregate::DistinctDefenders { current: true }) {
+        let defenders = rules
+            .combat
+            .iter()
+            .filter_map(|attack| {
+                let crate::query::Attacked::Player(player) = attack.attacked() else {
+                    return None;
+                };
+                let controller = txn.current(attack.attacker).ok()?.controller;
+                context
+                    .player_matches(query.player, controller)
+                    .then_some(player)
+            })
+            .collect::<BTreeSet<_>>();
+        return Ok(Quantity::from_u64(defenders.len() as u64));
+    }
     // CR 305.3: only the active player can play a land.
     if query.event == (HistoryEvent::PlayLand {}) {
         let played = (rules.active).is_some_and(|one| context.player_matches(query.player, one));
@@ -269,7 +287,7 @@ pub(super) fn read_history(
             HistoryAggregate::Sum { field } => total.add(&record.field(*field)?),
             // CR 508.6, 608.2i, 800.4i: count whom the player declared
             // attacks against, including defenders who have since left.
-            HistoryAggregate::DistinctDefenders {} => {
+            HistoryAggregate::DistinctDefenders { .. } => {
                 if let HistoryFact::Declared {
                     defender: Some(player),
                     ..
@@ -312,7 +330,7 @@ pub(super) fn read_history(
         }
     }
     Ok(match query.aggregate {
-        HistoryAggregate::DistinctDefenders {} => Quantity::from_u64(defenders.len() as u64),
+        HistoryAggregate::DistinctDefenders { .. } => Quantity::from_u64(defenders.len() as u64),
         HistoryAggregate::DistinctParticipants {} => Quantity::from_u64(participants.len() as u64),
         HistoryAggregate::Colors {} => Quantity::from_u64(colors.len() as u64),
         HistoryAggregate::SameColor {} => ([Color::W, Color::U, Color::B, Color::R, Color::G]
@@ -343,6 +361,7 @@ fn matches_cast(
     let actor = record.player;
     let HistoryCast {
         from,
+        not_from,
         spell,
         phase,
         own_turn,
@@ -353,6 +372,7 @@ fn matches_cast(
     } = filter;
     Ok(
         from.is_none_or(|zone| zone_matches(zone, Some(cast.from), actor))
+            && not_from.is_none_or(|zone| !zone_matches(zone, Some(cast.from), actor))
             && phase.is_none_or(|phase| phase_matches(phase, cast.step.phase()))
             && (!own_turn || cast.active == actor)
             && match paid_cost {
@@ -417,7 +437,14 @@ pub(super) fn history_matches(
         })
     };
     let appearance_holds = |filter: &Pred, appearance: &HistoryAppearance| {
-        holds(filter, appearance.object, &appearance.characteristics)
+        triggers::all_hold(filter, &|atom| match atom {
+            Atom::Token => (appearance.token || txn.is_token_card(appearance.components())).into(),
+            Atom::ControlledBy { .. } => (appearance.controller == context.controller).into(),
+            Atom::FaceUp => appearance.face_down.is_none().into(),
+            Atom::FaceDown => appearance.face_down.is_some().into(),
+            atom => triggers::names(atom, appearance.object.map(same_incarnation), &identity)
+                .unwrap_or_else(|| characteristic(atom, &appearance.characteristics)),
+        })
     };
     // CR 400.7: the very object, whatever it has become since.
     let is_candidate = |appearance: &HistoryAppearance| {
@@ -452,18 +479,7 @@ pub(super) fn history_matches(
                 }
                 (to, current) => zone_matches(to, current, actor),
             };
-            zone_matches(*from, *prior, actor)
-                && reached
-                && triggers::all_hold(object, &|atom| match atom {
-                    // CR 111.1, 111.7: a token that left is still known as one.
-                    Atom::Token => {
-                        (appearance.token || txn.is_token_card(appearance.components())).into()
-                    }
-                    atom => {
-                        triggers::names(atom, appearance.object.map(same_incarnation), &identity)
-                            .unwrap_or_else(|| characteristic(atom, &appearance.characteristics))
-                    }
-                })
+            zone_matches(*from, *prior, actor) && reached && appearance_holds(object, appearance)
         }
         (
             HistoryEvent::EnterGraveyard {

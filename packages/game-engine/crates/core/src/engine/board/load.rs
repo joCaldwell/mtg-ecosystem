@@ -316,6 +316,7 @@ fn load_permanent(
         object.keep(link, false, turn, object.controller, picked);
     }
     object.marked_damage = facts.damage.clone();
+    object.dealt_damage = facts.dealt_damage;
     object.marks = facts.marks.iter().copied().collect();
     object.suspected_at = object.marks.has(MarkName::Suspected).then_some(time);
     // The board gives the loyalty it has, not the printed one.

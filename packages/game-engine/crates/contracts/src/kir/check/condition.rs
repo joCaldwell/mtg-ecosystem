@@ -79,14 +79,18 @@ impl Walk<'_, '_> {
                 HistoryPlayer::Controller | HistoryPlayer::Opponents => {
                     self.reads.insert(you);
                 }
-                HistoryPlayer::EventPlayer => {
+                HistoryPlayer::EventPlayer { role } => {
+                    self.reads.insert(Ref::EventPlayer { role });
+                }
+                HistoryPlayer::EventParticipant => {
                     self.reads.insert(Ref::EventPlayer {
                         role: EventPlayerRole::Actor,
                     });
                 }
-                HistoryPlayer::Any
-                | HistoryPlayer::CandidateController
-                | HistoryPlayer::BoundVar { .. } => {}
+                HistoryPlayer::BoundVar { id } => {
+                    self.reads.insert(Ref::BoundVar { id });
+                }
+                HistoryPlayer::Any | HistoryPlayer::CandidateController => {}
             }
         }
         for pred in preds {
@@ -106,7 +110,8 @@ impl Walk<'_, '_> {
             return Ok(());
         }
         if query.player == HistoryPlayer::CandidateController && !candidate
-            || query.player == HistoryPlayer::EventPlayer
+            || matches!(query.player, HistoryPlayer::EventPlayer {role} if !self.env.event.is_some_and(|p| p.supplies_player(role)))
+            || query.player == HistoryPlayer::EventParticipant
                 && !(query.window == HistoryWindow::EventPrefix
                     && self
                         .env
@@ -115,11 +120,11 @@ impl Walk<'_, '_> {
         {
             return scope("history player role outside its context");
         }
-        // CR 608.2h: only a player filter's member, a player, is bound.
+        // CR 608.2h: a player filter or instruction must bind the participant.
         if let HistoryPlayer::BoundVar { id } = query.player
-            && !(self.filter_members.contains(&id) && self.bound_kind(id) == Some(RefKind::Player))
+            && self.bound_kind(id) != Some(RefKind::Player)
         {
-            return scope(format!("history player {id} is no player filter's member"));
+            return scope(format!("history player {id} is not bound as a player"));
         }
         match query.window {
             HistoryWindow::EventPrefix
@@ -213,6 +218,10 @@ impl Walk<'_, '_> {
             Cond::Among { player, players } => {
                 self.single_player(player)?;
                 self.player(players)
+            }
+            Cond::AsCast { index } => {
+                self.out.as_cast.insert(*index);
+                Ok(())
             }
             Cond::DeclaredAttackers { .. } => {
                 self.reads_declaration = true;

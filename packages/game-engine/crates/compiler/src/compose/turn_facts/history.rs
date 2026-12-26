@@ -72,7 +72,9 @@ pub(super) fn declared(
             }
         }
         (Some(ast::HappenedMeasure::Attackers), None) => HistoryAggregate::DistinctParticipants {},
-        (Some(ast::HappenedMeasure::Defenders), None) => HistoryAggregate::DistinctDefenders {},
+        (Some(ast::HappenedMeasure::Defenders), None) => {
+            HistoryAggregate::DistinctDefenders { current: false }
+        }
         _ => return Err("measure"),
     };
     let defender = match (said.other.as_deref(), happened::other(said, Role::Defender)) {

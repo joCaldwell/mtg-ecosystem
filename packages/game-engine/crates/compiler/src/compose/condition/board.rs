@@ -112,7 +112,7 @@ fn between(site: &Site<'_>, path: &str, compare: &ast::ConditionCompare) -> Resu
 }
 
 /// CR 201.2, 208.3, 613.4: a controlled group can share one name
-/// or represent distinct values of current creature power.
+/// or have different powers or names.
 pub(super) fn controls_subset(
     site: &Site<'_>,
     path: &str,
@@ -139,14 +139,14 @@ pub(super) fn controls_subset(
             {
                 kir::Amount::MostAlike { set, sharing }
             }
-            ast::Compared::Differs(distinct)
-                if distinct.characteristic == ast::ComparedDiffersCharacteristic::Power =>
-            {
-                kir::Amount::Distinct {
-                    set,
-                    characteristic: kir::DistinctCharacteristic::Power,
-                }
-            }
+            ast::Compared::Differs(distinct) => kir::Amount::Distinct {
+                set,
+                characteristic: match distinct.characteristic {
+                    ast::ComparedDiffersCharacteristic::Power => kir::DistinctCharacteristic::Power,
+                    ast::ComparedDiffersCharacteristic::Name => kir::DistinctCharacteristic::Name,
+                    _ => return Err(reject("controls_subset")),
+                },
+            },
             _ => return Err(reject("controls_subset")),
         };
         Ok(fixed_compare(most, Cmp::AtLeast, minimum.into()))
@@ -374,6 +374,19 @@ pub(super) fn status_clause(
         Some(status) => (status, true),
         None => (status.as_str(), false),
     };
+    // CR 702.62b: a suspended card must still be in exile.
+    if status == "suspended" && time.is_none() && !alone && crate::references::names_source(what) {
+        let mut filter = kir::Pred::suspended();
+        filter.0.push(Atom::Is {
+            object: Ref::Source,
+        });
+        return Ok(Cond::Exists {
+            set: kir::SetExpr::Matching {
+                zone: kir::ZoneExpr::Exile,
+                filter,
+            },
+        });
+    }
     let atom = status_atom(status).ok_or_else(reject)?;
     let is = kir::Pred(vec![atom]);
     let read = Read::at(time.is_some());
@@ -423,29 +436,6 @@ pub(super) fn control_one(
             };
             if fixed(count) != Some(1) {
                 return Err(reject());
-            }
-            if filter.commander.is_some() {
-                // CR 903.3, 903.3d: the permanent's controller and its
-                // designation as a commander are independent.
-                let designation = Printed::event().describe(filter, Thing::Permanent)?;
-                if !matches!(who, ast::PlayerRef::You(_))
-                    || designation.0
-                        != [Atom::CommanderOf {
-                            player: PlayerExpr::EachPlayer,
-                        }]
-                {
-                    return Err((site.reject)("commander_at_announcement"));
-                }
-                return Ok(Cond::Exists {
-                    set: kir::SetExpr::battlefield(kir::Pred(vec![
-                        Atom::ControlledBy {
-                            player: player(site, &format!("{path}/who"), who)?,
-                        },
-                        Atom::CommanderOf {
-                            player: PlayerExpr::EachPlayer,
-                        },
-                    ])),
-                });
             }
             those(site, controller(site, path, who)?, &|who| {
                 Ok(Cond::Exists {

@@ -44,7 +44,8 @@ use fields::only_field;
 pub(crate) use fields::{ambiguous_nouns, cast_object, one_filter, present_fields};
 pub(crate) use place::{Place, Printed, counted, excluded_object};
 pub(crate) use players::{
-    Who, event_player, named_player_counter, player, player_filter_fields, players, selector,
+    Who, count as player_count, event_player, named_player_counter, player, player_filter_fields,
+    players, selector,
 };
 pub(crate) use scope::{
     ChoiceScope, ChosenObjects, EventRoles, Floor, Named, Scope, as_member, choosers,

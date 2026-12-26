@@ -110,6 +110,7 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::History { .. }
         | Atom::Marked { .. }
         | Atom::Tapped
+        | Atom::DealtDamage
         | Atom::Untapped
         | Atom::FaceUp
         | Atom::FaceDown

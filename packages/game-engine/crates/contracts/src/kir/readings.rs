@@ -125,6 +125,7 @@ impl Atom {
             // No layer changes a marker, a status, a counter or an owner.
             Self::Marked { .. }
             | Self::Tapped
+            | Self::DealtDamage
             | Self::Untapped
             | Self::Token
             | Self::BackFaceUp
@@ -465,6 +466,7 @@ impl Knows for Site {
             | Atom::Blocked { .. }
             | Atom::Marked { .. }
             | Atom::Tapped
+            | Atom::DealtDamage
             | Atom::Untapped
             | Atom::FaceUp
             | Atom::FaceDown

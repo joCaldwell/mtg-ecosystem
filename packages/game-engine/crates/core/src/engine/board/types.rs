@@ -133,6 +133,8 @@ pub enum BoardExile {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoardPermanent {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dealt_damage: bool,
     pub handle: BoardHandle,
     pub kind: BoardPermanentKind,
     pub owner: PlayerId,

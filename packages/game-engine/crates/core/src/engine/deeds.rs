@@ -633,7 +633,13 @@ impl Deed {
     }
 
     /// Whose event it is, for "your second each turn".
-    pub(in crate::engine) fn event_player(&self) -> Option<PlayerId> {
+    pub(in crate::engine) fn event_player(
+        &self,
+        participant: mtg_contracts::kir::HistoryPlayer,
+    ) -> Option<PlayerId> {
+        if let mtg_contracts::kir::HistoryPlayer::EventPlayer { role } = participant {
+            return self.player(role);
+        }
         use EventAct as Act;
         match self.act? {
             // CR 508.5: the defending player for this attack occurrence.

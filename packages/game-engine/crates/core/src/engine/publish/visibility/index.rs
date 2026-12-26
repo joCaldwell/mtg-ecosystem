@@ -171,6 +171,7 @@ pub(super) fn static_source_unchanged_for_others(old: &Object, now: &Object) -> 
         control_upkeeps: _,
         loyalty_used_turn: _,
         marked_damage: _,
+        dealt_damage: _,
         deathtouch_damage: _,
         attack_ready: _,
         tapped: _,

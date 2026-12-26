@@ -83,6 +83,7 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
         timing: SpellTiming::Instant,
         resolution: SpellResolution::Instructions,
         functioning_zone: FunctioningZone::Stack,
+        as_cast: vec![],
         division: None,
         targets: vec![],
         instructions: nodes

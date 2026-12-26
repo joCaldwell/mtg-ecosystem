@@ -484,7 +484,7 @@ fn damage_change(
         change => {
             let limit = match change {
                 EventChange::Prevent {
-                    amount: PreventionAmount::UpTo { amount },
+                    amount: PreventionAmount::UpTo { amount } | PreventionAmount::AllBut { amount },
                 } => {
                     let Reader::Static(maker) = reader else {
                         return Err("installed per-hit maximum".into());
@@ -531,6 +531,15 @@ pub(super) fn changed_amounts(
                 PreventionAmount::All => before.clone(),
                 PreventionAmount::UpTo { .. } => {
                     before.min(limit.ok_or("missing prevention limit")?).clone()
+                }
+                PreventionAmount::AllBut { .. } => {
+                    let mut prevented = before.clone();
+                    prevented.subtract(
+                        limit
+                            .ok_or("missing prevention remainder")?
+                            .max(&Quantity::zero()),
+                    );
+                    prevented
                 }
                 PreventionAmount::Half { round_up } => before.divided(2, *round_up),
             };

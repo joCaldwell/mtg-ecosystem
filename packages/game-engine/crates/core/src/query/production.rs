@@ -595,6 +595,7 @@ fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
         Atom::Not { is } => tap_stable(is, counters_move),
         // Taps, pumps or a sacrificed anthem, Equipment or Aura change these.
         Atom::Tapped
+        | Atom::DealtDamage
         | Atom::Untapped
         | Atom::Power { .. }
         | Atom::Toughness { .. }
@@ -666,6 +667,7 @@ pub(crate) fn cond_stable(
         | Cond::CompletedDungeon { .. }
         | Cond::Marked { .. }
         | Cond::Past { .. }
+        | Cond::AsCast { .. }
         | Cond::DeclaredAttackers { .. } => false,
         // CR 605.1a: no mana ability changes the phase, or makes it day or night.
         Cond::CurrentPhase { .. } | Cond::DayNight { .. } | Cond::ChoseWord { .. } => true,
@@ -897,6 +899,7 @@ fn cond_reads_pt(cond: &Cond) -> bool {
         }
         | Cond::Marked { players, .. } => players_read_pt(players),
         Cond::Past { .. }
+        | Cond::AsCast { .. }
         | Cond::DeclaredAttackers { .. }
         | Cond::CurrentPhase { .. }
         | Cond::DayNight { .. }

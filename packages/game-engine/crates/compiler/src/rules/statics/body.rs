@@ -37,7 +37,9 @@ pub(in crate::rules) fn with_body(
         Some(steps) => kir::Node::If {
             condition: Cond::Compare {
                 left: kir::Amount::Var {
-                    of: kir::Ref::EventAmount,
+                    of: kir::Ref::EventAmount {
+                        role: kir::EventAmountRole::Occurrence,
+                    },
                 },
                 cmp: kir::Cmp::AtLeast,
                 right: kir::Amount::fixed(1),

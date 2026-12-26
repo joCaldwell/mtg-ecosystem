@@ -43,6 +43,10 @@ pub trait ObjectFacts {
         self.unsupplied();
         Tri::Unknown
     }
+    fn dealt_damage(&self) -> Tri {
+        self.unsupplied();
+        Tri::Unknown
+    }
     fn tapped(&self) -> Tri {
         self.unsupplied();
         Tri::Unknown

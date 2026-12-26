@@ -212,7 +212,9 @@ impl Walk<'_, '_> {
             Amount::History { query } => {
                 if let Some(reads) = &mut self.event_reads {
                     reads.stack |= query.window == HistoryWindow::EventPrefix;
-                    if query.player == HistoryPlayer::EventPlayer {
+                    if let HistoryPlayer::EventPlayer { role } = query.player {
+                        reads.players.insert(role);
+                    } else if query.player == HistoryPlayer::EventParticipant {
                         reads.players.insert(EventPlayerRole::Actor);
                     }
                 }

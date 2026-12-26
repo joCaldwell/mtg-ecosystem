@@ -58,7 +58,7 @@ impl Walk<'_, '_> {
                     most,
                     Amount::Fixed { .. }
                         | Amount::Var {
-                            of: Ref::EventAmount
+                            of: Ref::EventAmount { .. }
                         }
                 ) && !matches!(most, Amount::History { query } if **query == lost)
                 {

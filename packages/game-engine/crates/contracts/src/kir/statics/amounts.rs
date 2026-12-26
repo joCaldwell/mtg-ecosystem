@@ -397,7 +397,9 @@ impl Knows for Counting<'_> {
             Fact::Marked { players } => bound(players),
             Fact::DayNight => true,
             Fact::Word { of } => !self.site.entering && of.answer_link().is_some(),
-            Fact::Decision { .. } | Fact::Attackers { .. } | Fact::Phase { .. } => false,
+            Fact::AsCast | Fact::Decision { .. } | Fact::Attackers { .. } | Fact::Phase { .. } => {
+                false
+            }
         })?;
         Ok(Answer::sure(
             !matches!(fact, Fact::Is { object, .. } if *object == Ref::AttachedTo),

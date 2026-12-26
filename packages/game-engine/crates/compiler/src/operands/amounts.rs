@@ -337,9 +337,7 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
             },
             _ => return Err(operand("amount", "opponent_count:not_you")),
         },
-        A::PlayerCount(count) => Amount::CountPlayers {
-            players: players::player(&count.of, at)?,
-        },
+        A::PlayerCount(count) => players::count(&count.of, at)?,
         // CR 709.5j: a Room has a door for each half.
         A::UnlockedDoorCount(doors) => {
             let unlocked = |half, mut rooms: Amount| {
@@ -430,13 +428,15 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
         // instruction's check asks of its event.
         A::Variant(event) if matches!(event.as_ref(), ast::AmountVariant::ScryLookedAt(_)) => {
             Amount::Var {
-                of: Ref::EventAmount,
+                of: Ref::EventAmount {
+                    role: kir::EventAmountRole::Occurrence,
+                },
             }
         }
         A::ChosenNumber(_) => crate::operands::chosen_number(at.lasting())
             .ok_or_else(|| operand("amount", "chosen-number"))?,
         // CR 119.3, 601.2h, 608.2i, 903.8: what the committed record says.
-        A::Happened(clause) => crate::compose::turn_facts::how_many(&clause.of)?.amount(),
+        A::Happened(clause) => crate::compose::turn_facts::how_many(&clause.of, at)?.amount(),
         A::ManaSpent(spent) => crate::compose::turn_facts::reader_spent(spent)
             .map_err(|reason| operand("amount", reason))?
             .amount(),

@@ -128,6 +128,68 @@ fn turn_history_life_loss_last_turn_and_discard() {
 fn what_permanents_and_players_did() {
     run_cases(&[
         (
+            "Thunder Salvo counts a resolved spell and excludes itself",
+            &[record!("d3ce7c83-986f-410a-ae00-6c1c1f918a2b")],
+            "any; 0H Thunder Salvo; 0H Lightning Bolt; 1B Colossal Dreadmaw; 0B Mountain*3",
+            "play 1 t=p1 pay=3; play 0 t=2 pay=4,5 check",
+            "dmg 2=3",
+        ),
+        (
+            "Each opponent loses their own loss again",
+            &[record!("b09206a4-8b73-4125-8b79-53f6fd511b16")],
+            "any; 0B Wound Reflection; 0H Lightning Bolt; 0B Mountain; libs Island*6",
+            "play 1 t=p1 pay=2; to End; settle",
+            "life 1=34; life 2=40",
+        ),
+        (
+            "A crime before the creature entered gives it double strike",
+            &[record!("852e3d89-64a0-4b32-be2b-b1d6cd7c2f64")],
+            "any; 0H Omenport Vigilante; 0H Lightning Bolt; 0B Mountain; 0B Plains*2",
+            "play 1 t=p1 pay=2; play 0 pay=3,4 check",
+            "has_kw 0=double strike",
+        ),
+        (
+            "Two graveyards of ten do not make one of twenty",
+            &[record!("c68964df-51ae-43b0-abea-74735016c13f")],
+            "any; 0H Visions of Beyond; 0B Island; 0G Island*10; 1G Forest*10; libs Island*6",
+            "play 0 pay=1 check",
+            "hand 0=1",
+        ),
+        (
+            "Damage that cannot be prevented still mills twice the incoming amount",
+            &[
+                record!("92380c57-0a92-48eb-b562-2be149b5792a"),
+                record!("6a4ef075-9254-4d36-9572-622833fae54e"),
+            ],
+            "any; 0B Frenzied Baloth; 1B Angel of Suffering; libs Island*10",
+            "atk 0->1; blk -; to Main2",
+            "life 1=37; gy 1=6",
+        ),
+        (
+            "A Faerie removed after casting still counts",
+            &[
+                record!("450a9b73-9024-4103-b9f9-216a2f395cff"),
+                record!("a984db23-40ea-428d-829f-e944267280f8"),
+            ],
+            "any; 0H Faerie Fencing; 0B Faerie Mastermind; 0H Lightning Bolt; 0B Swamp; 0B Mountain; 1B Colossal Dreadmaw",
+            "play 0 x=0 t=5 pay=3 prio; play 2 t=1 pay=4 prio; restore; settle",
+            "zone 1=G0; pt 5=3/3",
+        ),
+        (
+            "A permanent put onto the battlefield was never kicked",
+            &[record!("0c77d37e-791c-415e-b369-55e93147ec34")],
+            "any; 0B Skizzik; libs Island*6",
+            "to End; settle",
+            "zone 0=G0",
+        ),
+        (
+            "The same permanent remembers damage after cleanup",
+            &[record!("41129dc1-be88-4198-94f9-032817a79bc7")],
+            "any; 0B Karakyk Guardian; libs Island*6",
+            "chk has_kw 0=hexproof; atk 0->1; blk -; to_main 1; restore",
+            "life 1=34; no_kw 0=hexproof",
+        ),
+        (
             "A creature's last damage is remembered of it as both die together",
             &[
                 record!(witness_only "c640350b-16a5-4227-87fa-8b24fdb367c7"), // Axelrod Gunnarson

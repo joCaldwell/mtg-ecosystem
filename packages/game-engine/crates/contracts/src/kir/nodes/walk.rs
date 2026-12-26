@@ -24,6 +24,7 @@ impl Cond {
             | Self::CompletedDungeon { .. }
             | Self::Marked { .. }
             | Self::Past { .. }
+            | Self::AsCast { .. }
             | Self::DeclaredAttackers { .. }
             | Self::CurrentPhase { .. }
             | Self::DayNight { .. }

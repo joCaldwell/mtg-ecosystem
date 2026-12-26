@@ -235,11 +235,11 @@ pub(super) fn trigger(
         .and_then(|one| one.who.as_ref());
     // "The Nth spell of a turn" includes every caster. Per-player
     // wording names the event player, even when a different seat observes.
-    use kir::HistoryPlayer::{Any, Controller, EventPlayer, Opponents};
+    use kir::HistoryPlayer::{Any, Controller, EventParticipant, Opponents};
     let selections = match player {
-        Some(_) if per_player => vec![EventPlayer],
+        Some(_) if per_player => vec![EventParticipant],
         Some(PlayerExpr::EachPlayer) if cast => vec![Any],
-        Some(p) if p.is_you() => vec![EventPlayer],
+        Some(p) if p.is_you() => vec![EventParticipant],
         Some(_) => return Err(reject("player")),
         // The event itself says whose are counted.
         None => vec![Any, Controller, Opponents],
@@ -403,7 +403,26 @@ fn trigger_event(
         triggered_effects(&condition, clause, effects, block, &mut program, vars)?;
     }
     intervening?;
-    let functioning_zone = functioning_zone?;
+    let functioning_zone = match (functioning_zone?, condition.intervening_if()) {
+        (
+            FunctioningZone::Battlefield,
+            Some(kir::Cond::Exists {
+                set:
+                    kir::SetExpr::Matching {
+                        zone: kir::ZoneExpr::Exile,
+                        filter,
+                    },
+            }),
+        ) if filter.is_ref(kir::Ref::Source)
+            && kir::Pred::suspended()
+                .0
+                .iter()
+                .all(|test| filter.0.contains(test)) =>
+        {
+            FunctioningZone::Exile
+        }
+        (zone, _) => zone,
+    };
     let mut ability = TriggeredAbility {
         chapter: None,
         modal: None,

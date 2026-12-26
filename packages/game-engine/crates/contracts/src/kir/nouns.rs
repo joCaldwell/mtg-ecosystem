@@ -425,6 +425,7 @@ fn state(atom: &Atom) -> Option<&'static str> {
         Atom::FaceUp => "face-up",
         Atom::FaceDown => "face-down",
         Atom::Tapped => "tapped",
+        Atom::DealtDamage => "has dealt damage",
         Atom::Untapped => "untapped",
         Atom::Attacking { defender: None } => "attacking",
         Atom::Blocking { attacker: None } => "blocking",

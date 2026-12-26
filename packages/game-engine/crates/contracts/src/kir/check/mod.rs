@@ -192,6 +192,7 @@ pub struct DerivedRequirements {
     pub target_slots: BTreeSet<u32>,
     /// Each pick or whole group a scan found named.
     pub(crate) target_uses: BTreeSet<TargetUse>,
+    pub(crate) as_cast: BTreeSet<u8>,
     pub event_player: bool,
     pub announced_x: bool,
     /// The reviews earned by the executor and operands of the checked node.
@@ -204,6 +205,7 @@ impl Default for DerivedRequirements {
             capabilities: BTreeSet::new(),
             target_slots: BTreeSet::new(),
             target_uses: BTreeSet::new(),
+            as_cast: BTreeSet::new(),
             event_player: false,
             announced_x: false,
             tiers: Tiers::ALL,

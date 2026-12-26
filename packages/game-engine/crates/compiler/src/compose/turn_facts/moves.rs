@@ -94,7 +94,7 @@ pub(super) fn origin(from: &ast::ObjectRelationZoneChangeFrom) -> Option<ast::Zo
 
 /// CR 404.1: where a card put into a graveyard came from. A card in a library
 /// or hand has the owner of the graveyard it goes to.
-fn card_origin(zone: &ast::ZoneRef) -> Option<HistoryZone> {
+pub(super) fn card_origin(zone: &ast::ZoneRef) -> Option<HistoryZone> {
     use ast::ZoneRefOwner as Owner;
     if zone.zone == ast::Zone::Library
         && zone.position.is_none()
@@ -166,6 +166,28 @@ fn graveyard_cards(
 /// read as the step is performed. `Ok(None)`: the filter counts no moves, as
 /// "creatures you control that entered this turn" counts the board.
 pub(crate) fn moves_this_turn(filter: &ast::ObjectFilter) -> Result<Option<kir::Amount>, Failure> {
+    // CR 400.3, 700.4: the destination identifies the owner, even for
+    // a permanent that died under another player's control.
+    if let Some(ast::ObjectRelation::ZoneChange(change)) = filter.relation.as_deref()
+        && change.period.is_some()
+        && change.who.is_none()
+        && change.scope.is_none()
+        && change.from.as_deref().and_then(origin).is_some_and(|from| {
+            crate::compose::condition::is_zone(&from, ast::Zone::Battlefield, false)
+        })
+        && crate::compose::condition::is_zone(&change.to, ast::Zone::Graveyard, true)
+    {
+        let mut object = filter.clone();
+        object.relation = None;
+        let query = move_count(
+            HistoryWindow::Turn,
+            (HistoryZone::Battlefield, HistoryZone::YourGraveyard),
+            &object,
+            HistoryPlayer::Any,
+            &|why| crate::operands::operand("amount", why),
+        )?;
+        return Ok(Some(query.amount()));
+    }
     let Some([said]) = filter.happened.as_deref() else {
         return Ok(None);
     };
