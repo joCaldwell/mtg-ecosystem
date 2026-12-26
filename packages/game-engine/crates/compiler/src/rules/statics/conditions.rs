@@ -16,6 +16,10 @@ pub(super) fn defenders(value: &ast::Condition, holds: bool) -> Result<PlayerExp
         who: kir::Ref::BoundVar { id: member.id() },
     };
     let condition = asked(value, "conditional", None, &vars, Some(defending))?;
+    // An ordinary guard requires no new player binding.
+    if super::condition(value).is_ok() {
+        return Err(gap("conditional:missing-defender"));
+    }
     Ok(PlayerExpr::Where {
         players: Box::new(PlayerExpr::EachPlayer),
         var: member.id(),

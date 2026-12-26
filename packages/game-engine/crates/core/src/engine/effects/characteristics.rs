@@ -564,8 +564,7 @@ fn base_characteristics(
     if is_creature && (summary.unresolved || summary.layer_pt_set || has_effects) {
         let statics = txn.static_changes(object, Layer::PowerToughnessSet, sources)?;
         // CR 613.4b: a setter can leave either characteristic alone.
-        // A setter is fixed or reads its recipient's mana value (CR
-        // 611.3a), so none reads a layer-7 result (CR 613.8a).
+        // Live setters read the holder and member below layer 7b (CR 613.8a).
         let base = |power_stat| -> Result<Option<Quantity>, String> {
             let mut setters = Vec::new();
             for made in &statics {
@@ -603,6 +602,12 @@ fn base_characteristics(
         if let Some(toughness) = base(false)? {
             c.toughness = Some(toughness);
         }
+    }
+    // CR 208.5: an animated permanent can lose the ability that
+    // supplied either value. Begin layer 7c with zero for each missing one.
+    if is_creature {
+        c.power.get_or_insert_with(Quantity::zero);
+        c.toughness.get_or_insert_with(Quantity::zero);
     }
     Ok(c)
 }

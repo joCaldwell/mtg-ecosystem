@@ -105,7 +105,8 @@ fn static_cost_modification_freezes_total_and_preserves_printed_mana_value() {
                 affects: creatures(),
                 caster: sc(),
                 cast_from: None,
-                cast_if: None,
+                casts: Default::default(),
+                paid: None,
             },
             change: CostChange::of(change, None),
         };
@@ -165,7 +166,7 @@ fn static_type_changes_feed_layer_six_and_flash_permission_respects_caster() {
         spells: Pred(vec![ty(Creature)]),
         from: None,
         casts: SpellCasts::Every,
-        gives: SpellRuleGift::AsThoughFlash,
+        gives: SpellRuleGift::AsThoughFlash { targets: None },
     });
     let ab = vec![
         (RELIC, cont(scope(vec![ctrl]), vec![add_ty(Artifact)])),

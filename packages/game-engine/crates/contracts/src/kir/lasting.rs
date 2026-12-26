@@ -3,7 +3,7 @@
 //! the engine as it creates an effect and restore ask too.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::given::{given, lends};
-use super::statics::{Counting, member_mana_value};
+use super::statics::Counting;
 use super::*;
 
 /// CR 611.1: one continuous effect. Each change applies in its own layer,
@@ -108,7 +108,17 @@ impl<'a> Holders<'a> {
                     printed.characteristics.can_have_creature_types()
                         || condition.is_some_and(|c| animated_by(printed, c))
                 }
-                Scope::Matching { .. } => scope.filter().is_some_and(|f| f.creature_filter(true)),
+                Scope::Matching { .. } => {
+                    scope.filter().is_some_and(|f| f.creature_filter(true))
+                        || scope.attachment().is_some()
+                            && (printed.bestows()
+                                || printed
+                                    .characteristics
+                                    .subtypes
+                                    .iter()
+                                    .any(|s| s == "Equipment")
+                                || enchant_filter(printed).is_some_and(|f| f.creature_filter(true)))
+                }
             },
             printed_stats: match scope {
                 Scope::Source => printed.characteristics.power.is_some(),
@@ -131,7 +141,7 @@ impl<'a> Holders<'a> {
     /// CR 205.3d: a land or artifact type is a land's or artifact's alone; a
     /// creature type can be a Kindred card's.
     pub(super) fn requires(&self, kind: CardKind) -> bool {
-        self.scope.filter().is_some_and(|f| {
+        let requires = |f: &Pred| {
             f.0.iter().any(|atom| match atom {
                 Atom::Type { kind: stated } => *stated == kind,
                 Atom::Subtype { subtype } => {
@@ -140,8 +150,17 @@ impl<'a> Holders<'a> {
                 }
                 _ => false,
             })
-        })
+        };
+        self.scope.filter().is_some_and(|f| requires(&f))
+            || self.holder == Holder::Attached
+                && self.printed.and_then(enchant_filter).is_some_and(requires)
     }
+}
+
+/// CR 303.4m: use the enchant restriction to prove the host's kind,
+/// never to retest the host while applying the effect.
+fn enchant_filter(printed: &crate::Definition) -> Option<&Pred> {
+    printed.spell.as_ref()?.targets.first()?.permanent()
 }
 
 /// CR 722.2b: whether `condition` starts with the one under which a static of
@@ -237,7 +256,7 @@ impl Change {
                 H::Source | H::Attached | H::Set => {
                     (power.is_some() || toughness.is_some())
                         && (power.iter().chain(toughness))
-                            .all(|n| n.as_fixed().is_some() || member_mana_value(to.scope, n))
+                            .all(|n| Counting::setting(to.printed, to.scope.member()).supplies(n))
                 }
                 // CR 611.2d: a value is read once, as the effect begins.
                 H::Captured => power.is_some() || toughness.is_some(),

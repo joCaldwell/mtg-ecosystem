@@ -135,7 +135,17 @@ fn static_members<'a>(
     };
     // "An opponent controls": each opponent is asked in turn.
     let (mut controllers, mut others, mut shared) = (vec![], vec![], vec![]);
+    let attached = filter.0.iter().find_map(|a| match a {
+        Atom::Attached { to } => Some(to),
+        _ => None,
+    });
     let mut filter = std::borrow::Cow::Borrowed(filter);
+    if attached.is_some() {
+        filter
+            .to_mut()
+            .0
+            .retain(|a| !matches!(a, Atom::Attached { .. }));
+    }
     let reads_bound = |atom: &Atom| match atom {
         Atom::ControlledBy { player } => named(player).is_some(),
         Atom::IsNot { object }
@@ -192,6 +202,17 @@ fn static_members<'a>(
         {
             continue;
         }
+        // CR 303.4: test the actual object host at the same layer as
+        // the count. A player or an absent host fails the object test.
+        if let Some(to) = attached {
+            let Some(id) = target.attached_to.and_then(AttachmentHost::object) else {
+                continue;
+            };
+            let Ok(host) = txn.current(id) else { continue };
+            if !txn.described_at(to, Holder::of(txn, source), host, at, None)? {
+                continue;
+            }
+        }
         if filter.is_empty()
             || txn.described_at(&filter, Holder::of(txn, source), target, at, None)?
         {
@@ -222,7 +243,7 @@ fn devotion(txn: &RulesTxn, player: PlayerId, colors: &[Color]) -> Result<Quanti
 }
 
 fn entry_condition(txn: &RulesTxn, entrant: &Object, condition: &Cond) -> Result<bool, String> {
-    txn.evaluate_condition(&Binder::entering(entrant), condition)
+    txn.evaluate_condition(&Binder::entering(entrant, None), condition)
 }
 
 fn entry_candidates(
