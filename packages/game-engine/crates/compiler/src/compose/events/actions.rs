@@ -132,7 +132,7 @@ pub(super) fn counter_change(
     trigger: &ast::Trigger,
     change: &ast::TriggerCounterChange,
 ) -> Result<EventPattern, Failure> {
-    use ast::ObjectFilterCounterConstraintsItemCounter as Printed;
+    use ast::ObjectRelationCountersPutCounter as Printed;
     use ast::{CounterChangeMatch as Match, CounterChangeRecipient, CounterChangeSingleRecipient};
     use kir::{CounterPick, Much};
     let name = trigger.tag();

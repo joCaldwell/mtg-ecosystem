@@ -55,10 +55,10 @@ pub(in crate::engine::kir::control) fn value_choice_request(
     };
     let (kind, candidates, minimum, maximum) = match domain {
         ChoiceDomain::Value {
-            kind: ValueDomain::CounterKind,
+            kind: ValueDomain::CounterKind { on },
         } => (
             ValueKind::CounterKind.into(),
-            task.movable_kinds(txn)?
+            task.offered_kinds(txn, on)?
                 .into_iter()
                 .map(|counter| Candidate::CounterKind { counter })
                 .collect(),

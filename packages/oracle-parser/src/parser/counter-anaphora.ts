@@ -28,7 +28,7 @@ function governingCounters(tokens: Token[], end: number,
   const condition = parseCondition(body);
   if (!condition || !body.done() || condition.condition !== "is-filter") return null;
   const constraints = condition.filter.counterConstraints;
-  if (Object.keys(condition.filter).length !== 1 || constraints?.length !== 1 || constraints[0].counter === "any") return null;
+  if (Object.keys(condition.filter).length !== 1 || constraints?.length !== 1 || typeof constraints[0].counter === "string") return null;
   return { counter: constraints[0].counter, on: condition.what };
 }
 

@@ -5,11 +5,11 @@ use std::collections::BTreeSet;
 use mtg_contracts::KeywordAbility;
 use mtg_contracts::kir::{
     self, Amount, CounterPart, DamageHit, Distribution, Evaluated, EvaluatedVerb, OperandSlot,
-    Permit, PlayerExpr, QuantityDomain, Ref, Resolved, Verb, VerbSignature,
+    Permit, QuantityDomain, Ref, Resolved, Verb, VerbSignature,
 };
 
 use super::super::super::{Stage, Task};
-use super::super::{StepProgress, StepResult, perform};
+use super::super::{PlayerCounts, StepProgress, StepResult, perform};
 use super::battlefield_result;
 use crate::engine::kir::exec::{exchange_control, exchange_life};
 use crate::engine::{
@@ -127,6 +127,17 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
     if let Evaluated::Counters { parts } = operands {
         return counters_performable(txn, task, parts);
     }
+    // CR 608.2h: with a number for each player, some player can do it.
+    if operands.amount().is_some_and(|n| n.as_fixed().is_none())
+        && let Some(members) = txn.player_action_members(task)?
+    {
+        for (_, member) in &members {
+            if evaluated_performable(txn, member, verb)? {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
+    }
     let amount = match operands.amount() {
         Some(amount) => match txn.number(task, amount)? {
             // CR 119.5: a life total can become zero or less.
@@ -192,9 +203,11 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
         }
         Evaluated::Damage { .. } => unreachable!("damage returns early"),
         Evaluated::Counters { .. } => unreachable!("counters return early"),
-        Evaluated::ExistingCounters { on, amount, .. }
-            if let Some(held) = amount.kinds_given_by() =>
-        {
+        Evaluated::ExistingCounters {
+            on: Some(on),
+            number: kir::OfEachKind::HeldBy { object: held },
+            ..
+        } => {
             let objects = txn.counter_recipients(task, on)?;
             !perform::counters::given_counters(txn, task, held, &objects)?.is_empty()
         }
@@ -324,19 +337,27 @@ fn stage_player_action_draws(
     txn.schedule(task.resume, staged.into_iter())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn evaluate_player_action_life(
-    txn: &mut RulesTxn,
-    task: Task,
-    signature: &VerbSignature,
+/// CR 608.2c, 608.2f, 608.2h: the number of each live player member, read in
+/// turn order before any of them acts. `None` where all have the same one.
+fn member_counts(
+    txn: &RulesTxn,
+    task: &Task,
     quantity: &OperandSlot,
-    player: &PlayerExpr,
-    amount: &Amount,
-    members: Vec<(PlayerId, Task)>,
-    empty_outcome: InstructionOutcome,
-    block: u32,
-) -> Result<(), String> {
-    let mut changes = Vec::new();
+    operands: &Evaluated<'_>,
+) -> Result<Option<PlayerCounts>, String> {
+    let (Evaluated::PlayerAmount { player, .. }
+    | Evaluated::Discard { player, .. }
+    | Evaluated::Sacrifice { player, .. }) = operands
+    else {
+        return Ok(None);
+    };
+    let Some(amount) = operands.amount().filter(|n| n.as_fixed().is_none()) else {
+        return Ok(None);
+    };
+    let Some(members) = txn.player_action_members(task)? else {
+        return Ok(None);
+    };
+    let mut counts = vec![];
     for (_, member) in members {
         let read = txn.number(&member, amount)?;
         let Some(each) = RulesTxn::present_operand(quantity, read)? else {
@@ -344,17 +365,56 @@ fn evaluate_player_action_life(
         };
         let each = quantity_rule(quantity, each)?;
         if let Resolved::Present(players) = txn.evaluated_players(&member, player)? {
-            changes.extend(life_changes(txn, signature.verb, players, &each));
+            counts.extend(players.into_iter().map(|player| (player, each.clone())));
         }
     }
+    Ok(Some(counts))
+}
+
+/// One simultaneous action in which each player has their own number. A
+/// player whose number is 0 does nothing.
+fn perform_counts(
+    txn: &mut RulesTxn,
+    task: Task,
+    signature: &VerbSignature,
+    counts: PlayerCounts,
+    empty: InstructionOutcome,
+    block: u32,
+) -> Result<(), String> {
     let result = StepResult {
         amount: Some(Quantity::zero()),
         ..StepResult::default()
     };
-    if changes.is_empty() {
-        return txn.complete_evaluated(&task, Some(result), [empty_outcome]);
+    match signature.verb {
+        EvaluatedVerb::Mill => {
+            let mut counts = counts;
+            counts.retain(|(_, count)| !count.is_zero());
+            if counts.is_empty() {
+                return txn.complete_evaluated(&task, Some(result), [empty]);
+            }
+            txn.perform_mill(&task, counts, block)
+        }
+        EvaluatedVerb::Discard => {
+            let random = matches!(
+                txn.node_at(&task)?.0.verb(),
+                Some(Verb::Discard { random: true, .. })
+            );
+            txn.begin_discard(task, counts, random, block)
+        }
+        EvaluatedVerb::Sacrifice => {
+            perform::collect::ask_sacrifices(txn, task, counts, empty, result)
+        }
+        EvaluatedVerb::GainLife | EvaluatedVerb::LoseLife | EvaluatedVerb::SetLife => {
+            let changes: Vec<_> = (counts.into_iter())
+                .flat_map(|(player, each)| life_changes(txn, signature.verb, vec![player], &each))
+                .collect();
+            if changes.is_empty() {
+                return txn.complete_evaluated(&task, Some(result), [empty]);
+            }
+            commit_life_changes(txn, &task, signature.verb, changes, result, block)
+        }
+        _ => Err("unsupported number for each player".into()),
     }
-    commit_life_changes(txn, &task, signature.verb, changes, result, block)
 }
 
 fn dispatch_player_amount(
@@ -368,7 +428,8 @@ fn dispatch_player_amount(
 ) -> Result<(), String> {
     match signature.distribution {
         Distribution::EachSimultaneous if signature.verb == EvaluatedVerb::Mill => {
-            txn.perform_mill(&task, players, &amount, block)
+            let counts = players.into_iter().map(|p| (p, amount.clone())).collect();
+            txn.perform_mill(&task, counts, block)
         }
         Distribution::EachSimultaneous if signature.verb == EvaluatedVerb::ExileLibraryTop => {
             txn.perform_library_exile(&task, players, &amount, block)
@@ -456,6 +517,11 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     ) {
         return txn.evaluate_procedure(task, operands, block);
     }
+    // CR 701.10e, 701.34a: each holder's kinds say how many it gets.
+    if matches!(operands, Evaluated::ExistingCounters { .. }) {
+        let empty = InstructionOutcome::Effect { actual: None };
+        return txn.perform_step(task, signature, &operands, Quantity::zero(), block, empty);
+    }
     let quantity = signature
         .slots
         .iter()
@@ -468,28 +534,8 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         EvaluatedVerb::Damage => InstructionOutcome::Damage { actual: None },
         _ => InstructionOutcome::Effect { actual: None },
     };
-    // CR 608.2c, 608.2f, 608.2h: an amount that reads the player member
-    // is read for every live member, in APNAP order, before the one
-    // simultaneous life change. A member whose amount is 0 changes nothing.
-    if let Evaluated::PlayerAmount { player, amount } = operands
-        && matches!(
-            signature.verb,
-            EvaluatedVerb::GainLife | EvaluatedVerb::LoseLife | EvaluatedVerb::SetLife
-        )
-        && amount.as_fixed().is_none()
-        && let Some(members) = txn.player_action_members(&task)?
-    {
-        return evaluate_player_action_life(
-            txn,
-            task,
-            signature,
-            quantity,
-            player,
-            amount,
-            members,
-            empty_outcome,
-            block,
-        );
+    if let Some(counts) = member_counts(txn, &task, quantity, &operands)? {
+        return perform_counts(txn, task, signature, counts, empty_outcome, block);
     }
     let amount = match operands.amount() {
         Some(amount) => txn.number(&task, amount)?,

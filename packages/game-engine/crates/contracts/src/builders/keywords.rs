@@ -112,10 +112,7 @@ impl kir::Verb {
 
 /// How many `kind` counters this permanent has.
 fn counters_on_this(kind: kir::CounterKind) -> kir::Amount {
-    kir::Amount::CountersOn {
-        object: kir::Ref::Source,
-        counter: Some(kind),
-    }
+    kir::Amount::counters_on(kir::Ref::Source, kind)
 }
 
 /// The permanent "has a time counter on it".

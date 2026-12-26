@@ -34,7 +34,7 @@ impl Walk<'_, '_> {
         if !value.offers() {
             return kind("a value choice offers distinct values");
         }
-        if matches!(value, ValueDomain::CounterKind) {
+        if matches!(value, ValueDomain::CounterKind { .. }) {
             return unaudited("counter kind for each player");
         }
         let Some(named) = value.kind() else {

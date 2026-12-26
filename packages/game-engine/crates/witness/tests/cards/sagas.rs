@@ -1,7 +1,7 @@
 //! Sagas: entry & precombat lore counters, proliferate, final-chapter sacrifice (ignoring
 //! indestructible), multi-chapter crossings with simulator ordering, and source-LKI resolution.
 //! CR 505.4, 603.3, 704.5s, 715.
-use mtg_contracts::kir::{CounterKind, CounterPart, Node};
+use mtg_contracts::kir::{CounterKind, CounterPart, CounterPick, Node};
 use mtg_core::testkit::*;
 use mtg_sim::policy::{Policy, Strategy};
 use mtg_witness::{check, exec, record, setup};
@@ -101,7 +101,7 @@ fn saga_multi_chapter_crossing_and_source_lki() {
     let [
         CounterPart {
             amount,
-            counter: CounterKind::Lore,
+            counter: CounterPick::Named(CounterKind::Lore),
             ..
         },
     ] = parts.as_mut_slice()

@@ -334,9 +334,7 @@ pub(crate) fn other(node: &ast::ObjectFilter) -> Option<Resolved> {
 
 /// CR 602.2b, 608.2h: the payment that removed `counter`s, for "each counter
 /// removed this way" in the ability lowering now.
-pub(crate) fn removed_as_cost(
-    counter: &ast::ObjectFilterCounterConstraintsItemCounter,
-) -> Option<Paid> {
+pub(crate) fn removed_as_cost(counter: &ast::ObjectRelationCountersPutCounter) -> Option<Paid> {
     let quoted = in_quoted();
     BLOCK.with(|block| {
         let block = block.borrow();
@@ -348,9 +346,7 @@ pub(crate) fn removed_as_cost(
             .iter()
             .filter(|(at, _)| at.starts_with("/costs/") != quoted);
         let (at, kind) = own.next().filter(|_| own.next().is_none())?;
-        if !matches!(counter, ast::ObjectFilterCounterConstraintsItemCounter::Any)
-            && kind != counter
-        {
+        if !matches!(counter, ast::ObjectRelationCountersPutCounter::Any) && kind != counter {
             return None;
         }
         table.paid_at(at)

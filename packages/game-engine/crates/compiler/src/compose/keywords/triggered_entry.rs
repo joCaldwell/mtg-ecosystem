@@ -69,10 +69,7 @@ pub(super) fn counters_or(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     let mut pieces = vec![Piece::Static(entry)];
     if !riot {
         let grown = Cond::Compare {
-            left: Amount::CountersOn {
-                object: Ref::Source,
-                counter: Some(PlusOnePlusOne),
-            },
+            left: Amount::counters_on(Ref::Source, PlusOnePlusOne),
             cmp: kir::Cmp::AtLeast,
             right: Amount::fixed(1),
         };
@@ -708,10 +705,7 @@ pub(super) fn entry_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 Amount::fixed(i64::from(n)),
             );
             intervening = Some(kir::Cond::Compare {
-                left: Amount::CountersOn {
-                    object: Ref::Source,
-                    counter: Some(kir::CounterKind::PlusOnePlusOne),
-                },
+                left: Amount::counters_on(Ref::Source, kir::CounterKind::PlusOnePlusOne),
                 cmp: kir::Cmp::AtLeast,
                 right: Amount::fixed(1),
             });

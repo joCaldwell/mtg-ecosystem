@@ -56,6 +56,8 @@ function parseDouble(c: Cursor): Effect[] | null {
       const spec = parseCounterSpec(c);
       return spec && c.word("counter", "counters") !== null ? spec : null;
     });
+    // CR 122.1: "you have" names a player's own counters.
+    if (counter === "each-kind" && c.words("you", "have")) return [{ effect: "double-counters", on: { player: "you" }, counter }];
     if (!counter || c.word("on") === null) return null;
     const on = parseObjectRef(c);
     return on ? [{ effect: "double-counters", on, counter }] : null;

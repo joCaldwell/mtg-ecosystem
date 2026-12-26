@@ -134,12 +134,12 @@ pub(super) fn death_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 kir::CounterKind::PlusOnePlusOne
             };
             intervening = Some(kir::Cond::Compare {
-                left: kir::Amount::CountersOn {
-                    object: Ref::EventObject {
+                left: kir::Amount::counters_on(
+                    Ref::EventObject {
                         role: kir::EventObjectRole::Subject,
                     },
-                    counter: Some(counter.clone()),
-                },
+                    counter.clone(),
+                ),
                 cmp: kir::Cmp::Exactly,
                 right: kir::Amount::fixed(0),
             });
@@ -186,12 +186,12 @@ pub(super) fn death_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                     },
                 ]))],
             ));
-            let count = Amount::CountersOn {
-                object: Ref::EventObject {
+            let count = Amount::counters_on(
+                Ref::EventObject {
                     role: kir::EventObjectRole::Subject,
                 },
-                counter: Some(kir::CounterKind::PlusOnePlusOne),
-            };
+                kir::CounterKind::PlusOnePlusOne,
+            );
             program.instructions.push(kernel(
                 control::optional(
                     PlayerExpr::you(Context::Triggered),

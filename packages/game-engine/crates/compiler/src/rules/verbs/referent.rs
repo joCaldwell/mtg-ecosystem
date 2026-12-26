@@ -92,6 +92,15 @@ pub(super) fn excluded_other(
     super::card_result::excluded_result(cx, past).map(Some)
 }
 
+/// Whether `printed`'s "other" means other than what this step's own operand
+/// picked.
+pub(super) fn other_than_picked(printed: &ast::ObjectFilter) -> Result<bool, Failure> {
+    let Some(resolved) = references::other(printed) else {
+        return Ok(false);
+    };
+    Ok(matches!(referent(&resolved)?.past(), Some(Past::Picked(_))))
+}
+
 /// CR 608.2h: the object `object` names, for a step that only reads it.
 pub(super) fn resolve(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
     match named::name(cx, object, named::Want::Measure)? {
