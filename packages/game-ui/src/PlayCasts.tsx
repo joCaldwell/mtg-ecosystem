@@ -62,7 +62,7 @@ function CastList({ ref, groups, log, layout, onDismiss }: { log: PlayCasts['log
     if (!frame) return;
     // The hand, the board and the decision bar each move what is free.
     const observer = new ResizeObserver(() => measure.current());
-    for (const element of [frame, ...frame.querySelectorAll(`[data-play-hand], [data-play-field], [data-home] [data-play-slot], [data-home-label], [data-play-prompt], ${BAR}`)]) observer.observe(element);
+    for (const element of [frame, ...frame.querySelectorAll(`[data-play-hand], [data-play-field], [data-lower-mat] [data-play-slot], [data-lower-mat] > button, [data-play-prompt], ${BAR}`)]) observer.observe(element);
     return () => observer.disconnect();
   }, [layout, play.cards]);
   const total = groups.reduce((n, g) => n + g.casts.length, 0);
@@ -165,7 +165,7 @@ function listRoom(frame: HTMLElement, was: { readonly width: number; readonly be
   const foot = fits ? outer.height - LIST.side : Math.min(outer.height, hand ? hand.getBoundingClientRect().top - outer.top - RISE - 6 : outer.height);
   // A bar with no room under it is what the list stands on.
   const floor = Math.min(foot, ...bars.filter((b) => b.bottom > foot - LEAST).map((b) => b.top));
-  const top = Math.max(0, ...[...over('[data-play-field] [data-play-card], [data-play-seats], [data-home-label]'), ...bars].filter((b) => b.top < floor).map((b) => b.bottom));
+  const top = Math.max(0, ...[...over('[data-play-field] [data-play-card], [data-play-seats], [data-lower-mat] > button'), ...bars].filter((b) => b.top < floor).map((b) => b.bottom));
   // With no room for a name the one line that says so goes right over the hand.
   const none = floor - top < LEAST;
   // The line stays at the foot, ending before the piles or the decision
