@@ -497,7 +497,6 @@ impl<'a> Binder<'a> {
         }))
     }
 
-    /// CR 122.1, 608.2h: the counters on one thing, now or as it last was.
     /// CR 122.1, 608.2d: the kind counted; none is all of them together.
     fn counted_kind(&self, pick: &CounterPick) -> Result<Option<CounterKind>, String> {
         Ok(match pick {
@@ -511,6 +510,7 @@ impl<'a> Binder<'a> {
         })
     }
 
+    /// CR 122.1, 608.2h: the counters on one thing, now or as it last was.
     fn counters(&self, txn: &RulesTxn, object: &Ref, counter: Option<&CounterKind>) -> Number {
         // CR 611.2b: "for as long as it has a counter on it" ends with it.
         if self.lasting && matches!(object, Ref::Source | Ref::Recipient) {

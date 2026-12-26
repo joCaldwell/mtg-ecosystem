@@ -33,7 +33,7 @@ pub enum PredefinedToken {
     Virtuous,
     Wicked,
     YoungHero,
-    /// CR 701.71a: not a CR 111.10 entry, but as whole a definition.
+    // CR 701.71a: not a CR 111.10 entry, but as whole a definition.
     Jace,
 }
 
