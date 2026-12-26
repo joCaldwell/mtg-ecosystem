@@ -540,19 +540,17 @@ impl Walk<'_, '_> {
             _ => return unaudited("counter target"),
         };
         for &slot in slots {
-            self.audit_counter_target_domain(slot)?;
+            // CR 122.1, 702.62b: every alternative must support
+            // counters, including a suspended card still in exile.
+            if !self
+                .target(slot)?
+                .object_zones()
+                .is_some_and(|zones| !zones.graveyard)
+            {
+                return unaudited("counter holder domain");
+            }
         }
         Ok(())
-    }
-
-    /// CR 122.1, 122.1a-b, 208.3: counters can be placed on any permanent the
-    /// target domain admits. P/T and keyword counters act while their meaning applies.
-    fn audit_counter_target_domain(&self, slot: u32) -> Result<(), KirError> {
-        if self.permanent_target(slot)? {
-            Ok(())
-        } else {
-            unaudited("counter target domain")
-        }
     }
 }
 

@@ -1,8 +1,8 @@
 //! Move origin classification, presence checks, stack/linked/manifest sources, and surviving members.
 
 use mtg_contracts::kir::{
-    self, ChoiceDomain, Destination, Domain, EntryFace, Node, Past, Place, Ref, Resolved, SetExpr,
-    TargetKind, Verb, ZoneExpr,
+    self, ChoiceDomain, Destination, Domain, EntryFace, Node, Past, Ref, Resolved, SetExpr, Verb,
+    ZoneExpr,
 };
 
 use super::super::super::{Binding, Task};
@@ -259,14 +259,16 @@ fn public_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrig
             .targets
             .get(slot)
             .ok_or("missing move target")?;
-        let cards = |kind: &TargetKind| matches!(kind.place, Place::Cards { .. });
-        Ok(
-            match target.things.iter().filter(|kind| cards(kind)).count() {
-                0 => MoveOrigin::Battlefield,
-                all if all == target.things.len() => MoveOrigin::Graveyard,
-                _ => MoveOrigin::BattlefieldOrGraveyard,
-            },
-        )
+        match target
+            .object_zones()
+            .map(|z| (z.battlefield, z.graveyard, z.exile))
+        {
+            Some((true, false, false)) => Ok(MoveOrigin::Battlefield),
+            Some((false, true, false)) => Ok(MoveOrigin::Graveyard),
+            Some((false, false, true)) => Ok(MoveOrigin::Exile),
+            Some((true, true, false)) => Ok(MoveOrigin::BattlefieldOrGraveyard),
+            _ => Err("incompatible move target zones".into()),
+        }
     };
     let graveyard = match what {
         SetExpr::One {
@@ -287,13 +289,16 @@ fn public_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrig
         } => true,
         SetExpr::Targets { slots } => {
             let mut origins = slots.iter().map(|slot| announced(*slot as usize));
-            let first = origins.next().unwrap_or(Ok(MoveOrigin::Battlefield))?;
+            let first = origins.next().ok_or("empty move target group")??;
             return origins.try_fold(first, |all, one| {
-                Ok(if one? == all {
-                    all
+                let one = one?;
+                if one == all {
+                    Ok(all)
+                } else if one == MoveOrigin::Exile || all == MoveOrigin::Exile {
+                    Err("mixed exile move".into())
                 } else {
-                    MoveOrigin::BattlefieldOrGraveyard
-                })
+                    Ok(MoveOrigin::BattlefieldOrGraveyard)
+                }
             });
         }
         SetExpr::Matching { zone, .. } => {

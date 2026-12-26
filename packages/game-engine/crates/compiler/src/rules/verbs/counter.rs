@@ -66,7 +66,7 @@ fn countered(
 pub(super) fn stack_reference(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Ref, Failure> {
     if matches!(what, ast::ObjectRef::Target(_)) {
         return Ok(Ref::Target {
-            slot: bind_stack_target(cx, what)?,
+            slot: printed_target(cx, what, TargetRequirement::Stack)?,
             member: None,
         });
     }
@@ -91,34 +91,4 @@ pub(super) fn stack_reference(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Res
         }
         _ => Err(operand("stack-object", "unproved_reference")),
     }
-}
-
-pub(super) fn bind_stack_target(
-    cx: &mut StepCx<'_>,
-    what: &ast::ObjectRef,
-) -> Result<u32, Failure> {
-    let occurrence = || step("counter", "target occurrence");
-    let ast::ObjectRef::Target(target) = what else {
-        return Err(occurrence());
-    };
-    let ast::ObjectRefTarget {
-        filter,
-        count,
-        up_to: None,
-        group_constraints: None,
-        random: None,
-        chosen_by: None,
-        selection_id: Some(selection_id),
-    } = &**target
-    else {
-        return Err(occurrence());
-    };
-    if fixed_count(count) != Some(1) {
-        return Err(occurrence());
-    }
-    let things = super::targets::aimed(cx, filter, false, None)?;
-    if !(things.iter()).all(|kind| matches!(kind.place, kir::Place::Stack { .. })) {
-        return Err(occurrence());
-    }
-    bind_target(cx.program, cx.slots, selection_id, things)
 }

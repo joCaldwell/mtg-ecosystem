@@ -100,8 +100,7 @@ use sentences::lower_step;
 use tap::choose_permanents;
 pub(crate) use tap::tap_x;
 use targets::{
-    announced_set, graveyard_group, graveyard_target, owned_graveyard_target, printed_set,
-    printed_target, printed_target_zone, zoned_target,
+    Cards, announced_set, card_slot, printed_set, printed_target, printed_target_zone, zoned_target,
 };
 
 /// What every verb lowerer reads besides its own step.
@@ -134,6 +133,8 @@ pub(crate) struct StepCx<'a> {
     /// CR 601.2c: the member variable a per-player target's "that player"
     /// names; such a filter reads [`Ref::PickPlayer`] instead.
     pub pick_player: Option<u32>,
+    /// The complete quantity of the occurrence whose action is being lowered.
+    group: Option<(String, TargetNumber)>,
     /// Lexical binding for a permanent operand chosen during this step.
     choice: Option<(u32, PlayerExpr, kir::ChoiceDomain)>,
 }
@@ -162,6 +163,7 @@ impl<'a> StepCx<'a> {
             own_zone_source: scope.own_zone_source,
             vars,
             pick_player: None,
+            group: None,
             choice: None,
         }
     }

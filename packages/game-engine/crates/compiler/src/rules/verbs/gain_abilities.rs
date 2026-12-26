@@ -82,7 +82,9 @@ pub(super) fn lower(
         && let ast::EffectGainAbilitiesWhat::ObjectRef(object) = what
     {
         let what = match object.as_ref() {
-            ast::ObjectRef::Target(_) => SetExpr::target(graveyard_target(cx, object, true)?),
+            ast::ObjectRef::Target(_) => {
+                SetExpr::target(card_slot(cx, object, Cards::YourGraveyard, false, None)?)
+            }
             ast::ObjectRef::Each(each)
                 if each.filter.cls == Some(ast::ObjectFilterCls::Card)
                     && each

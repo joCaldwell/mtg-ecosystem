@@ -18,7 +18,21 @@ impl TargetSite<'_> {
     pub(in crate::kir) fn admits(&self, kind: &TargetKind) -> Result<(), KirError> {
         match &kind.place {
             Place::Players { who } => {
-                if !(*who == PlayerExpr::EachPlayer || who.is_opponents_of_you()) {
+                let domain = match who {
+                    PlayerExpr::Where {
+                        players,
+                        var,
+                        condition,
+                    } => {
+                        let Some(member) = Asker::GAME.binding(*var) else {
+                            return unaudited("target candidate");
+                        };
+                        asked(&member, condition)?;
+                        players.as_ref()
+                    }
+                    _ => who,
+                };
+                if !(*domain == PlayerExpr::EachPlayer || domain.is_opponents_of_you()) {
                     return unaudited("target player set");
                 }
                 if !kind.is.is_empty() {
@@ -30,12 +44,12 @@ impl TargetSite<'_> {
             Place::Battlefield => described(&Aimed(self, FoundOn::PERMANENT), &kind.is),
             Place::Cards { zone } => {
                 let named = match zone {
-                    ZoneExpr::Graveyards => true,
+                    ZoneExpr::Graveyards | ZoneExpr::Exile => true,
                     ZoneExpr::Graveyard { of } => of.is_you() || of.is_opponents_of_you(),
                     _ => false,
                 };
                 if !named {
-                    return unaudited("target card zone");
+                    return unaudited("nonpublic target domain");
                 }
                 described(&Aimed(self, FoundOn::CARD), &kind.is)
             }

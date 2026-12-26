@@ -158,10 +158,12 @@ fn names_recipient(cx: &mut StepCx<'_>, mention: &ast::ObjectRef, recipient: &Se
 fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
     // A plain creature mention of an already announced occurrence uses
     // that slot's filter, including any printed qualifiers on its declaration.
-    if let Ok((filter, selection)) = target_occurrence(what)
+    if let ast::ObjectRef::Target(t) = what
+        && let filter = &*t.filter
+        && let Ok(occurrence) = target_occurrence(what)
         && present_fields(filter) == ["types"]
         && matches!(filter.types.as_deref(), Some([kind]) if kind == "creature")
-        && let Some(&slot) = cx.slots.get(selection)
+        && let Some(&slot) = cx.slots.get(occurrence.id)
     {
         return Ok(super::targets::announced_set(cx, slot));
     }
@@ -240,21 +242,7 @@ fn gain_controller(
 ) -> Result<Option<PlayerExpr>, Failure> {
     Ok(Some(match who {
         ast::PlayerRef::You(_) => PlayerExpr::you(cx.context),
-        ast::PlayerRef::TargetOpponent(target) => match &**target {
-            ast::PlayerRefTargetOpponent {
-                count: None,
-                up_to: None,
-                random: None,
-                selection_id: Some(id),
-            } => PlayerExpr::target(bind_target(
-                cx.program,
-                cx.slots,
-                id,
-                vec![kir::TargetKind::player(PlayerExpr::opponents(cx.context))],
-            )?),
-            _ => return Err(step("gain-control", "qualified_player")),
-        },
-        ast::PlayerRef::TargetPlayer(_) => cx.doer(who)?,
+        ast::PlayerRef::TargetOpponent(_) | ast::PlayerRef::TargetPlayer(_) => cx.doer(who)?,
         ast::PlayerRef::EachPlayer(_) => return Ok(None),
         // CR 608.2h: a player named through the event, an earlier word or
         // an object, read as the effect is applied.

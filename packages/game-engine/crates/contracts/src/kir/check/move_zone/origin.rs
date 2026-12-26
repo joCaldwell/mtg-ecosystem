@@ -1,6 +1,6 @@
 //! Where the cards a move names are, and what the checker knows of them.
 
-use super::super::{KirError, RefKind, Walk};
+use super::super::{KirError, RefKind, Walk, unaudited};
 use crate::kir::{
     Context, EventObjectRole, EventPattern, Next, Past, Place, PlayerExpr, Pred, Ref, SetExpr,
     StackPlace, ZoneExpr,
@@ -145,9 +145,14 @@ impl Walk<'_, '_> {
                     }
                     at => part.at == at,
                 };
-                let at = [At::Graveyard, At::Battlefield, At::BattlefieldOrGraveyard]
-                    .into_iter()
-                    .find(|at| all(&|part| within(part, *at)));
+                let at = [
+                    At::Graveyard,
+                    At::Exile,
+                    At::Battlefield,
+                    At::BattlefieldOrGraveyard,
+                ]
+                .into_iter()
+                .find(|at| all(&|part| within(part, *at)));
                 Origin {
                     owner: (parts.first())
                         .and_then(|first| first.owner.clone())
@@ -370,9 +375,16 @@ impl Walk<'_, '_> {
             })
         };
         let at = match target.route() {
-            _ if target.on_battlefield() => At::Battlefield,
-            Some(TargetRoute::Object) if target.graveyard().is_some() => At::Graveyard,
-            Some(TargetRoute::Object) => At::BattlefieldOrGraveyard,
+            Some(TargetRoute::Object) => match target
+                .object_zones()
+                .map(|z| (z.battlefield, z.graveyard, z.exile))
+            {
+                Some((true, false, false)) => At::Battlefield,
+                Some((false, true, false)) => At::Graveyard,
+                Some((false, false, true)) => At::Exile,
+                Some((true, true, false)) => At::BattlefieldOrGraveyard,
+                _ => return unaudited("mixed target movement"),
+            },
             Some(TargetRoute::Stack) if !holds(StackPlace::SPELLS) => At::StackObject,
             Some(TargetRoute::Stack) => At::Stack,
             Some(TargetRoute::StackOrBattlefield) if holds(StackPlace::SPELLS) => {

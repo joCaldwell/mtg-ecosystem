@@ -143,6 +143,17 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
     let Some(task) = step_suspended_stage(txn, task, &node, block)? else {
         return Ok(());
     };
+    // CR 608.2b: sequences, choices and guards can have independent
+    // children. Test each child when reached, against the frozen mask.
+    if !task.path().is_empty() {
+        let frame = txn.kernel_root()?;
+        if mtg_contracts::kir::target_uses(&node)
+            .into_iter()
+            .any(|at| !frame.legal(at) && mtg_contracts::kir::requires_target(&node, at))
+        {
+            return txn.return_kernel(task.resume);
+        }
+    }
     match &node {
         Node::Perform { actor, action, .. } => {
             control::step_perform_node(txn, task, *actor, *action)?;

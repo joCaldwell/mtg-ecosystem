@@ -129,6 +129,13 @@ impl crate::operands::Place for Step<'_, '_> {
     fn object(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure> {
         measured_object(self.cx, what)
     }
+    fn target_player(
+        &mut self,
+        who: &ast::PlayerRef,
+        among: PlayerExpr,
+    ) -> Result<PlayerExpr, Failure> {
+        self.cx.target_players(who, among)
+    }
     fn that_one(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
         self.cx.that_player(who)
     }
@@ -215,6 +222,13 @@ impl crate::operands::Place for Step<'_, '_> {
                 reached: None,
                 filter,
             });
+        }
+        if let ast::ObjectRef::That(mention) = among
+            && mention.plural.is_some()
+            && card_result::bare_card_filter(&mention.filter)
+            && let Some(group @ SetExpr::Targets { .. }) = named::live(self.cx, among)?
+        {
+            return Ok(group);
         }
         match among {
             ast::ObjectRef::Each(each) => crate::operands::counted(self.count(&each.filter)?),

@@ -4,7 +4,7 @@ use super::tracking::{selection_of, step_path};
 use super::{BLOCK, Node, Owned, Owner, Resolved, in_quoted, lookup, selection, typed_node};
 use crate::ast;
 use crate::resolution::vocabulary::{Past, RefEntry, ResolvedRef};
-use mtg_contracts::kir::Past as Paid;
+use mtg_contracts::kir::{Past as Paid, Ref};
 
 /// The account's entry for an object node of the block lowering now.
 pub(crate) fn object(node: &ast::ObjectRef) -> Option<Resolved> {
@@ -207,6 +207,25 @@ pub(crate) fn path(node: &ast::ObjectRef) -> Option<String> {
     BLOCK.with(|block| {
         let block = block.borrow();
         Some(block.as_ref()?.held(Node::Object(node))?.path.clone())
+    })
+}
+
+/// CR 115.4: the account determines the identity excluded by "other".
+pub(crate) fn other_damage_recipient(node: &ast::ObjectRef) -> Option<Ref> {
+    BLOCK.with(|block| {
+        let table = block.borrow();
+        let table = table.as_ref()?;
+        let held = table.held(Node::Object(node))?;
+        let RefEntry::Ref(entry) = &held.other.as_ref()?.entry else {
+            return None;
+        };
+        let object = match entry.r#ref.as_ref() {
+            ResolvedRef::Source(_) => Ref::Source,
+            ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
+            _ => return None,
+        };
+        table.excluded(&held.path);
+        Some(object)
     })
 }
 

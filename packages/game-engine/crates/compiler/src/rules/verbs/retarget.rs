@@ -38,7 +38,7 @@ fn lower(
     if target.filter.single_target.is_some() != (mode == RetargetMode::ChangeAll) {
         return Err(step("retarget", "target_count"));
     }
-    let slot = counter::bind_stack_target(cx, what)?;
+    let slot = printed_target(cx, what, TargetRequirement::Stack)?;
     Ok(cx.act(Verb::RetargetStackObject {
         what: Ref::Target { slot, member: None },
         mode,

@@ -321,34 +321,6 @@ pub(super) fn modal_links(d: &Definition, modal: &ModalSpell) -> Result<(), Stri
     }
 }
 
-/// CR 608.2b: whether an instruction of a selection with several targets
-/// resolves correctly while any of them is illegal. An action that loses its
-/// target does nothing, and the other steps of a sequence still act (CR
-/// 608.2c).
-fn survives_lost_target(node: &kir::Node, ability: bool) -> bool {
-    let action = |node: &kir::Node| {
-        let slots = kir::target_slots(node);
-        // A single action can read multiple targets when it needs all of
-        // them (both fighters, or a damage source and its recipient). Only
-        // spells admit general joint actions; a trigger retains its existing
-        // two-fighter limit (CR 701.14b).
-        let joint = !ability || matches!(node.verb(), Some(kir::Verb::Fight { .. }));
-        slots.is_empty()
-            || node.verb().is_some()
-                && (slots.len() == 1
-                    || joint
-                        && kir::target_uses(node)
-                            .into_iter()
-                            .all(|target| kir::requires_target(node, target)))
-    };
-    match node.unnamed() {
-        kir::Node::Seq(steps) => steps.iter().all(action),
-        // CR 118.12a: with its target gone, no one is asked.
-        kir::Node::Pay(_) => kir::target_slots(node).len() <= 1,
-        node => action(node),
-    }
-}
-
 /// CR 700.2a–d: a selection announces the targets of its chosen modes.
 /// Fixed spell selections can also announce independent player and permanent
 /// slots; a trigger's selection announces its modes' slots as a trigger's
@@ -448,10 +420,9 @@ pub(in crate::kir) fn modal_shape(
                     let Instruction::Kernel { node, .. } = instruction;
                     // CR 608.2b: an action still acts on the targets that
                     // are left.
-                    let survives = kir::target_uses(node)
+                    kir::target_uses(node)
                         .into_iter()
-                        .all(|target| variant.survives_without(node, target));
-                    !survives && !survives_lost_target(node, ability)
+                        .any(|target| kir::target_need(node, target).is_none())
                 }))
         {
             return cell("modal", "selection_shape");

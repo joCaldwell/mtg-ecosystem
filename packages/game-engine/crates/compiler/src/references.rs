@@ -38,9 +38,9 @@ pub(crate) use copy::{Copied, copied, copied_sentences};
 pub(crate) use queries::{
     acted_group, amount, announced_x, describes, distinct_target, effects_read_cast_source,
     filter_control, library_owner, measures_own_cast, names_attached_host, names_objects_of,
-    names_result, names_source, names_target_of, object, other, paid, paid_as, path, payment_at,
-    player, player_path, possessive, recipient, removed_as_cost, step_result, unread_exclusion,
-    zone_owner,
+    names_result, names_source, names_target_of, object, other, other_damage_recipient, paid,
+    paid_as, path, payment_at, player, player_path, possessive, recipient, removed_as_cost,
+    step_result, unread_exclusion, zone_owner,
 };
 pub(crate) use shown::{
     Shown, lowered_again, picked_from, picks, reads_again, rest_of, revealed_this_way, shown,
@@ -429,6 +429,7 @@ pub(crate) fn install<'a>(
         };
         let (zone_owner, other) = match node {
             Node::Filter(_) => (child("zone/owner"), child("other")),
+            Node::Object(ast::ObjectRef::AnyTarget(_)) => (None, child("other")),
             Node::Object(ast::ObjectRef::LibraryCards(_)) => (child("of/owner"), None),
             _ => (None, None),
         };

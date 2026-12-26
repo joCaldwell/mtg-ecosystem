@@ -368,6 +368,12 @@ impl Walk<'_, '_> {
             _ => "verb",
         };
         let place = self.place(to);
+        if matches!(from.named, Named::Target | Named::Targets)
+            && from.at == At::Exile
+            && !matches!(to, Destination::OwnerHand | Destination::OwnerGraveyard)
+        {
+            return unaudited("unsupported targeted exile move");
+        }
         // CR 406.3, 701.40a: `arrives` proved who may see these.
         if matches!(
             to,

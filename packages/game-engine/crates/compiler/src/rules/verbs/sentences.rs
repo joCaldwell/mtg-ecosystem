@@ -569,6 +569,24 @@ fn set_aside_original(cx: &mut StepCx<'_>, step: &ast::Effect) -> Option<Instruc
 /// CR 608.2c-d: scope each resolution choice to its own action. A "may" the
 /// sentence control doesn't peel (a mode, a for-each body) is asked first.
 pub(super) fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
+    if cx.pick_player.is_none()
+        && cx.group.is_none()
+        && let Some(mut actions) = target_group::lower(cx, s)?
+    {
+        if actions.len() == 1 {
+            return Ok(actions.remove(0));
+        }
+        return Ok(cx.act_node(kir::Node::Seq(
+            actions
+                .into_iter()
+                .map(|Instruction::Kernel { node, .. }| node)
+                .collect(),
+        )));
+    }
+    lower_leaf(cx, s)
+}
+
+pub(super) fn lower_leaf(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
     let printed = s.modifiers();
     if printed.optional && !compose::control::asks_itself(s) {
         let decider = match printed.decided_by {

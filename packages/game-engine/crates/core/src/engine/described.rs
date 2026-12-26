@@ -286,6 +286,11 @@ impl<'a> Binder<'a> {
         let Ok(row) = txn.current(object) else {
             return Ok(Tri::No);
         };
+        // CR 406.3a: a face-down exile has no readable face, even
+        // under a negated predicate. Check before binding any term.
+        if row.zone == Zone::Exile && row.exiled_face_down.is_some() {
+            return Ok(Tri::No);
+        }
         if kind.place == Place::Battlefield && row.zone != Zone::Battlefield {
             return Ok(Tri::No);
         }
@@ -468,7 +473,7 @@ impl RulesTxn {
     ) -> Result<bool, String> {
         for kind in &spec.things {
             if let Place::Players { who } = &kind.place
-                && per_player_rank(self.seating(), by.controller, who, player)?.is_some()
+                && Binder::targeting(self, by, None)?.is_named(self, who, player)?
             {
                 return Ok(true);
             }

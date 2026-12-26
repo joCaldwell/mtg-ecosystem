@@ -287,7 +287,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 // need it still executes, and its own actions on that target
                 // do nothing. Choosing no target doesn't stop the rest.
                 let missing = (mtg_contracts::kir::target_uses(node).into_iter())
-                    .find(|&at| !frame.legal(at) && program.skips_without(node, at));
+                    .find(|&at| !frame.legal(at) && mtg_contracts::kir::requires_target(node, at));
                 if let Some(at) = missing {
                     let outcome = match stack.targets.pick(at).map(|pick| &pick.target) {
                         Some(&AnnouncedTarget::Stack { stack: target, .. }) => {

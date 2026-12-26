@@ -201,9 +201,9 @@ fn validate_absent_targets(p: &SpellProgram) -> Result<(), String> {
             };
             used.insert(target);
             if (spec.number.is_optional() || spec.number.is_several())
-                && !p.survives_without(node, target)
+                && kir::target_need(node, target).is_none()
             {
-                return cell("target", "absent_target_stops_independent_work");
+                return cell("target", "unproved_partial_resolution");
             }
         }
     }

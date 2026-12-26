@@ -215,28 +215,6 @@ impl Cond {
         }
     }
 
-    /// CR 608.2h: whether this never holds while `target` is absent, and
-    /// asks nothing else of a target.
-    pub(crate) fn fails_without(&self, target: super::TargetUse) -> bool {
-        match self {
-            Self::Satisfies { object, filter } => {
-                *object == target.reference()
-                    && super::target_free_condition(&Self::Satisfies {
-                        object: Ref::Source,
-                        filter: filter.clone(),
-                    })
-            }
-            Self::Not { condition } => condition.fails_without(target),
-            Self::All { conditions } => {
-                conditions.iter().any(|c| c.fails_without(target))
-                    && conditions
-                        .iter()
-                        .all(|c| c.fails_without(target) || super::target_free_condition(c))
-            }
-            _ => false,
-        }
-    }
-
     /// CR 110.5: whether this is false once its source untaps.
     pub fn requires_tapped_source(&self) -> bool {
         match self {

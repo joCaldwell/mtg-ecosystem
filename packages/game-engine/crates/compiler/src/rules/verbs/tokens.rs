@@ -169,10 +169,13 @@ pub(super) fn copied_object(
     verb: &str,
 ) -> Result<kir::Ref, Failure> {
     if let ast::ObjectRef::Target(_) = what {
-        let (printed, ..) = crate::operands::target_occurrence(what)?;
+        let ast::ObjectRef::Target(t) = what else {
+            unreachable!()
+        };
+        let printed = &t.filter;
         let zone = crate::operands::target_zone(printed).map(|zone| zone.zone);
         let slot = if zone == Some(ast::Zone::Graveyard) {
-            super::targets::graveyard_target(cx, what, false)?
+            super::targets::card_slot(cx, what, Cards::Graveyard, false, None)?
         } else {
             printed_target(cx, what, TargetRequirement::Permanent)?
         };
